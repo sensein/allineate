@@ -52,15 +52,15 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
             raise SystemExit(f"{tag}: not in the dataset, or held out")
 
         def one(r):
-            try:
+            try:                                                         # some strips have no data in the archive
                 g = group(r["zarr"])
-            except Exception as e:                                       # some strips have no data in the archive
+                a = dict(g.attrs)
+                ds = (a.get("ome") or a)["multiscales"][0]["datasets"][level]
+                v = np.asarray(g[ds["path"]][...])
+            except Exception as e:
                 print("no data:", r["path"], type(e).__name__)
                 return None
-            a = dict(g.attrs)
-            ds = (a.get("ome") or a)["multiscales"][0]["datasets"][level]
             t = {c["type"]: c for c in ds["coordinateTransformations"]}
-            v = np.asarray(g[ds["path"]][...])
             return dict(chunk=re.search("_chunk-([^_]+)", r["path"])[1], vol=v.reshape(v.shape[-3:]),
                         scale=t["scale"]["scale"][-3:], tr=t["translation"]["translation"][-3:], asset=r["asset_id"])
         with ThreadPoolExecutor(8) as ex:
@@ -68,7 +68,11 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
         np.savez_compressed(f, **{k: [s[k] for s in S] for k in ("chunk", "scale", "tr", "asset")},
                             **{f"v{i}": s["vol"] for i, s in enumerate(S)})
     d = np.load(f)
-    return [dict(chunk=str(c), vol=d[f"v{i}"], scale=d["scale"][i], tr=d["tr"][i], asset=str(d["asset"][i]))
+    k = 2 ** level
+    tr, note = IL.check_origins(d["tr"], np.asarray(d["scale"][0]) / k, d["v0"].shape[1] * k)
+    if note != "as stored":
+        print(tag, "strip positions:", note)
+    return [dict(chunk=str(c), vol=d[f"v{i}"], scale=d["scale"][i], tr=tr[i], asset=str(d["asset"][i]), note=note)
             for i, c in enumerate(d["chunk"])]
 
 
@@ -342,7 +346,12 @@ def main():
     for t in a.slabs:
         sub, sm, st, *run = t.split(":")
         S = load(a.cache, sub, sm, st, a.level, *(run or ["1"]))
-        fld, M, res = evaluate(S, not a.no_inject)
+        try:
+            fld, M, res = evaluate(S, not a.no_inject)
+        except ValueError as e:
+            print(t, "FAILED:", e, flush=True)
+            continue
+        res["positions"] = S[0]["note"]
         res["assets"] = [s["asset"] for s in S]
         tag = f"{sub}_{sm}_{st}"
         json.dump(res, open(os.path.join(a.out, tag + ".json"), "w"), indent=1)

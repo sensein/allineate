@@ -134,3 +134,27 @@ def test_rejects_strips_of_different_width():
     strips[1].vol = strips[1].vol[:, :-1]
     with pytest.raises(ValueError):
         IL.estimate(strips, SP)
+
+
+def test_a_strip_without_tissue_does_not_disturb_the_rest(fitted):
+    """Slab 60 of MITU01: the last strip holds only a piece of the holder, far brighter than the tissue beside it."""
+    strips, t, ref = fitted
+    last = IL.Strip(np.full_like(strips[0].vol, 13), (0.0, 6 * 57 * SP[1], 0.0))
+    last.vol[12:24, :, 180:215] = 4000
+    fld = IL.estimate(strips + [last], SP)
+    assert np.abs(fld.rows - ref.rows).max() < 0.02
+    assert np.abs(fld.strip_log[:6]).max() < 0.08
+
+
+def test_strip_positions_in_voxels_are_repaired():
+    vox = (2.444, 3.456, 2.444)
+    o, note = IL.check_origins([(0, 0, 0), (0, 1843.2, 0), (0, 3686.4, 0)], vox, 2048)
+    assert note == "voxels" and abs(o[1, 1] / (2048 * 3.456) - 0.9) < 1e-6
+    good = [(0, 0, 0), (0, 6370.0, 0)]
+    assert IL.check_origins(good, vox, 2048)[1] == "as stored"
+    assert IL.check_origins([(0, 0, 0), (0, 3.0, 0)], vox, 2048)[1] == "implausible"
+
+
+def test_no_slab_is_an_error():
+    with pytest.raises(ValueError):
+        IL.estimate([IL.Strip(np.full((20, 32, 200), 10, np.uint16), (0, 0, 0))], SP)
