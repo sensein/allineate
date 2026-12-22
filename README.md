@@ -21,6 +21,10 @@ is archived in [`pilot/`](pilot/README.md).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
+- **Channels** (issue #18). The Channels panel (beside the view in Explore and Annotate, and in Workbench) shows the
+  other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
+  color, window, gamma and opacity, solo / mute, presets (gray, fire, red-green, composite) and model results as
+  overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
 - **Models on the view.** "Run on this view" runs the selected model on the field of view with WebGPU. The result is added
   as a Neuroglancer segmentation layer. The run's parameters are stored in the layer's URL, so whoever opens a shared link
   regenerates the result in their own browser.

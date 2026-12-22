@@ -2,7 +2,16 @@
 // view and changes layers through ViewerCore. The viewer is typed structurally (NgViewerLike), so the adapter is tested
 // in node with a fake viewer; the Playwright tests (demo/test/viewer_core_test.mjs) run it against the real build.
 import { fovFromProbes, fovFromState, type Fov, type PanelSize } from './fov.js';
-import { inViewerSpace, isHwLayer, removeLayers, sourceUrls, upsertLayer, type LayerSpec } from './layers.js';
+import {
+  inViewerSpace,
+  isHwLayer,
+  patchLayerSpec,
+  removeLayers,
+  sourceUrls,
+  upsertLayer,
+  type LayerPatch,
+  type LayerSpec,
+} from './layers.js';
 import { cloneState, viewKey, type ViewState } from './view.js';
 
 /** Neuroglancer's NullarySignal: add() returns a function that removes the handler. */
@@ -13,11 +22,20 @@ export interface UserLayerLike {
   selectionState?: Record<string, unknown>;
   initializeSelectionState?(state: Record<string, unknown>): void;
   displayState?: { selectedAlpha?: { value: number } };
+  /** image layers: display trackables edited in place by patchLayer (no reload of the layer's data) */
+  opacity?: { value: number };
+  blendMode?: { restoreState(x: unknown): void };
+  fragmentMain?: { value: string };
+  shaderControlState?: { restoreState(x: unknown): void };
 }
 export interface ManagedLayerLike {
   name: string;
   layer: UserLayerLike | null;
+  visible?: boolean;
+  setVisible?(v: boolean): void;
 }
+/** How patchLayer applied a patch: to the live layer, by rebuilding the layer list, or not at all (no such layer). */
+export type PatchResult = 'live' | 'rebuilt' | 'none';
 export interface RectLike {
   left: number;
   top: number;
@@ -157,6 +175,12 @@ export interface ViewerCore {
   removeLayer(which: string | ((l: LayerSpec) => boolean)): number;
   /** selected-segment opacity of every segmentation layer; returns how many layers took it */
   setSelectedAlpha(alpha: number): number;
+  /**
+   * Change display properties of one layer (visibility, opacity, blending, shader and its controls, segment opacity). Applied
+   * to the live layer when it has every property the patch names, so its data is not reloaded; otherwise the layer list is
+   * rebuilt with the patched spec (setLayers).
+   */
+  patchLayer(name: string, patch: LayerPatch): PatchResult;
   /** field of view of the first cross-section panel (from the state; hover probing only as a fallback) */
   getFov(): Promise<Fov>;
   /** call `cb` once the view stopped changing for `delayMs` (position, zoom, layout, the person's layers) */
@@ -372,12 +396,53 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     return h;
   }
 
+  /** the live layer named `name`, when it can take every property of `patch` in place */
+  function liveLayer(name: string, p: LayerPatch): (ManagedLayerLike & { layer: UserLayerLike }) | null {
+    const ml = viewer.layerManager.managedLayers.find((m) => m.name === name);
+    const u = ml?.layer;
+    if (!ml || !u) return null;
+    const ok =
+      (p.visible === undefined || typeof ml.setVisible === 'function') &&
+      (p.opacity === undefined || !!u.opacity) &&
+      (p.blend === undefined || !!u.blendMode) &&
+      (p.shader === undefined || !!u.fragmentMain) &&
+      (p.shaderControls === undefined || !!u.shaderControlState) &&
+      (p.selectedAlpha === undefined || !!u.displayState?.selectedAlpha);
+    return ok ? (ml as ManagedLayerLike & { layer: UserLayerLike }) : null;
+  }
+
+  function patchLayer(name: string, p: LayerPatch): PatchResult {
+    const ml = liveLayer(name, p);
+    if (!ml) {
+      let found = false;
+      setLayers((cur) =>
+        cur.map((l) => {
+          if (l.name !== name) return l;
+          found = true;
+          return patchLayerSpec(l, p);
+        }),
+      );
+      return found ? 'rebuilt' : 'none';
+    }
+    const u = ml.layer;
+    const unit = (v: number) => Math.max(0, Math.min(1, +v));
+    // the shader first: its new controls exist right after (Neuroglancer parses it synchronously), then their values
+    if (p.shader !== undefined && u.fragmentMain!.value !== p.shader) u.fragmentMain!.value = p.shader;
+    if (p.shaderControls !== undefined) u.shaderControlState!.restoreState(p.shaderControls);
+    if (p.opacity !== undefined) u.opacity!.value = unit(p.opacity);
+    if (p.blend !== undefined) u.blendMode!.restoreState(p.blend);
+    if (p.selectedAlpha !== undefined) u.displayState!.selectedAlpha!.value = unit(p.selectedAlpha);
+    if (p.visible !== undefined && ml.visible !== p.visible) ml.setVisible!(p.visible);
+    return 'live';
+  }
+
   return {
     viewer,
     state,
     layers,
     layerSourceUrls,
     setLayers,
+    patchLayer,
     addLayer: (spec) => setLayers((cur) => upsertLayer(cur, spec)),
     removeLayer(which) {
       let n = 0;

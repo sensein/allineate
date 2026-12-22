@@ -1,0 +1,629 @@
+// Multi-channel views (issue #18). Several stains of one acquisition share one voxel grid; each stain is its own image layer
+// (a channel) and the layers are blended additively. This module is the pure part: the channel shader and its controls,
+// reading the channels of a layer list, presets, solo / mute, the Neuroglancer edits that show a channel state, the JSON form
+// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (demo/channels-ui.js)
+// renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
+// Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
+import {
+  imageSource,
+  layerSourceUrl,
+  patchLayerSpec,
+  type BlendMode,
+  type ImageLayerSpec,
+  type LayerPatch,
+  type LayerSpec,
+  volumeIdOf,
+} from '@hwseg/core';
+
+/** First line of the channel shader: marks an image layer as a channel the channel manager may edit. */
+export const CHANNEL_TAG = '// hwseg channel v1';
+/**
+ * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same
+ * controls as the single-stain shader, so the model's exposure window still applies) plus a color and a fire look-up table.
+ * Everything that differs between channels is a shader control, so a channel edit never recompiles a different program.
+ */
+export const CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
+
+/** Look-up table of a channel: its color times the intensity, or fire (black, red, yellow, white). */
+export type Lut = 'color' | 'fire';
+export const LUTS: readonly Lut[] = ['color', 'fire'];
+/**
+ * - `channel`: an image layer with the channel shader (every control editable);
+ * - `plain`: the app's single-stain shader (lo / hi / contrast / brightness / gamma); the first color or LUT edit turns it
+ *   into a channel with the same window;
+ * - `custom`: any other shader (someone wrote their own): only visibility, opacity and blending are edited.
+ */
+export type ChannelKind = 'channel' | 'plain' | 'custom';
+
+/** Display of one channel. Window `lo` / `hi` in log(I+1) units (as the exposure program reports it). */
+export interface ChannelDisplay {
+  color: string;
+  lut: Lut;
+  lo: number;
+  hi: number;
+  contrast: number;
+  brightness: number;
+  gamma: number;
+  /** layer opacity: the channel's weight in the additive blend */
+  opacity: number;
+}
+export interface Channel extends ChannelDisplay {
+  /** Neuroglancer layer name */
+  layer: string;
+  /** stain (YO, NN, LEC, ...), '' when unknown */
+  stain: string;
+  kind: ChannelKind;
+  /** the channel's own visibility (false: muted); what the viewer shows also depends on solo */
+  visible: boolean;
+}
+/** A model result (segmentation layer) listed next to the channels: visibility and selected-segment opacity. */
+export interface Overlay {
+  layer: string;
+  visible: boolean;
+  opacity: number;
+}
+
+export const PRESETS = ['gray', 'fire', 'red-green', 'composite'] as const;
+export type Preset = (typeof PRESETS)[number];
+
+/** Everything the channel manager shows; saved in links (`ui.ch`) and meant for the project file. */
+export interface ChannelState {
+  v: 1;
+  /** blending of the channel layers: additive (composite) or default (each layer over the ones below) */
+  blend: BlendMode;
+  /** layer name of the soloed channel: only it is shown; the channels' own visibility comes back when solo ends */
+  solo: string | null;
+  /** last preset applied (the person may have changed things since) */
+  preset: Preset | null;
+  channels: Channel[];
+  overlays: Overlay[];
+}
+
+/** Colors of a composite, in channel order: green and magenta first (they stay distinct for red-green color blindness). */
+export const CHANNEL_PALETTE: readonly string[] = ['#00ff00', '#ff00ff', '#00ffff', '#ffff00', '#ff8000', '#4080ff'];
+export const paletteColor = (i: number): string =>
+  CHANNEL_PALETTE[((i % CHANNEL_PALETTE.length) + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length]!;
+
+/** Neuroglancer's opacity of an image layer when its spec has none. */
+const NG_IMAGE_OPACITY = 0.5;
+/** Range of each control (the channel shader's slider limits); values from a link are clamped to them. */
+export const CONTROL_RANGE = {
+  lo: [0, 12],
+  hi: [0, 12],
+  contrast: [0.2, 4],
+  brightness: [-0.5, 0.5],
+  gamma: [0.2, 3],
+  opacity: [0, 1],
+} as const satisfies Record<string, readonly [number, number]>;
+type NumericKey = keyof typeof CONTROL_RANGE;
+const NUMERIC: readonly NumericKey[] = ['lo', 'hi', 'contrast', 'brightness', 'gamma', 'opacity'];
+
+// ---- shader controls
+
+export type ControlValue = number | string | boolean;
+const DIRECTIVE = /^#uicontrol\s+\w+\s+(\w+)\s+\w+\s*\((.*)\)\s*$/;
+/** Default value of every `#uicontrol` of a shader that declares one (numbers, booleans, quoted strings). */
+export function controlDefaults(shader: string): Record<string, ControlValue> {
+  const out: Record<string, ControlValue> = {};
+  for (const line of shader.split('\n')) {
+    const m = line.trim().match(DIRECTIVE);
+    if (!m) continue;
+    const d = (m[2] ?? '').match(/(?:^|,)\s*default\s*=\s*("[^"]*"|[^,\s)]+)/);
+    if (!d) continue;
+    const v = d[1] ?? '';
+    out[m[1] ?? ''] = v.startsWith('"') ? v.slice(1, -1) : v === 'true' ? true : v === 'false' ? false : Number(v);
+  }
+  return out;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const NAMED: Record<string, string> = { white: '#ffffff', black: '#000000', red: '#ff0000', green: '#00ff00', blue: '#0000ff' };
+/** A color as '#rrggbb' (lower case), or null when it is not one ('#rgb' and a few CSS names are accepted). */
+export function normColor(c: unknown): string | null {
+  if (typeof c !== 'string') return null;
+  const s = c.trim().toLowerCase();
+  if (HEX.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return '#' + [...s.slice(1)].map((h) => h + h).join('');
+  return NAMED[s] ?? null;
+}
+
+const clamp = (v: number, [a, b]: readonly [number, number]) => Math.min(b, Math.max(a, v));
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+// ---- reading channels from layers
+
+export const isChannelShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(CHANNEL_TAG);
+/** The app's single-stain shader (demo/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
+const isPlainShader = (shader: unknown): boolean =>
+  typeof shader === 'string' &&
+  /#uicontrol float lo\b/.test(shader) &&
+  /#uicontrol float hi\b/.test(shader) &&
+  /emitGrayscale/.test(shader);
+
+export function channelKind(l: LayerSpec): ChannelKind {
+  return isChannelShader(l.shader) ? 'channel' : isPlainShader(l.shader) ? 'plain' : 'custom';
+}
+
+/** DANDI zarr ids a layer reads (a virtual stitched slab or zarr sources), [] when it reads something else. */
+export function zarrIdsOf(l: LayerSpec): string[] {
+  try {
+    return imageSource([{ ...l, type: 'image' }]).ids;
+  } catch {
+    return [];
+  }
+}
+
+/** The stain at the start of a channel layer's name ('NN slab (8 strips, stitched)' -> 'NN'), '' when there is none. */
+export function stainFromName(name: string): string {
+  const m = name.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
+  return m?.[1] ?? '';
+}
+/** Name of a channel layer: the stain, then the view's own layer name. */
+export const channelLayerName = (stain: string, base: string): string => (stainFromName(base) ? base : `${stain} ${base}`);
+
+/** One image layer as a channel. `stainOf` names the stain of a layer (e.g. from its zarr ids); the name is the fallback. */
+export function channelFromLayer(l: LayerSpec, stainOf?: (l: LayerSpec) => string | undefined): Channel {
+  const kind = channelKind(l);
+  const shader = typeof l.shader === 'string' ? l.shader : '';
+  const sc = (l.shaderControls ?? {}) as Record<string, unknown>;
+  const ctl = { ...(kind === 'custom' ? {} : controlDefaults(shader)), ...sc };
+  const num = (k: NumericKey, dflt: number) => {
+    const v = Number(ctl[k]);
+    return Number.isFinite(v) ? clamp(v, CONTROL_RANGE[k]) : dflt;
+  };
+  const opacity = typeof l.opacity === 'number' ? l.opacity : kind === 'channel' ? NG_IMAGE_OPACITY : 1;
+  return {
+    layer: l.name,
+    stain: stainOf?.(l) || stainFromName(l.name),
+    kind,
+    color: kind === 'channel' ? (normColor(ctl.color) ?? '#ffffff') : '#ffffff',
+    lut: kind === 'channel' && ctl.fire === true ? 'fire' : 'color',
+    lo: num('lo', 4),
+    hi: num('hi', 9),
+    contrast: num('contrast', 1),
+    brightness: num('brightness', 0),
+    gamma: num('gamma', 1),
+    opacity: clamp(opacity, CONTROL_RANGE.opacity),
+    visible: l.visible !== false,
+  };
+}
+
+/** What the channel manager remembers between reads that the viewer does not show: solo and the visibility under it. */
+export interface ChannelMemory {
+  solo: string | null;
+  visible: Record<string, boolean>;
+  preset: Preset | null;
+}
+export const memoryOf = (s: ChannelState | null | undefined): ChannelMemory | null =>
+  s ? { solo: s.solo, visible: Object.fromEntries(s.channels.map((c) => [c.layer, c.visible])), preset: s.preset } : null;
+
+/**
+ * The channel state of a layer list: every image layer is a channel (in layer order), every segmentation layer an overlay.
+ * The viewer only shows what is visible; `memory` (from the previous state or a link) brings back solo and the channels'
+ * own visibility, as long as what the viewer shows still matches that solo (else the person changed it in Neuroglancer).
+ */
+export function channelState(
+  layers: readonly LayerSpec[],
+  o: { stainOf?: (l: LayerSpec) => string | undefined; memory?: ChannelMemory | null } = {},
+): ChannelState {
+  const channels = layers.filter((l) => l.type === 'image').map((l) => channelFromLayer(l, o.stainOf));
+  const overlays = layers
+    .filter((l) => l.type === 'segmentation')
+    .map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
+  const first = layers.find((l) => l.type === 'image' && channelKind(l) !== 'plain');
+  const blend: BlendMode = first?.blend === 'additive' ? 'additive' : 'default';
+  const m = o.memory;
+  let solo: string | null = null;
+  if (m?.solo && channels.some((c) => c.layer === m.solo) && channels.every((c) => c.visible === (c.layer === m.solo))) {
+    solo = m.solo;
+    for (const c of channels) c.visible = m.visible[c.layer] ?? true;
+  }
+  return { v: 1, blend, solo, preset: m?.preset ?? null, channels, overlays };
+}
+
+/** Whether the viewer shows a channel (solo wins over the channel's own visibility). */
+export const isShown = (s: ChannelState, c: Channel): boolean => (s.solo ? c.layer === s.solo : c.visible);
+
+// ---- edits (each returns a new state)
+
+const withChannels = (s: ChannelState, f: (c: Channel, i: number) => Channel): ChannelState => ({ ...s, channels: s.channels.map(f) });
+/** A plain (single-stain shader) channel becomes a channel at its first display edit (color, LUT, window, opacity). */
+const converts = (c: Channel, d: Partial<ChannelDisplay>): ChannelKind =>
+  c.kind === 'plain' && Object.keys(d).length ? 'channel' : c.kind;
+
+/** Edit one channel's display; values are clamped to the shader's ranges. A custom-shader channel only takes opacity. */
+export function setDisplay(s: ChannelState, layer: string, d: Partial<ChannelDisplay>): ChannelState {
+  return withChannels(s, (c) => {
+    if (c.layer !== layer) return c;
+    const out: Channel = { ...c, kind: converts(c, d) };
+    for (const k of NUMERIC) {
+      const v = d[k];
+      if (v !== undefined && Number.isFinite(+v) && (k === 'opacity' || c.kind !== 'custom')) out[k] = r3(clamp(+v, CONTROL_RANGE[k]));
+    }
+    if (c.kind !== 'custom') {
+      const col = d.color === undefined ? null : normColor(d.color);
+      if (col) out.color = col;
+      if (d.lut && LUTS.includes(d.lut)) out.lut = d.lut;
+    }
+    return out;
+  });
+}
+
+/** Solo a channel (only it is shown), or end solo with null; soloing the soloed channel again ends it. */
+export function setSolo(s: ChannelState, layer: string | null): ChannelState {
+  const solo = layer && layer !== s.solo && s.channels.some((c) => c.layer === layer) ? layer : null;
+  return { ...s, solo };
+}
+
+/** Mute or unmute a channel. Muting the soloed channel ends solo (showing nothing helps no one). */
+export function setMuted(s: ChannelState, layer: string, muted: boolean): ChannelState {
+  const out = withChannels(s, (c) => (c.layer === layer ? { ...c, visible: !muted } : c));
+  return muted && s.solo === layer ? { ...out, solo: null } : out;
+}
+
+export const setBlend = (s: ChannelState, blend: BlendMode): ChannelState => ({
+  ...s,
+  blend: blend === 'additive' ? 'additive' : 'default',
+});
+
+/** Visibility and selected-segment opacity of an overlay (model result). */
+export function setOverlay(s: ChannelState, layer: string, o: { visible?: boolean; opacity?: number }): ChannelState {
+  return {
+    ...s,
+    overlays: s.overlays.map((v) =>
+      v.layer !== layer
+        ? v
+        : {
+            ...v,
+            ...(o.visible === undefined ? {} : { visible: !!o.visible }),
+            ...(o.opacity === undefined || !Number.isFinite(+o.opacity) ? {} : { opacity: r3(clamp(+o.opacity, CONTROL_RANGE.opacity)) }),
+          },
+    ),
+  };
+}
+
+/** The channel single-channel presets act on: the soloed one, else the first shown, else the first. */
+export function activeChannel(s: ChannelState): Channel | undefined {
+  return s.channels.find((c) => c.layer === s.solo) ?? s.channels.find((c) => isShown(s, c)) ?? s.channels[0];
+}
+
+/**
+ * Presets (the blend becomes additive in all of them, solo ends):
+ * - `gray`: the active channel alone, white;
+ * - `fire`: the active channel alone, fire LUT;
+ * - `red-green`: the first two channels, red and green (yellow where both are bright), the others muted;
+ * - `composite`: every channel, in the palette colors (green, magenta, cyan, ...).
+ * Windows, gamma and opacity are kept. A custom-shader channel only changes its visibility.
+ */
+export function applyPreset(s: ChannelState, p: Preset): ChannelState {
+  const act = activeChannel(s)?.layer;
+  const pick = (c: Channel, i: number): { visible: boolean; d?: Partial<ChannelDisplay> } => {
+    switch (p) {
+      case 'gray':
+        return c.layer === act ? { visible: true, d: { color: '#ffffff', lut: 'color' } } : { visible: false };
+      case 'fire':
+        return c.layer === act ? { visible: true, d: { lut: 'fire' } } : { visible: false };
+      case 'red-green':
+        return i < 2 ? { visible: true, d: { color: i ? '#00ff00' : '#ff0000', lut: 'color' } } : { visible: false };
+      case 'composite':
+        return { visible: true, d: { color: paletteColor(i), lut: 'color' } };
+    }
+  };
+  let out: ChannelState = { ...s, blend: 'additive', solo: null, preset: p };
+  s.channels.forEach((c, i) => {
+    const r = pick(c, i);
+    if (r.d) out = setDisplay(out, c.layer, r.d);
+    out = setMuted(out, c.layer, !r.visible);
+  });
+  return out;
+}
+
+// ---- what the viewer must show
+
+/** Shader controls of a channel (the whole map: patchLayer resets controls it leaves out). */
+export function channelControls(c: ChannelDisplay): Record<string, ControlValue> {
+  return { color: c.color, fire: c.lut === 'fire', lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
+}
+
+/** The layer properties that show channel `c` of state `s`. */
+export function channelPatch(s: ChannelState, c: Channel): LayerPatch {
+  const base: LayerPatch = { visible: isShown(s, c), opacity: c.opacity };
+  if (c.kind === 'plain') return base; // untouched single-stain layer: its own shader, blending and controls stay
+  base.blend = s.blend;
+  if (c.kind === 'channel') {
+    base.shader = CHANNEL_SHADER;
+    base.shaderControls = channelControls(c);
+  }
+  return base;
+}
+const overlayPatch = (o: Overlay): LayerPatch => ({ visible: o.visible, selectedAlpha: o.opacity });
+
+/**
+ * The edits that take the viewer from showing `prev` to showing `next`: one patch per layer whose properties differ, with
+ * only the properties that differ (shader controls as a whole map). With prev null, every layer gets its full patch.
+ */
+export function layerPatches(prev: ChannelState | null, next: ChannelState): { layer: string; patch: LayerPatch }[] {
+  const out: { layer: string; patch: LayerPatch }[] = [];
+  const diff = (layer: string, a: LayerPatch | undefined, b: LayerPatch) => {
+    const patch: LayerPatch = {};
+    for (const k of Object.keys(b) as (keyof LayerPatch)[])
+      if (!a || JSON.stringify(a[k]) !== JSON.stringify(b[k])) (patch as Record<string, unknown>)[k] = b[k];
+    if (Object.keys(patch).length) out.push({ layer, patch });
+  };
+  const pc = new Map(prev?.channels.map((c) => [c.layer, channelPatch(prev, c)]));
+  for (const c of next.channels) diff(c.layer, prev ? pc.get(c.layer) : undefined, channelPatch(next, c));
+  const po = new Map(prev?.overlays.map((o) => [o.layer, overlayPatch(o)]));
+  for (const o of next.overlays) diff(o.layer, prev ? po.get(o.layer) : undefined, overlayPatch(o));
+  return out;
+}
+
+/** A layer list showing `s` (for a new view, or the layer-list fallback): each named layer patched, the others kept. */
+export function applyChannelState(layers: readonly LayerSpec[], s: ChannelState): LayerSpec[] {
+  const patches = new Map(layerPatches(null, s).map((p) => [p.layer, p.patch]));
+  return layers.map((l) => {
+    const p = patches.get(l.name);
+    return p ? patchLayerSpec(l, p) : l;
+  });
+}
+
+/**
+ * A single-stain image layer as a channel layer: the channel shader with the layer's window (lo / hi / contrast / brightness /
+ * gamma), a color, opacity 1 and additive blending, renamed after its stain.
+ */
+export function asChannelLayer(l: ImageLayerSpec, stain: string, color: string): ImageLayerSpec {
+  const c = channelFromLayer(l);
+  const d = {
+    ...c,
+    kind: 'channel' as const,
+    color: normColor(color) ?? '#ffffff',
+    lut: c.kind === 'channel' ? c.lut : ('color' as const),
+  };
+  return {
+    ...l,
+    name: stain ? channelLayerName(stain, l.name) : l.name,
+    shader: CHANNEL_SHADER,
+    shaderControls: channelControls(d),
+    opacity: c.kind === 'channel' ? c.opacity : 1,
+    blend: 'additive',
+  };
+}
+
+// ---- JSON form (links: `ui.ch`; the project file later). Numbers rounded to 3 decimals; parse validates and clamps.
+
+export const MAX_CHANNELS = 16;
+const MAX_OVERLAYS = 64;
+const MAX_NAME = 300;
+
+export function serializeChannelState(s: ChannelState): ChannelState {
+  return {
+    v: 1,
+    blend: s.blend,
+    solo: s.solo,
+    preset: s.preset,
+    channels: s.channels.map((c) => ({
+      layer: c.layer,
+      stain: c.stain,
+      kind: c.kind,
+      color: c.color,
+      lut: c.lut,
+      lo: r3(c.lo),
+      hi: r3(c.hi),
+      contrast: r3(c.contrast),
+      brightness: r3(c.brightness),
+      gamma: r3(c.gamma),
+      opacity: r3(c.opacity),
+      visible: c.visible,
+    })),
+    overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) })),
+  };
+}
+
+const str = (v: unknown, max = MAX_NAME): string | null => (typeof v === 'string' && v.length <= max ? v : null);
+const numIn = (v: unknown, k: NumericKey, dflt: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? r3(clamp(v, CONTROL_RANGE[k])) : dflt;
+
+/**
+ * A channel state from JSON (a link, a project file). Returns null when it is not one (wrong version or shape); entries that
+ * are not valid channels or overlays are dropped, numbers are clamped to the controls' ranges, unknown keys are ignored.
+ */
+export function parseChannelState(x: unknown): ChannelState | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  if (o.v !== 1 || !Array.isArray(o.channels)) return null;
+  const channels: Channel[] = [];
+  for (const e of o.channels.slice(0, MAX_CHANNELS)) {
+    if (!e || typeof e !== 'object') continue;
+    const c = e as Record<string, unknown>;
+    const layer = str(c.layer);
+    if (!layer || channels.some((q) => q.layer === layer)) continue;
+    channels.push({
+      layer,
+      stain: str(c.stain, 40) ?? '',
+      kind: c.kind === 'plain' || c.kind === 'custom' ? c.kind : 'channel',
+      color: normColor(c.color) ?? '#ffffff',
+      lut: c.lut === 'fire' ? 'fire' : 'color',
+      lo: numIn(c.lo, 'lo', 4),
+      hi: numIn(c.hi, 'hi', 9),
+      contrast: numIn(c.contrast, 'contrast', 1),
+      brightness: numIn(c.brightness, 'brightness', 0),
+      gamma: numIn(c.gamma, 'gamma', 1),
+      opacity: numIn(c.opacity, 'opacity', 1),
+      visible: c.visible !== false,
+    });
+  }
+  const overlays: Overlay[] = [];
+  for (const e of Array.isArray(o.overlays) ? o.overlays.slice(0, MAX_OVERLAYS) : []) {
+    const layer = e && typeof e === 'object' ? str((e as Record<string, unknown>).layer) : null;
+    if (!layer || overlays.some((q) => q.layer === layer)) continue;
+    const v = e as Record<string, unknown>;
+    overlays.push({ layer, visible: v.visible !== false, opacity: numIn(v.opacity, 'opacity', 0.5) });
+  }
+  const solo = typeof o.solo === 'string' && channels.some((c) => c.layer === o.solo) ? o.solo : null;
+  const preset = PRESETS.find((p) => p === o.preset) ?? null;
+  return { v: 1, blend: o.blend === 'additive' ? 'additive' : 'default', solo, preset, channels, overlays };
+}
+
+// ---- automatic window
+
+/**
+ * A window for a channel from a sample of its image (log(I+1) values, e.g. one plane at the coarsest level): lo and hi are
+ * low and high percentiles of the voxels above `floor` (zeros are outside the data), gamma brings the mean to 0.4 (the form
+ * of the exposure program's answer). null when fewer than 100 voxels are above the floor.
+ */
+export function autoWindow(
+  v: ArrayLike<number>,
+  o: { pLo?: number; pHi?: number; floor?: number } = {},
+): { lo: number; hi: number; gamma: number } | null {
+  const pLo = o.pLo ?? 0.005,
+    pHi = o.pHi ?? 0.998,
+    floor = o.floor ?? Math.log(11);
+  const BINS = 1200,
+    W = 12 / BINS,
+    hist = new Float64Array(BINS);
+  let n = 0,
+    sum = 0;
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i] ?? 0;
+    if (!(x >= floor)) continue;
+    hist[Math.min(BINS - 1, Math.floor(x / W))]!++;
+    n++;
+    sum += x;
+  }
+  if (n < 100) return null;
+  const pct = (p: number) => {
+    let acc = 0;
+    for (let b = 0; b < BINS; b++) if ((acc += hist[b]!) >= p * n) return (b + 0.5) * W;
+    return 12;
+  };
+  const lo = clamp(pct(pLo), CONTROL_RANGE.lo);
+  const hi = clamp(Math.max(pct(pHi), lo + 0.5), CONTROL_RANGE.hi);
+  const um = Math.min(0.95, Math.max(0.05, (sum / n - lo) / Math.max(hi - lo, 0.01)));
+  const gamma = clamp(Math.log(0.4) / Math.log(um), [0.4, 2.5]);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
+}
+
+/**
+ * What to sample for an automatic window: the field of view (x and y ranges in level-0 voxels of the channel) at the finest
+ * pyramid level where it has at most `maxVoxels` voxels (the coarsest level when none does), clipped to that level.
+ * `levels`: per level, its factor to level 0 and its size (x, y). Returns null when the field of view misses the volume.
+ */
+export function sampleBox(
+  xr: readonly [number, number],
+  yr: readonly [number, number],
+  levels: readonly { factor: number; size: readonly [number, number] }[],
+  maxVoxels = 512 * 512,
+): { level: number; box: [number, number, number, number] } | null {
+  const [xa, xb] = [Math.min(...xr), Math.max(...xr)];
+  const [ya, yb] = [Math.min(...yr), Math.max(...yr)];
+  let last: { level: number; box: [number, number, number, number] } | null = null;
+  for (let l = 0; l < levels.length; l++) {
+    const { factor: f, size } = levels[l]!;
+    const box: [number, number, number, number] = [
+      Math.max(0, Math.floor(xa / f)),
+      Math.min(size[0], Math.ceil(xb / f)),
+      Math.max(0, Math.floor(ya / f)),
+      Math.min(size[1], Math.ceil(yb / f)),
+    ];
+    if (box[1] <= box[0] || box[3] <= box[2]) continue;
+    last = { level: l, box };
+    if ((box[1] - box[0]) * (box[3] - box[2]) <= maxVoxels) return last;
+  }
+  return last;
+}
+
+/**
+ * Where a channel's voxels come from: our virtual slab (its URL and the offset of its grid, voxels x y z) or DANDI zarr ids.
+ * The slab URL is read with the core's parser, so both forms count: with this page's token (`virtual/<token>/slab/...`, every
+ * layer of an open view since #73) and without one (a state written before its page rewrote it). Reading only the plain form
+ * made a tokenized stitched channel fall back to its zarr ids, and the automatic window then sampled the first strip.
+ */
+export type ChannelVolume = { kind: 'virtual'; url: string; offset: [number, number, number] } | { kind: 'zarr'; ids: string[] };
+export function channelVolume(l: LayerSpec): ChannelVolume | null {
+  const u = layerSourceUrl(l);
+  if (u && volumeIdOf(u)?.which === 'slab' && !Array.isArray(l.source)) {
+    const m = (typeof l.source === 'object' ? (l.source.transform as { matrix?: number[][] } | undefined)?.matrix : undefined) ?? [];
+    const t = (i: number) => Number(m[i]?.[3] ?? 0) || 0;
+    return { kind: 'virtual', url: u.replace(/^precomputed:\/\//, ''), offset: [t(0), t(1), t(2)] };
+  }
+  const ids = zarrIdsOf(l);
+  return ids.length ? { kind: 'zarr', ids } : null;
+}
+
+// ---- grids: which stains can be channels of one view, and where a channel's volume sits
+
+/** Whether two voxel sizes (um, z y x) are the same grid spacing (relative tolerance). */
+export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e-6): boolean {
+  return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
+}
+
+/**
+ * Source transform that places a channel's stitched-slab volume (its own grid starts at its own origin) in the first channel's
+ * grid: the translation is the difference of the two origins (um, z y x) in voxels of size `spUm`. null when they coincide.
+ */
+export function offsetTransform(
+  origin0: readonly number[],
+  origin: readonly number[],
+  spUm: readonly number[],
+): { outputDimensions: Record<string, [number, string]>; matrix: number[][] } | null {
+  const t = [2, 1, 0].map((a) => r3(((origin[a] ?? 0) - (origin0[a] ?? 0)) / (spUm[a] ?? 1)));
+  if (t.every((v) => Math.abs(v) < 1e-6)) return null;
+  const m = (a: number): [number, string] => [(spUm[a] ?? 1) * 1e-6, 'm'];
+  return {
+    outputDimensions: { x: m(2), y: m(1), z: m(0) },
+    matrix: [
+      [1, 0, 0, t[0]!],
+      [0, 1, 0, t[1]!],
+      [0, 0, 1, t[2]!],
+    ],
+  };
+}
+
+/** An asset row (demo/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
+export interface AssetRow {
+  zarr: string;
+  sub: string;
+  session: string;
+  sample: string;
+  stain: string;
+  chunk: number;
+}
+/**
+ * Stains that can be channels of a view of (subject, sample, session): those imaged in the same acquisition (one grid), each
+ * with its strips in chunk order. `first` comes first; the others keep the order of `order` (then by name).
+ */
+export function acquisitionStains(
+  assets: readonly AssetRow[],
+  at: { sub: string; sample: string; session: string },
+  first: string,
+  order: readonly string[] = [],
+): { stain: string; rows: AssetRow[] }[] {
+  const by = new Map<string, AssetRow[]>();
+  for (const a of assets)
+    if (a.sub === at.sub && a.sample === at.sample && a.session === at.session) by.set(a.stain, [...(by.get(a.stain) ?? []), a]);
+  const rank = (s: string) => (s === first ? -1 : order.includes(s) ? order.indexOf(s) : order.length);
+  return [...by.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([stain, rows]) => ({ stain, rows: rows.sort((p, q) => p.chunk - q.chunk) }));
+}
+
+/** Channel stains a link or deep link asks for (`?channels=YO,NN`): known names only, no repeats, at most MAX_CHANNELS. */
+export function parseStainList(v: string | null | undefined, known: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const s of String(v ?? '').split(/[,+ ]/)) if (s && known.includes(s) && !out.includes(s) && out.length < MAX_CHANNELS) out.push(s);
+  return out;
+}
