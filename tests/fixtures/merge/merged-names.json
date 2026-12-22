@@ -1,0 +1,462 @@
+{
+ "annotations": [],
+ "classes": {
+  "1": "background",
+  "10": "layer_4",
+  "11": "layer_5",
+  "12": "layer_6",
+  "2": "nucleus_soma",
+  "254": "unknown",
+  "255": "ignore",
+  "3": "vessel_segment",
+  "4": "tissue",
+  "5": "cortex",
+  "6": "white_matter",
+  "7": "layer_1",
+  "8": "layer_2",
+  "9": "layer_3"
+ },
+ "doc_id": "merged-names",
+ "history": [
+  {
+   "author": "Seeded Committer",
+   "content_hash": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9",
+   "date": "2026-12-19",
+   "message": "merged",
+   "number": 1,
+   "parent": null
+  }
+ ],
+ "label_sets": {
+  "regions": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZWVlZWBgxSDZgAAbCQAQ+ACx",
+      "sha256": "ede055b9744d066b614bc9dc6012ff6223803291271cc20cce909fcdcdd2de9d"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZWAFQxBgJYLNBoXEsgEh8ACx",
+      "sha256": "ff7f7bab43a43075abdf807bf26a9c4e375de1eaec91fa07ff695e645f769dd0"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "task": "regions"
+  },
+  "regions__a1": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZWVlZWBgJZoEABAgAKE=",
+      "sha256": "f0eb9f558ee914cffdab11ec1f6bf9d9b0c90498915b01f357d734cc9eb24940"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZGAEQxBgpAEbAAbAACE=",
+      "sha256": "3e2927f8ed9e6f02c77226aedebdbb416c6cff2d6389ac19008eed898f813470"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "task": "regions"
+  },
+  "regions__b2": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZWVlZWBgxSDZgAAbCQAQ+ACx",
+      "sha256": "ede055b9744d066b614bc9dc6012ff6223803291271cc20cce909fcdcdd2de9d"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjYmACQxBgogEbAA0gAEE=",
+      "sha256": "ccc301bac284ffef1310b3b43effb4e77eb7ed24b0b11a3a6e7ece3afdaae034"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "task": "regions"
+  },
+  "regions__candidate": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZWVlZWBgxSBxAQAL6ABR",
+      "sha256": "11a86081b8bba43d85ec67b17b589d08820dba607cabae1ea45d8dd2886b3150"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjZmAGQxBgJoJNKgAADnAAMQ==",
+      "sha256": "ec5e1994027c446c4bcd82f8bc30d49478bbf843ac1fd578c56607636af5b73c"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "task": "regions"
+  },
+  "tissue__candidate": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjYWFhYWBgIZoEAAzwAIE=",
+      "sha256": "c0a61c0e167406290a8d2c947bc271a191c15b30a6c638e9c1e452b12928205b"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     32,
+     128,
+     128
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJxjYWABQxBgoQEbABngAIE=",
+      "sha256": "a313dbf62de479531f82bdd9ecd2b1a5452a0255c5ae3bf7cfae02a005589a91"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     2,
+     4,
+     6
+    ]
+   },
+   "task": "tissue"
+  }
+ },
+ "provenance": [
+  {
+   "annotator": "a1",
+   "date": "2026-12-19",
+   "id": 1,
+   "notes": "second session (free text kept as written)",
+   "params": {
+    "doc_id": "layer-a1",
+    "head": [
+     3,
+     "h3"
+    ],
+    "identity": {
+     "annotator": "Seeded Original Alpha",
+     "display_name": "Seeded Display Alpha"
+    },
+    "key": "pub-a1",
+    "level": 3,
+    "log": "log-a1",
+    "sig": "ecdsa-p256-sha256"
+   },
+   "source": "human",
+   "tool": "allineate.trace"
+  },
+  {
+   "annotator": "b2",
+   "date": "2026-12-19",
+   "id": 2,
+   "notes": "second session (free text kept as written)",
+   "params": {
+    "doc_id": "layer-b2",
+    "identity": {
+     "annotator": "Seeded Original Beta",
+     "display_name": "Seeded Display Beta"
+    },
+    "level": 3
+   },
+   "source": "human",
+   "tool": "allineate.trace"
+  },
+  {
+   "annotator": "Seeded Merger",
+   "date": "2026-12-19",
+   "derived_from": [
+    1,
+    2
+   ],
+   "id": 3,
+   "params": {
+    "ignore_policy": "veto",
+    "inputs": [
+     {
+      "author": "a1",
+      "doc_hash": "f1392b07e16fdf2b9817c0ebe979da8b613eae2750f0a9c13e6585a718f80430",
+      "doc_id": "layer-a1",
+      "head": [
+       3,
+       "h3"
+      ],
+      "level": 3,
+      "log": "log-a1",
+      "set": "regions__a1"
+     },
+     {
+      "author": "b2",
+      "doc_hash": "f41f2a20fcdab672db666382efbf32a1889dfbce383365203645dedbdc9a40eb",
+      "doc_id": "layer-b2",
+      "level": 3,
+      "set": "regions__b2"
+     }
+    ],
+    "min_votes": 2,
+    "rule": "majority",
+    "status": "candidate",
+    "threshold": 0.5
+   },
+   "source": "consensus"
+  },
+  {
+   "annotator": "Seeded Merger",
+   "date": "2026-12-19",
+   "derived_from": [
+    1,
+    2
+   ],
+   "id": 4,
+   "params": {
+    "derived_task_from": "regions",
+    "ignore_policy": "veto",
+    "inputs": [
+     {
+      "author": "a1",
+      "doc_hash": "f1392b07e16fdf2b9817c0ebe979da8b613eae2750f0a9c13e6585a718f80430",
+      "doc_id": "layer-a1",
+      "head": [
+       3,
+       "h3"
+      ],
+      "level": 3,
+      "log": "log-a1",
+      "set": "regions__a1"
+     },
+     {
+      "author": "b2",
+      "doc_hash": "f41f2a20fcdab672db666382efbf32a1889dfbce383365203645dedbdc9a40eb",
+      "doc_id": "layer-b2",
+      "level": 3,
+      "set": "regions__b2"
+     }
+    ],
+    "min_votes": 2,
+    "rule": "majority",
+    "status": "candidate",
+    "threshold": 0.5
+   },
+   "source": "consensus"
+  },
+  {
+   "annotator": "Seeded Reviewer",
+   "date": "2026-12-19",
+   "derived_from": [
+    3
+   ],
+   "id": 5,
+   "params": {
+    "accept": "sha256-of-the-review-accept-op",
+    "method": "rule",
+    "self_review": false,
+    "status": "accepted"
+   },
+   "source": "consensus"
+  },
+  {
+   "annotator": "Seeded Reviewer",
+   "date": "2026-12-19",
+   "derived_from": [
+    2
+   ],
+   "id": 6,
+   "params": {
+    "accept": "sha256-of-the-review-accept-op",
+    "author": "b2",
+    "method": "chose",
+    "self_review": false,
+    "status": "accepted"
+   },
+   "source": "consensus"
+  }
+ ],
+ "schema": "hwseg.labels",
+ "schema_version": "1.3.0",
+ "version": {
+  "author": "Seeded Committer",
+  "content_hash": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9",
+  "date": "2026-12-19",
+  "message": "reviewed",
+  "number": 2,
+  "parent": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9"
+ },
+ "volume": {
+  "asset": "sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr",
+  "axes": "zyx",
+  "dandiset": "000108",
+  "level": 3,
+  "origin_um": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "shape": [
+   2,
+   4,
+   6
+  ],
+  "voxel_size_um": [
+   4.0,
+   2.0,
+   2.0
+  ]
+ }
+}

@@ -23,6 +23,7 @@ import sys
 
 from . import accuracy as A
 from . import consistency as K
+from . import instances as IN
 from . import models as M
 from . import report as R
 from . import views as V
@@ -122,8 +123,12 @@ def cmd_run(a):
         items = A.truth_from_documents(_docs(a.truth), by, a.truth_set, split=a.truth_split) if a.truth else []
         tune = A.truth_from_documents(_docs(a.tune_truth), by, a.truth_set, split="tune") if a.tune_truth else None
         try:
+            shape = A.ShapeOptions(iou_thresholds=tuple(float(t) for t in _csv(a.iou_thresholds)), centroid_max_um=a.centroid_max_um,
+                                   boundary_tol_um=a.boundary_tol_um, split_merge_fraction=a.split_merge_fraction,
+                                   connectivity=a.instance_connectivity)
             fam["accuracy"] = A.accuracy(model, items, tune_items=tune, class_map=_map(a.truth_class_map), objective=a.objective,
-                                         unit=a.accuracy_ci_unit, n_boot=a.n_boot, min_positives=a.min_positives, seed=a.seed)
+                                         unit=a.accuracy_ci_unit, n_boot=a.n_boot, min_positives=a.min_positives, seed=a.seed,
+                                         shape=shape)
         except ValueError as e:                            # e.g. the tuning set overlaps the evaluated items
             sys.exit(f"accuracy: {e}")
         print("accuracy:", fam["accuracy"]["status"], flush=True)
@@ -201,6 +206,15 @@ def parser():
                    help="what accuracy CIs resample (falls back to acquisition with fewer than 2; never views)")
     r.add_argument("--min-positives", type=int, default=30,
                    help="positives (instances or views) per foreground class needed to summarize a split or stratum")
+    r.add_argument("--iou-thresholds", default=",".join(f"{t:.2f}" for t in IN.IOU_THRESHOLDS),
+                   help="IoU thresholds for instance detection; the first is the headline threshold (default 0.50-0.90)")
+    r.add_argument("--centroid-max-um", type=float, default=5.0,
+                   help="largest centroid distance (um) for matching point-like instances (cells)")
+    r.add_argument("--boundary-tol-um", type=float, default=50.0, help="tolerance (um) of the boundary F-score")
+    r.add_argument("--split-merge-fraction", type=float, default=0.5,
+                   help="an instance counts toward a split or merge when more than this share of it lies in another (0.5-1)")
+    r.add_argument("--instance-connectivity", default="full", choices=("full", "face"),
+                   help="connected components for predicted instances, and for truth instances and positives without ids")
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--registry", help="registry.json for gate thresholds (default demo/models/registry.json)")
