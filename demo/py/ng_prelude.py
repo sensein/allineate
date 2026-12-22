@@ -384,7 +384,9 @@ class trace:
 
         base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
         provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
-        the edits are applied on top with a new provenance record.
+        the edits are applied on top with a new provenance record. An edit with `base_shape` (an annotation id of `base`)
+        changes that loaded shape instead (issue #254): its `shape` as it is now, with its voxels, or `removed: true`
+        (`_edit_loaded`). Shapes nobody edited are written as they were.
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -413,8 +415,14 @@ class trace:
                                                tool_version=trace.TOOL_VERSION)
             return pid_trace
 
-        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        changed = {e["base_shape"]: e for e in edits if e.get("base_shape")}
+        if changed:
+            if base is None:
+                raise L.SchemaError("edits of loaded shapes need the document they were loaded from")
+            trace._edit_loaded(doc, changed, prov_for, annotator)
         for e in edits:
+            if e.get("base_shape"):
+                continue
             task = e["task"]
             if task not in doc.label_sets:
                 doc.add_label_set(task, task)
@@ -435,38 +443,174 @@ class trace:
                 else:
                     doc.paint(task, region, int(fill), prov_for(e), mask=data != 0)
             st = e.get("shape") or e.get("stroke")
-            if not st:
+            got = st and trace._shape_annotation(doc, st)
+            if not got:
                 continue
-            kind = st.get("kind", "freehand")
-            closed = kind != "line"
-            if len(st["vertices"]) < (3 if closed else 2):
-                continue
-            ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
-            verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
-            pos = float(org[ax] + st["index"] * vs[ax])
-            props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
-                     "fill": bool(st.get("fill", True)) and closed}
-            if st.get("params"):
-                props["params"] = st["params"]
-            if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
-                props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
-            if closed:
-                geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
-            else:
-                pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
-                geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+            typ, geom, props = got
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
-            lab = st.get("label")
-            if lab and not L._validate_label(lab, "label"):
-                extra["label"] = lab
-            elif lab:                                                    # a label this schema cannot hold: keep the class
-                extra["label"] = _fallback_label(L, task, int(st["cls"]))
-            doc.add_annotation("polygon" if closed else "polyline", int(st["cls"]), prov_for(e), geom, label_set=task,
+            if st.get("label"):
+                extra["label"] = trace._shape_label(L, task, st)
+            doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
+
+    @staticmethod
+    def _shape_annotation(doc, st):
+        """A shape of the viewer -> (annotation type, geometry, properties) on the document's grid; None when it has too
+        few vertices."""
+        kind = st.get("kind", "freehand")
+        closed = kind != "line"
+        if len(st["vertices"]) < (3 if closed else 2):
+            return None
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
+        verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
+        pos = float(org[ax] + st["index"] * vs[ax])
+        props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
+                 "fill": bool(st.get("fill", True)) and closed}
+        if st.get("params"):
+            props["params"] = st["params"]
+        if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
+            props["color"] = st["color"].lower()                        # the outline color (regions list, #149)
+        if closed:
+            geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                    "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
+        else:
+            pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
+            geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                    "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+        return ("polygon" if closed else "polyline"), geom, props
+
+    @staticmethod
+    def _shape_label(L, task, st):
+        """A shape's label, or its class's list item when the label schema cannot hold it."""
+        lab = st.get("label")
+        return lab if lab and not L._validate_label(lab, "label") else _fallback_label(L, task, int(st["cls"]))
+
+    # ---- shapes loaded from a document, and editing them (issue #254). A traced shape is stored as its outline, and the label
+    # set holds the voxels after every shape was painted (docs/labels/SCHEMA.md). To edit a loaded shape, the set is split into
+    # what no shape covers and its filled shapes, refilled from their outlines with the default fill: when painting those in
+    # order over the rest gives the set back exactly, each shape's own voxels are known and can be replaced.
+    SPLIT_BYTES = 64 << 20          # a label set larger than this (labels and provenance) is not split: its loaded shapes stay fixed
+    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "edited_by", "edited")
+
+    @staticmethod
+    def _is_shape(a):
+        """An annotation the viewer shows as a shape: a polygon, or a traced line bound to a plane."""
+        if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
+            return False
+        return a.type == "polygon" or (a.properties.get("tool") == "trace" and a.properties.get("kind") == "line")
+
+    @staticmethod
+    def _filled(a):
+        """Whether a shape paints voxels: polygons, unless a traced one says fill is off."""
+        fill = a.properties.get("fill", True) if a.properties.get("tool") == "trace" else True
+        return a.type == "polygon" and (fill if isinstance(fill, bool) else True)
+
+    @staticmethod
+    def _shapes(doc, name):
+        """The shapes of label set `name`, in the order they were painted: by created time (ties keep the document's order)."""
+        return sorted((a for a in doc.annotations.values() if a.label_set == name and trace._is_shape(a)),
+                      key=lambda a: a.created or "")
+
+    @staticmethod
+    def _mask(doc, a):
+        """A filled shape's voxels as the page fills its outline: (region, mask) on the document's grid, or None."""
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        shp = [int(x) for x in doc.volume.shape]
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        if not 0 <= idx < shp[ax]:
+            return None
+        v = np.round((np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others], 4)   # as load() gives them
+        r0, c0, m = util.fill_polygon(trace.outline(v), (shp[others[0]], shp[others[1]]))
+        if m.ndim != 2 or not m.any():
+            return None
+        region = [slice(idx, idx + 1)] * 3
+        region[others[0]], region[others[1]] = slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])
+        return tuple(region), np.expand_dims(m.astype(bool), ax)
+
+    @staticmethod
+    def _paint(lab, prov, region, mask, cls, pid):
+        """Paint class `cls` with provenance `pid` (cls 0: erase) into a semantic set's arrays."""
+        if cls:
+            lab.set(region, cls, mask); prov.set(region, pid, mask)
+        else:
+            lab.clear(region, mask); prov.clear(region, mask)
+
+    @staticmethod
+    def _split(doc, name):
+        """Label set `name` split into its filled shapes and the rest: {"labels", "prov": the voxels no shape covers, "masks":
+        {annotation id: (region, mask)}} when painting the shapes in order over the rest gives the set back, voxel for voxel
+        and provenance for provenance; else {"why": the reason its loaded shapes cannot be edited}."""
+        ls = doc.label_sets.get(name)
+        if ls is None or ls.kind != "semantic":
+            return {"why": "they are in no semantic label set of the file"}
+        shapes = [a for a in trace._shapes(doc, name) if trace._filled(a)]
+        masks = {a.id: got for a in shapes if (got := trace._mask(doc, a)) is not None}
+        if not masks:
+            return {"labels": ls.labels, "prov": ls.prov, "masks": masks}  # no shape voxels: nothing to split
+        if sum(c.nbytes for arr in (ls.labels, ls.prov) for c in arr.data.values()) > trace.SPLIT_BYTES:
+            return {"why": f"label set {name} is too large to split into its shapes here"}
+        lab, prov = ls.labels.copy(), ls.prov.copy()
+        for region, m in masks.values():
+            lab.clear(region, m); prov.clear(region, m)
+        out = {"labels": lab.copy(), "prov": prov.copy(), "masks": masks}
+        for a in shapes:
+            if a.id in masks:
+                trace._paint(lab, prov, *masks[a.id], a.cls if a.properties.get("mode", "add") == "add" else 0, a.prov)
+        if not (lab.equals(ls.labels) and prov.equals(ls.prov)):
+            return {"why": f"the voxels of label set {name} are not its shapes painted in order (another tool painted there, or a custom fill)"}
+        return out
+
+    @staticmethod
+    def _edit_loaded(doc, changed, prov_for, annotator):
+        """Edits of shapes loaded with `doc` (issue #254): {annotation id: edit}, an edit holding the shape as it is now with
+        its voxels (`box`, `data`, `fill`), or `removed: true`. A label set whose voxels change is rebuilt from its split:
+        the rest, then its shapes in order, an edited one with its new voxels and this session's provenance record, a removed
+        one left out. An edited annotation keeps its id, author, created time, label set, instance and other keys; its prov is
+        this session's record (who wrote the change), and `properties.edited_by` / `properties.edited` say who edited it and
+        when. Shapes nobody edited, and their voxels, stay as they were."""
+        from hwseg import labels as L
+        sets = {}
+        for sid, e in changed.items():
+            a = doc.annotations.get(sid)
+            if a is None or not trace._is_shape(a):
+                raise L.SchemaError(f"no shape {sid} in the loaded document")
+            sets.setdefault(a.label_set, []).append(sid)
+        for name, sids in sets.items():
+            sp = trace._split(doc, name)
+            old = sp.get("masks", {})
+            new = {sid: changed[sid] for sid in sids if not changed[sid].get("removed") and np.asarray(changed[sid].get("data", ())).size}
+            if not new and not any(sid in old for sid in sids):
+                continue                                                 # lines and unfilled shapes: no voxel changes
+            if "why" in sp:
+                raise L.SchemaError(f"loaded shapes cannot be edited here: {sp['why']}")
+            lab, prov = sp["labels"], sp["prov"]
+            for a in trace._shapes(doc, name):
+                if a.id in new:
+                    e = new[a.id]
+                    z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
+                    m = np.asarray(e["data"], np.uint8).reshape(nz, ny, nx) != 0
+                    trace._paint(lab, prov, (slice(z0, z0 + nz), slice(y0, y0 + ny), slice(x0, x0 + nx)), m, int(e.get("fill") or 0), prov_for(e))
+                elif a.id in old and a.id not in changed:
+                    trace._paint(lab, prov, *old[a.id], a.cls if a.properties.get("mode", "add") == "add" else 0, a.prov)
+            doc.label_sets[name].labels, doc.label_sets[name].prov = lab, prov
+        for sid, e in changed.items():
+            a = doc.annotations.pop(sid)
+            if e.get("removed"):
+                continue
+            st = e["shape"]
+            got = trace._shape_annotation(doc, st)
+            if not got:
+                raise L.SchemaError(f"shape {sid}: too few vertices")
+            typ, geom, props = got
+            props = {**{k: v for k, v in a.properties.items() if k not in trace._SHAPE_PROPS}, **props,
+                     "edited_by": str(st.get("edited_by") or annotator or "anonymous")[:200], "edited": str(st.get("edited") or L._now())[:40]}
+            doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
+                               properties=props, label=trace._shape_label(L, a.label_set, st), author=a.author, created=a.created)
+            doc.annotations[sid].extra = a.extra                         # keys of a newer minor version stay
 
     @staticmethod
     def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None):
@@ -490,9 +634,14 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}. Older documents (1.0) have no kind, label, author or created: a polygon is then a filled
-        freehand region labelled with its class from its label set's list. Re-export starts from the document itself
-        (`document(..., base=d)`), so nothing here needs to be complete."""
+        vertices, prov, params}, in the order they were painted. Older documents (1.0) have no kind, label, author or
+        created: a polygon is then a filled freehand region labelled with its class from its label set's list. Re-export
+        starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
+
+        Editable shapes (issue #254): when a label set splits into its shapes (`_split`), its blocks hold only the voxels no
+        shape covers, and each filled shape has its own voxels in `mask` ({box, data}); painting the outlines' masks in order
+        over the blocks gives the set back. Otherwise the blocks hold the whole set, and each of its shapes has `fixed`, why
+        its voxels cannot change (a filled one cannot be edited, an unfilled one cannot be filled)."""
         from hwseg import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
         # Python runs in WebAssembly, and a few MB of highly compressed chunks could ask it for gigabytes (#77)
@@ -501,13 +650,15 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
-        blocks, outlines, shown = [], [], 0
+        blocks, outlines, shown, splits = [], [], 0, {}
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
                 continue                                                 # instance sets pass through on export; not shown here
-            for key in sorted(ls.labels.data):
-                sl = ls.labels.chunk_slices(key)
-                lab, prov = ls.labels.data[key], ls.prov.get(sl)
+            sp = splits[name] = trace._split(doc, name)
+            labels, provs = (sp["labels"], sp["prov"]) if "masks" in sp else (ls.labels, ls.prov)
+            for key in sorted(labels.data):
+                sl = labels.chunk_slices(key)
+                lab, prov = labels.data[key], provs.get(sl)
                 pids = np.unique(prov[lab > 0])
                 shown += len(pids) * lab.size                            # one chunk-sized block per provenance record (#77)
                 if shown > cap:
@@ -518,12 +669,9 @@ class trace:
                         blocks.append({"task": name, "box": [sl[0].start, sl[1].start, sl[2].start, *vals.shape], "data": vals,
                                        "prov": doc.provenance[int(pid)].to_dict()})
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
-        for a in doc.annotations.values():
+        # polylines in 3-D (vessel centrelines) and untraced polylines pass through; shapes in the order they were painted
+        for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             traced = a.properties.get("tool") == "trace"
-            if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
-                continue                                                 # polylines in 3-D (vessel centrelines) pass through
-            if a.type == "polyline" and not (traced and a.properties.get("kind") == "line"):
-                continue                                                 # only traced lines are shapes
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
             v = (np.asarray(raw, float) - org[others]) / vs[others]
@@ -542,16 +690,29 @@ class trace:
             c = a.properties.get("color")
             if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
                 o["color"] = c.lower()
+            for k in ("edited_by", "edited"):
+                if traced and isinstance(a.properties.get(k), str) and a.properties[k]:
+                    o[k] = a.properties[k]
+            sp = splits.get(a.label_set) or {"why": "they are in no semantic label set of the file"}
+            if "why" in sp:
+                o["fixed"] = sp["why"]
+            elif a.id in sp["masks"]:
+                region, m = sp["masks"][a.id]
+                shown += m.size
+                if shown > cap:
+                    raise L.SchemaError(f"the labels need more than {cap} bytes to display")
+                o["mask"] = {"box": [region[0].start, region[1].start, region[2].start, *m.shape], "data": m.astype(np.uint8)}
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod
     def load_js(text):
-        """Viewer import: label JSON text -> (JSON of volume / blocks without data / outlines, concatenated block bytes)."""
+        """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines, concatenated
+        bytes of the blocks, then of the masks)."""
         import json
         vol, blocks, outlines = trace.load(json.loads(text))
         parts, off = [], 0
-        for b in blocks:
+        for b in [*blocks, *(o["mask"] for o in outlines if "mask" in o)]:  # a shape's voxels: offset / length in its mask
             d = np.ascontiguousarray(b.pop("data"), np.uint8).reshape(-1)
             b["offset"], b["length"] = off, int(d.size); off += d.size; parts.append(d)
         return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))

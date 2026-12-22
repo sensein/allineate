@@ -409,25 +409,36 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
   // Edits run one at a time, in order.
   function editShape(id, op) { const run = editing.then(() => applyEdit(id, op)); editing = run.catch(() => {}); return run; }
+  // A shape loaded from a file (#254) is edited like a drawn one. The edit stays marked loaded with what the shape was loaded with
+  // (its id, author and created time are its own fields) and records who edited it and when; export rewrites that shape in the
+  // file and keeps every other one as it was. In a label set that did not split into its shapes (trace.load) a loaded shape may
+  // not gain voxels, and a filled one is not edited at all (`fixed`).
+  function asLoaded(e, edit) {
+    if (!e.loaded) return edit;
+    if (e.fixed && edit.data.length) throw new Error(`this shape was loaded from a file and cannot be filled here: ${e.fixed}`);
+    return { ...edit, loaded: e.loaded, edited: true, ...(e.fixed ? { fixed: e.fixed } : {}), shape: { ...edit.shape, edited_by: opt.annotator || 'anonymous', edited: new Date().toISOString() } };
+  }
   async function applyEdit(id, op) {
     const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);
-    if (e.loaded) throw new Error('this shape was loaded from a file and is shown as loaded: its voxels are part of the file\'s label blocks, so it cannot be edited here yet');
+    if (e.fixed && e.shape.fill) throw new Error(`this shape was loaded from a file and cannot be edited here: ${e.fixed}`);
     const s = e.shape, g = grid, what = OP_WORDS[op && op.op] || 'edited';
     if (op.op === 'remove') {
-      store.remove(e.id); if (sel && sel.id === id) select(null); refreshLayers();
+      if (e.loaded) store.replace(e.id, { id: store.newId(), task: e.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: e.loaded, removed: s.id });   // export leaves it out of the file (#254)
+      else store.remove(e.id);
+      if (sel && sel.id === id) select(null); refreshLayers();
       last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on ${s.axis} plane ${s.index} (${store.shapes.length} shapes left)`); return last;
     }
     if (op.op === 'color') {                                                     // the outline's color (regions list, #149); the fill keeps its class color
       const color = op.color === null ? null : shapeColor(op.color); if (op.color !== null && !color) throw new Error('a color is #rrggbb');
       const shape = { ...s }; if (color) shape.color = color; else delete shape.color;
-      store.replace(e.id, { ...e, id: store.newId(), shape }); refreshLayers();
+      store.replace(e.id, asLoaded(e, { ...e, id: store.newId(), shape })); refreshLayers();
       last = { op: 'color', sid: id, color }; note(`trace: recolored the ${s.kind} on ${s.axis} plane ${s.index}`); return last;
     }
     if (op.op === 'label') {                                                     // relabel (#148, #149): a list item also sets the class, and so the fill value
       const lab = sanitizeLabel(op.label, isClass); if (!lab) throw new Error('not a label the label schema accepts');
       if (lab.source === 'list' && (lab.list !== e.task || !TRACE_TASKS[e.task].includes(lab.class))) throw new Error(`a label from list ${lab.list} cannot label a shape of label set ${e.task}`);
       const cls = lab.source === 'list' ? lab.class : s.cls, label = { ...lab, class: cls };
-      const edit = { ...e, id: store.newId(), shape: { ...s, cls, label }, ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) };
+      const edit = asLoaded(e, { ...e, id: store.newId(), shape: { ...s, cls, label }, ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) });
       store.replace(e.id, edit); refreshLayers();
       last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on ${s.axis} plane ${s.index} (a ${label.source} label, class ${className(cls)})`); return last;
     }
@@ -447,6 +458,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const vs = roundVertices(r0.vertices); if (vs.length < minVertices(next.kind)) throw new Error(`a ${next.kind} needs at least ${minVertices(next.kind)} vertices`);
       edit = shapeEdit(store.newId(), e.task, { ...next, vertices: vs }, null);
     }
+    edit = asLoaded(e, edit);
     if (store.shapeEdit(id) !== e) throw new Error('the shape changed while the edit was being filled (undo or another edit): not changed');
     const changed = edit.data.length ? changedVoxels(store.edits.filter((x) => x !== e), edit) : 0;
     store.replace(e.id, edit); refreshLayers();
@@ -519,9 +531,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function exportJson() {
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
     // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
-    // only the edits made since are added on top
-    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded);
-    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: e.shape } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
+    // only the edits made since are added on top, and the loaded shapes edited or removed here replace theirs (#254)
+    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded || e.edited || e.removed);
+    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: e.shape } : {}), ...(e.prov ? { prov: e.prov } : {}),
+      ...(e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}) } : {}) }; off += e.data.length; return m; });
     const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
       try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
@@ -555,14 +568,26 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
     const bid = nextBase++; bases.set(bid, text);
-    // loaded voxels are shown as blocks and loaded outlines drawn (never filled: they may be erase or ignore outlines whose voxels are
-    // already in the blocks); both are marked, so export keeps the file as it was and links say they cannot carry them
-    const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: r.data.slice(b.offset, b.offset + b.length), fill: null, prov: b.prov, loaded: bid }));
+    // loaded voxels are shown as blocks and loaded shapes drawn, in the order they were painted (#254): in a label set that splits
+    // into its shapes (trace.load), the blocks hold what no shape covers and each filled shape brings its own voxels (`mask`), so it
+    // can be edited as a drawn one is; in a set that does not, the blocks hold every voxel and its shapes come without voxels
+    // (`fixed`: why). All are marked, so export keeps the file as it was (but for the shapes edited here) and links say they
+    // cannot carry them
+    const piece = (m) => r.data.slice(m.offset, m.offset + m.length);
+    const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: piece(b), fill: null, prov: b.prov, loaded: bid }));
     const have = new Set(store.shapes.map((q) => q.id)), dup = r.meta.outlines.filter((o) => have.has(o.id)).length;
     if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
-    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= minVertices(o.kind) && o.vertices.length <= MAX_VERTICES) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid,
-      shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
-        vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
+    for (const o of r.meta.outlines) {
+      const vox = o.mask ? { box: o.mask.box, data: piece(o.mask), fill: o.mode === 'add' ? o.cls : 0 } : { box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null };
+      if (!(TRACE_TASKS[o.task] && o.vertices.length >= minVertices(o.kind) && o.vertices.length <= MAX_VERTICES)) {   // not a shape here; its voxels still show
+        if (o.mask) edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid });
+        continue;
+      }
+      edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}),
+        shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
+          vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}),
+          ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}) } });
+    }
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     const kept = !unsaved(); store.add(...edits); if (kept) saved = mark(); refreshLayers();
     note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
@@ -594,7 +619,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     bounds: (task = opt.task) => taskBounds(store.edits, task),
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
-    shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
+    shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}), ...(e.fixed ? { fixed: e.fixed } : {}) })),
     fillPolylines, exportJson, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; },
@@ -609,7 +634,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       return store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
         return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
-          color: s.color || OUTLINE_COLOR, hidden: hidden.has(s.id), here, ...(e.loaded ? { loaded: true } : {}) };
+          color: s.color || OUTLINE_COLOR, hidden: hidden.has(s.id), here, ...(e.loaded ? { loaded: true } : {}), ...(e.fixed && s.fill ? { fixed: e.fixed } : {}),
+          ...(s.edited_by ? { edited_by: s.edited_by, edited: s.edited } : {}) };
       });
     },
     setHidden(id, on) {                                                          // hide or show a shape in this view (outline and fill); not an edit

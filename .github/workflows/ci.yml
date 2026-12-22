@@ -265,7 +265,7 @@ jobs:
         if: steps.weightscache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
-      # -- shard 1: smoke first, then the preview path, vector shapes and the quick ones (~4.2 min of tests)
+      # -- shard 1: smoke first, then the preview path, vector shapes, editing loaded shapes and the quick ones (~6 min of tests)
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -306,6 +306,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
+      - name: Shapes loaded from a project file can be edited (move, insert / delete vertices, delete; author kept, the edit recorded; untouched shapes byte for byte; issue #254)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_edit_test.mjs
       # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
