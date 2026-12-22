@@ -325,8 +325,10 @@ def test_bright_places_made_by_the_correction_are_found(fitted):
     f.depth = np.linspace(1.5, -1.5, len(f.depth))
     f.top_um[:, :60] -= 0.45 * fld.record["thickness_um"]
     f.bottom_um[:, :60] -= 0.45 * fld.record["thickness_um"]
-    created, unsure, spread = IL._created(f, strips)
+    created, unsure, _, spread = IL._created(f, strips)
     assert created > IL.MAX_CREATED and unsure >= created and spread > np.log(2)
+    f.depth = -f.depth                                                         # the same place now turns dark
+    assert IL._created(f, strips)[2] > IL.MAX_DARKER and fld.record["darker_share"] == 0
 
 
 def test_specks_do_not_move_the_faces():

@@ -178,10 +178,12 @@ var EvenFields = class _EvenFields {
   files = /* @__PURE__ */ new Map();
   /** ms before each new try of a failed read */
   static retryDelays = [300, 1e3, 3e3];
+  /** ms before a read that does not answer counts as failed */
+  static timeout = 15e3;
   async json(path) {
     for (const wait of [..._EvenFields.retryDelays, null]) {
       try {
-        const r = await fetch(new URL("illumination/" + path, this.base));
+        const r = await fetch(new URL("illumination/" + path, this.base), { signal: AbortSignal.timeout(_EvenFields.timeout) });
         if (!r.ok) throw new Error(`illumination/${path}: HTTP ${r.status}`);
         return await r.json();
       } catch (e) {

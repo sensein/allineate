@@ -133,6 +133,15 @@ describe('when a field is applied', () => {
       ++n < 2 ? new Response('', { status: 503 }) : Response.json({ acquisitions: { 'S/1/2/YO': 'held out' } }),
     );
     expect(await new EvenFields('https://h/', async () => A).of([{ id: 'a', levels: [] }])).toEqual({ field: null, reason: 'held out' });
+    const wait = EvenFields.timeout; // a server that never answers
+    EvenFields.timeout = 5;
+    vi.stubGlobal(
+      'fetch',
+      (_u: URL, o: { signal: AbortSignal }) =>
+        new Promise((_res, rej) => o.signal.addEventListener('abort', () => rej(o.signal.reason as Error))),
+    );
+    expect(await new EvenFields('https://h/', async () => A).of([{ id: 'a', levels: [] }])).toMatchObject({ field: null, retry: true });
+    EvenFields.timeout = wait;
     EvenFields.retryDelays = delays;
   });
 });

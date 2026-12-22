@@ -196,7 +196,7 @@ $('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checke
 $('fit').onclick = () => open();
 // ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
-const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth.', EVEN_MODELS = 'For looking only: models and Python read the stored values.';
+const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'For looking only: models and Python read the stored values.';
 const EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
 let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
 const slabLayers = (h) => h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => {
@@ -219,7 +219,7 @@ async function updateEven(h) {
   if (no.some((s) => s.retry)) setTimeout(() => { if (key === evenKey) evenKey = ''; }, EVEN_AGAIN);   // the next poll asks again
   if (on.some((s) => s.seams)) lines.push('This link shows the former seam correction, which the page no longer offers. Models and Python read these seam-corrected values too. Switch even illumination on, or on and off, to leave it.');
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
-  if (no.length < on.length) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
+  if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
   evenSay(lines.join(' '), no.length === on.length ? 'none' : on.some((s) => s.even) ? 'on' : 'off');
 }
 const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };
@@ -495,7 +495,7 @@ function applyUi(ui, pick = {}) {
   $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
   if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-  $('even').checked = !!ui.even;; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
+  $('even').checked = !!ui.even; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it

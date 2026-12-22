@@ -31,7 +31,7 @@ const view = (page) => page.evaluate(() => { const s = window.__shell.hook().vie
 
 const page = await open(link({ ...SLAB, mode: 'slab' }));
 let t = await note(page, 'models and Python');
-check('off by default, with the note that models and Python read the stored values', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~e')) && /stored values/.test(t), t);
+check('off by default, with the note that models and Python read the stored values', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~e')) && /stored values/.test(t) && /soft light or dark patches/.test(t), t);
 await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, p = v.position.value; v.position.value = Float32Array.from([p[0] + 900, p[1] - 700, p[2]]); v.crossSectionScale.value = 9; });
 await page.waitForTimeout(1000);
 const stored = await chunk(page), at = await view(page);
@@ -57,7 +57,7 @@ await p2.close();
 const old = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')); delete old.ui.even; old.ui.seams = true;
 const p3 = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(old).replaceAll('~e"', '~s"')));
 t = await note(p3, 'former seam correction');
-const c3 = await chunk(p3); check('... and the note says that models and Python read the seam-corrected values', /read these seam-corrected values/.test(t) && !/read the stored values/.test(t) && await p3.evaluate(async () => (await import('./core.js')).imageSource(window.__shell.hook().core.layers()).seams), t);
+const c3 = await chunk(p3); check('... and the note says that models and Python read the seam-corrected values', /read these seam-corrected values/.test(t) && !/read the stored values|Removes the strips/.test(t) && await p3.evaluate(async () => (await import('./core.js')).imageSource(window.__shell.hook().core.layers()).seams), t);
 check('a link with the former seam option opens and shows it, with a note', (await urls(p3)).some((u) => u.endsWith('~s')) && c3.status === 200 && c3.mean > 0 && /former seam correction/.test(t), JSON.stringify(c3) + ' ' + t);
 await p3.close();
 

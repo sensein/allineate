@@ -27,6 +27,11 @@ from hwseg import illumination as IL
 S3 = "https://dandiarchive.s3.amazonaws.com/zarr/"
 ASSETS = os.path.join(os.path.dirname(__file__), "..", "demo", "assets.json")
 FINE, PLANES, CROPS, MIN_CROPS = 2, 6, 8, 3
+# Accepted by the estimate, but the pictures show false patches that none of its measures separates from good slabs: where the
+# faces are wrong the depth gain is too, by less than the measures can tell from tissue (docs/models/ILLUMINATION.md).
+BY_EYE = {("MITU01", "20210906h17m50s41", "114", "LEC"), ("MITU01", "20220108h14m30s00", "56", "LEC"),
+          ("MITU01h3", "20211206h07m50s22", "15", "LEC")}
+SEEN = "checked by eye: the correction creates false patches"
 HELD = "held out: this slab is kept for tests, so no correction was computed"
 
 
@@ -132,6 +137,9 @@ def write(a):
         name = "/".join(k)
         if not r["layers"] or "field" not in r["layers"][0]:                   # the first layer is the one the app shows
             index[name] = r.get("error") or r["layers"][0]["error"]
+            continue
+        if tuple(k) in BY_EYE:
+            index[name] = SEEN
             continue
         doc = dict(version=1, acquisition=dict(zip(("sub", "session", "sample", "stain"), k)),
                    made=dict(git_blobs=code(), level=5, fine_level=FINE,

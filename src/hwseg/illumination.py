@@ -42,6 +42,9 @@ CREATED = (2.5, 2.0)        # a place is created by the correction when it is th
 MAX_CREATED = 0.01          # share of a plane's area above which the fit is refused
 UNSURE = (1.5, 1.5)         # the same, for the warning
 MAX_UNSURE = 0.05
+DARKER = (0.8, 1.5)         # tissue at least this bright against its plane, and by how much it must darken against it
+MAX_DARKER = 0.03           # share of the tissue of a plane, for a warning; good slabs reach it, so it is no reason to refuse
+MIN_DARKER = 3              # blocks
 MIN_PIECE = 10.0            # mm2; smaller pieces of tissue do not enter the faces of the slab, and a slab has at least this
 EXTREME = 0.5               # strip factors (log) that are reported as unusual
 MIN_COUNT = 0.5             # corrected counts of a voxel with data never fall below this: 0 means "no data"
@@ -486,13 +489,16 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                       seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn,
                       tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
-    created, unsure, spread = _created(out, strips)
-    out.record.update(created_share=created, unsure_share=unsure, plane_gain_spread=spread)
+    created, unsure, darker, spread = _created(out, strips)
+    out.record.update(created_share=created, unsure_share=unsure, darker_share=darker, plane_gain_spread=spread)
     if created > MAX_CREATED:
         raise ValueError("the correction would create bright places that the stored images do not show "
                          f"({100 * created:.0f} % of a plane): the depth of the tissue is not known well enough")
     if created > 0 or unsure > MAX_UNSURE:
         warn.append(f"up to {100 * max(created, unsure):.0f} % of a plane becomes at least 1.5 times brighter against the rest: "
+                    "compare such places with the stored values")
+    if darker > MAX_DARKER:
+        warn.append(f"up to {100 * darker:.0f} % of the tissue in a plane becomes at least 1.5 times darker against the rest: "
                     "compare such places with the stored values")
     return out
 
@@ -500,9 +506,10 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
 def _created(fld, strips, planes=9, block_um=1500.0):
     """What the correction adds to the picture, on ``planes`` of constant z through the slab, in blocks of 1.5 mm: the
     largest share of the lit area that becomes bright (``CREATED``) and, less strictly, brighter (``UNSURE``) against the
-    tissue of the plane, and the 99th percentile of the depth gain over a plane (log, against its median). A wrong face
-    of the slab shows here, because it takes the depth gain from the wrong place; the gain alone does not tell, since a
-    thin bent slab needs a large one."""
+    tissue of the plane; the largest share of the tissue that becomes darker against it (``DARKER``); and the 99th
+    percentile of the depth gain over a plane (log, against its median). A wrong face of the slab shows here, because it
+    takes the depth gain from the wrong place; the gain alone does not tell, since a thin bent slab needs a large one.
+    Soft patches below these limits are not found."""
     sp, o0 = np.asarray(fld.spacing_um), np.asarray(fld.origin_um)
     org = [np.asarray(s.origin_um, float) - o0 for s in strips]
     top, bottom, t = fld.top_um, fld.bottom_um, fld.tissue
@@ -511,7 +518,7 @@ def _created(fld, strips, planes=9, block_um=1500.0):
     def blocks(p):
         h, w = p.shape[0] // ny, p.shape[1] // nx
         return np.median(p[:h * ny, :w * nx].reshape(h, ny, w, nx).transpose(0, 2, 1, 3).reshape(h, w, -1), -1)
-    out = [(0.0, 0.0, 0.0)]
+    out = [(0.0, 0.0, 0.0, 0.0)]
     for z in np.linspace(np.percentile(top[t], 25), np.percentile(bottom[t], 75), planes):
         raw, even, at = [], [], []
         for i, (s, o) in enumerate(zip(strips, org)):
@@ -533,7 +540,9 @@ def _created(fld, strips, planes=9, block_um=1500.0):
         a, b = (np.maximum(v, 1.0) / np.median(np.maximum(v, 1.0)[inside]) for v in (a, b))
         lit = ((b > 0.5) | inside).sum()
         g = np.interp(np.clip(f[full], *CLAMP), (np.arange(len(fld.depth)) + 0.5) / len(fld.depth), fld.depth)
+        dark = (inside & (a > DARKER[0]) & (b < 1 / DARKER[1]) & (b < a / DARKER[1])).sum()
         out.append((*(float(((b > u) & (b > v * a)).sum() / lit) for u, v in (CREATED, UNSURE)),
+                    float(dark / inside.sum()) if dark >= MIN_DARKER else 0.0,
                     float(np.percentile(np.abs(g - np.median(g)), 99))))
     return tuple(float(v) for v in np.max(out, 0))
 
