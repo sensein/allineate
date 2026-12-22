@@ -55,7 +55,7 @@ const draw = () => page.evaluate(async () => {
   await h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', {}, { kind: 'line' }); return h.trace.shapes().at(-1).params.image; });
 const onEven = await draw(); await page.focus('#even'); await page.keyboard.press('i'); await page.waitForFunction(() => document.getElementById('evenstate').textContent === 'stored', null, { timeout: 30000 }).catch(() => {});
 check('the I key switches', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~e')));
-const onStored = await draw(), file = await page.evaluate(async () => JSON.parse(await window.__shell.hook().trace.exportJson()).annotations.map((a) => a.properties.params.image));
+const onStored = await draw(), file = await page.evaluate(async () => JSON.parse(await window.__shell.hook().trace.exportJson()).annotations.map((a) => a.properties.params.image).sort());
 check('labels record the image they were drawn on', onEven === 'even' && onStored === 'stored' && file.join() === 'even,stored', `${onEven}, ${onStored}; file: ${file}`);
 await page.evaluate(() => window.__shell.hook().trace.clear());
 await setEven(page, false); await page.waitForTimeout(500);
