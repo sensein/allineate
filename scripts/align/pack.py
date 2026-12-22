@@ -1,0 +1,13 @@
+import json,glob,re,numpy as np,sys; pass
+from scipy import ndimage as ndi; from hwseg.section_transform import *
+import os; B=os.environ['ALIGN_DIR'].rstrip('/')+'/'; A=json.load(open(B+'data/affine.json')); d=np.load(B+'data/photo_templates.npz'); per=dict(zip(map(str,d['S']),d['period'])); AS=json.load(open(B+'data/assets108.json')); st=np.load(B+'data/stack.npz'); res=dict(zip(map(str,st['S']),st['res'])); five=json.load(open(B+'data/s2p_five.json')); out={}
+def disp(G,step=2.0):
+    h,w=G.shape[1:]; r=np.arange(0,int(h*.25//step)+2)*step; c=np.arange(0,int(w*.25//step)+2)*step; Y,X=np.meshgrid(r,c,indexing='ij'); i=[Y/.25-.5,X/.25-.5]; U=np.stack([(ndi.map_coordinates(G[k].astype(float)-(np.arange(w)[None] if k==0 else np.arange(h)[:,None]),i,order=1,mode='nearest'))*.25 for k in (0,1)],-1); return dict(step_mm=step,values=np.round(U,3).tolist())
+for s,v in A.items():
+    p=[r for r in AS if r['path'].endswith(f'_sample-{s}_photo.jpg')]; p.sort(key=lambda r:r['path'].split('/')[-1]); f=.48/(2/float(per[s])); W,H=4032,3024; q=dict(photo=p[0]['asset_id'],photo_path=p[0]['path'],mm_per_px=[.48*int(W/f)/W,.48*int(H/f)/H],mri=dict(matrix=np.round(v['P'],6).tolist(),score=round(v['score'],3)),off_line_mm=round(float(res[s]),2)); out[s]=q
+for s in five:
+    for link in ('mri','slab'):
+        z=np.load(B+f'data/five_{link}_{s}_6.0_15.npz'); D=disp(z['G']); out[s][link]=dict(matrix=np.round(z['P'],6).tolist(),displacement=D); F=Field(D['step_mm'],np.array(D['values'])); L=Link(z['P'],F); rng=np.random.default_rng(0); h,w=z['G'].shape[1:]; pts=rng.uniform([5,5],[w*.25-5,h*.25-5],(2000,2)); g=np.stack([ndi.map_coordinates(z['G'][k],[pts[:,1]/.25-.5,pts[:,0]/.25-.5],order=1) for k in (0,1)],1); t=(g+.5)*.25; e=np.linalg.norm(pts+F(pts)-t,axis=1); print(s,link,'2 mm grid against the full field: max %.3f mm; round trip max %.2g mm; Jacobian %.2f to %.2f'%(e.max(),np.linalg.norm(L.inverse(L.forward(pts))-pts,axis=1).max(),F.jacobian().min(),F.jacobian().max()))
+    m=re.search(r'MITU01_[^_]+_([A-Z]+)_([^.]+)',five[s]['file']); out[s]['slab'].update(stain=m[1],session=m[2])
+rec=dict(about='Transforms of issue #234; frames and formula: src/hwseg/section_transform.py',units='mm',direction='photo to slab, photo to MRI',mri='DANDI:000026 derivatives/EPIC/sub-KC001/ses-MRI/anat, flip-2_VFA, asset f29d8fd2-203d-4254-938e-986844923498, RAS of the NIfTI affine',photos='DANDI:000108 draft, 22 December 2026',license='CC-BY-4.0',spacing_mm_per_sample=float(st['slope']),sections=out)
+json.dump(rec,open(B+'wt-align/docs/models/runs/alignment/transforms.json','w'),separators=(',',':')); import os; print(len(out),os.path.getsize(B+'wt-align/docs/models/runs/alignment/transforms.json')//1000,'kB')
