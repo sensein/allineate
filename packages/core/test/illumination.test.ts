@@ -78,6 +78,34 @@ describe('parity with Python', () => {
     });
 });
 
+describe('16-bit counts of a slab without the detour through the logarithm', () => {
+  it('stored: the same numbers as from the crop; even: at most 1 count apart, no data alike', async () => {
+    const d = doc(golden[0]!.file);
+    const slab = await slabOf(d);
+    const even = slab.even(new EvenField(d));
+    for (const l of [5, 3]) {
+      const L = slab.levels[l]!;
+      const n = slab.members[0]!.levels[l]!.shape[1]!;
+      const y = (L.offs as number[][])[2]![1]!; // where the third strip starts: rows of one strip, of two, of one
+      for (const [y0, y1] of [
+        [y - 4, y + n - (y - (L.offs as number[][])[1]![1]!) + 4],
+        [0, 6],
+        [L.shape[1]! - 6, L.shape[1]!],
+      ] as const)
+        for (const x0 of [0, 300]) {
+          const b = [20, 23, y0, y1, x0, x0 + 9] as const;
+          expect(await slab.counts(l, ...b)).toEqual(countsFromLog(await slab.crop(l, ...b)));
+          const [a, c] = [await even.counts(l, ...b), countsFromLog(await even.crop(l, ...b))];
+          expect(a.length).toBe(c.length);
+          a.forEach((v, i) => {
+            expect(Math.abs(v - c[i]!)).toBeLessThanOrEqual(1);
+            expect(v === 0).toBe(c[i] === 0);
+          });
+        }
+    }
+  });
+});
+
 describe('when a field is applied', () => {
   const d = doc(golden[0]!.file);
   it('the stored slab keeps its values, and the even one shares its strips', async () => {

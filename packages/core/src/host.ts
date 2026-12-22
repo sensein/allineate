@@ -311,16 +311,19 @@ export interface SlabLike {
     valid?: Uint8Array,
     signal?: AbortSignal,
   ): Promise<ArrayLike<number>>;
+  /** the box as 16-bit counts, when the slab can give them without the detour through the logarithm */
+  counts?(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
 }
 
-/** The virtual stitched-slab volume: uint16 counts from the slab's log(I+1) crops, (z, y, x) C order = x fastest. */
+/** The virtual stitched-slab volume: uint16 counts of the slab, (z, y, x) C order = x fastest. */
 export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   return {
     info: async () => slabInfo((await open()).levels),
     async chunk(scale, box) {
       const z = await open();
       const [x0, x1, y0, y1, z0, z1] = box;
-      return countsFromLog(await z.crop(Number(scale.key), z0, z1, y0, y1, x0, x1));
+      const l = Number(scale.key);
+      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
     },
   };
 }

@@ -44,12 +44,23 @@ export interface PackedFields {
   layers: PackedLayer[];
 }
 
+/** Steps of the gain tables per interval of the depth curve; even, so that the curve's bends lie on table entries. */
+const STEPS = 64;
+
+/** The rows of a strip at one level: p, q and, once a row is needed, its gain at every table depth f = k / (STEPS * depths). */
+interface Rows {
+  p: Float64Array;
+  q: Float64Array;
+  gain: (Float32Array | undefined)[];
+}
 interface Layer {
   d: PackedLayer;
   origin: Vec3;
   top: Float64Array;
   thickness: Float64Array;
-  rows: Map<string, { p: Float64Array; q: Float64Array }>;
+  /** exp(-d(f)) at the table depths */
+  byDepth: Float64Array;
+  rows: Map<string, Rows>;
 }
 
 const at = (a: ArrayLike<number>, i: number): number => a[i] as number;
@@ -73,6 +84,12 @@ function face(v: readonly number[], { shape: [ny, nx], unit_um }: PackedLayer['f
   return g.map((u) => u * unit_um);
 }
 
+/** exp(-d(f)) at f = k / (STEPS * depths) */
+function expDepth(depth: readonly number[]): Float64Array {
+  const n = depth.length * STEPS;
+  return Float64Array.from({ length: n + 1 }, (_, k) => Math.exp(-interp(k / n, depth, 1 / depth.length)));
+}
+
 export class EvenField {
   private readonly where = new Map<string, { layer: Layer; i: number }>();
   /** warnings of the estimate, for the page */
@@ -88,6 +105,7 @@ export class EvenField {
         origin: org,
         top: d.error ? empty : face(d.faces.top, d.faces),
         thickness: d.error ? empty : face(d.faces.thickness, d.faces),
+        byDepth: d.error ? empty : expDepth(d.depth),
         rows: new Map(),
       };
       d.strips.forEach((s, i) => this.where.set(s.zarr, { layer, i }));
@@ -138,7 +156,7 @@ export class EvenField {
   }
 
   /** p and q at every row of a strip at a level with rows of `h` um (fine rows are averaged where the level is coarser) */
-  private rowsAt(layer: Layer, h: number) {
+  private rowsAt(layer: Layer, h: number): Rows {
     const key = h.toFixed(4);
     let r = layer.rows.get(key);
     if (!r) {
@@ -152,17 +170,42 @@ export class EvenField {
       }
       const n = Math.ceil(width_um / h) + 1; // one spare row: levels round their size up
       const row = (v: ArrayLike<number>, hv: number) => Float64Array.from({ length: n }, (_, y) => interp((y + 0.5) * h, v, hv));
-      layer.rows.set(key, (r = { p: row(fine, hf), q: row(rows_depth, width_um / rows_depth.length) }));
+      layer.rows.set(key, (r = { p: row(fine, hf), q: row(rows_depth, width_um / rows_depth.length), gain: [] }));
     }
     return r;
   }
 
   /**
-   * log(corrected counts + 1) of a box of strip `id` (as Zarr.crop gives it for the stored counts). `sp`: the level's voxel
+   * exp(-(p + q (2 f - 1) + d(f))) of one row at the table depths: every voxel of the row, in any strip, uses it. The part of
+   * the row is linear in f in the exponent, so it is a running product.
+   */
+  private gainOf(layer: Layer, rows: Rows, y: number): Float32Array {
+    let gain = rows.gain[y];
+    if (!gain) {
+      const { byDepth } = layer;
+      const q = at(rows.q, y);
+      const step = Math.exp((-2 * q) / (byDepth.length - 1));
+      let g = Math.exp(q - at(rows.p, y));
+      gain = new Float32Array(byDepth.length);
+      for (let k = 0; k < gain.length; k++, g *= step) gain[k] = g * byDepth[k]!;
+      rows.gain[y] = gain;
+    }
+    return gain;
+  }
+
+  /** log(corrected counts + 1) of a box, as Zarr.crop gives it for the stored counts; see `corrected` */
+  correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array {
+    const out = this.corrected(id, sp, box, raw);
+    for (let v = 0; v < out.length; v++) out[v] = Math.log(out[v]! + 1);
+    return out;
+  }
+
+  /**
+   * Corrected counts of a box of strip `id`, not rounded. `sp`: the level's voxel
    * size (um); `box`: [z0, z1, y0, y1, x0, x1] in the strip's voxels; `raw`: its counts. 0 (no data) stays 0; every other
    * voxel stays at 1 count or more (Python's `correct` keeps 0.5, which rounds to 1), so that it never reads as no data.
    */
-  correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array {
+  corrected(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array {
     const w = this.where.get(id);
     if (!w || w.layer.d.error) throw new Error(`no illumination field for strip ${id}`);
     const { layer, i } = w;
@@ -173,7 +216,7 @@ export class EvenField {
     const ny = y1 - y0;
     const nx = x1 - x0;
     const o = d.strips[i]!.origin_um.map((v, a) => v - at(layer.origin, a)) as Vec3;
-    const { p, q } = this.rowsAt(layer, sy);
+    const rows = this.rowsAt(layer, sy);
     const b = d.background;
     const step = d.faces.step_um;
     const [gy, gx] = d.faces.shape;
@@ -200,34 +243,26 @@ export class EvenField {
         f0[y * nx + x] = ((z0 + 0.5) * sz + o[0] - mix(layer.top)) * s;
       }
     }
-    // d(f) as a line per depth interval: d = d0[k] + f * d1[k]
-    const nd = d.depth.length;
-    const d0 = new Float64Array(nd + 1);
-    const d1 = new Float64Array(nd + 1);
-    for (let k = 0; k <= nd; k++) {
-      const a = at(d.depth, Math.max(0, k - 1));
-      const e = at(d.depth, Math.min(nd - 1, k));
-      d1[k] = (e - a) * nd;
-      d0[k] = a - (e - a) * (k - 0.5);
-    }
     const [lo, hi] = d.clamp;
-    const base = at(d.strip_log, i) - d.log_reference;
+    const n = d.depth.length * STEPS;
+    const strip = Math.exp(d.log_reference - at(d.strip_log, i));
     const out = new Float32Array(nz * ny * nx);
-    let v = 0;
-    for (let z = 0; z < nz; z++)
-      for (let y = 0; y < ny; y++) {
-        const qy = q[y0 + y]!;
-        const c0 = base + p[y0 + y]! - qy;
+    for (let y = 0; y < ny; y++) {
+      const gain = this.gainOf(layer, rows, y0 + y);
+      for (let z = 0; z < nz; z++) {
+        let v = (z * ny + y) * nx;
         for (let c = y * nx, end = c + nx; c < end; c++, v++) {
           const r = raw[v]!;
           if (r === 0) continue;
-          let f = z * inv[c]! + f0[c]!;
-          f = f < lo ? lo : f > hi ? hi : f;
-          const k = (f * nd + 0.5) | 0;
-          const even = b + (r - b) * Math.exp(-(c0 + d0[k]! + f * (2 * qy + d1[k]!)));
-          out[v] = Math.log(even < 1 ? 2 : even + 1);
+          const f = z * inv[c]! + f0[c]!;
+          const t = (f < lo ? lo : f > hi ? hi : f) * n;
+          const k = t | 0;
+          const g = gain[k]!;
+          const even = b + (r - b) * strip * (g + (t - k) * (gain[k + 1]! - g));
+          out[v] = even < 1 ? 1 : even;
         }
       }
+    }
     return out;
   }
 }

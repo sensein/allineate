@@ -205,6 +205,33 @@ export class Slab {
     }
     return any ? plane : null;
   }
+  // The box as 16-bit counts, what the viewer shows. Rows that only one strip covers need no blend, so they skip the logarithms;
+  // rows where strips overlap go through crop(), and so does a slab with the former seam correction.
+  async counts(level, z0, z1, y0, y1, x0, x1, signal) {
+    const L = this.levels[level], w = x1 - x0, h = y1 - y0, out = new Uint16Array((z1 - z0) * h * w), jobs = [];
+    const spans = this.members.map((m, i) => [L.offs[i][1], L.offs[i][1] + m.levels[level].shape[1]]);
+    const cuts = [...new Set([y0, y1, ...spans.flat().filter((y) => y > y0 && y < y1)])].sort((a, b) => a - b);
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const a = cuts[c], b = cuts[c + 1], here = spans.flatMap(([s, e], i) => (s < b && e > a ? [i] : []));
+      if (here.length === 1 && !this.seamOn) jobs.push(this._one(here[0], level, [z0, z1, a, b, x0, x1], signal, out, (a - y0) * w, h * w));
+      else if (here.length) jobs.push(this.crop(level, z0, z1, a, b, x0, x1, undefined, signal).then((v) => {
+        for (let z = 0, k = 0; z < z1 - z0; z++) for (let o = z * h * w + (a - y0) * w, e = o + (b - a) * w; o < e; o++, k++) out[o] = Math.max(0, Math.min(65535, Math.round(Math.exp(v[k]) - 1)));
+      }));
+    }
+    await Promise.all(jobs);
+    return out;
+  }
+  // strip i's counts of a box of the slab, written to `out` from `start` on; `plane`: values per z in it
+  async _one(i, level, [z0, z1, y0, y1, x0, x1], signal, out, start, plane) {
+    const m = this.members[i], o = this.levels[level].offs[i], sh = m.levels[level].shape, w = x1 - x0;
+    const b = [Math.max(0, z0 - o[0]), Math.min(sh[0], z1 - o[0]), y0 - o[1], y1 - o[1], Math.max(0, x0 - o[2]), Math.min(sh[2], x1 - o[2])];
+    if (b[1] <= b[0] || b[5] <= b[4]) return;
+    const raw = await m.counts(level, ...b, signal), v = this.field ? this.field.corrected(this.ids[i], m.levels[level].sp, b, raw) : raw, n = b[5] - b[4];
+    for (let z = b[0], k = 0; z < b[1]; z++) for (let y = b[2]; y < b[3]; y++) {
+      let d = start + (z + o[0] - z0) * plane + (y - b[2]) * w + (b[4] + o[2] - x0);
+      if (!this.field) { out.set(v.subarray(k, k + n), d); k += n; } else for (const e = k + n; k < e; k++, d++) { const c = v[k] + 0.5; out[d] = c > 65535 ? 65535 : c; }
+    }
+  }
   // `valid` (optional Uint8Array, one per voxel): 1 where some strip holds data (outside every strip, and the strips' own raw 0
   // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
   // darken the real data of the strip it overlaps; with even illumination the same (without either, the values are the viewer's, unchanged).
