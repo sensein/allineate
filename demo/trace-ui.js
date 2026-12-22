@@ -541,15 +541,18 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function volumeDict() {
     const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * g.f) * g.sp0[a]), level: g.level, dandiset: '000108', asset: g.asset };
   }
-  async function exportJson() {
+  // anonymous (issue #76, "Omit my current name"): the records this export adds name "anonymous" instead of the current annotator,
+  // in the provenance and as the author of the shapes drawn here under that name
+  async function exportJson({ anonymous = false } = {}) {
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
     // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
     // only the edits made since are added on top
-    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded);
-    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: e.shape } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
+    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded), who = opt.annotator || 'anonymous';
+    const shapeOf = (sh) => (anonymous && sh.author === who ? { ...sh, author: 'anonymous' } : sh);
+    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: shapeOf(e.shape) } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
     const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
-      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
+      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
   }
   // a label file is untrusted input (security review F12, #77): its size is checked before it is read, its structure and caps
   // (label sets, chunks, chunk shape, provenance records, annotations, points per outline, decoded bytes) before Python sees it,

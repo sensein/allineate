@@ -59,8 +59,6 @@ export interface ReviewPanelOptions {
   toEditor(sha256: string): void;
   /** drop offered editor code */
   discard(sha256: string): void;
-  /** whether copied links keep layers whose code was not approved (the person's choice, default no) */
-  keepInLinks?: { get(): boolean; set(v: boolean): void };
 }
 
 export interface ReviewPanel {
@@ -110,8 +108,6 @@ const STYLE = `
   background:#fff4d6; color:#3a2a00; font-size:13px; }
 #rv-dialog .rv-actions .rv-stale.rv-off { visibility:hidden; }
 #rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
-#rv-dialog label.rv-keep { display:flex; gap:6px; align-items:center; margin:12px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
-#rv-dialog label.rv-keep input { width:auto; }
 `;
 
 /** After the panel opens or shows an update, the allow button takes no click for this long (ms): a click meant for what was there lands on nothing. */
@@ -324,16 +320,6 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       body.append(sec);
     });
     const open = es.filter((e) => e.kind === 'layers' && e.decision !== 'approved');
-    if (o.keepInLinks && es.some((e) => e.kind === 'layers')) {
-      const lab = el('label', 'rv-keep');
-      const box = el('input');
-      box.type = 'checkbox';
-      box.id = 'rv-keep';
-      box.checked = o.keepInLinks.get();
-      box.onchange = () => o.keepInLinks!.set(box.checked);
-      lab.append(box, 'Keep layers whose code I did not approve in copied links (whoever opens the link is asked again)');
-      body.append(lab);
-    }
     const act = el('div', 'rv-actions');
     const n = layerCount(open);
     const run = el('button', 'primary', n ? `${ALLOW_LABEL} (${plural(n, 'layer')})` : ALLOW_LABEL);

@@ -612,8 +612,6 @@ var STYLE = `
   background:#fff4d6; color:#3a2a00; font-size:13px; }
 #rv-dialog .rv-actions .rv-stale.rv-off { visibility:hidden; }
 #rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
-#rv-dialog label.rv-keep { display:flex; gap:6px; align-items:center; margin:12px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
-#rv-dialog label.rv-keep input { width:auto; }
 `;
 var RUN_HOLD_MS = 1e3;
 var ALLOW_LABEL = "Allow on this data until reload";
@@ -798,16 +796,6 @@ function installReviewPanel(o) {
       body.append(sec);
     });
     const open2 = es.filter((e) => e.kind === "layers" && e.decision !== "approved");
-    if (o.keepInLinks && es.some((e) => e.kind === "layers")) {
-      const lab = el("label", "rv-keep");
-      const box = el("input");
-      box.type = "checkbox";
-      box.id = "rv-keep";
-      box.checked = o.keepInLinks.get();
-      box.onchange = () => o.keepInLinks.set(box.checked);
-      lab.append(box, "Keep layers whose code I did not approve in copied links (whoever opens the link is asked again)");
-      body.append(lab);
-    }
     const act = el("div", "rv-actions");
     const n = layerCount(open2);
     const run = el("button", "primary", n ? `${ALLOW_LABEL} (${plural(n, "layer")})` : ALLOW_LABEL);
