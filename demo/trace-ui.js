@@ -73,7 +73,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const nonce = Math.random().toString(36).slice(2, 6);                          // layer URL revisions differ between page sessions (a link's rev is not ours)
   const bases = new Map(); let nextBase = 1;                                     // loaded label documents (their text), by id; re-export starts from them
   const pinned = new Set();                                                      // outline annotations of a link that are shown but not rebuilt (loaded from a file)
-  const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (regions list, #149): outline and fill; never in exports or links
+  const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (regions list, #149): outline and fill; not in exports or links, kept in project files (#253)
   const className = (c) => CLASS_NAMES[c] || String(c);
   const isClass = (c) => c in CLASS_NAMES;
   const labelFor = (spec) => (opt.label && opt.label.source !== 'list' ? { ...opt.label, class: spec.cls } : listLabel(spec.task, spec.cls, className(spec.cls)));

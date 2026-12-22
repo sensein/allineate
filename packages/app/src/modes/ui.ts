@@ -46,6 +46,7 @@ import {
   blindHides,
   classForKey,
   compareLayout,
+  decodeAnnotate,
   decodeModes,
   encodeModes,
   isResultLayer,
@@ -91,6 +92,8 @@ export interface ShellLike extends ExploreShell {
 export interface ModesApi {
   readonly mode: ModeName;
   setMode(m: ModeName): void;
+  /** Annotate's label set, class, stroke and blind from a project file (`ui.annotate`, checked as a link's are; issue #253) */
+  restoreAnnotate(ui: unknown): void;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
@@ -969,6 +972,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     backToReview.hidden = reviewReturn === null;
     updatePlane();
   }
+  function restoreAnnotate(ui: unknown) {
+    session.annotate = decodeAnnotate(ui, session.annotate);
+    if (session.mode !== 'annotate') return; // entering Annotate (or its next frame) applies them
+    if (!session.annotate.blind && blind.checked) setBlind(false);
+    enterAnnotate();
+  }
   function leaveAnnotate() {
     setControl('trace-on', false);
     if (blindHidden.length) {
@@ -1381,6 +1390,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return session.mode;
     },
     setMode,
+    restoreAnnotate,
     linkState: () => encodeModes(session),
     get session() {
       return session;
