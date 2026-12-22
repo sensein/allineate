@@ -1,21 +1,22 @@
 # Data sources: open any image, not only the built-in ones
 
-Design for issue #269 (22 December 2026). It says how the app opens other people's images: files from the disk first, then
-links. No new code names a dataset. The present datasets keep their bytes, links and project files.
+Design for issue #269 (22 December 2026). It says how the app opens other images: first those of any public dandiset, then a
+folder on the person's computer. Other sites come later. No new code names a dataset. The present datasets keep their bytes,
+links and project files.
 
 ## One description of a volume
 
-Everything that needs to know an image reads one record, `VolumeInfo` (`packages/core/src/source.ts`):
+Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwseg/core`):
 
 | Field | Meaning |
 |---|---|
 | `id` | what labels, runs and approvals are tied to: strip ids for the present slabs, `f` + 64 hex digits for opened files |
-| `source` | what to open again: strips, a URL, or files (name, size, fingerprint) with the reading options |
+| `files`, `options` | what to open again: each file with name, size, digest and where it is listed; the order and series |
 | `kind` | `volume`, `sections` (planes that are not aligned) or `plane` |
 | `dtype`, `channels`, `range` | `uint8`, `uint16`, `int16`, `float32`, ...; names and colors; RGB is one image with three samples |
 | `levels[]` | shape, spacing and **factor per axis** (z, y, x); planes of a stack are never averaged with each other |
 | `voxel` | spacing in µm, or null per axis when it is not known |
-| `unknown[]` | what the file does not say: the panel asks for this and nothing else |
+| `planes[]` | per plane: section, contrast, position along the cut, how that is known and how sure, the orientation the file states, its own size. Neighbors in a stack may be one section in two contrasts, or two nearby sections |
 
 A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
@@ -48,51 +49,79 @@ minified, measured on 22 December 2026. None uses `eval`, so the policy of the p
 
 Size caps apply before decoding: files, planes, pixels per plane, decoded bytes, and memory for the cache.
 
-## From a file to the view
+## A list of images
 
-1. The page reads the headers and makes the description. The panel shows it and asks for what is missing.
-2. The Neuroglancer page gets the `File` objects (no copy) and serves a new kind of virtual volume,
+A dandiset and a folder give the same thing, a `Collection`: a title, the properties its items may have, the items in parts,
+a thumbnail on request, and `resolve(items)`, which names the files in the chosen order with what is known about each plane
+and the pixel size. Properties have fixed names (`subject`, `sample`, `section`, `contrast`, `position`, `pixel`, ...), from BIDS
+names and side files where they exist. Explore (#272) sorts and groups by them and knows nothing about where they come from.
+
+## From an image to the view
+
+1. The person picks one image, or several in an order. The page reads the headers and makes the description. The panel asks
+   for the pixel size first when it is missing, then the distance between planes.
+2. The Neuroglancer page opens the same files again in a worker and serves a new kind of virtual volume,
    `virtual/<token>/vol/<id>`. Service worker, token and claims are those of today; nothing is uploaded.
 3. The volume is served **as a small OME-Zarr**, not as `precomputed`. Tried in our Neuroglancer build: with `precomputed` an
    image without a pixel size does not show, because that format always has a unit. As OME-Zarr it shows in pixels, RGB works,
    and so do signed 16 bit and levels that are coarser in the plane only. Label layers of such an image get the same form.
-4. For big planes, coarser levels are made by averaging 2 x 2 pixels in the plane, after the plane is decoded once.
+4. Coarser levels are averages of 2 x 2 pixels in the plane, made after the plane is decoded once.
 
-**No pixel size:** the axes have no unit, the scale bar counts pixels, and exported labels say `units: pixel`.
+**Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
+labels say `units: pixel`. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+physical units are worked out again with the new size.
+
+**Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.
+
+**Sizes.** The archive answers range requests, so of a TIFF only the needed parts are read. PNG and JPEG files are loaded
+whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page says which limit was met.
+
+## A folder on the computer
+
+| | Chrome, Edge | Firefox, Safari |
+|---|---|---|
+| Pick a folder | `showDirectoryPicker` | folder input (`webkitdirectory`) |
+| Next visit | the browser can keep the permission if the person agrees | pick it again |
+
+- Only names are read at first, in parts, up to a limit; headers and thumbnails when the list shows an item.
+- BIDS names and side files are used when they are there. An OME-Zarr folder is one item.
+- A project names each image by its path inside the folder, size and digest. It asks for the folder again and checks the files.
+  The digest is the SHA-256 of the file, above 256 MB of its size and 64 samples of 1 MB.
 
 ## Safety
 
-- **Links and project files (#88).** `sanitizeState` gets a source class `file`. It accepts `vol/<id>` only when this page has
-  opened that image; otherwise the page asks for the file. Nothing in a link can name a file on the disk.
-- **A copied link cannot carry a local image.** The page says so and offers a project file. File names go into the project file
-  only, and the share dialog lists them.
+- **Hosts.** Images come from the DANDI archive or the computer. The policy of the pages does not change.
+- **Links and project files (#88).** `sanitizeState` gets a source class `file`. It accepts `vol/<id>` only for an image that this
+  page has opened itself. A link to an image in a dandiset names the dandiset, version and assets; the page looks them up in
+  the archive and checks that they give the same `id`.
+- **A copied link cannot carry an image from the computer**, and says so. Folder and file names go into the project file only,
+  and the share dialog lists them (#90).
 - **Python approval (#87)** is tied to the image `id`, so code approved for one image is asked about again for another.
-- **Same file.** The fingerprint is the SHA-256 of the file. Above 256 MB it covers the size and 64 samples of 1 MB, and says
-  so. A project with another file does not put its labels on it.
-- **Links to other hosts** need a wider policy (question below).
 
 ## Order of pull requests
 
-1. **Description and readers.** `VolumeInfo`, TIFF, PNG and JPEG readers, the kind `vol`; factor per axis in tracing. No visible
-   change; slabs compared byte for byte with `main`.
-2. **"Open data"** (first visible slice): choose or drop files, the panel, view, annotate in the plane, save, open again with the
-   file asked for. Models, Python and even illumination are off for these images and say why.
-3. OME-Zarr by link, v2 and v3 (#242).
-4. Float and NIfTI.
-5. Catalogs as files; the sample list becomes the first one.
-6. Dataset features as add-ons; models say what they were made for.
+1. **Description and readers:** the description, TIFF, PNG and JPEG readers, the kind `vol`, the `Collection` interface, factor per
+   axis in tracing. No visible change; slabs compared byte for byte with `main`.
+2. **Any image of any public dandiset** (first visible slice): paste a number, an asset or a link, or pick from the files; the panel;
+   view, annotate in the plane, save and open again. OME-Zarr v2 and v3 (#242) included. Models, Python and even illumination
+   are off for these images and say why.
+3. **A folder on the computer**, with the same list and panel.
+4. NIfTI and float.
+5. Dataset features as add-ons; models say what they were made for.
 
 ## Decided
 
-- Two or more files open as `sections`, in natural name order ("2" before "10"), with a switch to reverse the order.
-- New shapes on other people's images start with a free-text label; the cortex classes stay for those who pick them.
+- Several files open as `sections`, in natural name order ("2" before "10"), and the order can be changed. Planes of different
+  sizes stand at the upper left of one canvas.
+- New shapes on other images start with a free-text label; the cortex classes stay for those who pick them.
 - Time series and more than one OME-TIFF series: the first is shown, with a choice in the panel.
+- Other archives and servers: not now (decision of the project lead, 22 December 2026).
 
-## Question
+## Public examples (CC-BY-4.0)
 
-**Which hosts may a link read from?** Today the browser blocks all but DANDI.
-- *A list* (public image archives, extended by pull request): safe, but people cannot use their own server.
-- *Any https host*, after the page asks: works for everyone. But then Python code that a person approved could send data out,
-  local images too, until Python runs in its own sandbox (#66).
-
-Proposal: the list now, any host once #66 is done. This holds up only pull request 3.
+| Dandiset | What |
+|---|---|
+| 000108 | 110 photos of slabs, JPEG, most turned by the camera |
+| 001345, 001353 | fluorescence sections of mouse brain, TIFF, with `PixelSize` and `SliceThickness` |
+| 001630 | bright-field nerve sections, TIFF |
+| 001442 | electron microscopy, PNG |
