@@ -39,9 +39,25 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms), onAbort = () => { clearTimeout(t); reject(abortError(signal)); };
   signal.addEventListener('abort', onAbort, { once: true });
 });
+// One memory budget for the chunk caches of every open zarr, strips and the strips of stitched slabs alike (security review #26,
+// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them.
+export const CHUNK_CACHE = { max: 1e9, bytes: 0, lru: new Map() };
+let zarrSerial = 0;
+function cacheTouch(z, key, n) {                                                 // n: bytes of a chunk just added (0: a hit, only moved to the end)
+  const C = CHUNK_CACHE, k = z.uid + '/' + key, e = C.lru.get(k);
+  if (e) { C.lru.delete(k); C.lru.set(k, e); if (!n) return; C.bytes -= e.n; }
+  if (!n) return;
+  C.lru.set(k, { z, key, n }); C.bytes += n;
+  for (const [k2, e2] of C.lru) { if (C.bytes <= C.max) break; C.lru.delete(k2); C.bytes -= e2.n; if (e2.z.cache.delete(e2.key)) e2.z.bytes -= e2.n; }
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
-  constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
+  constructor(id) {
+    if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map();
+  }
   async init() {
     try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
@@ -70,7 +86,7 @@ export class Zarr {
   // stops retrying, once no caller is waiting for it any more
   chunk(l, cz, cy, cx, signal) {
     const key = `${l}/${cz}/${cy}/${cx}`, hit = this.cache.get(key);
-    if (hit) { this.cache.delete(key); this.cache.set(key, hit); return Promise.resolve(hit); }
+    if (hit) { this.cache.delete(key); this.cache.set(key, hit); cacheTouch(this, key, 0); return Promise.resolve(hit); }
     let e = this.inflight.get(key);
     if (!e) {
       const ctl = new AbortController();
@@ -121,8 +137,7 @@ export class Zarr {
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
-    this.cache.set(key, arr); this.bytes += arr.byteLength;
-    for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
+    this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;
   }

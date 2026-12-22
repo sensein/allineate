@@ -306,6 +306,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
+      - name: Shared state checked before it loads (refused, asked about, run budget; issue #69)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/state_guard_test.mjs
       # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
