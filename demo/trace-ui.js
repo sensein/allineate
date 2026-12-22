@@ -582,6 +582,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
     if (!grid || !store.edits.length) grid = await makeGrid(vol.level, src);
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
+    // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
+    if (grid.z.file && vol.voxel_size_um.some((v, a) => Math.abs(v - grid.vs[a]) > 1e-9 * grid.vs[a])) text = rescaleLabels(text, vol.voxel_size_um, grid.vs, pixelAxes(grid));
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });

@@ -581,6 +581,8 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
     for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === "number") g.radius_um *= k[2];
   }
+  delete lab.version;
+  delete lab.history;
   return JSON.stringify(doc);
 }
 export {

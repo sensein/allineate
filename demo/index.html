@@ -67,6 +67,7 @@
   body.hw-image #hw-dataline { max-width:22em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #planebar { position:absolute; right:10px; bottom:10px; display:flex; align-items:center; gap:8px; max-width:calc(100% - 150px); box-sizing:border-box; padding:5px 10px; border:1px solid #555; border-radius:8px; background:rgba(20,21,26,.92); color:#eee; font-size:13px; z-index:5; }
   #planebar[hidden] { display:none; } #planebar button { width:auto; margin:0; padding:2px 10px; flex:none; } #plane-at { width:min(260px, 30vw); margin:0; } #plane-text { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  body.hw-image:not(.hw-cut) #hw-planenav, body.hw-cut[data-hw-mode="annotate"] :is(#plane-prev, #plane-next, #plane-at) { display:none; }   /* one slider for the planes: Annotate's own where the image can be cut across */
   #plane-size.missing { border-color:#e0a040; color:#b06f00; font-weight:600; }
   #opendata { width:min(980px, 96vw); max-height:92vh; padding:0; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); font-size:14px; } #opendata::backdrop { background:rgba(0,0,0,.45); }
   #opendata header { display:flex; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); } #opendata header h2 { margin:0; font-size:17px; flex:1; } #opendata button { width:auto; margin:0; padding:5px 12px; }

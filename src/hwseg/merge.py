@@ -277,6 +277,9 @@ def _check_same_asset(vols: Iterable[VolumeRef]) -> None:
         named = {getattr(v, attr) for v in vols if getattr(v, attr) is not None}
         if len(named) > 1:
             raise MergeError(f"labels on different {attr}s cannot be merged: {sorted(named)}")
+    if len({frozenset(v.pixel_axes) for v in vols}) > 1:   # um on one side, pixels on the other
+        raise MergeError("labels with and without a pixel size cannot be merged: open the image with its pixel size, load each "
+                         "file there and export it again")
 
 
 def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
@@ -307,7 +310,8 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     ref = named[0] if named else fine
     return VolumeRef(shape=tuple(int(s) for s in stop - start), voxel_size_um=tuple(float(x) for x in vs),
                      origin_um=tuple(float(x) for x in origin), dandiset=ref.dandiset, asset=ref.asset,
-                     level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None)
+                     level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None,
+                     pixel_axes=fine.pixel_axes)
 
 
 def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:

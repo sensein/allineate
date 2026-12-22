@@ -124,7 +124,8 @@ function fileNgState(v, url, panel, windows = null) {
     });
   return {
     dimensions: dims,
-    displayDimensions: ["x", "y", "z"],
+    // a single plane has no third axis to show, and no scale bar for it
+    displayDimensions: nz > 1 ? ["x", "y", "z"] : ["x", "y"],
     position: [nx / 2, ny / 2, v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5],
     crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
     layout: "xy",

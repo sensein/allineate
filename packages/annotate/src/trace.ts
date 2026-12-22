@@ -903,7 +903,8 @@ export class TraceStore {
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
- * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are.
+ * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
+ * checksum was that of the other coordinates.
  */
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
@@ -929,5 +930,7 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === 'number') g.radius_um *= k[2];
   }
+  delete lab.version;
+  delete lab.history;
   return JSON.stringify(doc);
 }

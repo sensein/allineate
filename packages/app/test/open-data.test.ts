@@ -1,9 +1,11 @@
 // "Open data" without a page (issue #269): what may be pasted, BIDS names and side files, the archive's listing, and an image as links and
 // project files name it.
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, ordered, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
+import { knownPixel, readKnown } from '../src/known.js';
 import { describe as describeImage, filesOfSpec, planeText, readSpec, specOf } from '../src/image-spec.js';
 
 const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -203,5 +205,27 @@ describe('an image in a link or a project', () => {
       { contrast: 'BF', section: 'q' },
       { contrast: 'BF', section: 'q' },
     ]);
+  });
+});
+
+describe('facts beside the archive', () => {
+  const k = readKnown({ pixel_sizes: [{ how: 'measured', assets: { a: [20, 30], b: [20.01, 30.01], c: [40, 40], bad: [0, 'x'] } }] });
+  it('a measured pixel size, turned with the photo', () => {
+    expect(knownPixel(k, ['a'], undefined)).toEqual({ how: 'measured', um: [30, 20] }); // down, across
+    expect(knownPixel(k, ['a'], [{ orientation: 6 }])).toEqual({ how: 'measured', um: [20, 30] });
+    expect(knownPixel(k, ['bad'], undefined)).toBeNull();
+  });
+  it('one size for a stack only when all agree', () => {
+    expect(knownPixel(k, ['a', 'b'], undefined)).toMatchObject({ um: [30, 20] });
+    expect(knownPixel(k, ['a', 'c'], undefined)).toEqual({ differ: '20 to 40 µm' });
+    expect(knownPixel(k, ['a', 'z'], undefined)).toBeNull();
+    expect(knownPixel(k, [undefined], undefined)).toBeNull();
+  });
+  it('the file of the site is read, and its examples are places the dialog understands', () => {
+    const f = readKnown(JSON.parse(fs.readFileSync(new URL('../../../demo/open-data.json', import.meta.url), 'utf8')));
+    expect(f.pixels.size).toBeGreaterThan(50);
+    expect(f.examples.length).toBeGreaterThan(2);
+    for (const e of f.examples) expect(parseTarget(e.open)).not.toBeNull();
+    expect(readKnown('x')).toEqual({ examples: [], pixels: new Map() });
   });
 });

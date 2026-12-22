@@ -93,17 +93,45 @@ var ImageHandle = class {
   }
 };
 var Reader = class {
-  constructor(start) {
+  /**
+   * `silent`: ms the worker may be busy with one step without answering before it is ended. Waiting for the network does not count, a
+   * file that keeps it working for ever does.
+   */
+  constructor(start, silent = 6e4) {
     this.start = start;
+    this.silent = silent;
   }
   start;
+  silent;
   worker = null;
   n = 0;
   waiting = /* @__PURE__ */ new Map();
+  watch = null;
+  heard = 0;
+  /** called when the worker was ended: what was open in it is gone */
+  onStop = null;
+  /** asks the worker for a sign of life while anything waits for it */
+  guard(w) {
+    this.heard = Date.now();
+    this.watch ??= setInterval(
+      () => {
+        if (!this.waiting.size) {
+          clearInterval(this.watch);
+          this.watch = null;
+        } else if (Date.now() - this.heard > this.silent)
+          this.stop(
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`
+          );
+        else w.postMessage({ op: "ping" });
+      },
+      Math.max(20, this.silent / 12)
+    );
+  }
   call(m) {
     const w = this.worker ??= this.connect();
     const n = ++this.n;
     return new Promise((res, rej) => {
+      if (!this.waiting.size) this.guard(w);
       this.waiting.set(n, { res, rej });
       w.postMessage({ ...m, n });
     });
@@ -111,10 +139,15 @@ var Reader = class {
   connect() {
     const w = this.start();
     w.onmessage = ({ data }) => {
+      this.heard = Date.now();
+      if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
       if (data.ok) p?.res(data.value);
-      else p?.rej(data.name === "ReadError" ? new ReadError(data.message) : new Error(data.message));
+      else
+        p?.rej(
+          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), data.transient ? { transient: true } : {})
+        );
     };
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
@@ -125,8 +158,12 @@ var Reader = class {
   stop(why = "the image reader was closed") {
     this.worker?.terminate();
     this.worker = null;
-    for (const p of this.waiting.values()) p.rej(new Error(why));
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    const waiting = [...this.waiting.values()];
     this.waiting.clear();
+    this.onStop?.();
+    for (const p of waiting) p.rej(new ReadError(why));
   }
   async open(files, options = {}) {
     const r = await this.call({ op: "open", files: [...files], options });
@@ -543,6 +580,36 @@ function planeText(v, z) {
   return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(", ")}` : ""}`;
 }
 
+// packages/app/src/known.ts
+var NOTHING_KNOWN = { examples: [], pixels: /* @__PURE__ */ new Map() };
+function readKnown(x) {
+  const j = x && typeof x === "object" ? x : {};
+  const list = (v) => Array.isArray(v) ? v : [];
+  const pixels = /* @__PURE__ */ new Map();
+  for (const g of list(j.pixel_sizes)) {
+    const how = typeof g?.how === "string" ? g.how.slice(0, 200) : "";
+    for (const [id, v] of Object.entries(g?.assets ?? {}))
+      if (Array.isArray(v) && v.length === 2 && v.every((q) => typeof q === "number" && q >= 1e-6 && q <= 1e6))
+        pixels.set(id, { um: [v[0], v[1]], how });
+  }
+  return {
+    examples: list(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
+    pixels
+  };
+}
+function knownPixel(k, assets, planes) {
+  const all = assets.map((id, i) => {
+    const p = id === void 0 ? void 0 : k.pixels.get(id);
+    return p && { how: p.how, um: (planes?.[i]?.orientation ?? 1) >= 5 ? p.um : [p.um[1], p.um[0]] };
+  });
+  const a = all[0];
+  if (!a || !all.every((p) => p)) return null;
+  const across = all.map((p) => p.um[1]);
+  const [lo, hi] = [Math.min(...across), Math.max(...across)];
+  if (hi / lo > 1.005) return { differ: `${+lo.toPrecision(3)} to ${+hi.toPrecision(3)} µm` };
+  return a;
+}
+
 // packages/app/src/modes/dom.ts
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -559,15 +626,6 @@ function h(tag, props = {}, ...kids) {
 }
 
 // packages/app/src/open-data.ts
-var EXAMPLES = [
-  ["Photos of brain slabs (JPEG)", "https://dandiarchive.org/dandiset/000108/draft/files?location=sub-MITU01/ses-20211016h18m33s42/micr/"],
-  [
-    "Fluorescence sections of mouse brain (TIFF)",
-    "https://dandiarchive.org/dandiset/001345/0.250521.2344/files?location=sub-HK220615/micr/"
-  ],
-  ["Bright-field nerve sections (TIFF)", "https://dandiarchive.org/dandiset/001630/0.251127.1424"],
-  ["Electron microscopy (PNG)", "https://dandiarchive.org/dandiset/001442/0.250512.1626"]
-];
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
 var positive = (t) => {
@@ -582,6 +640,15 @@ function installOpenData(o) {
   const reader = new Reader(start);
   const thumbs = new Reader(start);
   let handle = null;
+  const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
+  function small(of, nx, ny, px) {
+    const f = Math.min(1, px / Math.max(nx, ny));
+    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
+    const t = s.getContext("2d");
+    t.imageSmoothingQuality = "high";
+    t.drawImage(of, 0, 0, s.width, s.height);
+    return s.convertToBlob();
+  }
   async function drawn(im, px) {
     const l = im.levels.length - 1;
     const [, ny, nx] = im.levels[l].shape;
@@ -602,29 +669,29 @@ function installOpenData(o) {
       img.data[4 * i + 3] = 255;
     }
     g.putImageData(img, 0, 0);
-    const f = Math.min(1, px / Math.max(nx, ny));
-    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
-    const t = s.getContext("2d");
-    t.imageSmoothingQuality = "high";
-    t.drawImage(c, 0, 0, s.width, s.height);
-    return s.convertToBlob();
+    return small(c, nx, ny, px);
   }
-  let queue = Promise.resolve();
-  const thumbnail = (i, px, signal) => {
-    if (i.size > (i.props.format === "PNG" || i.props.format === "JPEG" ? THUMB.bytes : THUMB.tiffBytes)) return Promise.resolve(null);
-    const p = queue.then(async () => {
-      if (signal?.aborted) return null;
-      const im = await thumbs.open([{ name: i.name, size: i.size, url: i.url }], {
-        known: [{ name: i.name, size: i.size, digest: `list:${i.id}` }]
-      });
+  const thumbnail = async (i, px, signal) => {
+    const jpeg = i.props.format === "JPEG";
+    if (i.size > (jpeg || i.props.format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
+    if (jpeg) {
+      const r = await fetch(i.url, signal ? { signal } : {});
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const m = await createImageBitmap(await r.blob());
       try {
-        return await drawn(im, px);
+        return await small(m, m.width, m.height, px);
       } finally {
-        im.close();
+        m.close();
       }
+    }
+    const im = await thumbs.open([{ name: i.name, size: i.size, url: i.url }], {
+      known: [{ name: i.name, size: i.size, digest: `list:${i.id}` }]
     });
-    queue = p.catch(() => null);
-    return p;
+    try {
+      return await drawn(im, px);
+    } finally {
+      im.close();
+    }
   };
   const say = h("p", { id: "od-say", role: "status" });
   const input = h("input", {
@@ -642,9 +709,12 @@ function installOpenData(o) {
     h("div", { className: "od-row" }, input, go)
   );
   const examples = h("p", { className: "od-note", id: "od-examples" }, "Try: ");
-  EXAMPLES.forEach(([name, url], i) => {
-    const b = h("button", { type: "button", className: "od-link", onclick: () => (input.value = url, void look()) }, name);
-    examples.append(i ? " · " : "", b);
+  void known.then((k) => {
+    examples.hidden ||= !k.examples.length;
+    k.examples.forEach(({ name, open }, i) => {
+      const b = h("button", { type: "button", className: "od-link", onclick: () => (input.value = open, void look()) }, name);
+      examples.append(i ? " · " : "", b);
+    });
   });
   const listBox = h("section", { id: "od-list", hidden: true });
   const about = h("section", { id: "od-about", hidden: true });
@@ -681,7 +751,6 @@ function installOpenData(o) {
   let filter = "";
   const SHOW = 200;
   let more = SHOW;
-  let watch = null;
   async function look() {
     const t = parseTarget(input.value);
     if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
@@ -691,6 +760,7 @@ function installOpenData(o) {
     search.value = filter = "";
     items = [];
     picked = [];
+    forgetRows();
     more = SHOW;
     tell("Asking the archive…");
     try {
@@ -705,7 +775,7 @@ function installOpenData(o) {
         if (mine.signal.aborted) return;
         items.push(...part.items);
         total = part.total;
-        renderList();
+        if (part.items.length) renderList();
         tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ""} images…`);
       }
       const { info } = collection;
@@ -770,63 +840,97 @@ function installOpenData(o) {
     sorting.value = have.some((p) => p.key === was) ? was : "";
     renderRows();
   }
-  const kept = /* @__PURE__ */ new Map();
+  const made = /* @__PURE__ */ new Map();
+  const box = (li) => li.querySelector("input");
+  const wanted = /* @__PURE__ */ new Map();
+  const waiting = /* @__PURE__ */ new Map();
+  const watch = new IntersectionObserver(
+    (seen) => {
+      for (const { target, isIntersecting } of seen) {
+        const i = waiting.get(target);
+        if (i && isIntersecting) wanted.set(target, i);
+        else wanted.delete(target);
+      }
+      void pictures();
+    },
+    { root: rows, rootMargin: "100px" }
+  );
+  let drawing = false;
+  async function pictures() {
+    if (drawing) return;
+    drawing = true;
+    for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
+      const [c, i] = e;
+      wanted.delete(c);
+      waiting.delete(c);
+      watch.unobserve(c);
+      await paint(c, i);
+    }
+    drawing = false;
+  }
+  function rowOf(i) {
+    const c = h("canvas", { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, "aria-hidden": "true" });
+    waiting.set(c, i);
+    watch.observe(c);
+    const facts = [
+      i.props.contrast,
+      i.props.sample !== void 0 ? `sample ${i.props.sample}` : "",
+      i.props.acquisition,
+      i.props.format,
+      mb(i.size)
+    ].filter(Boolean).join(" · ");
+    const tick = h("input", {
+      type: "checkbox",
+      "aria-label": `Pick ${i.name}`,
+      onchange: () => pick(i, tick.checked)
+    });
+    return h("li", {}, h("label", {}, tick, c, h("span", { className: "od-name", title: i.path }, i.name, h("small", {}, facts))));
+  }
+  function forgetRows() {
+    watch.disconnect();
+    for (const m of [made, wanted, waiting]) m.clear();
+    rows.replaceChildren();
+  }
   function renderRows() {
-    watch?.disconnect();
     const list = shownItems();
-    const mine = busy?.signal;
-    watch = new IntersectionObserver(
-      (seen) => {
-        for (const e of seen) {
-          if (!e.isIntersecting) continue;
-          watch?.unobserve(e.target);
-          const c = e.target;
-          const i = list.find((x) => x.id === c.dataset.id);
-          if (i) void paint(c, i, mine);
-        }
-      },
-      { root: rows, rootMargin: "100px" }
-    );
+    const on = new Set(picked);
     rows.replaceChildren(
       ...list.slice(0, more).map((i) => {
-        const c = h("canvas", { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, "aria-hidden": "true" });
-        const n = picked.indexOf(i);
-        const box = h("input", { type: "checkbox", checked: n >= 0, "aria-label": `Pick ${i.name}`, onchange: () => pick(i, box.checked) });
-        watch.observe(c);
-        const facts = [
-          i.props.contrast,
-          i.props.sample !== void 0 ? `sample ${i.props.sample}` : "",
-          i.props.acquisition,
-          i.props.format,
-          mb(i.size)
-        ].filter(Boolean).join(" · ");
-        return h(
-          "li",
-          { className: n >= 0 ? "on" : "" },
-          h("label", {}, box, c, h("span", { className: "od-name", title: i.path }, i.name, h("small", {}, facts)))
-        );
+        let li = made.get(i.id);
+        if (!li) made.set(i.id, li = rowOf(i));
+        box(li).checked = on.has(i);
+        li.className = on.has(i) ? "on" : "";
+        return li;
       })
     );
     moreButton.hidden = list.length <= more;
     moreButton.textContent = `Show more (${list.length - more} left)`;
     count();
   }
-  async function paint(c, i, signal) {
+  async function paint(c, i) {
+    const g = c.getContext("2d");
+    let why = "the file is too large for a small picture";
     try {
-      if (!kept.has(i.id)) kept.set(i.id, await collection?.thumbnail(i, THUMB.px, signal) ?? null);
-      const b = kept.get(i.id);
-      if (!b) return void (c.dataset.none = "no preview");
-      const m = await createImageBitmap(b);
-      c.getContext("2d").drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
-      m.close();
+      const b = await collection?.thumbnail(i, THUMB.px);
+      if (b) {
+        const m = await createImageBitmap(b);
+        g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
+        m.close();
+        return;
+      }
     } catch (e) {
-      c.dataset.none = "no preview";
-      c.title = `no preview: ${e.message}`;
+      why = e.message;
     }
+    c.dataset.none = c.title = `No preview: ${why}`;
+    g.fillStyle = "#bbb";
+    g.font = "13px sans-serif";
+    g.textAlign = "center";
+    g.fillText("no preview", THUMB.px / 2, THUMB.px / 2 + 4);
   }
   function pick(i, on) {
     picked = on ? [...picked, i] : picked.filter((x) => x !== i);
-    for (const li of rows.children) li.className = li.querySelector("input")?.checked ? "on" : "";
+    const li = made.get(i.id);
+    if (li) li.className = on ? "on" : "";
     count();
   }
   function count() {
@@ -851,8 +955,15 @@ function installOpenData(o) {
       if (mine.signal.aborted) return im.close();
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
-      const from = v[2] !== null ? "the image file" : r.voxelFrom ?? "";
+      let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
+      const assets = r.files.map((f) => f.dandi?.asset);
+      const k = voxel[2] === null ? knownPixel(await known, assets, im.info.planes) : null;
+      if (k && "um" in k) {
+        [voxel[1], voxel[2]] = k.um;
+        from = `Not in the file: ${k.how}.`;
+      } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
       const info = describe(im.info, { voxel, planes: r.planes });
+      if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = r.thickness;
       const complete = voxel[1] !== null && voxel[2] !== null && (info.size[0] === 1 || voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
@@ -881,10 +992,10 @@ function installOpenData(o) {
     answered = null;
     a?.(null);
   }
-  function ask(info, known, then) {
+  function ask(info, known2, then) {
     const [z0, y0, x0] = info.voxel;
     const stack = info.size[0] > 1;
-    const hint = known.opened?.hint;
+    const hint = known2.opened?.hint;
     const show = (v) => v === null ? "" : String(+v.toPrecision(7));
     const px = h("input", { id: "od-px", type: "text", inputMode: "decimal", value: show(x0), placeholder: "not known" });
     const py = h("input", { id: "od-py", type: "text", inputMode: "decimal", value: show(y0), placeholder: "same" });
@@ -896,7 +1007,7 @@ function installOpenData(o) {
     const open = h("button", { type: "submit", id: "od-ok", className: "od-primary" });
     const label = () => {
       const known_ = positive(px.value) !== null;
-      open.textContent = known.again ? "Use this" : known_ ? "Open" : "Open in pixels";
+      open.textContent = known2.again ? "Use this" : known_ ? "Open" : "Open in pixels";
       state.textContent = known_ ? "" : "Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.";
     };
     const state = h("p", { className: "od-note", id: "od-pxstate" });
@@ -925,8 +1036,8 @@ function installOpenData(o) {
         h(
           "p",
           { className: "od-note" },
-          x0 !== null && known.from ? `From ${known.from}.` : "",
-          x0 === null && !known.again ? "The files do not say it. " : "",
+          known2.from ?? "",
+          x0 === null && !known2.again && !known2.from ? "The files do not say it. " : "",
           hint && x0 === null ? use(px, hint.um, `Use ${hint.um} µm`) : "",
           hint && x0 === null ? ` (${hint.why})` : ""
         ),
@@ -942,8 +1053,8 @@ function installOpenData(o) {
           h("label", { htmlFor: "od-dz" }, "From one plane to the next: "),
           dz,
           " µm ",
-          known.thickness && z0 === null ? use(dz, known.thickness, `Use ${known.thickness} µm`) : "",
-          known.thickness && z0 === null ? h("span", { className: "od-note" }, " (the thickness of a section in the side files; right only if no section is missing)") : "",
+          known2.thickness && z0 === null ? use(dz, known2.thickness, `Use ${known2.thickness} µm`) : "",
+          known2.thickness && z0 === null ? h("span", { className: "od-note" }, " (the thickness of a section in the side files; right only if no section is missing)") : "",
           h("label", { className: "od-check" }, loose, "separate sections: shown and annotated one at a time"),
           h("label", { className: "od-check" }, aligned, "one aligned volume: it can also be cut across")
         )
@@ -956,8 +1067,8 @@ function installOpenData(o) {
         open,
         h(
           "button",
-          { type: "button", id: "od-back", onclick: () => known.again ? dlg.close() : leaveAbout() },
-          known.again ? "Cancel" : "Back"
+          { type: "button", id: "od-back", onclick: () => known2.again ? dlg.close() : leaveAbout() },
+          known2.again ? "Cancel" : "Back"
         )
       )
     );

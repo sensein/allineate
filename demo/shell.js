@@ -157,7 +157,7 @@ function clearView(waiting) {
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; nameNote = '';
   for (const id of ['evennote', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
-  document.body.classList.remove('hw-image'); $('planebar').hidden = true;
+  document.body.classList.remove('hw-image', 'hw-cut'); $('planebar').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
   updateInfo(); return opens;
@@ -254,7 +254,7 @@ async function openSpec(spec, ng, what) {
 // the bar under an opened image: its plane (slider, buttons, Page Up and Page Down) and its pixel size
 let planeKey = '';
 async function showPlanes() {
-  const im = current && current.image; $('planebar').hidden = !im; if (!im) return;
+  const im = current && current.image; $('planebar').hidden = !im; document.body.classList.toggle('hw-cut', !!im && im.shape === 'volume'); if (!im) return;
   const { planeText } = await import('./open-data.js'), h = hook(), n = im.size[0]; if (!current || current.image !== im) return;
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf('z')] ?? 0))) : 0, px = im.voxel[2];
   const key = [im.id, z, im.voxel.join()].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;

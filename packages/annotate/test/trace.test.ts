@@ -273,3 +273,31 @@ describe('layer placement and link outlines', () => {
     expect(outlineSkipReason({ task: 'regions', cls: 255, mode: 'add', loaded: 1 }, T)).toMatch(/loaded/);
   });
 });
+
+describe('another pixel size for the same image (#269)', () => {
+  const doc = (f: number) => ({
+    schema: 'hwseg.labels',
+    volume: { shape: [2, 10, 10], voxel_size_um: [1, 2 * f, 2 * f], origin_um: [0.5, f, f] },
+    annotations: [
+      {
+        geometry: {
+          plane: { axis: 'z', position_um: 1.5 },
+          vertices_um: [
+            [3 * f, 4 * f],
+            [7 * f, 4 * f],
+          ],
+        },
+      },
+      { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },
+      { geometry: { position_um: [0.5, f, 2 * f], radius_um: 4 * f } },
+      { geometry: { min_um: [0, 0, 0], max_um: [1, 6 * f, 8 * f] } },
+    ],
+  });
+  it('moves no shape: each place is still that of the same pixel', () => {
+    const px = { ...doc(1), version: { number: 1, content_hash: 'x' }, history: [] };
+    Object.assign(px.volume, { pixel_axes: ['z', 'y', 'x'] });
+    const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
+    expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
+    expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
+  });
+});

@@ -565,3 +565,14 @@ def test_a_chose_decision_cites_only_the_records_behind_the_voxels_it_takes():
     assert cls[1, 0, 0] == C("white_matter") and rec.params["method"] == "chose"
     assert rec.derived_from == [bob[""]]  # not bob's second-session record
     assert [p.derived_from for p in doc.provenance.values() if p.params.get("method") == "chose"] == [[bob[""]]]
+
+
+def test_pixels_and_micrometres_are_not_mixed():
+    """An image without a known pixel size (issue #269): its numbers count pixels on the axes ``pixel_axes`` names."""
+    a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, pixel_axes=("z", "y", "x"))
+    b = L.VolumeRef.from_dict({**a.to_dict(), "pixel_axes": ["x", "y", "z"]})
+    assert M.common_grid([a, b]).to_dict()["pixel_axes"] == ["z", "y", "x"]
+    c = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset=a.asset)
+    assert "pixel_axes" not in c.to_dict()
+    with pytest.raises(M.MergeError, match="pixel size"):
+        M.common_grid([a, c])
