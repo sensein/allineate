@@ -353,7 +353,7 @@ checks below catch it before that, and catch a string that could reach such a ca
   typed `@typescript-eslint/no-implied-eval`, with types from `tsconfig.json`. The typed rule accepts a timer argument only
   if its type is a function, so `setTimeout(s)` fails when `s` is a string, and also when it is `any`.
 - **The page sources in `demo/`** (the hand-written modules not yet moved into `packages/`, `demo/vendor/runtime.js`
-  included) get the same four rules plus `document.write` / `writeln`, and no other rule: they keep their own style, and
+  included) get the same four rules plus the HTML-sink rules below, and no other rule: they keep their own style, and
   Prettier does not format them. TypeScript infers their types from the JavaScript (`tsconfig.demo.json`, `allowJs`), so
   the typed rule works there too. A function parameter with no JSDoc type is `any`, so it is refused as a timer argument:
   pass an arrow function instead. These are not linted:
@@ -372,10 +372,18 @@ checks below catch it before that, and catch a string that could reach such a ca
   It covers two things ESLint misses: `self.eval` (`no-eval` knows `window`, `globalThis` and `global` only) and inline
   scripts.
 
-HTML sinks (`innerHTML` and the like) are #91's: it lints `packages/` for them and scans `demo/` by line. Once it lands,
-its rules can join the page-source block in `eslint.config.js`. Tests: `packages/app/test/no-code-from-strings.test.ts`
-checks which files the lint covers and gives each rule a failing control in a page source and in a package, plus allowed
-forms that must pass; `packages/runtime/test/remote-code.test.ts` does the same for the scan.
+**HTML string sinks (issue #74).** `packages/` and the page sources also get `no-restricted-properties` for
+`innerHTML`, `outerHTML`, `insertAdjacentHTML` and `document.write` / `writeln`, and `no-restricted-syntax` for the
+spellings that rule misses: a sink named in a string or an object key (`Reflect.set(el, 'innerHTML', s)`,
+`Object.assign(el, { innerHTML: s })`) and `write()` on any name for a document. Flat config does not merge a rule that two
+entries for the same file set: the later entry replaces it. So `no-restricted-properties` is one list, and each block
+spreads the sink rules together with the code-from-strings rules. Build elements with DOM methods and `textContent`.
+`packages/app/test/html-sinks.test.ts` also scans `demo/` by line, `demo/*.html` included, which ESLint does not lint.
+
+Tests: `packages/app/test/no-code-from-strings.test.ts` checks which files the lint covers and gives each rule a failing
+control in a page source and in a package, plus allowed forms that must pass. `packages/app/test/html-sinks.test.ts` does
+the same for the sink rules, and checks that both families fire in one page source and one package, so neither block
+silently replaces the other's rules. `packages/runtime/test/remote-code.test.ts` does the same for the scan.
 
 ### Trusted Types: measured, not yet sent (issue #107)
 
@@ -393,9 +401,9 @@ vendor suites, in Chromium, in December 2026. These sinks were reported, apart f
 
 | # | document | sink | whose | plan |
 | --- | --- | --- | --- | --- |
-| 1 | shell | `innerHTML = ''` to empty a `<select>` (`demo/shell.js`) | ours | `replaceChildren()`; #91 |
-| 2 | shell | `innerHTML` for the depth-band legend swatch (`demo/shell.js`) | ours | build the element; #91 |
-| 3 | Neuroglancer | `innerHTML` for the model box (`demo/ng-hook.js`) | ours | build the elements; #91 |
+| 1 | shell | `innerHTML = ''` to empty a `<select>` (`demo/shell.js`) | ours | `replaceChildren()`; removed by #91 |
+| 2 | shell | `innerHTML` for the depth-band legend swatch (`demo/shell.js`) | ours | build the element; removed by #91 |
+| 3 | Neuroglancer | `innerHTML` for the model box (`demo/ng-hook.js`) | ours | build the elements; removed by #91 |
 | 4 | both | `navigator.serviceWorker.register(url)` (`demo/shell.js`, `registerVolumeWorker`) | ours | named policy, below |
 | 5 | Neuroglancer | `new Worker(url)` for `runtime-worker.js` (`packages/runtime/src/runtime.ts`) | ours | named policy, below |
 | 6 | Neuroglancer | `innerHTML` with SVG icon markup | Neuroglancer | `default` policy, below, or an upstream change |
@@ -407,7 +415,7 @@ The worker scripts need a measurement of their own before Trusted Types covers t
 
 The plan for enforcing it:
 
-1. Once #91 has removed sinks 1 to 3, add a named policy for script URLs that takes same-origin URLs from a fixed list
+1. #91 removed sinks 1 to 3. Next, add a named policy for script URLs that takes same-origin URLs from a fixed list
    (`sw.js`, `runtime-worker.js`). Pass its output to `register` and `new Worker` (sinks 4 and 5).
 2. Add a `default` policy for the third-party sinks:
    - script URLs: same-origin only, under `ng/` and `vendor/pyodide/` (sinks 7 and 8);
