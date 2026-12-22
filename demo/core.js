@@ -606,7 +606,8 @@ function slabProvider(open) {
     async chunk(scale, box) {
       const z = await open();
       const [x0, x1, y0, y1, z0, z1] = box;
-      return countsFromLog(await z.crop(Number(scale.key), z0, z1, y0, y1, x0, x1));
+      const l = Number(scale.key);
+      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
     }
   };
 }

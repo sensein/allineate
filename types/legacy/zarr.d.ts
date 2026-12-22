@@ -43,6 +43,11 @@ export class Zarr implements VolumeLike {
   /** the stored counts of a box */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
 }
+/** what an even slab asks of its field (packages/core/src/illumination.ts) */
+interface EvenValues {
+  corrected(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
+  correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
+}
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {
   constructor(ids: string[]);
@@ -53,7 +58,9 @@ export class Slab implements VolumeLike {
   /** the zarr ids of the members */
   ids: string[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
-  even(field: { correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array }): Slab;
+  even(field: EvenValues): Slab;
+  /** the box as 16-bit counts, what the viewer shows */
+  counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
   /** the seam correction, set only once every pair was estimated */
   seam?: Map<number, unknown>;
   setSeams(on: boolean, signal?: AbortSignal): Promise<void>;
