@@ -245,8 +245,9 @@ interface AssetRow {
 export type EvenAnswer = { field: EvenField; reason: null } | { field: null; reason: string; /** worth asking again */ retry?: boolean };
 
 /**
- * The fields of this site (`base`: the site root). Files are fetched when a slab first asks for them, and kept; a failed fetch is
- * an answer with a reason for this time only, and is tried again when asked next.
+ * The fields of this site (`base`: the site root). Files are fetched when a slab first asks for them, and kept. A read that still
+ * fails after its retries is an answer with `retry`: it says nothing about the slab, so the page must not show the stored values
+ * as the corrected ones, and asks again.
  */
 export class EvenFields {
   private index: Promise<Record<string, 1 | string>> | null = null;
@@ -255,10 +256,20 @@ export class EvenFields {
     private readonly base: string,
     private readonly assets: () => Promise<readonly AssetRow[]>,
   ) {}
+  /** ms before each new try of a failed read */
+  static retryDelays = [300, 1000, 3000];
   private async json(path: string): Promise<unknown> {
-    const r = await fetch(new URL('illumination/' + path, this.base));
-    if (!r.ok) throw new Error(`illumination/${path}: HTTP ${r.status}`);
-    return r.json();
+    for (const wait of [...EvenFields.retryDelays, null]) {
+      try {
+        const r = await fetch(new URL('illumination/' + path, this.base));
+        if (!r.ok) throw new Error(`illumination/${path}: HTTP ${r.status}`);
+        return await r.json();
+      } catch (e) {
+        if (wait === null) throw e;
+        await new Promise((res) => setTimeout(res, wait));
+      }
+    }
+    return null; // not reached
   }
   async of(strips: readonly StripGeometry[]): Promise<EvenAnswer> {
     const no = (reason: string): EvenAnswer => ({ field: null, reason });

@@ -23,7 +23,8 @@ const setEven = (page, on) => page.evaluate((v) => { const e = document.getEleme
 // one 128 x 128 x 32 chunk of the slab on screen at level 5, as Neuroglancer gets it (through the service worker)
 const chunk = (page) => page.evaluate(async () => {
   const u = window.__shell.hook().core.layerSourceUrls().find((q) => /\/slab\//.test(q)).replace('precomputed://', '');
-  const r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`), a = new Uint16Array(await r.arrayBuffer());
+  const r = await document.getElementById('ng').contentWindow.fetch(`${u}/5/640-768_128-256_0-32`); if (r.status !== 200) return { status: r.status };
+  const a = new Uint16Array(await r.arrayBuffer());
   let s = 0, zeros = 0; for (const v of a) { s += v; if (!v) zeros++; } return { status: r.status, n: a.length, mean: s / a.length, zeros };
 });
 const view = (page) => page.evaluate(() => { const s = window.__shell.hook().viewState(); return JSON.stringify([s.position, s.crossSectionScale]); });
@@ -56,12 +57,30 @@ await p2.close();
 const old = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')); delete old.ui.even; old.ui.seams = true;
 const p3 = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(old).replaceAll('~e"', '~s"')));
 t = await note(p3, 'former seam correction');
-const c3 = await chunk(p3); check('a link with the former seam option opens and shows it, with a note', (await urls(p3)).some((u) => u.endsWith('~s')) && c3.status === 200 && c3.mean > 0 && /former seam correction/.test(t), JSON.stringify(c3) + ' ' + t);
+const c3 = await chunk(p3); check('... and the note says that models and Python read the seam-corrected values', /read these seam-corrected values/.test(t) && !/read the stored values/.test(t) && await p3.evaluate(async () => (await import('./core.js')).imageSource(window.__shell.hook().core.layers()).seams), t);
+check('a link with the former seam option opens and shows it, with a note', (await urls(p3)).some((u) => u.endsWith('~s')) && c3.status === 200 && c3.mean > 0 && /former seam correction/.test(t), JSON.stringify(c3) + ' ' + t);
 await p3.close();
 
 const p4 = await open(link({ ...HELD, mode: 'slab', even: true })); t = await note(p4, 'No correction');
 check('a slab without a correction: the reason is shown', /No correction for YO: held out/.test(t), t);
 await p4.close();
+const p5 = await open(link({ ...SLAB, mode: 'slab', seams: true })); t = await note(p5, 'former seam correction');
+check('a link that only asks for the former option: stored values, and the note says so', /no longer offers: the stored values are shown/.test(t) && !(await urls(p5))[0].includes('~'), t);
+await p5.close();
+
+// the site cannot serve the correction for a while: nothing is shown as corrected that is not, and it comes back by itself
+{ let down = true;
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), p6 = await ctx.newPage();
+  await ctx.route(/illumination\/index\.json/, (r) => (down ? r.fulfill({ status: 503, body: '' }) : r.continue()));
+  await p6.goto(link({ ...SLAB, mode: 'slab', even: true }));
+  await p6.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 });
+  t = await note(p6, 'could not be read'); const c6 = await chunk(p6);
+  check('the correction cannot be read: the request fails (503), no stored values under ~e, and the note says so', c6.status === 503 && /could not be read.*tried again/.test(t), JSON.stringify({ status: c6.status }) + ' ' + t);
+  down = false; t = await note(p6, 'models and Python'); const again = await chunk(p6);
+  check('once it can be read: corrected values, and the note follows', again.mean === even.mean && /read the stored values/.test(t) && !/could not be read/.test(t), JSON.stringify(again) + ' ' + t);
+  const drawn = () => p6.evaluate(() => document.getElementById('ng').contentWindow.viewer.isReady());
+  let ok = false; for (let i = 0; i < 60 && !(ok = await drawn()); i++) await p6.waitForTimeout(1000);
+  check('... and the picture loads without a reload', ok); await p6.screenshot({ path: path.join(SHOTS, 'even_recovered.png') }); await ctx.close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

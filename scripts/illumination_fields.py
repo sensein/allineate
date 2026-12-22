@@ -3,7 +3,7 @@ under demo/illumination/, and index.json, which names every acquisition and why 
 
     python scripts/illumination_fields.py fit   --work DIR [sub-MITU01:128:YO[:session] ...]
     s5cmd --no-sign-request run DIR/level2.txt
-    python scripts/illumination_fields.py write --work DIR --out demo/illumination [--commit HASH]
+    python scripts/illumination_fields.py write --work DIR --out demo/illumination
 
 ``fit`` reads level 5 (over HTTP, or from the local copy named in DANDI_ZARR) and estimates the model; it also lists the few
 level-2 chunks that ``write`` needs for the fine rows. Held-out tissue is never read: it is listed in the index only.
@@ -11,6 +11,7 @@ Positions, layers and repeated strips are handled by ``load`` in illumination_ev
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import pickle
@@ -48,6 +49,17 @@ def archive_name(cache, k):
         if r.get("zarr") in ids:
             return re.search(r"_sample-(.+?)_stain-(.+?)_run-", r["path"]).groups()
     raise ValueError("its strips are not in the archive any more")
+
+
+def code():
+    """Git blob ids of the code that makes the files: `git log --find-object=<id>` finds the commit on any branch."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = {}
+    for f in ("src/hwseg/illumination.py", "scripts/illumination_eval.py", "scripts/illumination_fields.py"):
+        with open(os.path.join(here, "..", f), "rb") as h:
+            b = h.read()
+        out[f] = hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest()
+    return out
 
 
 def reason(e):
@@ -122,7 +134,7 @@ def write(a):
             index[name] = r.get("error") or r["layers"][0]["error"]
             continue
         doc = dict(version=1, acquisition=dict(zip(("sub", "session", "sample", "stain"), k)),
-                   made=dict(code="scripts/illumination_fields.py", commit=a.commit, level=5, fine_level=FINE,
+                   made=dict(git_blobs=code(), level=5, fine_level=FINE,
                              face_step_um=a.step, data="DANDI:000108 draft"), layers=[])
         for L in r["layers"]:
             d = dict(strips=L["strips"], positions=L["note"])
@@ -146,7 +158,6 @@ def main():
     p.add_argument("--work", required=True)
     p.add_argument("--out", default="demo/illumination")
     p.add_argument("--step", type=float, default=1000.0, help="grid of the two faces, um")
-    p.add_argument("--commit", default=None, help="commit of the code that made the files")
     p.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     a = p.parse_args()
     if a.what == "write":

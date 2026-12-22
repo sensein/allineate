@@ -58,9 +58,11 @@ function evenAnswer(z) {
   return p;
 }
 const evenSaid = new Set();
-async function evenSlab(z) {                                                     // without a usable field: the stored counts, and the reason is said once
+async function evenSlab(z) {
   const a = await evenAnswer(z); if (a.slab) return a.slab;
-  if (!evenSaid.has(z.base + a.reason)) { evenSaid.add(z.base + a.reason); say(`even illumination is not applied, the stored values are shown: ${a.reason}`); }
+  // the file could not be read: this request fails (503, which Neuroglancer tries again), it never gets stored values as corrected ones
+  if (a.retry) throw Object.assign(new Error(`even illumination: ${a.reason}`), { transient: true });
+  if (!evenSaid.has(z.base + a.reason)) { evenSaid.add(z.base + a.reason); say(`even illumination is not applied, the stored values are shown: ${a.reason}`); }   // no usable field for this slab
   return z;
 }
 
@@ -570,8 +572,8 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
-// can this slab be shown with even illumination (#236)? { ok, reason, warnings }
-window.__hwNg.even = async (ids) => { const a = await evenAnswer(await getSlab(ids, false)); return { ok: !!a.field, reason: a.reason, warnings: a.field ? a.field.warnings : [] }; };
+// can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings }
+window.__hwNg.even = async (ids) => { const a = await evenAnswer(await getSlab(ids, false)); return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
 window.__hwNg.slabDepth = async (ids) => {
   const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;

@@ -118,6 +118,8 @@ describe('when a field is applied', () => {
     vi.stubGlobal('fetch', async () =>
       up ? Response.json({ acquisitions: { 'S/1/2/YO': 'no slab found' } }) : new Response('', { status: 503 }),
     );
+    const delays = EvenFields.retryDelays;
+    EvenFields.retryDelays = [1, 1];
     const F = new EvenFields('https://h/', async () => A);
     expect(await F.of([{ id: 'zz', levels: [] }])).toMatchObject({
       field: null,
@@ -126,6 +128,12 @@ describe('when a field is applied', () => {
     expect(await F.of([{ id: 'a', levels: [] }])).toMatchObject({ field: null, retry: true });
     up = true;
     expect(await F.of([{ id: 'a', levels: [] }])).toEqual({ field: null, reason: 'no slab found' });
+    let n = 0; // one failed read is not even seen
+    vi.stubGlobal('fetch', async () =>
+      ++n < 2 ? new Response('', { status: 503 }) : Response.json({ acquisitions: { 'S/1/2/YO': 'held out' } }),
+    );
+    expect(await new EvenFields('https://h/', async () => A).of([{ id: 'a', levels: [] }])).toEqual({ field: null, reason: 'held out' });
+    EvenFields.retryDelays = delays;
   });
 });
 

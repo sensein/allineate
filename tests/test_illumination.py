@@ -1,4 +1,5 @@
 """Illumination fields of a stitched slab (issue #233) on a synthetic slab with known tissue, gains and faces."""
+import copy
 import json
 
 import numpy as np
@@ -307,14 +308,32 @@ def test_pack_gives_the_same_field_back():
     assert IL.counts16([0.0, 0.5, 0.2, 7.5, 7.4, 1e6]).tolist() == [0, 1, 1, 8, 7, 65535]
 
 
-def test_a_fit_without_any_overlap_says_so(fitted):
-    strips, _, ref = fitted
-    assert not any("no overlap" in w for w in ref.record["warnings"])
+def test_a_fit_without_any_overlap_is_refused(fitted):
+    """MITU01h3 8 LEC: without an overlap the correction put strips into an image that had none."""
+    strips, _, _ = fitted
     apart = [IL.Strip(s.vol, (0.0, i * 70 * SP[1], 0.0)) for i, s in enumerate(strips)]        # a gap of 6 rows
-    fld = IL.estimate(apart, SP)
-    assert fld.record["seams_used"] == [] and any("no overlap" in w for w in fld.record["warnings"])
-    alone = IL.estimate(strips[2:3], SP)
-    assert not any("no overlap" in w for w in alone.record["warnings"])
+    with pytest.raises(ValueError, match="no overlap"):
+        IL.estimate(apart, SP)
+    assert IL.estimate(strips[2:3], SP).record["seams_used"] == []               # one strip has no overlap to miss
+
+
+def test_bright_places_made_by_the_correction_are_found(fitted):
+    """MITU01 64 LEC: a wrong face takes the depth gain from the wrong place."""
+    strips, _, fld = fitted
+    assert fld.record["created_share"] == 0 and fld.record["warnings"] == []
+    f = copy.deepcopy(fld)
+    f.depth = np.linspace(1.5, -1.5, len(f.depth))
+    f.top_um[:, :60] -= 0.45 * fld.record["thickness_um"]
+    f.bottom_um[:, :60] -= 0.45 * fld.record["thickness_um"]
+    created, unsure, spread = IL._created(f, strips)
+    assert created > IL.MAX_CREATED and unsure >= created and spread > np.log(2)
+
+
+def test_specks_do_not_move_the_faces():
+    m = np.zeros((40, 60), bool)
+    m[5:30, 5:40] = True
+    m[35:37, 50:52] = True
+    assert (IL._large(m, 20) == (m & (np.arange(60) < 45))).all() and IL._large(m, 1e6).sum() == 25 * 35
 
 
 def test_correct_keeps_data_above_zero(fitted):

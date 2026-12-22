@@ -167,7 +167,7 @@ var EvenField = class {
     return out;
   }
 };
-var EvenFields = class {
+var EvenFields = class _EvenFields {
   constructor(base, assets) {
     this.base = base;
     this.assets = assets;
@@ -176,10 +176,20 @@ var EvenFields = class {
   assets;
   index = null;
   files = /* @__PURE__ */ new Map();
+  /** ms before each new try of a failed read */
+  static retryDelays = [300, 1e3, 3e3];
   async json(path) {
-    const r = await fetch(new URL("illumination/" + path, this.base));
-    if (!r.ok) throw new Error(`illumination/${path}: HTTP ${r.status}`);
-    return r.json();
+    for (const wait of [..._EvenFields.retryDelays, null]) {
+      try {
+        const r = await fetch(new URL("illumination/" + path, this.base));
+        if (!r.ok) throw new Error(`illumination/${path}: HTTP ${r.status}`);
+        return await r.json();
+      } catch (e) {
+        if (wait === null) throw e;
+        await new Promise((res) => setTimeout(res, wait));
+      }
+    }
+    return null;
   }
   async of(strips) {
     const no = (reason) => ({ field: null, reason });
