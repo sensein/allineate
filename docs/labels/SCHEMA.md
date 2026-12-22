@@ -169,9 +169,15 @@ may be used.
 (pyramid level), `dandiset`, `asset` (DANDI path or id), and optionally `snapshot_id` (a view id in the snapshot bank,
 issue #8). Arrays in one document all share this shape.
 
-`pixel_axes` (optional, a list of `z`, `y`, `x`): axes whose voxel size is not known, for an image opened from another dandiset
-(issue #269). On these axes the spacing is 1 per pixel of the image, and every `_um` value counts pixels, not micrometres. When
-the size is given later in the page, the coordinates are worked out again and the shapes stay at their pixels.
+`pixel_axes` (optional, a list of `z`, `y`, `x`): the axes whose voxel size is not known, for an image from "Open data"
+(issue #269). On these axes one unit is one pixel of the image, so every `_um` value counts pixels, not micrometers. Absent:
+all values are micrometers. A program that uses lengths or areas must look at it.
+
+- When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
+  pixels. The same happens when such a file is loaded on the image with another pixel size.
+- `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
+- `asset` is then the id of the image: `f` and 64 hexadecimal digits. The project file lists its assets under `sources`.
+- Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files
 
