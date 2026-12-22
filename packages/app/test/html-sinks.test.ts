@@ -1,13 +1,15 @@
 // No HTML string sinks in the page (security review F9, issue #74). Status lines, layer names, Python output and, later, peer
-// names and messages reach the page's panels; written through innerHTML they would be parsed as markup. The packages are
-// covered by ESLint rules (eslint.config.js); the pilot modules in demo/ are not linted yet, so this test scans them. The scan
-// is a line regex, so it is strict on purpose: the sink names may not appear in a page source at all (a property, a bracket, a
-// string or a comment; say "HTML string sink" in prose), and no write() or writeln() call is allowed on any receiver.
+// names and messages reach the page's panels; written through innerHTML they would be parsed as markup. ESLint refuses the
+// sinks in packages/ and in the page sources in demo/ (eslint.config.js), in the same blocks as the code-from-strings rules of
+// #107: flat config replaces a rule two entries set for the same file, so the last part checks that both families fire in a
+// page source and in a package. The line scan below also covers demo/*.html, which ESLint does not lint, and it is strict on
+// purpose: the sink names may not appear in a page source at all (a property, a bracket, a string or a comment; say "HTML
+// string sink" in prose), and no write() or writeln() call is allowed on any receiver.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SINK = /\b(innerHTML|outerHTML|insertAdjacentHTML)\b|\.\s*write(ln)?\s*\(|\[\s*(['"`])write(ln)?\3\s*\]/;
@@ -83,28 +85,98 @@ describe('HTML string sinks', () => {
     ])
       expect(SINK.test(s), s).toBe(false);
   });
+});
 
-  it('ESLint refuses them in packages/', async () => {
+const PAGE = 'demo/shell.js'; // a page source, typed from tsconfig.demo.json
+const PKG = 'packages/app/src/modes/dom.ts'; // a package module, typed from tsconfig.json
+const CODE_FROM_STRINGS = ['no-eval', 'no-new-func', 'no-implied-eval', '@typescript-eslint/no-implied-eval'];
+const SINK_RULES = ['no-restricted-properties', 'no-restricted-syntax'];
+
+describe('ESLint refuses the sinks in packages/ and in the page sources', () => {
+  let eslint: ESLint;
+  beforeAll(() => {
+    // the text is linted under the name of a real file: keep typescript-eslint following the text, not the file on disk (see
+    // no-code-from-strings.test.ts)
+    process.env.TSESTREE_SINGLE_RUN = 'false';
+    eslint = new ESLint({ cwd: ROOT });
+  });
+  /** the lines each rule reports in `code` linted as `file` (a parse error fails the test) */
+  const lint = async (code: string, file: string) => {
+    const [r] = await eslint.lintText(`${code}\nexport {};\n`, { filePath: path.join(ROOT, file) });
+    const fatal = r!.messages.filter((m) => m.fatal).map((m) => m.message);
+    expect(fatal, file).toEqual([]);
+    return (rule: string) => [...new Set(r!.messages.filter((m) => m.ruleId === rule).map((m) => m.line))];
+  };
+  /** rule -> [severity, ...options] in the configuration ESLint computes for a file */
+  const rulesFor = async (file: string) =>
+    ((await eslint.calculateConfigForFile(path.join(ROOT, file))) as { rules: Record<string, [number, ...unknown[]]> }).rules;
+
+  for (const file of [PAGE, PKG])
+    it(`each spelling of a sink in ${file}`, async () => {
+      const code = [
+        "const e = document.createElement('div');",
+        "e.innerHTML = '<b>x</b>';",
+        "e.insertAdjacentHTML('beforeend', 'y');",
+        'console.log(e.outerHTML);',
+        "document.write('z');",
+        "e.textContent = '<b>x</b>';",
+        "e['innerHTML'] = 'a';",
+        "Reflect.set(e, 'outerHTML', 'b');",
+        "Object.assign(e, { innerHTML: 'c' });",
+        "window.document.write('d');",
+        "const doc = document; doc.writeln('e');",
+        "const f = document.createElement('iframe'); f.contentDocument?.write('g');",
+        "document['write']('h');",
+        'const writer = new WritableStream().getWriter(); void writer.write(1);',
+      ].join('\n');
+      const lines = await lint(code, file);
+      expect(lines('no-restricted-properties')).toEqual([2, 3, 4, 5, 7, 13]);
+      expect(lines('no-restricted-syntax')).toEqual([5, 7, 8, 9, 10, 11, 12, 13]);
+    });
+
+  // positive controls of both families in one file: if one block replaced the other's rules, a family would go quiet
+  for (const file of [PAGE, PKG])
+    it(`the code-from-strings rules and the sink rules both fire in ${file}`, async () => {
+      const code = [
+        'const s = String(1);',
+        'eval(s);',
+        'document.body.innerHTML = s;',
+        'new Function(s)();',
+        'document.write(s);',
+        'setTimeout("run()", 10);',
+        "Reflect.set(document.body, 'outerHTML', s);",
+      ].join('\n');
+      const lines = await lint(code, file);
+      expect(lines('no-eval')).toEqual([2]);
+      expect(lines('no-new-func')).toEqual([4]);
+      expect(lines('@typescript-eslint/no-implied-eval')).toEqual([4, 6]);
+      expect(lines('no-implied-eval')).toEqual([6]);
+      expect(lines('no-restricted-properties')).toEqual([3, 5]);
+      expect(lines('no-restricted-syntax')).toEqual([5, 7]);
+    });
+
+  // a module added to packages/ later (packages/app/src/probe.ts does not exist) gets the same rules
+  for (const file of [PAGE, PKG, 'packages/app/src/probe.ts'])
+    it(`one no-restricted-properties list (document.write and the sinks) in the configuration of ${file}`, async () => {
+      const rules = await rulesFor(file);
+      for (const rule of [...CODE_FROM_STRINGS, ...SINK_RULES]) expect(rules[rule]?.[0], rule).toBe(2);
+      const restricted = (rules['no-restricted-properties']!.slice(1) as { object?: string; property: string }[]).map(
+        (o) => `${o.object ?? '*'}.${o.property}`,
+      );
+      expect(restricted).toEqual(['document.write', 'document.writeln', '*.innerHTML', '*.outerHTML', '*.insertAdjacentHTML']);
+    });
+
+  it('text and other write() calls pass', async () => {
     const code = [
       "const e = document.createElement('div');",
-      "e.innerHTML = '<b>x</b>';",
-      "e.insertAdjacentHTML('beforeend', 'y');",
-      'console.log(e.outerHTML);',
-      "document.write('z');",
       "e.textContent = '<b>x</b>';",
-      "e['innerHTML'] = 'a';",
-      "Reflect.set(e, 'outerHTML', 'b');",
-      "Object.assign(e, { innerHTML: 'c' });",
-      "window.document.write('d');",
-      "const doc = document; doc.writeln('e');",
-      "const f = document.createElement('iframe'); f.contentDocument?.write('g');",
-      "document['write']('h');",
+      "e.replaceChildren(document.createElement('b'));",
       'const writer = new WritableStream().getWriter(); void writer.write(1);',
-      '',
+      "const mode = 'write'; console.log(mode, e.innerText);",
     ].join('\n');
-    const [r] = await new ESLint({ cwd: ROOT }).lintText(code, { filePath: path.join(ROOT, 'packages/app/src/probe.ts') });
-    const lines = (rule: string) => [...new Set(r!.messages.filter((m) => m.ruleId === rule).map((m) => m.line))];
-    expect(lines('no-restricted-properties')).toEqual([2, 3, 4, 5, 7, 13]);
-    expect(lines('no-restricted-syntax')).toEqual([5, 7, 8, 9, 10, 11, 12, 13]);
+    for (const file of [PAGE, PKG]) {
+      const lines = await lint(code, file);
+      for (const rule of [...CODE_FROM_STRINGS, ...SINK_RULES]) expect(lines(rule), `${rule} in ${file}`).toEqual([]);
+    }
   });
 });

@@ -45,7 +45,7 @@ FIXTURES = {
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
     "packages/runtime/test/remote-code.test.ts": {"demo/a.js"},  # an example module path for the remote-code check
     "packages/app/test/no-code-from-strings.test.ts": {"demo/ng/main.bundle.js"},  # built at site assembly, not linted
-    "packages/app/test/html-sinks.test.ts": {"packages/app/src/probe.ts"},  # the made-up file the sink rules lint a snippet as
+    "packages/app/test/html-sinks.test.ts": {"packages/app/src/probe.ts"},  # a made-up module: its ESLint config has the sink rules
 }
 
 
