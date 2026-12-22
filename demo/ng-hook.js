@@ -128,7 +128,7 @@ if ('serviceWorker' in navigator) {
     },
   });
 }
-const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };
+const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer);
 // volumes of the state that do not carry this page's token (ng-token.js did not run, or could not read the hash): point them here
@@ -137,7 +137,14 @@ if (coreSourceUrls(core.layers()).some((u) => { const v = volumeIdOf(u); return 
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
-box.innerHTML = '<b>allineate</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that have not passed the acceptance gates (failed one, or not yet run)"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
+const checkbox = (id, text, title) => { const l = el('label', '', Object.assign(el('input'), { type: 'checkbox', id }), text); if (title) l.title = title; return l; };
+box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), Object.assign(el('select'), { id: 'hw-m' }), ' ',
+  checkbox('hw-exp', ' experimental', 'show models that have not passed the acceptance gates (failed one, or not yet run)'),
+  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
+  Object.assign(el('select', '', ...[[1, '1 plane (2-D)'], [5, '5 planes'], [9, '9 planes'], [15, '15 planes'], [25, '25 planes']].map(([v, t]) => new Option(t, String(v), v === 9, v === 9))),
+    { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
+  Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
+  Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
