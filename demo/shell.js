@@ -9,6 +9,7 @@ import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyU
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
+import { EvenFields, evenState } from './illumination.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, planeLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
@@ -76,7 +77,8 @@ const channels = installChannels({
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
-$('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels: every mode that views the image shows it
+$('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put its switch (#evenctl) in the top bar
+const evenFiles = new EvenFields(new URL('./', location.href).href, async () => assets);
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
   const was = $('stain').value, keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
   const has = (id, v) => [...$(id).options].some((x) => x.value === v);
@@ -154,8 +156,8 @@ function clearView(waiting) {
   opens++; current = null; leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
-  channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; nameNote = '';
-  for (const id of ['evennote', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
+  channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
+  for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
   document.body.classList.remove('hw-image', 'hw-cut'); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
@@ -195,7 +197,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
-    if (at.mode !== 'slab') at.strip ||= rows[0].zarr;
+    if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else if (slabValues()) evenFiles.prefetch(rows[0].zarr);   // so that the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
@@ -349,7 +351,7 @@ function updateInfo() {
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
   const vis = visibleRow(h);
   if (vis) rows.push(['Visible', vis]);
-  if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
+  if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.read ? `, read the ${h.last.read === 'seams' ? 'seam-corrected' : 'stored'} values` : ''}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
   $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
 }
 
@@ -422,31 +424,45 @@ $('fit').onclick = () => leave(pickers(), () => open());
 // ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
 const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'For looking only: models and Python read the stored values.';
-const EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
+const READING = 'reading…', EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
+let evenAgain = false;                                                          // the next look at the layers only asks again
 let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
 const slabLayers = (h) => h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => {
   const s = l.source, v = volumeIdOf(typeof s === 'string' ? s : (s && s.url) || ''), slab = v && v.which === 'slab' && parseSlabId(v.id);
   return slab ? [{ name: l.name, ...slab }] : [];
 });
-let evenKey = '', evenView = null;
-const evenSay = (text, state) => { $('evennote').textContent = text; $('evennote').dataset.state = state; };
+let evenKey = '', evenView = null, evenAsked = false;                          // evenAsked: switched while the viewer was starting
+function evenSay(text, slabs) {
+  const s = evenState(slabs), reads = slabs.some((q) => q.seams) ? 'Reads the seam-corrected values.' : s.state === 'even' || s.state === 'some' ? 'Reads the stored values, not the even image on screen.' : 'Reads the stored values.';
+  $('evennote').textContent = text; $('evenstate').textContent = s.text; $('evenstate').dataset.state = s.state;
+  $('modelreads').textContent = $('pyreads').textContent = reads;
+}
+function swapEven(h) {
+  const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
+  h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
+}
 async function updateEven(h) {
   const on = slabLayers(h), key = JSON.stringify(on), fresh = h !== evenView;
   if (!fresh && key === evenKey) return;
   evenKey = key; evenView = h;
-  if (fresh && on.some((s) => s.even)) $('even').checked = true;                  // a link that shows it
+  if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
+  if (fresh && on.length) $('even').checked = on.some((s) => s.even);            // the switch says what the layers show
   updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
-  if (!on.length) return evenSay('For the whole slab only.', 'none');
-  const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, reason: e.message, warnings: [] })) })));
+  if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
+  if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
+  evenAgain = false;
+  const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, failed: true, reason: e.message.replace(/; try again$/, ''), warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
-  const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
-  const lines = no.map((s) => (s.retry ? `${stain(s)}: ${s.reason}. ${s.even ? 'It is tried again; switch even illumination off to see the stored values.' : 'It is tried again.'}`
+  const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, slabs = answers.map((s) => ({ ...s, stain: stain(s) })), no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
+  const lines = no.map((s) => (s.failed ? `The picture of ${stain(s)} could not be loaded: ${s.reason}. Reload the page to try again.` : s.retry ? `${stain(s)}: ${s.reason}. ${s.even ? 'It is tried again; switch even illumination off to see the stored values.' : 'It is tried again.'}`
     : `No correction for ${stain(s)}: ${s.reason}. Its stored values are shown.`));
-  if (no.some((s) => s.retry)) setTimeout(() => { if (key === evenKey) evenKey = ''; }, EVEN_AGAIN);   // the next poll asks again
+  if (no.some((s) => s.retry)) setTimeout(() => { if (key === evenKey) { evenKey = ''; evenAgain = true; } }, EVEN_AGAIN);   // the next poll asks again
   if (on.some((s) => s.seams)) lines.push('This link shows the former seam correction, which the page no longer offers. Models and Python read these seam-corrected values too. Switch even illumination on, or on and off, to leave it.');
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
-  evenSay(lines.join(' '), no.length === on.length ? 'none' : on.some((s) => s.even) ? 'on' : 'off');
+  const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
+  if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
+  evenSay(lines.join('\n'), slabs);
 }
 // Two stains of one acquisition are shown where the archive states that they are. Those positions can disagree by millimeters; the
 // page says so and moves nothing (the measured places are in docs/models/runs/stack/slabs.json).
@@ -481,10 +497,15 @@ async function updateDepth(h) {                                                 
 $('slabmid').onclick = async () => { const h = hook(), d = h && h.ready && await firstField(h); if (d) h.core.moveTo({ z: Math.round(d.middle) }); };
 $('even').onchange = () => {
   askedSeams = false;
-  const h = hook(); if (!(h && h.ready) || !slabLayers(h).length) return;         // a view that is still opening, or one strip: the next slab takes it
-  const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
-  h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
+  const h = hook(); if (!(h && h.ready)) { evenAsked = true; return; }            // the viewer takes it when it has started
+  if (slabLayers(h).length) swapEven(h);                                         // one strip: the next slab takes it
 };
+const toggleEven = () => { $('even').checked = !$('even').checked; $('even').onchange(); };
+const showEven = (on) => { $('evenpop').hidden = !on; $('evenstate').setAttribute('aria-expanded', String(on)); };
+$('evenstate').onclick = () => showEven($('evenpop').hidden);
+$('evenctl').onkeydown = (e) => { if (e.key === 'Escape' && !$('evenpop').hidden) { showEven(false); $('evenstate').focus(); } };
+document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.target)) showEven(false); });
+window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
 const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
@@ -522,7 +543,7 @@ $('copy').onclick = async () => {
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
     }
     const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u); lastCopied = u;
-    banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
     else if (!hasPython(c)) banner.log(`the link carries ${describeLink(c).join('; ')}`);
@@ -817,7 +838,7 @@ function applyUi(ui, pick = {}) {
   $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-  $('even').checked = !!ui.even; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
+  $('even').checked = pick.even ?? !!ui.even; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
@@ -857,7 +878,10 @@ function named(saved) {
 }
 const ui = shared && shared.ui || {};
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
-const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
+// Even illumination is on for a new visit (#273). An address that names a view opens as stored unless it says otherwise: a link
+// with ui.even, or ?even=1 next to ?sample= or ?channels=.
+const namesView = shared || H.get('id') || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
+const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') ? q.get('even') === '1' : !namesView });
 if (shared && shared.ng) viewSource = 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
@@ -875,7 +899,7 @@ async function openSample(o) {
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.name, ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
-window.__shell = { open, openSample, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { toggleEven, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

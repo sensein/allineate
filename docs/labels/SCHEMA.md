@@ -130,6 +130,10 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
+`properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
+`stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `params` is free-form, so
+no version changes. Absent: not known, as in every shape drawn before.
+
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
 may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps

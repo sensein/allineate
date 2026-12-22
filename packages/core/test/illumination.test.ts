@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Slab, Zarr } from '@legacy/zarr.js';
 import { countsFromLog, slabVolumeId, parseSlabId, withSlabValues } from '../src/index.js';
-import { EvenField, EvenFields, type PackedFields } from '../src/illumination.js';
+import { EvenField, EvenFields, evenState, imageRecord, type PackedFields, type ShownImage } from '../src/illumination.js';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8')) as unknown;
 interface Case {
@@ -182,6 +182,41 @@ describe('the volume id of an even slab', () => {
     expect(withSlabValues(u + '~s', 'even')).toBe(u + '~e');
     expect(withSlabValues(u + '~e', false)).toBe(u);
     expect(withSlabValues('zarr://https://h/x', 'even')).toBe('zarr://https://h/x');
+  });
+});
+
+describe('what is on screen (#273)', () => {
+  const s = (stain: string, o: Partial<ShownImage> = {}): ShownImage => ({ stain, even: true, seams: false, ok: true, ...o });
+  it('names the state per stain', () => {
+    const none = s('LEC', { ok: false });
+    expect(evenState([s('YO'), s('NN')])).toEqual({ state: 'even', text: 'even' });
+    expect(evenState([s('YO'), none])).toEqual({ state: 'some', text: 'even: YO' });
+    expect(evenState([s('YO', { even: false }), none])).toEqual({ state: 'stored', text: 'stored' });
+    expect(evenState([none])).toEqual({ state: 'none', text: 'no correction' });
+    expect(evenState([s('YO', { ok: false, retry: true })]).state).toBe('wait');
+    expect(evenState([s('YO', { ok: false, failed: true })])).toEqual({ state: 'wait', text: 'not loaded' });
+    expect(evenState([]).state).toBe('none');
+  });
+  it('records what a label was drawn on', () => {
+    expect(imageRecord([s('YO')])).toBe('even');
+    expect(imageRecord([s('YO', { ok: false })])).toBe('stored'); // the switch is on, but this slab has no correction
+    expect(imageRecord([s('YO'), s('LEC', { ok: false })])).toBe('mixed');
+    expect(imageRecord([s('YO', { even: false, seams: true })])).toBe('seams');
+    expect(imageRecord([s('YO', { ok: false, retry: true })])).toBeNull();
+    expect(imageRecord([s('YO', { even: false, ok: false, failed: true })])).toBeNull(); // no picture at all
+    expect(imageRecord([])).toBeNull();
+  });
+});
+
+describe('a strip without image data', () => {
+  it('is accepted when the file lists it as empty, and keeps its zeros', () => {
+    const d = doc('MITU01_20220321h14m52s06_23_NN.json');
+    const strips = d.layers[0]!.strips.map((q) => ({ id: q.zarr, levels: [{ sp: q.voxel_um, tr: q.origin_um, shape: [1, 1, 1] }] }));
+    const all = [...strips, { ...strips[0]!, id: d.empty![0]!.zarr }];
+    const f = new EvenField(d);
+    expect(f.mismatch(all)).toBeNull();
+    expect([...f.corrected(d.empty![0]!.zarr, [1, 1, 1], [0, 1, 0, 1, 0, 2], new Uint16Array(2))]).toEqual([0, 0]);
+    expect(new EvenField({ ...d, empty: [] }).mismatch(all)).toMatch(/leaves out/);
   });
 });
 
