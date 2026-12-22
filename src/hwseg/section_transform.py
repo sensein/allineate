@@ -3,14 +3,19 @@
 Frames, all in millimeters:
 
 * **photo** ``(x, y)``: x right, y down, from the corner of the first pixel, measured on the ruled mat (one square = 2 mm).
-  ``x = (column + 0.5) * mm_per_px[0]``, ``y = (row + 0.5) * mm_per_px[1]`` for the stored 4032 x 3024 photo.
-* **slab** ``(x, y)``: x along the strips, y across them, from the corner of the slab's first voxel (smallest strip origin),
-  on the surface halfway between the slab's two faces (``hwseg.illumination.sheet``, depth 0.5).
+  ``x = (column + 0.5) * mm_per_px[0]``, ``y = (row + 0.5) * mm_per_px[1]`` for the stored 4032 x 3024 photo (``photo_mm``).
+  Pixels are meant as stored: most photos carry an EXIF orientation (6, in two of them 8), which viewers apply; do not.
+* **slab** ``(x, y)``: x along the strips, y across them, from the corner of the slab's first voxel (smallest strip origin,
+  ``origin_um``), on the surface halfway between the slab's two faces (``hwseg.illumination.sheet``, depth 0.5). For voxel
+  ``i`` of a strip at any level: ``x_mm = (translation_x - origin_x + (i + 0.5) * scale_x) / 1000``, the same for y
+  (``slab_mm``). The translation is the corner of the strip's first voxel: in the files all levels share one translation
+  and each is the block mean of the one before. **Depth in the slab is not mapped**; the transform holds for that surface.
 * **mri** ``(R, A, S)``: scanner coordinates of the EPIC flip-2 volume of DANDI:000026, sub-KC001 (the NIfTI affine).
 
 Transforms map points from the photo: ``mri = P @ [x', y', 1]`` with ``(x', y') = (x, y) + u(x, y)``, where ``u`` is the optional
 in-plane displacement of the diffeomorphic step (bilinear on a regular grid, constant beyond it). The slab has the same form
-with a 2 x 3 matrix. Inverses are found by fixed-point iteration, which converges because the displacement folds nowhere."""
+with a 2 x 3 matrix. Inverses are found by fixed-point iteration. It converges where the gradient of the displacement is
+below 1 (here it is at most 0.50); if it does not settle, an error is raised."""
 from __future__ import annotations
 
 import json
@@ -51,15 +56,17 @@ class Link:
         q = xy if self.field is None else xy + self.field(xy)
         return q @ self.matrix[:, :2].T + self.matrix[:, 2]
 
-    def inverse(self, p, iterations=100):
-        """Photo point of a slab point, or of the point of the section's plane nearest to an MRI point."""
+    def inverse(self, p, iterations=200, tolerance_mm=1e-6):
+        """Photo point of a slab point, or of the point of the section's plane nearest to an MRI point (see ``off_plane``)."""
         q = (np.asarray(p, float) - self.matrix[:, 2]) @ np.linalg.pinv(self.matrix[:, :2]).T
         if self.field is None:
             return q
         x = q.copy()
         for _ in range(iterations):
-            x = q - self.field(x)
-        return x
+            x, old = q - self.field(x), x
+            if np.abs(x - old).max(initial=0.0) < tolerance_mm:
+                return x
+        raise ValueError("the inverse did not settle: the displacement changes too fast")
 
     def off_plane(self, p):
         """Signed distance (mm) of MRI points from the section's plane."""
@@ -86,7 +93,19 @@ class Sections:
             return cls(json.load(h))
 
     def slab_to_mri(self, sample, xy):
+        """MRI points of slab points on the surface halfway between the faces."""
         return self.mri[sample].forward(self.slab[sample].inverse(xy))
 
     def mri_to_slab(self, sample, ras):
-        return self.slab[sample].forward(self.mri[sample].inverse(ras))
+        """(slab points, distance of the MRI points from the section's plane in mm). A slab is about 1 mm thick, so points
+        farther than about 0.5 mm from the plane are not in it, whatever the first value says."""
+        return self.slab[sample].forward(self.mri[sample].inverse(ras)), self.mri[sample].off_plane(ras)
+
+    def photo_mm(self, sample, column_row):
+        """Photo frame of pixels (column, row) of the stored photo."""
+        return (np.asarray(column_row, float) + 0.5) * np.asarray(self.record["sections"][sample]["mm_per_px"])
+
+    def slab_mm(self, sample, index_xy, translation_um, scale_um):
+        """Slab frame of voxels (x, y) of a strip, from the translation and scale (z, y, x) of its OME-Zarr level."""
+        o, t, s = (np.asarray(v, float)[[2, 1]] for v in (self.record["sections"][sample]["slab"]["origin_um"], translation_um, scale_um))
+        return (t - o + (np.asarray(index_xy, float) + 0.5) * s) / 1000

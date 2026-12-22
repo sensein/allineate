@@ -41,8 +41,11 @@ def test_round_trips(sections):
     for s in sections.slab:
         q = sections.slab[s].forward(p)
         r = sections.slab_to_mri(s, q)
-        assert np.abs(sections.mri_to_slab(s, r) - q).max() < 1e-3
-        assert np.abs(sections.mri[s].off_plane(r)).max() < 1e-6
+        back, off = sections.mri_to_slab(s, r)
+        assert np.abs(back - q).max() < 1e-3 and np.abs(off).max() < 1e-6
+        m = sections.mri[s].matrix
+        n = np.cross(m[:, 0], m[:, 1])
+        assert np.allclose(sections.mri_to_slab(s, r + 2.5 * n / np.linalg.norm(n))[1], 2.5)
 
 
 def test_no_folding_and_plausible_scale(sections):
@@ -65,3 +68,50 @@ def test_sections_follow_the_order_of_their_numbers(sections):
     k = np.array([int(q) for q in s])
     slope = np.polyfit(k, pos, 1)[0]
     assert abs(abs(slope) - 0.953) < 0.02
+
+
+# Photo pixel (3900, 2900), near the far corner, in the MRI: from the full-resolution fields, not through this module.
+FAR = {"37": [-29.95, 94.10, 11.48], "60": [-38.95, 72.30, 25.02], "73": [-46.48, 62.49, 29.38],
+       "99": [-57.68, 35.85, 37.38], "128": [-55.65, 6.21, 35.08]}
+
+# Points read by eye on the slab and on the MRI: sample, strip, level-0 voxel (x, y) of the strip, scanner R, A, S in mm.
+READ = [("60", "10", 15448, 1607, [-9.9, 57.9, -16.9]),         # callosal notch
+        ("99", "6", 31675, 1465, [15.0, 19.8, -16.1]),          # junction of sulci
+        ("128", "3", 26169, 1516, [6.7, -7.9, -8.8]),           # tip of the ventricle
+        ("37", "4", 13159, 1576, [2.5, 81.1, -20.0]),           # lower tip of a buried sulcus
+        ("73", "3", 43066, 1779, [0.8, 28.8, -61.6])]           # end of a temporal sulcus
+
+
+@pytest.mark.parametrize("sample", sorted(FAR, key=int))
+def test_photo_pixel_far_from_the_origin(sections, sample):
+    ras = sections.mri[sample].forward(sections.photo_mm(sample, [3900, 2900]))
+    assert np.linalg.norm(ras - FAR[sample]) < 0.12
+
+
+@pytest.mark.parametrize("sample,strip,i,j,ras", READ)
+def test_slab_voxel_to_mri_from_the_file_alone(sections, sample, strip, i, j, ras):
+    slab = sections.record["sections"][sample]["slab"]
+    t = next(q["translation_um"] for q in slab["strips"] if q["chunk"] == strip)
+    v = np.array(slab["voxel_um"])
+    got = sections.slab_to_mri(sample, sections.slab_mm(sample, [i, j], t, v))
+    assert np.linalg.norm(got - ras) < (1.3 if sample == "73" else 0.7)
+    coarse = sections.slab_mm(sample, [(i + 0.5) / 32 - 0.5, (j + 0.5) / 32 - 0.5], t, 32 * v)     # the same place at level 5
+    assert np.allclose(coarse, sections.slab_mm(sample, [i, j], t, v))
+
+
+def test_inverse_that_cannot_settle_is_an_error():
+    x = np.arange(12) * 2.0
+    u = np.zeros((12, 12, 2))
+    u[..., 0] = 3.0 * np.sin(x)[None]
+    with pytest.raises(ValueError, match="settle"):
+        Link(np.array([[1.0, 0, 0], [0, 1.0, 0]]), Field(2.0, u)).inverse(np.array([[9.3, 5.0], [12.1, 7.0]]))
+
+
+def test_held_out_samples_are_absent_and_the_record_is_complete(sections):
+    assert not {"155", "156", "157"} & set(sections.record["sections"])
+    assert len(sections.record["derived_from"]) == 2 and sections.record["sections"]["6"]["doubtful"]
+    for s, q in sections.record["sections"].items():
+        assert q["mri"]["score"] > 0.4, s
+        if "slab" in q:
+            assert {"origin_um", "voxel_um", "run", "strips", "stain", "session"} <= set(q["slab"])
+            assert all(t["asset"] for t in q["slab"]["strips"])

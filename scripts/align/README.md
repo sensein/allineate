@@ -7,7 +7,7 @@ These are the scripts as they were run, kept so that the numbers in [docs/models
 | Smaller copies of the MRI | `mri_small`, `mk24` |
 | Photo: scale from the mat, tissue mask, gray/white pattern | `grid`, `prep` |
 | Place and tilt of the sections by exhaustive search, mirrored control, line test | `gsearch`, `gsearch2`, `line`, `orderfig` |
-| Plane and in-plane affine per photo | `geom`, `affine` |
+| Plane and in-plane affine per photo, agreement between sections | `geom`, `affine`, `check` |
 | Slab to photo, identity test | `slab2photo`, `sgeom` |
 | Affine and diffeomorphic steps on five sections | `five` |
 | First landmarks, blind landmarks | `view5`, `view_s`, `landmarks`, `slab_landmarks`, `blind`, `blind_read` |

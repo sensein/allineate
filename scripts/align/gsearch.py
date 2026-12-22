@@ -3,6 +3,7 @@ in-plane rotation, flip and scale. Score: correlation of the locally normalised 
 import sys,json,os; pass
 from prep import *; import torch,time
 dev='cuda' if torch.cuda.is_available() else 'cpu'; PX=.96; N=256
+HELD={'155','156','157'}                       # samples reserved for a later test: never searched
 def norm3(v,m,mm,px):
     s=mm/px; f=lambda x:ndi.gaussian_filter(x,s); d=np.maximum(f(m.astype(np.float32)),1e-3); mu=f(np.where(m,v,0))/d; sd=np.sqrt(np.maximum(f(np.where(m,(v-mu)**2,0))/d,1e-8)); g=np.median(sd[m]); return np.where(m,np.clip((v-mu)/np.maximum(sd,.5*g),-2.5,2.5),0)
 def volume():
@@ -39,10 +40,12 @@ def photos():
     f=B+'data/photo_templates.npz'
     if not os.path.exists(f):
         from concurrent.futures import ProcessPoolExecutor
-        S=sorted({re.search(r'sample-(\w+)_',q)[1] for q in glob.glob(B+'data/photos/*.jpg')},key=int)
+        S=sorted({re.search(r'sample-(\w+)_',q)[1] for q in glob.glob(B+'data/photos/*.jpg')}-HELD,key=int)
         with ProcessPoolExecutor(8) as ex: P=list(ex.map(lambda_photo,S))
         np.savez_compressed(f,S=S,period=[p['period'] for p in P],**{f'L{i}':p['L'].astype(np.float16) for i,p in enumerate(P)},**{f'm{i}':p['mask'] for i,p in enumerate(P)})
-    d=np.load(f); return [(str(s),dict(L=d[f'L{i}'].astype(np.float32),mask=d[f'm{i}'])) for i,s in enumerate(d['S'])]
+    d=np.load(f)
+    if HELD&{str(s) for s in d['S']}: raise SystemExit('held-out sample among the photos')
+    return [(str(s),dict(L=d[f'L{i}'].astype(np.float32),mask=d[f'm{i}'])) for i,s in enumerate(d['S'])]
 def lambda_photo(s): return photo(s,out=.48)
 if __name__=='__main__':
     t0=time.time(); P=photos(); V=volume(); print(dev,len(P),'photos',round(time.time()-t0)); T=[(s,template(p)) for s,p in P]; TM=[(s,template(p,True)) for s,p in P]
