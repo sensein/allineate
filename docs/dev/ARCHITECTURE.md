@@ -258,7 +258,9 @@ How the hook uses it:
   exceed the cap is refused, and the run box is clipped to the level's shape once the backend has prepared the job (a box
   that does not overlap the level is refused; #112). One budget of 1 GiB (`memoryBytes`) holds the tile cache (at most
   512 MiB of its own) and the result of each run in progress: a run reserves its result's bytes, cached tiles are evicted
-  to make room, and only what other runs in progress hold can limit it; a 768 MiB result leaves the cache 256 MiB. Results
+  to make room, and only what other runs in progress hold can limit it; a 768 MiB result leaves the cache 256 MiB. A
+  regeneration paused for a run from the view keeps reserved only the labels of its finished tiles, so that run is not cut
+  short or refused for the rest, and takes the rest again when it goes on (#232). Results
   already shown are kept by the page (the segmentation store), outside this budget. Program tiles are sized for device
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
   L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs

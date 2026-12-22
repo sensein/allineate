@@ -1,20 +1,25 @@
 // Memory bounds of the runtime (issue #112): the tile cache and the results of the runs in progress share one budget (a run
 // evicts cached tiles to make room for its result instead of being refused), a first tile larger than the result cap is
-// refused, and a run box is clipped to the level's shape (one that does not overlap the level is refused).
+// refused, and a run box is clipped to the level's shape (one that does not overlap the level is refused). A run paused for
+// one that goes first keeps only what it made, so that run is not cut short or refused (issue #232).
 import { describe, expect, it } from 'vitest';
 import {
   ByteLru,
   DEFAULT_CACHE_BYTES,
   DEFAULT_LIMITS,
   DEFAULT_MEMORY_BYTES,
+  JobScheduler,
   SegRuntime,
   clampBox,
   coverage,
   describeJob,
   guardTiles,
+  isCancelled,
   planTiles,
   runJob,
   type Backend,
+  type JobContext,
+  type JobResult,
   type PreparedJob,
   type TileOutput,
 } from '../src/browser.js';
@@ -25,8 +30,8 @@ const PLANES = 4;
 /** bytes of labels of a 100 x 100 core over the 4 planes of `job` */
 const TILE = 4 * PLANES * 100 * 100;
 
-/** a backend whose tiles label their core; `bounds` is the level shape (y, x) prepare reports */
-function backend(o: { core?: number | null; bounds?: [number, number] } = {}) {
+/** a backend whose tiles label their core after `ms` (default 1); `bounds` is the level shape (y, x) prepare reports */
+function backend(o: { core?: number | null; bounds?: [number, number]; ms?: number } = {}) {
   const calls: string[] = [];
   const b: Backend & { calls: string[] } = {
     id: 'fake',
@@ -48,7 +53,7 @@ function backend(o: { core?: number | null; bounds?: [number, number] } = {}) {
       // a core outside its read box (a box past the level) is what the real backends cannot crop
       if (y0 < ry0 || y1 > ry1 || x0 < rx0 || x1 > rx1) throw new RangeError('tile core is not inside its read box');
       const nz = j.z.zB2 - j.z.zA2;
-      await new Promise((r) => setTimeout(r, 1));
+      await new Promise((r) => setTimeout(r, o.ms ?? 1));
       return { lab: new Uint32Array(nz * (y1 - y0) * (x1 - x0)).fill(1), z0: j.z.zA2, z1: j.z.zB2, n: 0 };
     },
   };
@@ -175,5 +180,185 @@ describe('one budget for the tile cache and the results of the runs in progress 
     expect(rt.cache.capacity + rt.cache.reserved).toBeLessThanOrEqual(DEFAULT_MEMORY_BYTES);
     free();
     expect(new SegRuntime({ registry: { models: [] }, workerUrl: null, modelsBase: '', memoryBytes: 1e6 }).cache.budgetBytes).toBe(1e6);
+  });
+});
+
+describe('a paused run keeps only what it made (#232)', () => {
+  const lanes = { view: 'latest', link: 'queue' } as const;
+  /** a view job: another source than the link's, so none of its tiles come from the link's in the cache */
+  const viewJob = (box: number[], extra = {}) => job(box, { src: { ids: ['view'] }, ...extra });
+  /** the cache's entries and reservations together, sampled whenever anything happens; the largest is `peak` */
+  const meter = (cache: ByteLru<TileOutput>) => {
+    const m = { peak: 0, sample: () => (m.peak = Math.max(m.peak, cache.stats.bytes + cache.stats.reserved)) };
+    return m;
+  };
+  /**
+   * a regeneration from a link (link lane, paused before each tile as the hook runs it) and a run from the view (Detect) pressed
+   * once the regeneration has `after` tiles done; both on one cache
+   */
+  async function detectDuringLink(o: { cache: ByteLru<TileOutput>; link: number[]; view: ReturnType<typeof job>; after: number }) {
+    const m = meter(o.cache);
+    const s = new JobScheduler({ lanes, onEvent: m.sample });
+    const b = backend();
+    const tile = b.runTile.bind(b);
+    b.runTile = (prep, j, t, ctx) => {
+      m.sample();
+      return tile(prep, j, t, ctx);
+    };
+    let view: Promise<JobResult> | undefined;
+    let heldPaused = -1;
+    const link = s.submit(
+      (ctx) =>
+        runJob(job(o.link), b, {
+          cache: o.cache,
+          signal: ctx.signal,
+          pause: ctx.pause,
+          onProgress: (p) => {
+            m.sample();
+            if (p.phase !== 'tile' || p.done !== o.after || view) return;
+            view = s.submit(
+              (c) => {
+                heldPaused = o.cache.stats.reserved; // the link has paused: what it still holds
+                return runJob(o.view, b, { cache: o.cache, signal: c.signal, onProgress: m.sample });
+              },
+              { lane: 'view' },
+            ).promise;
+          },
+        }),
+      { lane: 'link', priority: 1 },
+    );
+    const lr = await link.promise;
+    const vr = await view!.catch((e: unknown) => e as Error);
+    return { link: lr, view: vr, peak: m.peak, heldPaused, s };
+  }
+
+  it('fewer tiles: Detect covers its whole view beside a paused 12-tile regeneration (old: 8 of its 15 tiles)', async () => {
+    const budget = 20 * TILE;
+    const cache = new ByteLru<TileOutput>(1e12, Infinity, budget);
+    // the link's result is 12 tiles; paused after 2 it holds those 2, so Detect's 15 tiles fit (8 did when it held all 12)
+    const r = await detectDuringLink({ cache, link: [0, 300, 0, 400], view: viewJob([0, 300, 0, 500]), after: 2 });
+    expect(r.view).toMatchObject({ nTiles: 15, nUsed: 15, complete: true });
+    expect(r.heldPaused).toBe(2 * TILE);
+    expect(r.link).toMatchObject({ nTiles: 12, nUsed: 12, complete: true });
+    expect(r.s.history.find((h) => h.lane === 'link')?.pauses).toBe(1);
+    expect(r.peak).toBeLessThanOrEqual(budget);
+    expect(cache.stats.reserved).toBe(0);
+  });
+
+  it('refused: a Detect tile larger than what the paused regeneration left runs (old: run refused)', async () => {
+    const budget = 20 * TILE;
+    const cache = new ByteLru<TileOutput>(1e12, Infinity, budget);
+    // the link's result is 18 tiles, leaving 2 tiles' worth; Detect's tiles span 12 planes (3 tiles' worth each)
+    const r = await detectDuringLink({ cache, link: [0, 300, 0, 600], view: viewJob([0, 100, 0, 300], { zA2: 0, zB2: 12 }), after: 1 });
+    expect(r.view).not.toBeInstanceOf(Error);
+    expect(r.view).toMatchObject({ nTiles: 3, nUsed: 3, complete: true });
+    expect(r.link).toMatchObject({ nTiles: 18, nUsed: 18, complete: true });
+    expect(r.peak).toBeLessThanOrEqual(budget);
+    expect(cache.stats.reserved).toBe(0);
+  });
+
+  it('the budget is never exceeded across pauses and resumes; it takes its whole result again, and a cancel frees it', async () => {
+    const budget = 20 * TILE;
+    const cache = new ByteLru<TileOutput>(1e12, Infinity, budget);
+    for (let k = 0; k < 18; k++) cache.set('other' + k, { lab: new Uint32Array(TILE / 4), z0: 3, z1: 7, n: 0 }, TILE);
+    const m = meter(cache);
+    const s = new JobScheduler({ lanes, onEvent: m.sample });
+    const b = backend({ ms: 3 });
+    const held: number[] = [];
+    const views: Promise<unknown>[] = [];
+    // a 12-tile regeneration paused twice, by Detect runs of 15 and 6 tiles; the cache starts full of other tiles
+    const link = s.submit(
+      (ctx) =>
+        runJob(job([0, 300, 0, 400]), b, {
+          cache,
+          signal: ctx.signal,
+          pause: ctx.pause,
+          onProgress: (p) => {
+            m.sample();
+            if (p.phase !== 'tile') return;
+            held.push(cache.stats.reserved);
+            const box = p.done === 3 ? [0, 300, 0, 500] : p.done === 7 ? [0, 200, 0, 300] : null;
+            if (box)
+              views.push(
+                s.submit((c) => runJob(viewJob(box), b, { cache, signal: c.signal, onProgress: m.sample }), { lane: 'view' }).promise,
+              );
+          },
+        }),
+      { lane: 'link', priority: 1 },
+    );
+    const r = await link.promise;
+    await Promise.all(views);
+    expect(r).toMatchObject({ nUsed: 12, complete: true });
+    expect(s.stats.paused).toBe(2);
+    // while it runs, it holds its whole result (12 tiles), before and after each pause
+    expect(held).toEqual(Array(12).fill(12 * TILE));
+    expect(m.peak).toBeLessThanOrEqual(budget);
+    expect(cache.stats.reserved).toBe(0);
+    // a regeneration cancelled while it is paused frees what it kept
+    let v: Promise<unknown> | undefined;
+    let freed = -1;
+    const l2 = s.submit(
+      (ctx) =>
+        runJob(job([0, 300, 0, 400], { src: { ids: ['z'] } }), b, {
+          cache,
+          signal: ctx.signal,
+          pause: ctx.pause,
+          onProgress: (p) => {
+            if (p.phase === 'tile' && p.done === 2 && !v) {
+              v = s.submit(
+                async (c) => {
+                  l2.cancel('its layer was removed');
+                  await new Promise((res) => setTimeout(res, 0));
+                  freed = cache.stats.reserved;
+                  return runJob(viewJob([0, 100, 0, 100]), b, { cache, signal: c.signal });
+                },
+                { lane: 'view' },
+              ).promise;
+            }
+          },
+        }),
+      { lane: 'link', priority: 1 },
+    );
+    expect(isCancelled(await l2.promise.catch((e: unknown) => e))).toBe(true);
+    await v;
+    expect(freed).toBe(0);
+    expect(cache.stats.reserved).toBe(0);
+  });
+
+  it('runs side by side (concurrency 2): a paused run that cannot take its rest again ends there, within the budget', async () => {
+    const budget = 20 * TILE;
+    const cache = new ByteLru<TileOutput>(1e12, Infinity, budget);
+    const m = meter(cache);
+    const s = new JobScheduler({ lanes, concurrency: 2, onEvent: m.sample });
+    const link = { lane: 'link', priority: 1 };
+    let view: Promise<JobResult> | undefined;
+    const detect = (c: JobContext) =>
+      runJob(viewJob([0, 300, 0, 500]), backend({ ms: 20 }), { cache, signal: c.signal, onProgress: m.sample });
+    // R (2 tiles) and L (10 tiles) run side by side; Detect (15 slow tiles) takes L's slot and the room L left; when R ends,
+    // L goes on while Detect still holds that room
+    const r = s.submit(
+      (c) => runJob(job([0, 100, 0, 200], { src: { ids: ['r'] } }), backend({ ms: 40 }), { cache, signal: c.signal }),
+      link,
+    );
+    const l = s.submit(
+      (ctx) =>
+        runJob(job([0, 200, 0, 500]), backend(), {
+          cache,
+          signal: ctx.signal,
+          pause: ctx.pause,
+          onProgress: (p) => {
+            m.sample();
+            if (p.phase === 'tile' && p.done === 2 && !view) view = s.submit(detect, { lane: 'view' }).promise;
+          },
+        }),
+      link,
+    );
+    const [lr] = await Promise.all([l.promise, r.promise]);
+    expect(lr).toMatchObject({ nTiles: 10, nUsed: 2, skipped: 8, complete: false });
+    expect(lr.reason).toMatch(/runs in progress held the memory of its last 8 tiles/);
+    expect(lr.blocks).toHaveLength(2);
+    expect(await view).toMatchObject({ nUsed: 15, complete: true });
+    expect(m.peak).toBeLessThanOrEqual(budget);
+    expect(cache.stats.reserved).toBe(0);
   });
 });
