@@ -2,6 +2,16 @@
 import sys; B=__import__('os').environ['ALIGN_DIR'].rstrip('/')+'/'; sys.path[:0]=[B+'wt-follow/src',B+'wt-follow/scripts',B]
 from zflow import *; import illumination_eval as EV,hwseg.illumination as IL
 SPACING=.953; FACES_FROM={('10','LEC'):'NN',('20','LEC'):'NN',('53','LEC'):'NN'}; MRI='https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:'; ZIDS={l.split('\t')[1]:l.split('\t')[0] for l in list(open(B+'data/zarr/manifest.tsv'))[1:]}
+LIKE_YO={('64','NN'),('69','NN')}                                      # strips dealt out in reverse (64) or mixed order (69) across the slab; they belong where the files of YO put the same numbers
+_load=EV.load
+def _load_repaired(cache,sub,sample,stain,**k):
+    L=_load(cache,sub,sample,stain,**k)
+    if sub=='sub-MITU01' and (sample,stain) in LIKE_YO:
+        y={str(q['chunk']):q['tr'] for q in _load(cache,sub,sample,'YO',**k)}
+        for q in L: q['tr']=np.array(y[str(q['chunk'])],float); q['note']='positions of YO'
+        L=sorted(L,key=lambda q:q['tr'][1])
+    return L
+EV.load=_load_repaired
 STAIN_FIX=json.load(open(B+'rev244/stain_affine.json'))
 def slab(s,st,ses,Q,P):
     """everything needed for one slab. Q: photo mm -> slab mm (2 x 3), P: photo mm -> scanner mm (3 x 3)"""

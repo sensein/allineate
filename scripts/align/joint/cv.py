@@ -1,5 +1,8 @@
 from joint import *; import itertools,sys; from concurrent.futures import ProcessPoolExecutor
-O=own(); [O[q].pop('slab',None) for q in ('57','81')]; IN=[s for s in PASS if s!='81']; rng=np.random.default_rng(239); HELD=sorted(rng.choice(IN,18,replace=False).tolist(),key=int); TR=[s for s in IN if s not in HELD]; M={s:plane(P0[s],s=s)[1] for s in REC}; C={s:consensus(O,s) for s in REC}
+O=own(); [O[q].pop('slab',None) for q in ('57','81')];
+SWAPPED=(('150','151'),('165','166'))                          # these slabs show each other's section (place in the MRI, photo and face-to-face distance agree): their own planes belong to the other number
+for a_,b_ in SWAPPED: O[a_]['slab'],O[b_]['slab']=O[b_]['slab'],O[a_]['slab']
+IN=[s for s in PASS if s!='81']; rng=np.random.default_rng(239); HELD=sorted(rng.choice(IN,18,replace=False).tolist(),key=int); TR=[s for s in IN if s not in HELD]; M={s:plane(P0[s],s=s)[1] for s in REC}; C={s:consensus(O,s) for s in REC}
 FIT=[s for s in REC if s not in ('6','8','9','65','178','179') or s in IN]         # weak end pieces do not steer the fit
 folds=np.random.default_rng(1).permutation(len(TR))%6
 def run(hp):

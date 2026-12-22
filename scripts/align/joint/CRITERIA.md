@@ -22,3 +22,5 @@ Changes made after the review of #244, still before any joint fit was judged:
 - Held-out fifth: 18 of 92, seed 239, drawn after removing 81.
 Tue Dec 22 10:19:39 UTC 2026
 - Choice of settings (before opening the held-out slabs): the stiffest setting whose cross-validated error on the 74 training slabs is within one standard error (paired, against the best) of the best.
+
+Changed after the review of #250, after the held-out slabs had been opened: slabs 150 and 151, and 165 and 166, show each other's section, so their own planes were given to the other number. Nothing else in the fit changed. 151, 165 and 166 are among the held-out slabs.

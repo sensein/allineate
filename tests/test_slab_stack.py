@@ -14,11 +14,15 @@ SEC = Sections.load(os.path.join(RUNS, "alignment", "transforms.json"))
 def test_held_out_slabs_are_absent_and_every_slab_says_how_it_was_placed():
     s = REC["slabs"]
     assert not {"155", "156", "157"} & (set(s) | {str(q["place_as_number"]) for q in s.values()})
-    assert sum(q["passed"] for q in s.values()) == 97
-    assert {k for k, q in s.items() if q["placed_by"] == "own data, weak"} == {"50", "64", "65", "68"}
+    assert sum(q["passed"] for q in s.values()) == 98
+    assert {k for k, q in s.items() if q["placed_by"] == "own data, weak"} == {"50", "65", "68"}
     assert {k for k, q in s.items() if not q["shown"]} == {"6", "8", "9", "108", "179", "67", "88"}
     assert all(q["passed"] or q["note"] for q in s.values())
-    assert (s["57"]["place_as_number"], s["81"]["place_as_number"]) == (51, 74)        # other sections than their photos
+    other = {k: s[k]["place_as_number"] for k in ("57", "81", "150", "151", "165", "166")}          # not the section in their photo
+    assert other == {"57": 51, "81": 74, "150": 151, "151": 150, "165": 166, "166": 165}
+    assert "pull_along_normal_mm" in s["159"] and s["159"]["note"]
+    assert not {k for k, q in s.items() if abs(q.get("pull_along_normal_mm", 0)) > 0.5} - {
+        "19", "20", "22", "32", "59", "69", "97", "109", "110", "159"}
 
 
 def test_slabs_lie_in_order_and_do_not_cross():

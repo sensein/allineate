@@ -11,7 +11,7 @@
 | What | State | Loads in |
 |---|---|---|
 | Overview: MRI and all slabs of one stain | one per stain, from a merged volume of about 200 MB | 12 to 13 s |
-| Detail: one slab at full resolution, cut along its own plane | one per slab and stain (277) | 7 to 17 s |
+| Detail: one slab at full resolution, cut along its own plane | one per slab and stain (279) | 7 to 17 s |
 | Five sections as separate strips, with the MRI | [five-sections-NN.json](runs/stack/five-sections-NN.json) | 28 to 32 s |
 
 The third one uses only public data and works today in any recent Neuroglancer: paste the file into the state editor (`{}`). **The merged overviews are not public yet**, so the overview states work only where those volumes are served. They are ready for DANDI:000108 (OME-Zarr 0.6, with side files, checked with the DANDI validator) at `derivatives/slab-stack/sub-MITU01/micr/`.
@@ -29,7 +29,7 @@ Measured in our Neuroglancer build, headless, with graphics in software. Times o
 | **90, merged overview** | 1 volume | **12 s** | 517 | 1.7 GB |
 
 - Each strip costs about 20 requests before anything is drawn, so a stack of 750 to 850 strips is out of reach. Neuroglancer loads archived layers too, so hiding them does not help.
-- **Clipping.** A stored volume is about 5 mm deep for about 1 mm of tissue, and Neuroglancer cannot clip a source. In the strip states, a shader leaves out voxels darker than 30 % of the tissue. In the overview, each slab is cut between its two real faces.
+- **Clipping.** A stored volume is about 5 mm deep for about 1 mm of tissue, and Neuroglancer cannot clip a source. In the strip states, a shader leaves out voxels darker than 30 % of the tissue. In the overview, each slab is cut between its two real faces. There, 0 means that there is no tissue of a slab or no image of it; the darkest tissue has the value 1.
 - **Bent slabs.** One matrix cannot straighten a bent slab. In section 99 the bend is 1.5 mm, and a flat cut through the strips loses part of the tissue. The overview follows the faces.
 
 ![Section 99: MRI, strips, overview](figures/stack/section-99.jpg)
@@ -62,45 +62,56 @@ The slabs were cut from one block, one after the other, so they can't cross. Fit
 | Pairs that overlap by more than 0.25 mm | 58 of 187 | **0** |
 | Gaps between consecutive slabs | 41 cm³ | 3.4 cm³ |
 | Change of tilt from slab to slab (SD, two directions) | 1.28°, 0.68° | **0.06°, 0.05°** |
-| Shift test inside the slabs, median \|r\| | 0.56 | 0.56 |
-| Error in the plane, five checked sections | 0.73 mm | 0.71 mm |
+| Shift test inside the slabs, median \|r\| | 0.56 | 0.58 |
+| Error in the plane, five checked sections | 0.73 mm | 0.70 mm |
 | Error in the plane, automatic, NN | 1.0 mm | 1.1 mm |
 
 - **It repairs the planes, not the error in the plane.** That stays at about 1.1 mm.
-- **Held-out slabs.** For 18 slabs, their own data were left out, and the plane was predicted from the neighbors. It lies 0.32 mm (median) from the plane measured on the slab itself. Interpolating between the old planes of the two neighbors gives 0.34 mm, so **the median gains little**. The large errors go: the mean falls from 0.43 to 0.30 mm, the largest from 0.98 to 0.56 mm.
-- **The cut bends slowly and has no break.** From side to side, the tilt turns from +2.4° in front to -1.7° near number 100 and back to about 0°. Sections are 0.93 to 0.98 mm apart in the MRI, closest in front.
+- **Held-out slabs.** For 18 slabs, their own data were left out, and the plane was predicted from the neighbors. It lies 0.27 mm (median) from the plane measured on the slab itself; interpolating between the old planes of the two neighbors gives 0.34 mm. The mean falls from 0.42 to 0.29 mm, the largest error from 0.98 to 0.56 mm. Before two pairs of swapped slabs were found (see below), the median was 0.32 mm. Three of these four slabs are among the 18, so the lower number comes from better data, not from a better fit.
+- **The cut bends slowly and has no break.** From side to side, the tilt turns from +2.4° in front to -1.7° near number 100 and back to about 0°. Sections are 0.91 to 0.98 mm apart in the MRI, closest in front.
 - With each slab's own thickness, 2.1 % overlap remains, most of it between 72 and 73: slab 72 is 1.5 mm thick.
-- **Worst overlaps before,** now gone: 161 and 162 (0.46 mm between their middles), 126 and 127 (0.40 mm), 19 and 20 (0.55 mm), 100 and 101 (0.57 mm). 85 and 86 were 1.16 mm apart on average, but crossed.
+- **Worst overlaps before,** now gone: 161 and 162 (0.46 mm between their middles), 126 and 127 (0.40 mm), 19 and 20 (0.55 mm), 100 and 101 (0.57 mm). 85 and 86 were 1.1 mm apart (median), but crossed.
 
 ## Which slabs are in
 
 | How a slab was placed | Slabs | Shown |
 |---|---|---|
-| By its own data, all checks passed | 97 | yes |
-| By its own data, but weak: 50, 64, 65, 68 | 4 | yes, marked in `slabs.json` |
+| By its own data, all checks passed | 98 | yes |
+| By its own data, but weak: 50, 65, 68 | 3 | yes, marked in `slabs.json` |
 | By its neighbors, and its photo within the plane: 6, 8, 9, 108, 179 | 5 | no |
 | By its neighbors, plane only: 67, 88 | 2 | no |
 
 The checks:
 
 1. **Structure through the slab** follows the MRI (the test above; r below -0.15, and the right sign in at least 3 of 4 quadrants).
-2. **Place along the brain:** the MRI is moved from 14 mm behind the slab to 14 mm in front of it. The slab fails if two of its stains fit best 3 mm or more away from its place.
-3. **Outline:** slab and photo overlap by at least 0.8. Slab 104 has 0.74 and is in, because it passes the other two.
+2. **Place along the brain:** the MRI is moved from 14 mm behind the slab to 14 mm in front of it. The slab fails if two of its stains fit best 3 mm or more away from its place. If NN and YO both fit best at least 0.4 mm away in the same direction, it is marked (`pull_along_normal_mm`).
+3. **Outline:** slab and photo overlap by at least 0.8. Slab 104 has 0.74, because only its strips 1 to 6 exist. It is in, because it passes the other two.
 
-**Two slabs are not the section in their photo.** They were found by searching the MRI without the photo, and both pass the checks at their new places:
+**Six slabs are not the section in their photo.** They are placed at the section they show:
 
-- **57** shows the section of number 51.
-- **81** shows the section of number 74.
+| Slab stored as | Shows section | Evidence |
+|---|---|---|
+| 57 | 51 | found by searching the MRI without the photo; passes both checks there |
+| 81 | 74 | the same |
+| 150 and 151 | each other's | in all three stains the MRI fits best one section away, and the photo of the other sample fits better |
+| 165 and 166 | each other's | the same |
 
-The numbers 51, 52, 74 and 75 are not in the dataset. The same search put 9 of 12 slabs with a sure place within 2 numbers of it.
+At the new places of 150, 151, 165 and 166 the MRI fits best within 0.1 mm, and the error in the plane is only 0.4 to 0.8 mm. Their photos are in the right order; only the slabs are swapped. The numbers 51, 52, 74 and 75 are not in the dataset. The search without a photo put 9 of 12 slabs with a sure place within 2 numbers of it.
 
-**158 and 159 are probably swapped in the dataset.** 159 lies in front of 158 in the MRI, and the faces agree: the back of 159 looks most like the front of 158, and the back of 158 most like the front of 160. They are placed in that order; the names are kept as stored.
+**158 and 159 are probably swapped in the dataset,** slabs and photos alike. 159 lies in front of 158 in the MRI, and the faces agree: the back of 159 looks most like the front of 158, and the back of 158 most like the front of 160. They are placed in that order; the names are kept as stored.
 
-58 and 64 have no photo and were placed by the same search. Samples 155 to 157 are held out.
+**Doubtful by up to one section (11 slabs, marked):**
+
+- **159** is in the right order, but slab and photo fit the MRI best about 0.9 mm further in front than its place, and its fit got worse in the joint fit.
+- **19, 20, 21, 22, 109 and 110** fit best 0.4 to 0.9 mm further in front, and the photo of the number before fits a little better than their own. They may be the sections before.
+- **32** fits best 0.9 mm further in front, and its front face seems to touch slab 30. It may be section 31.
+- **69 and 97** fit best 0.6 to 0.8 mm further in front, **59** 0.7 mm further back.
+
+58 and 64 have no photo and were placed by the same search as 57 and 81. In 64, the NN strips are stored in reverse order across the slab; put where the files of YO have them, they join each other and fit the MRI better than YO does. The NN strips of 69 are stored in mixed order and were repaired in the same way. Samples 155 to 157 are held out.
 
 | Stain | Slabs shown | Shown slabs without a usable image in this stain |
 |---|---|---|
-| NN | 94 | 50, 64, 65, 68, 69, 85, 127 |
+| NN | 96 | 50, 65, 68, 85, 127 |
 | YO | 98 | 50, 53, 178 |
 | LEC | 85 | 11, 15, 34, 36, 38, 56, 57, 64, 65, 68, 72, 73, 85, 104, 105, 112 |
 
@@ -114,21 +125,24 @@ The numbers 51, 52, 74 and 75 are not in the dataset. The same search put 9 of 1
 |---|---|---|---|
 | Points read by an AI model in crops moved by a hidden offset | the 5 checked sections | 0.7 mm | 1.1 mm |
 | 124 points read by a second AI model, as a review, before the joint fit | 10 random slabs | 1.1 mm | 3.0 mm |
-| Automatic matching of borders, windows of a few mm | all 97 | 1.1 mm per slab | |
+| Automatic matching of borders, windows of a few mm | all 98 | 1.1 mm per slab | |
 
-  - By the automatic measure, **12 of the 97 slabs have a median above 2 mm** (NN, or YO where NN is missing): 112, 92, 110, 23, 113, 91, 107, 98, 102, 103, 109 and 97. The value of each slab is in `slabs.json` (`error_in_plane_mm`).
+  - By the automatic measure, **12 of the 98 slabs have a median above 2 mm** (NN, or YO where NN is missing): 112, 92, 110, 23, 113, 91, 107, 98, 102, 103, 109 and 97. The value of each slab is in `slabs.json` (`error_in_plane_mm`).
   - The fits are affine only. A better fit in the plane needs a warp.
   - No point was read by an anatomist.
-- **Voxel height.** 43 images of MITU01 state a voxel height of 3.231 µm that is too small by about 8 to 11 %:
+- **Voxel height.** 43 images of MITU01 state a voxel height of 3.231 µm that seems too small. All values here are estimates: 6 to 28 % per image, 8 to 11 % on average over slabs.
   - **All stains of 53, 59, 60, 62, 69, 77, 83 and 86.** Against the MRI and against the mat in the photo, these slabs come out too small across the strips.
   - **NN and LEC of 13, 16, 17, 19 and 21 to 26.** 13, 16 and 23 are not settled. The YO images of these slabs look right (except in 13 and 16), so one matrix per slab had left the stains up to 3.5 mm apart. Each stain now has its own matrix; about 0.3 mm remains.
   - How it shows: their strips are about 1,700 voxels apart, instead of about 1,800 to 1,840. 34, 36, 38, 72, 73 and 85 show a weaker form.
-  - The true value is not known. Other slabs state 3.456 µm (+7 %) and 3.625 µm (+12 %). **The matrices follow the measured scale**, which is listed per image (`voxel_height_um`), so do not correct for it again.
+  - The true value is not known. Other slabs state 3.456 µm (+7 %) and 3.625 µm (+12 %). **The matrices follow the estimated scale**, which is listed per image (`voxel_height_um`), so do not correct for it again.
 - **Smaller shifts between stains** of 0.4 to 1.4 mm (15, 36, 56, 76) are corrected in the same way as in the front slabs.
 - **Overlap of the stains.** For LEC in the front slabs, haze fills the sulci or the middle is not stained, so LEC covers a different space than NN and YO there. For LEC in slabs 10, 20 and 53 the faces were taken from NN for that reason.
 - **Strips that do not continue each other.** In slab 110, the last three (YO) or four (NN, LEC) seams are off by 1.4 to 2 mm in all three stains, so that part of the slab is staggered. Single seams are off by about 1 mm in NN 76 and 83 and uncertain in NN 23; the full list is in `slabs.json` (`weak_seams`). They are not corrected.
-- **Missing strips** in shown slabs: NN 23, 26, 53, 112; YO 23, 24, 25, 65; LEC 16, 25, 26, 40, 53, 81. The numbers are in `slabs.json` (`missing_strips`).
-- In 13 pairs of slab and stain the files state wrong strip positions or voxel sizes; the matrices correct them strip by strip.
+- **Missing parts,** from a check of all files of the shown slabs (`missing_strips`, `empty_strips`, `cut_off_mm`):
+  - *Strips that another stain has:* NN 23 (1), 26 (9), 53 (3, 6, 11), 112 (7 to 10); YO 23 (2), 24 (3, 4, 6), 25 (8), 65 (2, 8, 9); LEC 16 (7), 25 (1), 26 (3, 4), 40 (5 to 9), 53 (1, 5, 10), 81 (9).
+  - *Strips without any signal:* NN 11 (1), YO 58 (10).
+  - *Slabs that go on beyond the last strip,* in every stain, for 15 mm or more of its edge: **104** (only strips 1 to 6 exist), **76** and **85**, and less of 22, 28, 64, 65 and 69.
+- In 13 pairs of slab and stain the files state wrong strip positions or voxel sizes; the matrices correct them strip by strip. The same holds for the strip order in NN of 64 and 69.
 - At coarse levels Neuroglancer draws the slabs up to 0.06 mm off, because all levels of a file state the same origin. The planned migration of 000108 fixes that. The matrices refer to level 0 and stay valid.
 
 ## Files

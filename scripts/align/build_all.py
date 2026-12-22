@@ -20,7 +20,7 @@ def piece(a):
     for z in range(lo[0],hi[0]):
         y,x=np.mgrid[lo[1]:hi[1],lo[2]:hi[2]]; e=np.stack([t0[2]+x*step,t0[1]+y*step,np.full(x.shape,t0[0]+z*step)],-1)-d['P'][:,2]; off=e@d['n']; k=np.abs(off)<=SPACING/2+.01
         if not k.any(): continue
-        u=(e[k]@Pi.T)@Q[:,:2].T+Q[:,2]; iy,ix=u[:,1]*1000/sp[1]-.5,u[:,0]*1000/sp[2]-.5; ok=(iy>0)&(iy<H-1)&(ix>0)&(ix<W-1); r=.5-off[k]/SPACING; top,bot=[ndi.map_coordinates(g,[iy,ix],order=1) for g in (f.top_um,f.bottom_um)]; zz=(top+np.clip(r,.04,.96)*(bot-top))/sp[0]-.5; v=ndi.map_coordinates(mos,[zz,iy,ix],order=1); g=np.where(ok&(v>0),np.clip((v-d['b'])/d['signal'],0,60)*1000,0); m=g>120; I.append(np.ravel_multi_index((np.full(k.sum(),z)[m],y[k][m],x[k][m]),SH)); V.append(g[m].astype(np.uint16))
+        u=(e[k]@Pi.T)@Q[:,:2].T+Q[:,2]; iy,ix=u[:,1]*1000/sp[1]-.5,u[:,0]*1000/sp[2]-.5; ok=(iy>0)&(iy<H-1)&(ix>0)&(ix<W-1); r=.5-off[k]/SPACING; top,bot=[ndi.map_coordinates(g,[iy,ix],order=1) for g in (f.top_um,f.bottom_um)]; zz=(top+np.clip(r,.04,.96)*(bot-top))/sp[0]-.5; v=ndi.map_coordinates(mos,[zz,iy,ix],order=1); g=np.where(ok&(v>0),np.clip((v-d['b'])/d['signal'],0,60)*1000,0); td=ok&(v>0)&(ndi.map_coordinates(f.tissue.astype(np.float32),[iy,ix],order=1)>.5); g=np.where(td,np.maximum(g,1),g); m=td|(g>120); I.append(np.ravel_multi_index((np.full(k.sum(),z)[m],y[k][m],x[k][m]),SH)); V.append(g[m].astype(np.uint16))
     return s,np.concatenate(I),np.concatenate(V)
 def write(V,out,name):
     shutil.rmtree(out,ignore_errors=True); g=zarr.open_group(out,mode='w',zarr_format=3); ds=[]; w=V

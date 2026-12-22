@@ -19,6 +19,7 @@ These are the scripts as they were run, kept so that the numbers in [docs/models
 | Joint fit of all sections (in `joint/`): current planes, own planes per stain, settings, fit, numbers before and after | `base`, `metrics`, `own`, `joint`, `cv`, `cv2`, `final`, `swaps`, `summary`; checks not used in the fit: `pairs`, `gap`, `swap`, `faces` |
 | Slabs without a photo or with a wrong one (in `joint/`): search over the numbers, refinement, checks | `place`, `place2`, `extra`, `ends` |
 | Voxel height, second look at the seams (in `joint/`) | `scale`, `table`, `seams2` |
+| Slab against the photos around it, missing and empty strips, mirrored or reversed stains, places after the swaps (in `joint/`) | `idcheck`, `parts`, `parts2`, `mirror`, `assemble` |
 | Public files after the joint fit (in `joint/`) | `info`, `overview`, `export`, `states`, `upload_folder` |
 
 `joint/CRITERIA.md` holds the goals of the joint fit as they were written before it, with the later additions marked.
