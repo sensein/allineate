@@ -1405,16 +1405,25 @@ async function runTiles(job, backend, o, hold) {
   throwIfCancelled(signal);
   onProgress?.({ key: job.key, phase: "prepare", done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
-  const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  const prepared = backend.prepare(job, ctx);
+  const prep = await raceCancel(o.pauseDuring ? o.pauseDuring(prepared) : prepared, signal);
   onProgress?.({ key: job.key, phase: "prepared", done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
   if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
-  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  const guard = guardTiles(tiles, planes, limits);
+  const { use, bytes } = guard;
+  let { skipped, reason } = guard;
   if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
-  if (o.cache) hold(o.cache.reserve(bytes));
+  let release = () => {
+  };
+  const reserve = (b) => {
+    release();
+    hold(release = o.cache.reserve(b));
+  };
+  if (o.cache) reserve(bytes);
   const prefix = tileKeyPrefix(job);
   const blocks = [];
   const comps = [];
@@ -1428,9 +1437,21 @@ async function runTiles(job, backend, o, hold) {
   let channels;
   const { zA, zB, zA2 } = job.z;
   let variant = prep.variant;
+  let made = 0;
   for (let i = 0; i < use.length; i++) {
     const t = use[i];
-    if (o.pause) await o.pause();
+    if (o.pause) {
+      if (o.cache) reserve(made);
+      await o.pause();
+      if (o.cache && bytes - made > o.cache.available) {
+        if (!i) throw new RangeError("run refused: the runs in progress hold the memory its result needs; zoom in or run fewer planes");
+        reason = `the runs in progress held the memory of its last ${use.length - i} tiles`;
+        skipped += use.length - i;
+        use.length = i;
+        break;
+      }
+      if (o.cache) reserve(bytes);
+    }
     throwIfCancelled(signal);
     let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
@@ -1463,6 +1484,7 @@ async function runTiles(job, backend, o, hold) {
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
+    made += 4 * planes * boxArea(t.core);
     onProgress?.({
       key: job.key,
       phase: "tile",
@@ -1699,6 +1721,7 @@ var JobScheduler = class {
     }
     this.queue.push(e, e.priority, e.seq);
     this.emit("queued", e);
+    for (const a of [...this.active]) a.yieldSlot?.();
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = "cancelled") => this.cancelEntry(e, reason) };
   }
@@ -1753,6 +1776,33 @@ var JobScheduler = class {
     this.pump();
     return raceCancel(resumed, e.ctrl.signal);
   }
+  /** JobContext.pauseDuring: a job waiting on work that needs no slot pauses for one that runs first, now or once submitted */
+  async pauseDuring(e, work) {
+    const pause = () => {
+      const p = this.pause(e);
+      p.catch(() => {
+      });
+      return p;
+    };
+    let turn = pause();
+    e.yieldSlot = () => {
+      if (e.info.state === "running") turn = pause();
+    };
+    try {
+      const v = await raceCancel(work, e.ctrl.signal);
+      delete e.yieldSlot;
+      await turn;
+      return v;
+    } catch (err) {
+      if (e.info.state === "paused") {
+        this.queue.remove((x) => x === e);
+        delete e.resume;
+      }
+      throw err;
+    } finally {
+      delete e.yieldSlot;
+    }
+  }
   finish(e, state, v, beforeStart = false) {
     if (e.info.state === "done" || e.info.state === "failed" || e.info.state === "cancelled") return;
     e.info.state = state;
@@ -1797,7 +1847,8 @@ var JobScheduler = class {
           e.info.progress = p2;
           this.emit("progress", e);
         },
-        pause: () => this.pause(e)
+        pause: () => this.pause(e),
+        pauseDuring: (work) => this.pauseDuring(e, work)
       };
       let p;
       try {

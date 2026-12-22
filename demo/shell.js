@@ -13,6 +13,7 @@ import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, withoutUnapproved, sha256Hex } from './review.js';
+import { createStateGuard, watchRunConsent } from './state-guard.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -36,24 +37,25 @@ subjects.forEach((s_) => $('sub').add(new Option(s_, s_)));
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
 const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk);
 function fillSubjects() { const have = new Set(assets.filter((a) => a.stain === $('stain').value).map((a) => a.sub)), cur = $('sub').value; [...$('sub').options].forEach((o) => { o.disabled = !have.has(o.value); }); if (!have.has(cur)) $('sub').value = subjects.find((x) => have.has(x)); }
-function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').innerHTML = ''; ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
+function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').replaceChildren(); ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
 function fillSessions() {
   const rows = assets.filter((a) => inSub(a) && a.sample === $('sample').value), ss = [...new Set(rows.map((a) => a.session))].sort();
-  $('session').innerHTML = ''; ss.forEach((v) => $('session').add(new Option(`${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} (${rows.filter((a) => a.session === v).length} strips)`, v))); fillStrips();
+  $('session').replaceChildren(); ss.forEach((v) => $('session').add(new Option(`${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} (${rows.filter((a) => a.session === v).length} strips)`, v))); fillStrips();
 }
-function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
+function fillStrips() { $('strip').replaceChildren(); sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
 // ---- models: generated from the registry (demo/models/registry.json). Stable models are listed (none yet, so the menu is just None); experimental ones only with the
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
+const guard = await createStateGuard({ assets, registry, banner });             // shared state is checked before it loads (issue #69, state-guard.js)
 const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
 let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
 const DIAM = { YO: 10, NN: 16 };                                                  // declared nucleus / soma diameter (um) per stain for the reference models
 function fillModels() {
   const prev = $('model').value;                                                   // keep the user's model if the refilled menu still offers it
-  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
+  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').replaceChildren();
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = prev && [...$('model').options].some((o) => o.value === prev && !o.disabled) ? prev : '';   // never chosen for you: None until picked
   if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); if (h && h.epForModel) h.epForModel(''); }   // the model went away: stop the hook's auto-run too
@@ -183,7 +185,7 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
  * Open what the pickers name; resolves to the slab on screen, or null when it could not be opened or a newer choice replaced it.
  * stains: other stains as hidden channels (Explore); skip: zarr ids to leave out
  */
-async function open(ngOverride = null, stains = [], skip = []) {
+async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
   nameNote = note;
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
@@ -197,7 +199,7 @@ async function open(ngOverride = null, stains = [], skip = []) {
     const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
-    if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
+    if (ngOverride) Object.assign(state, admitView(ngOverride, what, src, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
     viewStain = at.stain; $('openwait').hidden = true;
@@ -213,6 +215,12 @@ async function open(ngOverride = null, stains = [], skip = []) {
   }
 }
 const replaced = (bt) => { banner.finish(bt, true, 'not shown: another slab was chosen'); return null; };
+/** a link's or project file's state as the guard lets it load; run boxes are checked against the volume just opened; without an image layer of its own the sidebar's stays */
+function admitView(ng, what, src, ids, base) {
+  const s = guard.admit(ng, { what, levelsOf: (v) => (v.ids.join('+') === ids.join('+') && (v.virtual || v.ids.length > 1) === !!src.ids ? src.levels : null) });
+  if (!(s.layers || []).some((l) => l.type === 'image')) s.layers = [...base.layers.filter((l) => l.type === 'image'), ...(s.layers || [])];
+  return s;
+}
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
@@ -239,12 +247,11 @@ async function updateLacking(on) {
   return lines.join(' ');
 }
 
-function legend() {
-  const m = MODELS.find((x) => x.key === $('model').value);
-  $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary'
-    : m.key === 'hier_regions' ? '<span style="background:linear-gradient(90deg,#fde725,#5ec962,#3b528b,#6e2896)"></span>depth bands I-VI'
-      + '<span style="background:#d7d7eb"></span>white matter<span style="background:#5ac878"></span>other tissue'
-    : '<span style="background:#ff3cc8"></span>detections';
+function legend() {                                                             // color swatches and their names, built as elements (#74)
+  const m = MODELS.find((x) => x.key === $('model').value), sw = (bg, text) => { const s = document.createElement('span'); s.style.background = bg; return [s, text]; };
+  $('legend').replaceChildren(...(!m || !m.key ? [] : m.key === 'regions' ? [...sw('#ffd23c', 'tissue outline'), ...sw('#3cd2ff', 'cortex / white-matter boundary')]
+    : m.key === 'hier_regions' ? [...sw('linear-gradient(90deg,#fde725,#5ec962,#3b528b,#6e2896)', 'depth bands I-VI'), ...sw('#d7d7eb', 'white matter'), ...sw('#5ac878', 'other tissue')]
+    : sw('#ff3cc8', 'detections')));
 }
 function updateInfo() {
   const h = hook(), rows = [];
@@ -465,7 +472,7 @@ try {                                                                           
 // ---- tracing (issue #21; vector shapes, #145): the controls drive window.__hwNg.trace inside the Neuroglancer frame (demo/trace-ui.js)
 const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
-const fillTraceCls = () => { $('trace-cls').innerHTML = ''; TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
+const fillTraceCls = () => { $('trace-cls').replaceChildren(); TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
 try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
 const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
@@ -629,6 +636,7 @@ setInterval(() => {                                                             
     $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, ${sh.axis} plane ${sh.index}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
 }, 500);
 
+watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
 // ---- Python the person did not type (issue #67): code that came with the view (a link's or a project file's Python layers, a project
 // file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
 // in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
@@ -701,7 +709,7 @@ function applyUi(ui, pick = {}) {
  * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js).
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
-  viewSource = source; keepUnapproved = false; editorOffers.clear(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null);
+  viewSource = source; keepUnapproved = false; editorOffers.clear(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
  * The choices of a saved view, with the slab its image layer reads. The names and the layers are stored side by side; a file or

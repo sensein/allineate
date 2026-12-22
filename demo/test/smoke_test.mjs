@@ -1,6 +1,7 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
 // hook is ready, the info panel's Visible line is there (issue #158), Python runs (self-test, the hello demo and the blob demo
-// through the panel), the hier_regions model (experimental) runs on a small view and the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// through the panel), markup in a status line stays text (#74), the hier_regions model (experimental) runs on a small view and
+// the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
 // Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
@@ -57,6 +58,19 @@ await press(page, '#pyrun');
 await page.waitForFunction(() => /marked the centre|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const ho = await page.textContent('#pyout'); check('hello demo runs on the default view', /marked the centre/.test(ho), ho.slice(-120).replace(/\n/g, ' '));
 check('hello demo added its layer', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => /^py: /.test(l.name))));
+// status lines are text (security review F9, #74): Python output becomes the hook's status line, which the shell shows as the
+// running task's detail in the banner's task list (open here) and in its log; markup in it must stay text and never run
+const XSS = '<img src=x onerror="window.__xss74=1">';
+await page.click('#bn-toggle');
+await ctl(page, '#pycode', `import asyncio\nprint(${JSON.stringify(XSS)})\nawait asyncio.sleep(3)\n`); await press(page, '#pyrun');
+await page.waitForFunction((x) => { const t = document.getElementById('bn-tasks'); return !!t.querySelector('img') || t.textContent.includes(x); }, XSS, { timeout: 60000 }).catch(() => {});
+const sink = await page.evaluate(() => { const t = document.getElementById('bn-tasks'); return { text: t.textContent, imgs: document.querySelectorAll('#bn-tasks img, #bn-log img').length }; });
+await page.waitForFunction(() => !/running/.test(document.getElementById('pyout').textContent), null, { timeout: 60000 }).catch(() => {});
+await page.waitForTimeout(1000);
+const after = await page.evaluate(() => ({ xss: window.__xss74, log: document.getElementById('bn-log').textContent, imgs: document.querySelectorAll('#bn-tasks img, #bn-log img, #info img').length }));
+check('markup in a status line shows as text in the banner, and never becomes an element or runs', sink.text.includes('python: ' + XSS) && after.log.includes('python: ' + XSS) && sink.imgs === 0 && after.imgs === 0 && after.xss === undefined,
+  `${JSON.stringify(sink).slice(0, 200)}; xss ${after.xss}`);
+await page.click('#bn-toggle');
 // a real analysis through the Python panel, as a visitor runs it: the blob demo (the one a new visitor starts on; any zoom)
 await step('Python demo 03_blobs finds blobs on the default view', async () => {
   await ctl(page, '#pydemo', '03_blobs.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
