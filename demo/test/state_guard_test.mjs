@@ -122,9 +122,9 @@ await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l)
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));
 const ui = { ...base.ui, auto: false };
 const img = base.ng.layers.find((l) => l.type === 'image'), imgUrl = String((img.source && img.source.url) || img.source);
-const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?$/);
+const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~[se])?$/);
 if (!slab) { check('A: the app opens the stitched slab (a virtual volume)', false, imgUrl); process.exit(1); }
-const src = { ids: slab[1].split('+'), virtual: true, seams: !!slab[2] };
+const src = { ids: slab[1].split('+'), virtual: true, seams: slab[2] === '~s' };
 const info = await fA.evaluate(async (u) => (await fetch(u + '/info')).json(), imgUrl.replace(/^precomputed:\/\//, ''));
 const lv = Math.min(4, info.scales.length - 1), [X, Y, Z] = info.scales[lv].size, zl = Z >> 1;
 check('A: the slab is large enough at the test level', X > 400 && Y > 80 && Z > 0, `level ${lv}: ${X} x ${Y} x ${Z}`);

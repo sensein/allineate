@@ -218,6 +218,7 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Segmentation opacity | show | reference overlay | per group | show | fold |
 | Fit whole slab, regenerate segmentations | show | fold | fold | hide | fold |
 | Copy link, save / open project | top bar | top bar | top bar | top bar | top bar |
+| Even illumination: on or stored (#273) | top bar | top bar | top bar | top bar | top bar |
 | Trace: label set, class, stroke, undo/redo, clear | hide | show (palette) | hide | hide | hide |
 | Trace: simplify, smooth, polylines, export/load JSON | hide | fold | hide | hide | hide |
 | Annotator name | hide | show | hide | reviewer name | hide |

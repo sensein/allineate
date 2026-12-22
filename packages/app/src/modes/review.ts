@@ -22,7 +22,7 @@ export interface ReviewRecord {
   reviewer: string;
   time: string;
   /** the view when the decision was made (the reviewer may have panned) */
-  view: { position: number[]; crossSectionScale?: number };
+  view: { position: number[]; crossSectionScale?: number; /** the image shown: even, stored, seams or mixed (#273) */ image?: string };
   /** the visible layers when the decision was made */
   layers: string[];
 }
@@ -205,7 +205,7 @@ const csvCell = (v: unknown): string => {
 };
 export function reviewCsv(s: ReviewState): string {
   const head = ['item', 'decision', 'reasons', 'note', 'reviewer', 'time', 'position', 'crossSectionScale'];
-  head.push('subject', 'stain', 'sample', 'session', 'strips', 'queue_without_slab');
+  head.push('subject', 'stain', 'sample', 'session', 'strips', 'queue_without_slab', 'image');
   const b = s.slab;
   const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(' '), s.unnamed ? 'yes' : ''];
   const rows = s.items
@@ -221,6 +221,7 @@ export function reviewCsv(s: ReviewState): string {
       r.view.position.join(' '),
       r.view.crossSectionScale ?? '',
       ...slab,
+      r.view.image ?? '',
     ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 }
