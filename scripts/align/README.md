@@ -21,6 +21,6 @@ These are the scripts as they were run, kept so that the numbers in [docs/models
 | Voxel height, second look at the seams (in `joint/`) | `scale`, `table`, `seams2` |
 | Slab against the photos around it, missing and empty strips, mirrored or reversed stains, places after the swaps (in `joint/`) | `idcheck`, `parts`, `mirror`, `assemble` |
 | Strips stored at wrong places: search for unit faults and wrong order, corrected copies of the positions, strips made from a finer level, missing and short parts, search for 67 (in `joint/`) | `unitfault`, `chain`, `fixcache`, `fromL4`, `parts3`, `place67` |
-| Public files after the joint fit (in `joint/`) | `info`, `overview`, `export`, `states`, `upload_folder` |
+| Public files after the joint fit (in `joint/`) | `info`, `overview`, `export`, `states`, `upload_folder_bids` |
 
 `joint/CRITERIA.md` holds the goals of the joint fit as they were written before it, with the later additions marked.
