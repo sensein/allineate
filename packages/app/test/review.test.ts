@@ -1,4 +1,5 @@
 import { createHash, webcrypto } from 'node:crypto';
+import { shownText } from '../../annotate/src/project.js';
 import { describe, expect, it } from 'vitest';
 import {
   ApprovalRecord,
@@ -318,7 +319,14 @@ describe('displayName', () => {
     expect(displayName('py: blobs')).toBe('py: blobs');
     expect(displayName('py: caf\u00e9 \u7d30\u80de')).toBe('py: caf\u00e9 \u7d30\u80de'); // ordinary letters stay
     expect(displayName('py: a\u202eb\u200bc\nd\u2028e\u0007')).toBe('py: a?b?c?d?e?');
-    expect(displayName('x'.repeat(130))).toBe('x'.repeat(120) + '…');
+    expect(displayName('x'.repeat(130))).toBe('x'.repeat(120) + '...');
+  });
+  it("gives what the page's other prompts give for a name (shownText), and is no less strict", () => {
+    for (const n of ['allineate detections', 'hwseg python: blobs', 'py: a\u202eb\u200bc\nd', 'p\u2066y\u2069 \u00ad x', 'y'.repeat(200)])
+      expect(displayName(n, 80)).toBe(shownText(n));
+    // a variation selector and a private-use character are not format characters: shownText keeps them, the panel does not
+    expect(shownText('py: a\ufe0fb\ue000c')).toBe('py: a\ufe0fb\ue000c');
+    expect(displayName('py: a\ufe0fb\ue000c')).toBe('py: a?b?c');
   });
 });
 

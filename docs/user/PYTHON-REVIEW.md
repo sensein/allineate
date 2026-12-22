@@ -8,9 +8,13 @@ security review finding M1).
 ## The banner
 
 When a view carries Python code that has not run, a yellow banner appears under the top bar, above the viewer, and the page
-shows Workbench, where the Python editor is:
+shows Workbench with the Python pane open beside the viewer (it opens even if you had collapsed it, and stays as you left it
+next time):
 
 > This link carries Python for 2 layers. Nothing has run. **Review**
+
+A project file's code is named after the file ("The project file x.allineate.zip carries Python ..."), also when you load
+one into a page whose view already had code approved: a loaded project opens a new view, and its code waits for review.
 
 It never opens a dialog by itself. Until you decide, those layers stay empty (their volumes answer "waiting for approval"),
 and your editor keeps your own code.
@@ -46,7 +50,8 @@ Then choose:
 | **Close** | Decides nothing; the banner stays. |
 
 For code a project file offers for the Python editor, the panel has **Put in the editor (does not run it)** and
-**Discard**. Putting it in the editor replaces the code there. You still run it yourself with **Run Python on this view**.
+**Discard**. Putting it in the editor replaces the code there and shows the Python pane. You still run it yourself with
+**Run Python on this view**.
 
 While the panel is open, it does not change under your pointer. If more code arrives meanwhile (for example a layer added to
 the view), a note below the buttons says so, but the new code is not shown and **Allow on this data until reload** does

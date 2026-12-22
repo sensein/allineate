@@ -633,7 +633,7 @@ setInterval(() => {                                                             
 // file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
 // in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
 // Refused while the page is framed by another site.
-let viewSource = 'This view', keepUnapproved = false;
+let viewSource = 'This view (a link or a project file)', keepUnapproved = false;   // what carries the code, as main's prompt named it
 /** origins of the pages framing this one (review.js), or 'another site' when only csp.js's check (FRAMED) sees one: approval is refused */
 const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };
 const editorOffers = new Map();                                                   // sha256 -> { code, source, decision } offered for the Python editor
@@ -652,7 +652,7 @@ const review = installReviewPanel({
   toEditor: (sha) => {
     const o = editorOffers.get(sha); if (!o || framedBy().length) return;
     o.decision = 'approved'; $('pycode').value = o.code; $('pypanel').open = true;
-    if (window.__modes && window.__modes.mode !== 'workbench') window.__modes.setMode('workbench');   // the modes UI shows the editor in Workbench
+    if (window.__modes) window.__modes.showPythonPane();                            // the modes UI: Workbench, the docked Python pane open (#218)
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },

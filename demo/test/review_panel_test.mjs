@@ -9,7 +9,8 @@
 // same data run without being asked again). A layer whose code is not text is refused outright (never shown as empty code, never
 // run). Code that arrives while the panel is open is announced, not shown, and the allow button approves only the code on screen;
 // after "Show the update", it takes no click for a moment. The same approved code on another source volume or on a larger box is
-// asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A shell framed by
+// asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A project file with
+// the same layers (P) is restored through the shell's restore() and its code waits in the panel too, named after the file. A shell framed by
 // a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
 // to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the link opens in Workbench, the banner
 // sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
@@ -21,6 +22,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
+import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8491), FRAME_PORT = PORT + 1, T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -48,13 +50,13 @@ const secs = (t) => `${((Date.now() - t) / 1000).toFixed(0)} s`;
 const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 const finish = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await browser.close(); srv.close(); framer.close(); console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0); };
 
-/** a fresh profile; native dialogs are recorded and dismissed (there should be none) */
-async function fresh(tag, url, init = null) {
+/** a fresh profile; native dialogs are recorded and dismissed (there should be none), or accepted when `accept(message)` says so */
+async function fresh(tag, url, init = null, accept = () => false) {
   const ctx = await browser.newContext({ viewport: VIEW });
   if (init) await ctx.addInitScript(init.fn, init.arg);
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
-  page.on('dialog', async (d) => { t.dialogs.push(d.message().slice(0, 200)); await d.dismiss(); });
+  page.on('dialog', async (d) => { t.dialogs.push(d.message().slice(0, 200)); await (accept(d.message()) ? d.accept() : d.dismiss()); });
   await page.goto(url);
   return t;
 }
@@ -380,6 +382,35 @@ check('B: after a reload, the code approved before waits for review again (banne
   `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | ran ${ranAfter}`);
 check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.ctx.close();
+
+// ---------------------------------------------------------------- P: a project file carrying the same Python layers
+// The shell restores a project file's view with restore() (#59), which once asked about its Python with a native prompt. Here it goes
+// through the review panel like a link's, named after the file; nothing runs, and the only native dialog is the page's "Load the
+// project file ...?" before it loads anything.
+const LOAD = /^Load the project file /;
+const PF = await fresh('P', inWorkbench(`http://127.0.0.1:${PORT}/index.html`), null, (m) => LOAD.test(m));
+try {
+  await hookOf(PF);
+  const { bytes } = await writeProject({ ng: state.ng, ui: state.ui });
+  t0 = Date.now();
+  await PF.page.evaluate(async (b64) => {
+    const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    await window.__project.load(new File([b], 'review-probe.allineate.zip', { type: 'application/zip' }));
+  }, Buffer.from(bytes).toString('base64'));
+  const lastP = await PF.page.evaluate(() => window.__project.last), fP = await hookOf(PF);   // the restored view's frame
+  let barP = await barOf(PF.page);
+  while (Date.now() - t0 < 120000 && !(barP.shown && barP.state === 'pending' && /3 layers/.test(barP.text))) { await sleep(500); barP = await barOf(PF.page); }
+  await sleep(2000); barP = await barOf(PF.page);
+  const itemsP = await fP.evaluate(() => window.__hwNg.pyReview()), probeP = await probe(fP, 'py: review long'), modeP = await PF.page.evaluate(() => document.body.dataset.hwMode);
+  const ranP = /LINK-CODE-RAN/.test(await fP.evaluate(() => window.__hwNg.pyOut || '')) || (await events(fP)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
+  check('P: a project file\'s Python layers, restored with restore(), wait in the review panel named after the file (Workbench, 403, nothing ran)',
+    !!lastP && lastP.ok && barP.shown && barP.state === 'pending' && /^The project file review-probe\.allineate\.zip carries Python for 3 layers\. Nothing has run\.$/.test(barP.text)
+    && itemsP.length === 2 && itemsP.every((i) => i.decision === 'pending') && probeP.status === 403 && !ranP && modeP === 'workbench',
+    `${lastP && lastP.msg} | bar ${JSON.stringify(barP)} | ${JSON.stringify(itemsP.map((i) => [i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(probeP)} | mode ${modeP} | ran ${ranP}`);
+  check('P: no native dialog about the code (only "Load the project file ...?"), no page errors',
+    PF.dialogs.length === 1 && LOAD.test(PF.dialogs[0]) && !PF.errs.length, [...PF.dialogs, ...PF.errs].join(' | ').slice(0, 400));
+} catch (e) { check('P: the project file loads', false, e.message); }
+await PF.ctx.close();
 
 // ---------------------------------------------------------------- F: the shell framed by a page of another origin refuses approval
 // Since #71 the service worker serves our pages with frame-ancestors 'self', so a framed page it controls is refused before any of

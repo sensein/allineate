@@ -2,6 +2,7 @@
 // Pure logic, no DOM: the code's lines as Python reads them, visible markers for invisible, bidirectional and control
 // characters, its size and SHA-256, the approval record keyed by that hash, and whether the page is framed by another
 // origin. The panel itself is review-panel.ts; the viewer hook (demo/ng-hook.js) keeps an ApprovalRecord per page load.
+import { shownText } from '../../annotate/src/project.js';
 
 // ---------------------------------------------------------------------------------------------------------- SHA-256
 
@@ -539,16 +540,18 @@ export class ApprovalRecord {
 }
 
 /**
- * A name from a link or a file (a layer name), safe to show in the panel's text: bidirectional controls, invisible, control and
- * line-separator characters become "?" (they could reorder or hide parts of the sentence around them), and a long name is cut
- * at `max` characters. The code itself is never shown this way: it is shown in full, with markers (scanCode).
+ * A name from a link or a file (a layer name), safe to show in the panel's text: the project file's shownText (the helper the
+ * page's other prompts use for names: control, format and line-separator characters become "?", a long name is cut at `max`
+ * characters), after the characters the code scan marks as bidirectional, invisible, control or line breaks became "?" too
+ * (they could reorder or hide parts of the sentence around them; some, such as variation selectors and private-use characters,
+ * are not format characters). The code itself is never shown this way: it is shown in full, with markers (scanCode).
  */
 export function displayName(name: string, max = 120): string {
-  const out = [...name].map((ch) => {
+  const marked = [...name].map((ch) => {
     const k = classifyChar(ch.codePointAt(0)!)?.kind;
     return k === 'bidi' || k === 'invisible' || k === 'control' || k === 'linebreak' ? '?' : ch;
   });
-  return out.length > max ? out.slice(0, max).join('') + '…' : out.join('');
+  return shownText(marked.join(''), max);
 }
 
 /**
