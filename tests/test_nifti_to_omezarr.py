@@ -1,0 +1,50 @@
+"""NIfTI to OME-Zarr 0.6 (issue #239): lossless, right place in the scanner at every level, one shard per level."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+nib = pytest.importorskip("nibabel")
+pytest.importorskip("zarr.codecs", reason="needs zarr 3")
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "scripts", "nifti_to_omezarr.py")
+
+
+def run(tmp_path, affine, shape=(70, 131, 66)):
+    v = np.random.default_rng(0).normal(20, 5, shape).astype(np.float32)
+    f = tmp_path / "a.nii.gz"
+    nib.save(nib.Nifti1Image(v, affine), f)
+    src = dict(identifier="test", path="sub-X/a.nii.gz", dateModified="2026", contentSize=f.stat().st_size,
+               digest={"dandi:sha2-256": hashlib.sha256(f.read_bytes()).hexdigest()})
+    (tmp_path / "s.json").write_text(json.dumps(src))
+    out = tmp_path / "a.ome.zarr"
+    p = subprocess.run([sys.executable, SCRIPT, str(f), str(out), "--sidecar", str(tmp_path / "side.json"), "--source-json",
+                        str(tmp_path / "s.json"), "--levels", "3"], capture_output=True, text=True)
+    return v, out, p
+
+
+def test_scanner_coordinates_and_values(tmp_path):
+    import zarr
+    aff = np.array([[0, 0, 0.12, -33.1], [0.12, 0, 0, -72.6], [0, -0.12, 0, 73.1], [0, 0, 0, 1.0]])
+    v, out, p = run(tmp_path, aff)
+    assert p.returncode == 0 and "ALL CHECKS PASSED" in p.stdout, p.stdout + p.stderr
+    g = zarr.open_group(str(out), mode="r")
+    ome = g.attrs["ome"]
+    assert ome["version"] == "0.6" and g.metadata.zarr_format == 3
+    t = ome["multiscales"][0]["datasets"][0]["coordinateTransformations"][0]["transformations"]
+    i, j, k = 11, 100, 60                                                     # NIfTI voxel
+    ras = aff @ [i, j, k, 1]
+    z, y, x = np.round((ras[[2, 1, 0]] * 1000 - t[1]["translation"][2:]) / t[0]["scale"][2:]).astype(int)
+    assert g["0"][0, 0, z, y, x] == v[i, j, k]
+    assert sum(len(f) for _, _, f in os.walk(out / "0" / "c")) == 1
+    side = json.loads((tmp_path / "side.json").read_text())
+    assert side["License"] == "CC-BY-4.0" and side["SourceDataset"]["original_subject"] == "sub-KC001"
+
+
+def test_a_rotated_affine_is_refused(tmp_path):
+    c, s = np.cos(0.1), np.sin(0.1)
+    _, out, p = run(tmp_path, np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.0]]))
+    assert p.returncode != 0 and "rotation" in p.stderr and not out.exists()
