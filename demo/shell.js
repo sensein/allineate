@@ -12,7 +12,7 @@ import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing } from './channels.js';
 import { installProject } from './project-ui.js';
-import { shownText } from './project.js';
+import { readAnnotateSettings, shownText } from './project.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -313,7 +313,11 @@ $('even').onchange = () => {
 };
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+// A project file (project = true) also keeps Annotate's tracing settings and the shapes hidden in the regions list (#253).
+const uiState = (project = false) => {
+  const u = { ...(current ? current.at : pickers()), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) };
+  return project ? { ...u, annotate: { ...(u.annotate || {}), ...annotateSettings() } } : u;
+};
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
@@ -484,6 +488,27 @@ $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.l
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
+// Annotate's settings in a project file (issue #253): the label set, class and stroke as the tracing controls hold them, the
+// tool, fill, simplification, smoothing, edit tolerance, the label for new shapes, the ontologies searched, and the shapes hidden
+// in the regions list. Loading checks them (project.js, readAnnotateSettings) and applies what this page accepts.
+function annotateSettings() {
+  const t = traceApi(), hidden = t && t.regions ? t.regions().filter((r) => r.hidden).map((r) => r.id) : [];
+  return { task: $('trace-task').value, cls: +$('trace-cls').value, stroke: $('trace-mode').value, tool: $('trace-tool').value, fill: $('trace-fill').checked,
+    simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, edit_tol: +$('trace-edit-tol').value, label: picked ? { ...picked } : null,
+    ontologies: $('trace-label-ont').value, hidden };
+}
+function applyAnnotateSettings(raw) {
+  const an = readAnnotateSettings(raw).settings;
+  const pick = (id, v) => { if (v === undefined || ![...$(id).options].some((o) => o.value === String(v))) return false; $(id).value = String(v); return true; };
+  if (!Object.keys(an).length) return;
+  if (pick('trace-task', an.task)) fillTraceCls();
+  for (const [id, k] of [['trace-cls', 'cls'], ['trace-mode', 'stroke'], ['trace-simplify', 'simplify'], ['trace-smooth', 'smooth'], ['trace-edit-tol', 'edit_tol'], ['trace-label-ont', 'ontologies']]) pick(id, an[k]);
+  if (an.fill !== undefined) $('trace-fill').checked = an.fill;
+  if (an.label !== undefined) { picked = an.label ? { ...an.label } : null; if (picked) delete picked.class; }   // its class is the selected one
+  if (pick('trace-tool', an.tool)) $('trace-tool').dispatchEvent(new Event('change'));   // the shell's handler and Annotate's rail follow
+  if (window.__modes && window.__modes.restoreAnnotate) window.__modes.restoreAnnotate(raw);
+  $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace();
+}
 
 // ---- the regions list (issue #149): every shape, with its label (and source badge), kind, plane and author; per row show /
 // hide, recolor, relabel (the current label), rename (free text) and delete; a click on a row moves the view to its plane.
@@ -569,6 +594,7 @@ function applyUi(ui, pick = {}) {
   if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
   $('even').checked = !!ui.even; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
+  applyAnnotateSettings(ui.annotate);                                            // a project file's (links carry the modes UI's part: modes.js reads it)
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it

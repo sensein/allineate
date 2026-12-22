@@ -8,7 +8,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
-import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, unknownSources, writeProject } from './project.js';
+import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, unknownSources, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
@@ -79,7 +79,7 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
     const { labels, said } = await labelsToSave(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
-      ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
+      ng: h.viewState(), ui: uiState(true), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
       createdBy: names && who ? who : null, includeCode: $('proj-code').checked, includeNames: names,
       assets, dandiset: '000108', app: { name: 'allineate', url: site() },
     });
@@ -141,6 +141,9 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
       h.trace.clear();
       notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`));
+      // the shapes the regions list hid when the file was saved (issue #253; ids in this document, checked by readProject)
+      const hide = (readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || []).filter((id) => { try { h.trace.setHidden(id, true); return true; } catch (e) { return false; } });
+      if (hide.length) notes.push(`${hide.length} shape(s) hidden in the regions list, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       state.project = { file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs };
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);

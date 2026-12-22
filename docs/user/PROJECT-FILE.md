@@ -35,6 +35,7 @@ What is saved:
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
+| Annotate settings | The tracing settings as they were when you saved: label set, class, add or erase, blind mode, tool, fill, simplify, smooth, edit tolerance, the ontologies the label search uses, the label picked for new shapes, and which shapes the regions list hid. The annotator name and the recent labels stay in this browser and are not saved. |
 | Sources | The DANDI 000108 zarr assets the view reads (subject, stain, sample, session). The image data itself is not copied. |
 | Who and when | The time of saving and the annotator name, as this page knows them. Nothing checks them: treat them as what the file claims. |
 
@@ -50,7 +51,8 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
    volumes), lists them and asks. If you cancel, those layers are left out.
 4. Shows the mode the file was saved in (Annotate if it was saved in Explore), opens the view in a fresh Neuroglancer frame
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
-   there. Built-in model layers are recomputed when Neuroglancer asks for them. "Re-run when the view settles" is always
+   there. Annotate's settings come back as saved, and the shapes the regions list hid stay hidden. A setting the page
+   does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them. "Re-run when the view settles" is always
    off after a load.
 5. **Python layers wait for your approval.** The page switches to Workbench, and the code is shown in the Python panel and
    in a prompt. Until you approve,
@@ -120,8 +122,8 @@ Also not done:
 - Shapes loaded from a file are shown, filled and listed in the regions list, but cannot be edited, recolored, relabeled
   or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
   New shapes drawn after the load can be edited, and saving keeps both.
-- Hiding a shape in the regions list is a choice for this view only and is not saved. The Annotate settings in the file
-  (label set, class, add or erase, blind mode) are recorded with the view, but a load does not apply them yet.
+- Which shapes the regions list hid is saved in project files only. Shared links and label exports (**Export**) do not
+  carry it.
 - Review decisions (Review mode) are not saved in project files yet. Export them as JSON or CSV.
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry
   painted labels without a format change.

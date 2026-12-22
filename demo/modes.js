@@ -1044,12 +1044,7 @@ function decodeModes(ui, search) {
     if (isMode(raw)) session.mode = raw;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
-  const an = obj(u.annotate);
-  if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
-  const cls = int(an.cls, 0, 255);
-  if (cls !== null) session.annotate.cls = cls;
-  if (an.stroke === "add" || an.stroke === "subtract") session.annotate.stroke = an.stroke;
-  if (typeof an.blind === "boolean") session.annotate.blind = an.blind;
+  session.annotate = decodeAnnotate(u.annotate);
   const cm = obj(u.compare);
   session.compare.a = strings(cm.a);
   session.compare.b = strings(cm.b);
@@ -1058,6 +1053,16 @@ function decodeModes(ui, search) {
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
   return { session, notice };
+}
+function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
+  const an = obj(x);
+  const out = { ...base };
+  if (typeof an.task === "string" && an.task.length <= 40) out.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) out.cls = cls;
+  if (an.stroke === "add" || an.stroke === "subtract") out.stroke = an.stroke;
+  if (typeof an.blind === "boolean") out.blind = an.blind;
+  return out;
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
@@ -1975,6 +1980,12 @@ async function installModes(o) {
     backToReview.hidden = reviewReturn === null;
     updatePlane();
   }
+  function restoreAnnotate(ui) {
+    session.annotate = decodeAnnotate(ui, session.annotate);
+    if (session.mode !== "annotate") return;
+    if (!session.annotate.blind && blind.checked) setBlind(false);
+    enterAnnotate();
+  }
   function leaveAnnotate() {
     setControl("trace-on", false);
     if (blindHidden.length) {
@@ -2364,6 +2375,7 @@ async function installModes(o) {
       return session.mode;
     },
     setMode,
+    restoreAnnotate,
     linkState: () => encodeModes(session),
     get session() {
       return session;
@@ -2395,6 +2407,7 @@ export {
   compareLayout,
   comparePresets,
   decide,
+  decodeAnnotate,
   decodeModes,
   defaultPairing,
   emptyReview,
