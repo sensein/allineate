@@ -277,9 +277,9 @@ describe('Slab seam correction after a failed read', () => {
 });
 
 describe('strips the archive does not hold completely', () => {
-  /** an archive of strips a, b, c, ... 100 um apart along y; `broken`: file -> status, or metadata without a scale */
-  const archive = (broken: Record<string, number | 'no scale'>) => async (u: string) => {
-    const [, id, file] = u.match(/zarr\/([a-z])\/(.*)$/) as unknown as [string, string, string];
+  /** an archive of strips u('a'), u('b'), ... 100 um apart along y; `broken`: '<letter>/<file>' -> status, or metadata without a scale */
+  const archive = (broken: Record<string, number | 'no scale'>) => async (url: string) => {
+    const [, id, file] = url.match(/zarr\/0{8}-0{4}-0{4}-0{4}-0{11}([a-f])\/(.*)$/) as unknown as [string, string, string];
     const b = broken[`${id}/${file}`];
     if (typeof b === 'number') return new Response('<Error/>', { status: b });
     if (file !== '.zattrs') return Response.json({ shape: [1, 1, 4, 120, 40], chunks: [1, 1, 4, 64, 40] });
@@ -293,12 +293,12 @@ describe('strips the archive does not hold completely', () => {
 
   it('a slab leaves them out and says which; the others keep their places', async () => {
     vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'c/0/.zarray': 403, 'd/.zattrs': 'no scale' }));
-    const s = new Slab(['a', 'b', 'c', 'd', 'e']);
+    const s = new Slab(['a', 'b', 'c', 'd', 'e'].map(u));
     await s.init();
-    expect(s.ids).toEqual(['b', 'e']);
-    expect(s.lacks).toEqual(['a', 'c', 'd']);
+    expect(s.ids).toEqual(['b', 'e'].map(u));
+    expect(s.lacks).toEqual(['a', 'c', 'd'].map(u));
     expect(s.members.length).toBe(2);
-    expect(['a', 'c', 'd'].map((k) => lacking.get(k))).toEqual(['data', 'data', 'place']);
+    expect(['a', 'c', 'd'].map((k) => lacking.get(u(k)))).toEqual(['data', 'data', 'place']);
     expect((s.levels[0]!.offs as number[][]).map((o) => o[1])).toEqual([0, 300]);
   });
   it('a passing 403, 500 or 503 is asked again and does not leave the strip out; a lasting 403 is a missing file', async () => {
@@ -307,31 +307,33 @@ describe('strips the archive does not hold completely', () => {
     for (const status of [403, 500, 503]) {
       const ok = archive({});
       let bad = status === 403 ? 2 : 3;
-      vi.stubGlobal('fetch', async (u: string) => (u.endsWith('b/.zattrs') && bad-- > 0 ? new Response('<Error/>', { status }) : ok(u)));
-      const s = new Slab(['a', 'b', 'c']);
+      vi.stubGlobal('fetch', async (url: string) =>
+        url.endsWith('b/.zattrs') && bad-- > 0 ? new Response('<Error/>', { status }) : ok(url),
+      );
+      const s = new Slab(['a', 'b', 'c'].map(u));
       await s.init();
-      expect([s.ids, s.lacks], String(status)).toEqual([['a', 'b', 'c'], []]);
+      expect([s.ids, s.lacks], String(status)).toEqual([['a', 'b', 'c'].map(u), []]);
     }
     vi.stubGlobal('fetch', archive({ 'b/.zattrs': 403 }));
-    const s = new Slab(['a', 'b']);
+    const s = new Slab(['a', 'b'].map(u));
     await s.init();
-    expect(s.lacks).toEqual(['b']);
+    expect(s.lacks).toEqual([u('b')]);
     Zarr.retryDelays = delays;
   });
   it('none left, a single strip, and a failed read are errors with a plain reason', async () => {
     vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'b/.zattrs': 404, 'c/.zattrs': 500 }));
-    await expect(new Slab(['a', 'b']).init()).rejects.toThrow(/no strip of this slab/);
-    await expect(new Zarr('a').init()).rejects.toThrow(/does not hold all files/);
-    await expect(new Slab(['a', 'c', 'e']).init()).rejects.toThrow(/HTTP 500/);
+    await expect(new Slab(['a', 'b'].map(u)).init()).rejects.toThrow(/no strip of this slab/);
+    await expect(new Zarr(u('a')).init()).rejects.toThrow(/does not hold all files/);
+    await expect(new Slab(['a', 'c', 'e'].map(u)).init()).rejects.toThrow(/HTTP 500/);
   });
   it('a strip with metadata and no image data is empty; one chunk is enough, and a failed read tells nothing', async () => {
-    const z = strip('q', 0, 1, []);
+    const z = strip(u('f'), 0, 1, []);
     for (const [here, status, want] of [
       ['none', 404, true],
       ['0/0/1/1', 404, false],
       ['none', 500, false],
     ] as const) {
-      vi.stubGlobal('fetch', async (u: string) => new Response(null, { status: u.endsWith(here) ? 200 : status }));
+      vi.stubGlobal('fetch', async (url: string) => new Response(null, { status: url.endsWith(here) ? 200 : status }));
       expect(await z.empty()).toBe(want);
     }
   });

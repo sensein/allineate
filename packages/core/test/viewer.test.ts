@@ -2,6 +2,7 @@
 // restore (create + add every layer, then initialize them) and the hover state that reads every layer's selection state
 // whenever the mouse is active (LayerSelectedValues.update in neuroglancer/src/layer/index.ts).
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cloneState,
@@ -725,7 +726,7 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     const win = new EventTarget() as EventTarget & { location: { hash: string }; __hwHashGate?: Gate };
     win.location = { hash: '' };
     const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
-    new Function('window', src)(win);
+    vm.runInNewContext(src, { window: win }); // a plain script that reads only `window`
     const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
     win.addEventListener('hashchange', ng);
     const gate = win.__hwHashGate!;
