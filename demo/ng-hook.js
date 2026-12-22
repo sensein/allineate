@@ -19,7 +19,7 @@ import {
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
-import { EvenFields } from './illumination.js';
+import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, withVoxel } from './readers.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
@@ -52,7 +52,7 @@ const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'even' = even illumination (issue #236), true = the former seam correction (links made with it)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values) {
-  if (values === 'even') return getSlab(ids, false).then(evenSlab);
+  if (values === 'even') return getSlab(ids, false).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
   const key = slabKey(ids, values); let p = slabs.get(key);
   if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
@@ -61,6 +61,7 @@ function getSlab(ids, values) {
 const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'even' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
+const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
 const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
 function evenAnswer(z) {
   let p = evenOf.get(z);
@@ -447,7 +448,7 @@ async function computePy(P) {                                                   
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
-{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -591,7 +592,7 @@ async function detect(ctx) {
   // what was run, and whether it covers the field of view the person sees (unpadded, level voxels, 64-voxel blocks)
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
-  const info = { model: label, backend: entry.backend, where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
+  const info = { model: label, backend: entry.backend, read: P.src && P.src.seams ? 'seams' : 'stored', where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
@@ -725,7 +726,13 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
 // can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings }
-window.__hwNg.even = async (ids) => { const a = await evenAnswer(await getSlab(ids, false)); return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
+window.__hwNg.even = async (ids) => { const p = evenAnswer(await getSlab(ids, false)); await keepAnswer(ids, p); const a = await p; return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
+// what the images on screen show now (#273), for a label or a decision: even, stored, seams, mixed, or null when it is not known (yet). Waits for nothing.
+function imageOnScreen() {
+  const on = core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); return (v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined)) || { even: false, seams: false }; });
+  return imageRecord(on.map((s) => ({ ...s, ...(s.even ? evenKnown.get(slabKey(s.ids)) || { ok: false, retry: true } : { ok: false }) })));
+}
+window.__hwNg.imageOnScreen = imageOnScreen;
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
 window.__hwNg.slabDepth = async (ids) => {
   const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;

@@ -937,6 +937,11 @@ var CTOR = {
 // packages/readers/src/image.ts
 var gone = (e) => e.name === "NotReadableError" || e.name === "NotFoundError";
 var GONE = (what) => `${what} was changed, moved or deleted on the computer since it was chosen: choose the folder again`;
+var unreadable = (e, name2) => {
+  const x = e;
+  if (x instanceof ReadError || x.transient) throw x;
+  throw new ReadError(gone(x) ? GONE(name2) : `${name2} could not be read: the file is cut short or damaged (${x.message})`);
+};
 async function sniff(f) {
   const b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
   const hex2 = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -956,7 +961,7 @@ var openSeries = (kinds) => async (files) => {
     Array.from({ length: Math.min(8, files.length) }, async () => {
       while (next2 < files.length) {
         const i = next2++;
-        heads[i] = (await one(i)).info;
+        heads[i] = (await one(i).catch((e) => unreadable(e, files[i].name))).info;
       }
     })
   );
@@ -1083,9 +1088,13 @@ var OpenedImage = class _OpenedImage {
     if (given.length > READ_LIMITS.files) throw new ReadError(`${given.length} files (this page opens up to ${READ_LIMITS.files})`);
     const files = options.known ? [...given] : inOrder(given);
     if (options.known && options.known.length !== files.length) throw new ReadError("the list of files does not fit the files");
-    const kinds = await Promise.all(files.map(sniff)).catch((e) => {
-      throw gone(e) ? new ReadError(GONE("one of the files")) : e;
-    });
+    const kinds = await Promise.all(
+      files.map(
+        (f) => sniff(f).catch((e) => {
+          throw gone(e) ? new ReadError(GONE(f.name)) : e;
+        })
+      )
+    );
     const odd = kinds.findIndex((k) => !k);
     if (odd >= 0) throw new ReadError(`${files[odd].name} is not a TIFF, PNG or JPEG image`);
     const read = files.length > 1 ? openSeries(kinds) : OPENERS[kinds[0]];
@@ -1094,11 +1103,7 @@ var OpenedImage = class _OpenedImage {
       ...options.series ? { series: options.series } : {},
       ...options.time ? { time: options.time } : {}
     };
-    const source = await read(files, opts).catch((e) => {
-      if (e instanceof ReadError || e.transient) throw e;
-      if (gone(e)) throw new ReadError(GONE(files.length > 1 ? "one of the files" : files[0].name));
-      throw new ReadError(`${files.length > 1 ? "one of the files" : files[0].name} is cut short or damaged (${e.message})`);
-    });
+    const source = await read(files, opts).catch((e) => unreadable(e, files.length > 1 ? "one of the files" : files[0].name));
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
@@ -1123,15 +1128,6 @@ var OpenedImage = class _OpenedImage {
       files.every((f) => f instanceof Blob) ? AT_ONCE.local : AT_ONCE.remote
     );
   }
-  /** a failure of a decoder on plane `z` of the files, in words for the person; what the network did keeps its own */
-  unreadable = (e, z) => {
-    const x = e;
-    if (x instanceof ReadError || x.transient) throw x;
-    const { files, name: name2 } = this.opened.info;
-    const file = (files.length > 1 ? files[z] : files[0])?.name ?? name2;
-    if (gone(x)) throw new ReadError(GONE(file));
-    throw new ReadError(`${file} could not be decoded: the file is cut short or damaged (${x.message})`);
-  };
   /** the plane on screen: it is decoded before the planes that wait, and stays in memory */
   look(z) {
     this.shown = z;
@@ -1156,8 +1152,9 @@ var OpenedImage = class _OpenedImage {
     });
     const { info } = this.opened;
     const at = info.options.reverse ? info.size[0] - 1 - z : z;
+    const { name: name2 } = info.files[info.files.length > 1 ? at : 0] ?? info;
     try {
-      const p = await this.source.plane(at).catch((e) => this.unreadable(e, at));
+      const p = await this.source.plane(at).catch((e) => unreadable(e, name2));
       return onCanvas(p, info.size[2], info.size[1], info.channels.length);
     } finally {
       setTimeout(() => {

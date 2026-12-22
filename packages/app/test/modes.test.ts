@@ -236,11 +236,11 @@ describe('Review', () => {
     // every export says which slab the positions are on (#249)
     expect(j.slab).toEqual(slab);
     expect(j).not.toHaveProperty('queue_without_slab');
-    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab$/);
-    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},$`));
+    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab,image$/);
+    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},,$`));
     const old = { ...s, unnamed: true };
     expect(JSON.parse(exportReview(old)).queue_without_slab).toBe(true);
-    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes$/);
+    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes,$/);
     // and is read back as a queue of that slab
     expect(readQueue(exportReview(s), 3)).toEqual({ items: s.items, slab });
   });

@@ -91,17 +91,29 @@ images yet. A page address that ends in `?data=001345` opens the dialog with tha
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
    upload. That only lets the page read the files.
 2. For a stack of sections, open **Sections and contrasts**. Type the section, contrast and position of an image, or read them
-   from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. When the sections are evenly spaced, give the distance
-   from one section number to the next and press **Fill in positions**.
+   from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
+   shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
+   sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
 3. Choose the order (section, position or contrast), pick the images, and press **Open**.
 
-Chrome and Edge can keep the folder for your next visit: tick **Remember this folder**. Other browsers ask for it again.
+The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
+the same. Files of other formats, such as CZI, are counted but not shown.
 
-To correct a section or contrast later, click the pixel size under the image. The order of the planes stays.
+Chrome and Edge can keep the folder for your next visit: tick **Remember this folder**. It is off at first. Other pages on
+sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data. This
+changes when the app has a site of its own ([#68](https://github.com/sensein/allineate/issues/68)). Other browsers ask for the
+folder again on each visit.
+
+What you type in the list stays while the page is open, also when you choose the same folder again. To keep it longer, remember
+the folder, or open the images and save a project. The page asks before it drops what is not saved.
+
+To correct a section or contrast later, click the pixel size under the image. The list takes the correction too. The order of the
+planes stays.
 
 **Copy link** does not work for these images, because a link cannot carry them. **Save project** does: the file holds your
 labels and the names of the images and their folder, not the images. When you load it, the page asks for the folder and checks
-that the files are the same.
+that the files are the same. Files that you renamed or moved inside the folder are found by their content, and the page says
+which. If the content of a file changed, the project does not open.
 
 ## 3. View it well: channels and navigation
 
@@ -113,9 +125,11 @@ presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of ev
 channel's window from the image on screen. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
-**Even illumination (whole slab)** removes the strips, the fine lines and the change of brightness with depth from the
-display. It can also add soft light or dark patches that are not in the tissue, so compare a finding with the stored
-image. It changes what you see only: models and Python read the stored values. Slabs are bent, so **Go to the middle of
+**Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
+depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
+you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
+patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
+Python read the stored values. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
 the slab here** moves to the plane in the middle of the tissue at the current place.
 
 **Navigation.** The viewer is Neuroglancer, so its usual controls apply in a cross-section panel:
@@ -328,7 +342,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
-| A folder on your computer, OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
+| OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 
 ## 13. When something goes wrong
