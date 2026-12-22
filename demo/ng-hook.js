@@ -732,6 +732,23 @@ window.__hwNg.slabDepth = async (ids) => {
   const sp = z.levels[0].sp, n = core.dimensionNames(), p = core.position(), at = (k) => p[n.indexOf(k)], f = a.field.facesAt(stripsOf(z), at('y') * sp[1], at('x') * sp[2]);
   return f && { z: at('z'), top: f[0] / sp[0], middle: (f[0] + f[1]) / 2 / sp[0], bottom: f[1] / sp[0], um: sp[0] };
 };
+// The opened image has another voxel size (the app page has changed its description): the same pixels at the same place on screen, axes in
+// the new unit, and the traced shapes at their pixels.
+window.__hwNg.setImage = async (info) => {
+  const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x');
+  const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
+  st.dimensions = { ...st.dimensions, ...dims };
+  st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
+    const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
+    if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
+    return { ...l, source: { ...s, url: nu, ...(s.transform && s.transform.outputDimensions ? { transform: od(s.transform) } : {}) } };
+  });
+  viewer.state.restoreState(st); viewer.position.restoreState(names.map((k, q) => pos[q]));
+  for (let t = 0; t < 40; t++) { await new Promise((r) => setTimeout(r, 50)); if (core.dimensionNames().join() === names.join()) break; }
+  viewer.position.restoreState(pos);
+  if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
+  await traceApi.rescale();
+};
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models

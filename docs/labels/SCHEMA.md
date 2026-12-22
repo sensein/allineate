@@ -169,6 +169,10 @@ may be used.
 (pyramid level), `dandiset`, `asset` (DANDI path or id), and optionally `snapshot_id` (a view id in the snapshot bank,
 issue #8). Arrays in one document all share this shape.
 
+`pixel_axes` (optional, a list of `z`, `y`, `x`): axes whose voxel size is not known, for an image opened from another dandiset
+(issue #269). On these axes the spacing is 1 per pixel of the image, and every `_um` value counts pixels, not micrometres. When
+the size is given later in the page, the coordinates are worked out again and the shapes stay at their pixels.
+
 ## Files
 
 ### JSON form (in memory, and inside the project file)

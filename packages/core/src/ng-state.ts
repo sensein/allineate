@@ -173,7 +173,7 @@ export function fileNgState(
     layers: [
       {
         type: 'image',
-        name: v.name.slice(0, 80),
+        name: 'image',
         source: n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
         tab: 'rendering',
         shader: fileShader(n, v.rgb),

@@ -10,7 +10,7 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
 
 - the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
   (subject, stain, sample, model, depth) and the mode the page shows;
-- the image layers (DANDI 000108 sources);
+- the image layers (from the DANDI archive);
 - every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);

@@ -899,3 +899,35 @@ export class TraceStore {
     return countLabels(this.edits, task);
   }
 }
+
+/**
+ * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
+ * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
+ * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are.
+ */
+export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
+  const doc = JSON.parse(text) as Record<string, unknown>;
+  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as Record<string, unknown>;
+  const k = [0, 1, 2].map((a) => to[a]! / from[a]!) as Vec3;
+  const zyx = (p: unknown) => (Array.isArray(p) && p.length === 3 ? p.map((v: number, a) => v * k[a]!) : p);
+  const vol = lab.volume as Record<string, unknown>;
+  vol.voxel_size_um = zyx(vol.voxel_size_um);
+  vol.origin_um = zyx(vol.origin_um);
+  if (pixelAxes.length) vol.pixel_axes = [...pixelAxes];
+  else delete vol.pixel_axes;
+  for (const an of (Array.isArray(lab.annotations) ? lab.annotations : []) as Record<string, unknown>[]) {
+    const g = an.geometry as Record<string, unknown> | undefined;
+    if (!g || typeof g !== 'object') continue;
+    const plane = g.plane as { axis?: Axis; position_um?: number } | undefined;
+    if (plane && plane.axis !== undefined && typeof plane.position_um === 'number') {
+      const [pa, pb] = inPlaneAxes(plane.axis);
+      plane.position_um *= k[AXIS_INDEX[plane.axis]]!;
+      if (Array.isArray(g.vertices_um))
+        g.vertices_um = (g.vertices_um as [number, number][]).map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+    }
+    if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
+    for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
+    if (typeof g.radius_um === 'number') g.radius_um *= k[2];
+  }
+  return JSON.stringify(doc);
+}
