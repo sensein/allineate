@@ -3,3 +3,4 @@
 export { fileNgState, fileVolumeAddress, planeLevels, zarrSourceUrl } from '@hwseg/core';
 export { withVoxel } from '@hwseg/readers';
 export { specOf } from './image-spec.js';
+export { ownImage } from './own-image.js';

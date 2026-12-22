@@ -3,10 +3,12 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
-import { bidsProperties, ordered, sideFile } from '../src/bids.js';
-import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
+import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
+import { API, assetOf, blobUrl, DandiCollection, folderOf, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { knownPixel, readKnown } from '../src/known.js';
-import { describe as describeImage, filesOfSpec, planeText, readSpec, specOf } from '../src/image-spec.js';
+import { describe as describeImage, filesOfSpec, planeText, readSpec, renamedPlanes, specOf } from '../src/image-spec.js';
+import { positive, twoWays } from '../src/numbers.js';
+import { ownImage } from '../src/own-image.js';
 
 const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const etag = (c: string) => `${c.repeat(32)}-1`;
@@ -58,6 +60,11 @@ describe('BIDS', () => {
     for (const bad of [null, [], { PixelSize: 'x' }, { PixelSize: [-1, 0] }, { PixelSize: 1, PixelSizeUnits: 'inch' }])
       expect(sideFile(bad).voxel).toEqual([null, null, null]);
   });
+  it('side files that an image inherits from: the same suffix and no part of their own', () => {
+    const f = ['a/SEM.json', 'a/sub-1_SEM.json', 'a/sub-2_SEM.json', 'a/sub-1_TEM.json', 'a/samples.json', 'a/sub-1_sample-2_SEM.json'];
+    expect(inheritedFrom('a/sub-1_sample-2_SEM.png', f)).toEqual(['a/sub-1_sample-2_SEM.json', 'a/sub-1_SEM.json', 'a/SEM.json']);
+    expect(inheritedFrom('a/sub-1_sample-2_SEM_seg-axon-manual.png', f)).toEqual([]);
+  });
   it('order by a property, then by the numbers in the names', () => {
     const l: { path: string; props: Record<string, string> }[] = [
       { path: 's10.tif', props: { contrast: 'a' } },
@@ -70,14 +77,14 @@ describe('BIDS', () => {
 });
 
 /** a small archive: dandiset 000001 with two sections and their side files */
-function archive(o: { px?: unknown[]; embargo?: string } = {}) {
+function archive(o: { px?: unknown[]; embargo?: string; inherited?: boolean; down?: boolean } = {}) {
   const asked: string[] = [];
   const files = [
     ['1', 'sub-A/micr/sub-A_sample-s1_stain-N_BF.tif', 1000],
     ['2', 'sub-A/micr/sub-A_sample-s2_stain-N_BF.tif', 2000],
-    ['3', 'sub-A/micr/sub-A_sample-s1_stain-N_BF.json', 50],
-    ['4', 'sub-A/micr/sub-A_sample-s2_stain-N_BF.json', 50],
-  ] as const;
+    ['3', o.inherited ? 'sub-A/micr/sub-A_BF.json' : 'sub-A/micr/sub-A_sample-s1_stain-N_BF.json', 50],
+    ['4', o.inherited ? 'BF.json' : 'sub-A/micr/sub-A_sample-s2_stain-N_BF.json', 50],
+  ] as [string, string, number][];
   const row = ([n, path, size]: readonly [string, string, number]) => ({
     asset_id: id(n),
     blob: id(n),
@@ -92,12 +99,27 @@ function archive(o: { px?: unknown[]; embargo?: string } = {}) {
     const p = u.pathname.replace('/api', '');
     if (u.hostname !== 'api.dandiarchive.org') {
       const k = files.find(([n]) => blobUrl(id(n)) === url);
+      if (o.inherited) return k?.[0] === '3' ? { PixelSize: 7 } : { PixelSize: 9, PixelSizeUnits: 'nm', SliceThickness: 40 };
       return { PixelSize: o.px?.[k?.[0] === '3' ? 0 : 1] ?? [0.5, 0.5], PixelSizeUnits: 'um', SliceThickness: 40 };
     }
     if (p === '/dandisets/000001/') return { embargo_status: o.embargo ?? 'OPEN', most_recent_published_version: { version: '0.1.2' } };
     if (p === '/dandisets/000001/versions/0.1.2/') return { name: 'Sections', license: ['spdx:CC-BY-4.0'] };
     const a = p.match(/^\/assets\/([0-9a-f-]+)\/info\/$/);
     if (a) return { ...row(files.find(([n]) => id(n) === a[1])!), metadata: { digest: { 'dandi:dandi-etag': etag(a[1]![0]!) } } };
+    if (p === '/dandisets/000001/versions/0.1.2/assets/paths/') {
+      if (o.down) throw new Error('down');
+      const at = u.searchParams.get('path_prefix')!;
+      const own = files.filter(([, f]) => folderOf(f) === at);
+      return {
+        next: null,
+        results: [
+          ...own.map(([n, path, s]) => ({ path, aggregate_size: s, asset: { asset_id: id(n), url: blobUrl(id(n)) } })),
+          { path: `${at}deeper`, asset: null },
+          { path: `${at}sub-A_BF.json`, aggregate_size: 5, asset: { asset_id: id('9'), url: 'https://evil.org/x' } },
+        ],
+      };
+    }
+    if (p.endsWith('/assets/paths/')) throw new Error('404');
     const glob = u.searchParams.get('glob');
     const want = u.searchParams.get('path');
     const hit = files.filter(([, f]) => (want ? f.startsWith(want) : !!glob && f.endsWith(glob.replace(/^.*\*/, ''))));
@@ -126,6 +148,19 @@ describe('a dandiset as a collection', () => {
       digest: `dandi-etag:${etag('2')}`,
       dandi: { dandiset: '000001', version: '0.1.2', asset: id('2') },
     });
+  });
+  it('reads the side files an image inherits from, the closest first', async () => {
+    const list = async (o: Parameters<typeof archive>[0]) => {
+      const { get, asked } = archive(o);
+      const c = new DandiCollection(await dandisetInfo('000001', undefined, get), '', get);
+      const all = [];
+      for await (const p of c.items()) all.push(...p.items);
+      return { r: await c.resolve(all), asked };
+    };
+    const { r, asked } = await list({ inherited: true });
+    expect(r).toMatchObject({ voxel: [null, 0.007, 0.007], thickness: 40, voxelFrom: 'the side file sub-A_BF.json' });
+    expect(asked.filter((u) => u.includes('/paths/')).length).toBe(3); // each folder once
+    expect((await list({ down: true })).r).toMatchObject({ voxel: [null, null, null], sideFailed: true });
   });
   it('gives no pixel size when the side files differ', async () => {
     const { get } = archive({
@@ -180,7 +215,7 @@ describe('an image in a link or a project', () => {
       options: { reverse: true },
       planes: [{ section: 's1' }, { position: 90, from: 'measured' }],
     });
-    expect(JSON.stringify(s)).not.toContain('s1.tif'); // the archive says the names again
+    expect(JSON.stringify(s)).not.toMatch(/s1\.tif|two sections/); // the archive says the names again
   });
   it('is not trusted', async () => {
     const s = JSON.parse(JSON.stringify(specOf(info))) as Record<string, unknown>;
@@ -195,6 +230,24 @@ describe('an image in a link or a project', () => {
     });
     const f = await filesOfSpec(readSpec({ ...s, files: [{ asset: id('1'), url: 'https://evil.org' }] }), archive().get);
     expect(f[0]).toMatchObject({ url: blobUrl(id('1')), size: 1000 }); // address, size and digest from the archive
+  });
+  it('keeps a dandiset only when it holds the file, and says when a link renames a plane', async () => {
+    const { get } = archive();
+    const of = (dandiset: string, version: string) => ({ asset: id('1'), dandiset, version });
+    const f = await filesOfSpec({ files: [of('000001', '0.1.2'), of('000002', '0.1.2'), of('000001', 'draft')] }, get);
+    expect(f.map((x) => [x.dandi!.dandiset, x.dandi!.version])).toEqual([
+      ['000001', '0.1.2'],
+      ['', ''],
+      ['', ''],
+    ]);
+    const s = { ...specOf(info), planes: [{ section: 's1', contrast: 'N' }] };
+    expect(renamedPlanes(s, [f[0]!])).toBe(0);
+    expect(renamedPlanes({ ...s, planes: [{ section: 's9', contrast: 'N' }] }, [f[0]!])).toBe(1);
+  });
+  it('a corrected pixel size drops the note about where the old one came from', () => {
+    const d = { ...info, notes: ['Pixel size: measured on a ruler.', 'other'] };
+    expect(describeImage(d, { voxel: [90, 0.5, 0.5] }).notes).toEqual(d.notes);
+    expect(describeImage(d, { voxel: [null, 2, 2] }).notes).toEqual(['other']);
   });
   it('is described with what the person said, and each plane has a line', () => {
     const d = describeImage(info, { voxel: [100, 2, 2] });
@@ -227,5 +280,62 @@ describe('facts beside the archive', () => {
     expect(f.examples.length).toBeGreaterThan(2);
     for (const e of f.examples) expect(parseTarget(e.open)).not.toBeNull();
     expect(readKnown('x')).toEqual({ examples: [], pixels: new Map() });
+  });
+});
+
+describe('numbers as people write them', () => {
+  it('a comma may stand before decimals or thousands', () => {
+    expect(['0,5', '0.5', '12', ' 0,211 ', '1200'].map(positive)).toEqual([0.5, 0.5, 12, 0.211, 1200]);
+    expect(['', '0', '-1', 'x', '1,2,3', '2e9'].map(positive)).toEqual([null, null, null, null, null, null]);
+    expect(twoWays('1,200')).toEqual(['1200', '1.2']);
+    expect(['0,211', '1.200', '1,25', '1200'].map(twoWays)).toEqual([null, null, null, null]);
+  });
+});
+
+describe('the view of a link next to the image it names', () => {
+  const at = (site: string, v: string) => `zarr://${site}/virtual/${'0'.repeat(32)}/vol/f${'ab'.repeat(32)}.${v}/`;
+  const dims = { x: [5e-7, 'm'], y: [5e-7, 'm'], z: [1, ''] };
+  const own = {
+    dimensions: dims,
+    position: [1, 2, 0],
+    layers: [{ type: 'image', name: 'image', source: at('https://here', 'p_0.5_0.5') }],
+  };
+  const view = (source: unknown, o: object = {}) => ({
+    dimensions: dims,
+    position: [7, 7, 0],
+    layers: [
+      { type: 'image', name: 'Section 12', source, opacity: 0.3 },
+      { type: 'segmentation', name: 't', source: 'x' },
+    ],
+    ...o,
+  });
+  it('its image layer stays, under the name and with the source of the page', () => {
+    const r = ownImage(view({ url: at('https://there', 'p_0.5_0.5'), transform: { matrix: [[9]] } }), own);
+    expect(r.say).toBe('');
+    expect(r.state.layers).toEqual([
+      { ...own.layers[0], opacity: 0.3 },
+      { type: 'segmentation', name: 't', source: 'x' },
+    ]);
+    expect(r.state.position).toEqual([7, 7, 0]);
+  });
+  it('another image, host or pixel size is left out, and it says so', () => {
+    for (const s of [
+      at('https://there', 'p_7_7'),
+      at('https://there', 'p_0.5_0.5').replace(/ab/g, 'cd'),
+      'zarr://https://example.org/x.zarr',
+      `precomputed://https://there/virtual/slab/${id('a')}`,
+      [at('https://there', 'p_0.5_0.5'), 'zarr://https://example.org/x.zarr'],
+      undefined,
+    ]) {
+      const r = ownImage(view(s), own);
+      expect(r.say).toMatch(/does not fit/);
+      expect(r.state.layers).toEqual([{ type: 'segmentation', name: 't', source: 'x' }]);
+    }
+  });
+  it('a place in other units is not used', () => {
+    const r = ownImage(view(own.layers[0]!.source, { dimensions: { ...dims, x: [1e-3, 'm'] } }), own);
+    expect(r.say).toMatch(/does not fit/);
+    expect([r.state.dimensions, r.state.position]).toEqual([undefined, undefined]);
+    expect(ownImage(null, own)).toEqual({ state: { layers: [] }, say: '' });
   });
 });

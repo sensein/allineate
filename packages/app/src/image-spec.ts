@@ -10,12 +10,12 @@ import {
   type VolumeInfo,
   type VolumeShape,
 } from '@hwseg/core';
-import { assetOf, type Get } from './dandi.js';
+import { bidsProperties } from './bids.js';
+import { assetOf, folderFiles, folderOf, getJson, type Get, type Listed } from './dandi.js';
 
 export interface ImageSpec {
   v: 1;
   id: string;
-  name: string;
   files: { asset: string; dandiset: string; version: string }[];
   options: ReadOptions;
   voxel: VolumeInfo['voxel'];
@@ -30,7 +30,6 @@ export function specOf(v: VolumeInfo): ImageSpec {
   return {
     v: 1,
     id: v.id,
-    name: v.name,
     files: v.files.map((f) => ({ asset: f.dandi?.asset ?? '', dandiset: f.dandi?.dandiset ?? '', version: f.dandi?.version ?? '' })),
     options: v.options,
     voxel: v.voxel,
@@ -79,7 +78,6 @@ export function readSpec(x: unknown): ImageSpec {
   return {
     v: 1,
     id: x.id,
-    name: text(x.name, 200) ?? 'image',
     files,
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
@@ -88,9 +86,20 @@ export function readSpec(x: unknown): ImageSpec {
   };
 }
 
-/** the files of a spec, asked from the archive again */
-export async function filesOfSpec(s: ImageSpec, get?: Get): Promise<FileRef[]> {
+/**
+ * The files of a spec, asked from the archive again. A dandiset and version are kept only when they hold the file: anybody can write a
+ * number into a link.
+ */
+export async function filesOfSpec(s: Pick<ImageSpec, 'files'>, get: Get = getJson): Promise<FileRef[]> {
   const out = new Array<FileRef>(s.files.length);
+  const folders = new Map<string, Promise<Listed[]>>();
+  const holds = async (f: ImageSpec['files'][number], path: string) => {
+    if (!f.dandiset || !f.version) return false;
+    const key = `${f.dandiset}/${f.version}/${folderOf(path)}`;
+    let p = folders.get(key);
+    if (!p) folders.set(key, (p = folderFiles(f.dandiset, f.version, folderOf(path), get).catch(() => [])));
+    return (await p).some((x) => x.asset === f.asset);
+  };
   let k = 0;
   await Promise.all(
     Array.from({ length: Math.min(6, s.files.length) }, async () => {
@@ -98,17 +107,35 @@ export async function filesOfSpec(s: ImageSpec, get?: Get): Promise<FileRef[]> {
         const i = k++;
         const f = s.files[i]!;
         const { item, digest } = await assetOf(f.asset, get);
-        out[i] = { name: item.name, size: item.size, digest, url: item.url, dandi: { ...f, path: item.path } };
+        out[i] = {
+          name: item.name,
+          size: item.size,
+          digest,
+          url: item.url,
+          dandi: { ...((await holds(f, item.path)) ? f : { asset: f.asset, dandiset: '', version: '' }), path: item.path },
+        };
       }
     }),
   );
   return out;
 }
 
+/** a note that says how the pixel size is known */
+const SIZE_NOTE = /^Pixel size: /;
+/** How many planes a spec gives another section or contrast than the name of their file does. */
+export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[]): number =>
+  s.planes?.length === files.length
+    ? files.filter((f, i) => {
+        const own = bidsProperties(f.dandi?.path ?? f.name);
+        const p = s.planes![i]!;
+        return (own.sample !== undefined && p.section !== own.sample) || (own.contrast !== undefined && p.contrast !== own.contrast);
+      }).length
+    : 0;
+
 /** The description to show: what the reader found, with what the person or the side files said. */
 export function describe(
   read: VolumeInfo,
-  said: { voxel?: VolumeInfo['voxel']; shape?: VolumeShape; planes?: readonly PlaneInfo[]; name?: string },
+  said: { voxel?: VolumeInfo['voxel']; shape?: VolumeShape; planes?: readonly PlaneInfo[] },
 ): VolumeInfo {
   const planes = Array.from({ length: read.size[0] }, (_, z): PlaneInfo => {
     const own = read.planes?.[z];
@@ -126,8 +153,12 @@ export function describe(
   const known = planes.some((p) => Object.keys(p).length);
   return {
     ...read,
-    ...(said.name ? { name: said.name } : {}),
     voxel: said.voxel ?? read.voxel,
+    // where a pixel size came from is not said of another one
+    notes:
+      said.voxel && (said.voxel[1] !== read.voxel[1] || said.voxel[2] !== read.voxel[2])
+        ? read.notes.filter((n) => !SIZE_NOTE.test(n))
+        : read.notes,
     shape: read.size[0] === 1 ? 'plane' : (said.shape ?? read.shape),
     ...(known ? { planes } : {}),
   };

@@ -11,7 +11,7 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
-import { specOf, planeLevels, withVoxel, fileNgState, fileVolumeAddress, zarrSourceUrl } from './image.js';
+import { specOf, planeLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
@@ -157,7 +157,7 @@ function clearView(waiting) {
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; nameNote = '';
   for (const id of ['evennote', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
-  document.body.classList.remove('hw-image', 'hw-cut'); $('planebar').hidden = true;
+  document.body.classList.remove('hw-image', 'hw-cut'); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
   updateInfo(); return opens;
@@ -165,7 +165,7 @@ function clearView(waiting) {
 // a choice in the pickers: one choice can change several of them, so the opening starts when they have settled
 const SETTLE = 150;
 function choose(go = () => {}) {
-  leave(pickers(), () => { go(); const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }, () => { if (seen.at.mode !== 'image') setPickers(seen.at); });
+  leave(pickers(), () => { go(); const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }, () => setPickers(seen.at.mode === 'image' ? seen.pickers : seen.at));
 }
 
 /** the other stains of the acquisition (Explore, issue #150) as hidden image layers, each at its own place on the main stain's grid */
@@ -230,13 +230,15 @@ function showImage(im, ng = null, what = 'link') {
   const at = imageAt(im.info), { info } = im;
   return leave(at, () => {
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
-    clearView(''); const bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(planeLevels(info.size, info.voxel), info.voxel);
+    clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(planeLevels(info.size, info.voxel), info.voxel);
     window.__openImages.set(info.id, { info, files: im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
-    if (ng) Object.assign(state, admitView(ng, what, { ids: [info.id], levels }, [info.id], state));
+    const say = [im.say];
+    if (ng) { const o = ownImage(ng, state); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
+    const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
+    current = { at, pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); if (window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
     annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
@@ -259,12 +261,13 @@ async function showPlanes() {
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf('z')] ?? 0))) : 0, px = im.voxel[2];
   const key = [im.id, z, im.voxel.join()].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
   $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
-  $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name;
+  $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name; $('plane-text').title = (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-size').textContent = px === null ? 'Pixel size not known: set it' : `${+px.toPrecision(4)} µm per pixel`; $('plane-size').classList.toggle('missing', px === null);
 }
+const NONE_POLLS = 15;   // a view that shows no part of the image (its layer is off, or the view is beside it): not waited for
 /** says that the image is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then */
 function awaitImage(h) {
-  const c = current; if (!c.image || c.drawn) return; const s = h.imageState(), done = s !== 'loading'; $('openwait').hidden = done;
+  const c = current; if (!c.image || c.drawn) return; const s = h.imageState(); if (s !== 'none') c.none = 0; else if ((c.none = (c.none || 0) + 1) < NONE_POLLS) return; const done = s !== 'loading'; $('openwait').hidden = done;
   if (!done) { $('openwait').textContent = 'Loading the image…'; return; } c.drawn = true;
   if (s.error) { $('openfail').textContent = `The image cannot be read: ${s.error}.`; $('openfail').hidden = false; }
 }
@@ -292,6 +295,7 @@ function onePlane(h) {
   const im = current.image, v = h.core.viewer; if (im.shape === 'volume' || !v.layout) return; const l = v.layout.toJSON(), t = typeof l === 'string' ? l : l && l.type;
   if (['4panel', '4panel-alt', '3d', 'xz', 'yz', 'xy-3d', 'xz-3d', 'yz-3d'].includes(t)) { v.layout.restoreState('xy'); banner.log('separate sections are shown one at a time; choose "one aligned volume" under the pixel size to cut across them'); }
 }
+$('imagenote').lastChild.onclick = () => { $('imagenote').hidden = true; };
 $('open-data').onclick = async () => { try { (await dataPanel()).open(); } catch (e) { banner.log('Open data is unavailable: ' + e.message, 'error'); } };
 const replaced = (bt) => { banner.finish(bt, true, 'not shown: another slab was chosen'); return null; };
 /** a link's or project file's state as the guard lets it load; run boxes are checked against the volume just opened; without an image layer of its own the sidebar's stays */

@@ -763,9 +763,15 @@ def polyline_coverage(a: np.ndarray, b: np.ndarray, distance_um: float, step_um:
     return (fa + fb) / 2.0
 
 
-def point_radius(cls: int, params: MergeParams) -> float:
+PIXELS_NEED_RADIUS = "the size of a voxel is not known on every axis (volume.pixel_axes), so typical diameters in um do " \
+                     "not apply: set MergeParams.point_radius_um, in the units of the file"
+
+
+def point_radius(cls: int, params: MergeParams, vol: VolumeRef | None = None) -> float:
     if params.point_radius_um is not None:
         return float(params.point_radius_um)
+    if vol is not None and vol.pixel_axes:
+        raise MergeError(PIXELS_NEED_RADIUS)
     name = CLASS_BY_ID[cls].name
     if name not in TYPICAL_DIAMETER_UM:
         raise MergeError(f"no typical diameter for class {name}: set MergeParams.point_radius_um")
@@ -790,7 +796,7 @@ def similarity(a: MergeObject, b: MergeObject, params: MergeParams, vol: VolumeR
         s = box_iou(a.box_um, b.box_um)
         return s, s, s >= params.iou_threshold - _TOL
     if a.kind == "point":
-        r = max(point_radius(a.cls, params), point_radius(b.cls, params))
+        r = max(point_radius(a.cls, params, vol), point_radius(b.cls, params, vol))
         d = float(np.linalg.norm(a.point_um - b.point_um))
         return max(0.0, 1.0 - d / r), d, d <= r + _TOL * max(1.0, r)
     if a.kind == "polyline":
@@ -968,7 +974,7 @@ def cluster_objects(objects: Sequence[MergeObject], authors: Iterable[str], *, v
     if n > 1:
         margin = 0.0
         if kind == "point":
-            margin = max(point_radius(o.cls, p) for o in objs)
+            margin = max(point_radius(o.cls, p, volume) for o in objs)
         elif kind == "polyline":
             margin = max(polyline_distance(o, o, p, volume) for o in objs)
         ext = [_extent_um(o, volume, margin) for o in objs]
@@ -1453,6 +1459,9 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
         if not objs:
             continue
         if kind == "point" and p.point_radius_um is None:
+            if doc.volume.pixel_axes:
+                stats[kind] = {"objects": len(objs), "skipped": PIXELS_NEED_RADIUS}
+                continue
             unknown = sorted({CLASS_BY_ID[o.cls].name for o in objs} - set(TYPICAL_DIAMETER_UM))
             if unknown:  # not matchable without a radius: reported, and the rest of the merge goes on
                 stats[kind] = {"objects": len(objs), "skipped": f"no typical diameter for {unknown}: "

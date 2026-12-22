@@ -79,6 +79,23 @@ export function sideFile(json: unknown): { voxel: [number | null, number | null,
     ...(typeof s === 'string' && s.trim() ? { contrast: s.trim().slice(0, 80) } : {}),
   };
 }
+/**
+ * The side files among `files` (one folder, at or above the image's) that say something about an image, the closest to it first: the same
+ * suffix, and no name part that the image does not have (`sub-1_SEM.json` holds for `sub-1_sample-2_SEM.png`).
+ */
+export function inheritedFrom(image: string, files: readonly string[]): string[] {
+  const parts = stemOf(image).split('_');
+  const own = new Set(parts);
+  const last = parts[parts.length - 1];
+  const parts_ = (f: string) => f.slice(f.lastIndexOf('/') + 1, -5).split('_');
+  return files
+    .filter((f) => {
+      if (!/\.json$/.test(f)) return false;
+      const p = parts_(f);
+      return p[p.length - 1] === last && p.every((x) => own.has(x));
+    })
+    .sort((a, b) => parts_(b).length - parts_(a).length);
+}
 /** natural order: "s2" before "s10" */
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 export const byName = (a: string, b: string): number => natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);

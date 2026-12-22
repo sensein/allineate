@@ -5,15 +5,18 @@ import type { CollectionItem, FileRef, VolumeInfo } from '@hwseg/core';
 import { Reader, type ImageHandle, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
 import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
-import { describe, filesOfSpec, readSpec, type ImageSpec } from './image-spec.js';
+import { describe, filesOfSpec, readSpec, renamedPlanes } from './image-spec.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
+import { positive, twoWays } from './numbers.js';
 export { describe, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 
 export interface ShownImage {
   info: VolumeInfo;
   files: FileRef[];
   windows: [number, number][];
+  /** what the person should know about a link or project file that names the image */
+  say?: string;
 }
 export interface OpenDataOptions {
   doc: Document;
@@ -33,10 +36,6 @@ const mb = (n: number) =>
       ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`
       : `${Math.max(1, Math.round(n / 1e3))} KB`;
 const inputOf = (f: FileRef) => ({ name: f.name, size: f.size, url: f.url! });
-const positive = (t: string): number | null => {
-  const v = Number(t.trim().replace(',', '.'));
-  return t.trim() && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
-};
 const THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6 };
 
 /** The answers of the panel about an image. */
@@ -381,7 +380,7 @@ export function installOpenData(o: OpenDataOptions) {
       const r = c
         ? await c.resolve(list, mine.signal)
         : {
-            files: await filesOfSpec({ files: list.map((i) => ({ asset: i.id, dandiset: '', version: '' })) } as ImageSpec, get),
+            files: await filesOfSpec({ files: list.map((i) => ({ asset: i.id, dandiset: '', version: '' })) }, get),
             planes: [],
             voxel: [null, null, null] as VolumeInfo['voxel'],
           };
@@ -392,6 +391,9 @@ export function installOpenData(o: OpenDataOptions) {
       // the file itself first, then its side file
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
       let from = v[2] !== null ? 'From the image file.' : 'voxelFrom' in r && r.voxelFrom ? `From ${r.voxelFrom}.` : '';
+      if (voxel[2] === null && !c)
+        from = 'Not in the image file. An asset id does not lead to its side files: a link to the dandiset does. ';
+      else if (voxel[2] === null && 'sideFailed' in r && r.sideFailed) from = 'Not in the image file. Its side files could not be read. ';
       const assets = r.files.map((f) => f.dandi?.asset);
       const k = voxel[2] === null ? knownPixel(await known, assets, im.info.planes) : null;
       if (k && 'um' in k) {
@@ -400,7 +402,7 @@ export function installOpenData(o: OpenDataOptions) {
       } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
       const info = describe(im.info, { voxel, planes: r.planes });
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
-      const thickness = (r as { thickness?: number }).thickness;
+      const thickness = 'thickness' in r ? r.thickness : undefined;
       const complete =
         voxel[1] !== null &&
         voxel[2] !== null &&
@@ -528,8 +530,16 @@ export function installOpenData(o: OpenDataOptions) {
       e.preventDefault();
       const x = positive(px.value);
       const d = positive(dz.value);
-      if (px.value.trim() && x === null) return tell('The pixel size is not a number above 0.', true);
-      if (dz.value.trim() && d === null) return tell('The distance between planes is not a number above 0.', true);
+      for (const [box, what] of [
+        [px, 'The pixel size'],
+        [py, 'The height of a pixel'],
+        [dz, 'The distance between planes'],
+      ] as const) {
+        const t = box.value.trim();
+        const two = twoWays(t);
+        if (two) return tell(`${what}: ${t} can be read as ${two.join(' or ')}. Write one of these.`, true);
+        if (t && positive(t) === null) return tell(`${what} is not a number above 0.`, true);
+      }
       const y = uneven ? (positive(py.value) ?? x) : x;
       open.disabled = true;
       answered = null;
@@ -585,8 +595,17 @@ export function installOpenData(o: OpenDataOptions) {
       }
       handle?.close();
       handle = im;
-      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, name: s.name, ...(s.planes ? { planes: s.planes } : {}) });
-      return { info, files, windows: info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0) };
+      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
+      const n = renamedPlanes(s, files);
+      const say = n
+        ? `The link or file gives ${n} plane${n === 1 ? '' : 's'} another section or contrast than the file name${n === 1 ? '' : 's'}.`
+        : '';
+      return {
+        ...(say ? { say } : {}),
+        info,
+        files,
+        windows: info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0),
+      };
     },
     /** for tests: the readers' answers without the dialog */
     examine,

@@ -243,6 +243,17 @@ function sideFile(json) {
     ...typeof s === "string" && s.trim() ? { contrast: s.trim().slice(0, 80) } : {}
   };
 }
+function inheritedFrom(image, files) {
+  const parts = stemOf(image).split("_");
+  const own = new Set(parts);
+  const last = parts[parts.length - 1];
+  const parts_ = (f) => f.slice(f.lastIndexOf("/") + 1, -5).split("_");
+  return files.filter((f) => {
+    if (!/\.json$/.test(f)) return false;
+    const p = parts_(f);
+    return p[p.length - 1] === last && p.every((x) => own.has(x));
+  }).sort((a, b) => parts_(b).length - parts_(a).length);
+}
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 var byName = (a, b) => natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 function ordered(items, key) {
@@ -366,7 +377,24 @@ async function assetOf(id, get = getJson, signal) {
   if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
-var sideFileOf = (path) => `${path.slice(0, path.lastIndexOf("/") + 1)}${stemOf(path)}.json`;
+var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
+var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+var FOLDER_PAGES = 20;
+async function folderFiles(dandiset, version, folder, get, signal) {
+  const out = [];
+  for (let page = 1; page <= FOLDER_PAGES; page++) {
+    const q = new URLSearchParams({ path_prefix: folder, page: String(page), page_size: "1000" });
+    const r = obj(await get(`${API}/dandisets/${dandiset}/versions/${version}/assets/paths/?${q}`, signal));
+    for (const x of Array.isArray(r.results) ? r.results : []) {
+      const a = obj(obj(x).asset);
+      const [path, asset, url, size2] = [str(obj(x).path, 1e3), str(a.asset_id, 40), str(a.url, 300), obj(x).aggregate_size];
+      if (folderOf(path) === folder && IS_UUID.test(asset) && ADDRESS2.test(url)) out.push({ path, asset, url, size: Number(size2) || 0 });
+    }
+    if (!r.next) break;
+  }
+  return out;
+}
 var DandiCollection = class {
   constructor(info, under = "", get = getJson, makeThumbnail = async () => null) {
     this.info = info;
@@ -385,7 +413,8 @@ var DandiCollection = class {
   title;
   from;
   properties = IMAGE_PROPERTIES;
-  side = /* @__PURE__ */ new Map();
+  folders = /* @__PURE__ */ new Map();
+  json = /* @__PURE__ */ new Map();
   url(glob, page) {
     const q = new URLSearchParams({
       glob: this.under ? `${this.under.replace(/[*?]/g, "")}${glob}` : glob,
@@ -418,20 +447,33 @@ var DandiCollection = class {
   thumbnail(i, px, signal) {
     return this.makeThumbnail(i, px, signal);
   }
-  sideOf(path, signal) {
-    const name = sideFileOf(path);
-    let p = this.side.get(name);
+  kept(map, key, make) {
+    let p = map.get(key);
     if (!p) {
-      p = (async () => {
-        const q = new URLSearchParams({ path: name, page_size: "5" });
-        const r = obj(await this.get(`${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`, signal));
-        const a = (Array.isArray(r.results) ? r.results : []).map(row).find((x) => x?.path === name);
-        return a && a.size < 1e6 ? sideFile(await this.get(blobUrl(a.blob), signal)) : null;
-      })();
-      this.side.set(name, p);
-      p.catch(() => this.side.delete(name));
+      map.set(key, p = make());
+      p.catch(() => map.delete(key));
     }
     return p;
+  }
+  /** what the side files say about an image: its own, and those it inherits from (BIDS), the closest one first */
+  async sideOf(path, signal) {
+    const { id, version } = this.info;
+    const found = [];
+    const urls = /* @__PURE__ */ new Map();
+    for (let at = folderOf(path); ; at = folderOf(at.slice(0, -1))) {
+      const files = await this.kept(this.folders, at, () => folderFiles(id, version, at, this.get, signal));
+      for (const f of files) if (f.size < 1e6) urls.set(f.path, f.url);
+      found.push(
+        ...inheritedFrom(
+          path,
+          files.filter((f) => f.size < 1e6).map((f) => f.path)
+        )
+      );
+      if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break;
+    }
+    const said = await inParts(found, 4, async (f) => obj(await this.kept(this.json, f, () => this.get(urls.get(f), signal))));
+    const k = said.findIndex((j) => j.PixelSize !== void 0);
+    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...k >= 0 ? { pixelFile: found[k] } : {} };
   }
   async resolve(items, signal) {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
@@ -455,11 +497,13 @@ var DandiCollection = class {
     const voxel = [items.length > 1 ? null : same(0), same(1), same(2)];
     const t = side.map((s) => s?.thickness);
     const thick = t.length && t.every((x) => x !== void 0 && x === t[0]) ? t[0] : void 0;
+    const from = [...new Set(side.map((s) => s?.pixelFile ?? ""))];
     return {
       files,
       planes,
       voxel,
-      ...voxel[1] !== null ? { voxelFrom: items.length > 1 ? "the side files of the images" : "the side file of the image" } : {},
+      ...voxel[1] !== null ? { voxelFrom: from.length > 1 ? "the side files of the images" : `the side file ${baseName(from[0])}` } : {},
+      ...side.includes(null) ? { sideFailed: true } : {},
       ...thick !== void 0 ? { thickness: thick } : {}
     };
   }
@@ -485,7 +529,6 @@ function specOf(v) {
   return {
     v: 1,
     id: v.id,
-    name: v.name,
     files: v.files.map((f) => ({ asset: f.dandi?.asset ?? "", dandiset: f.dandi?.dandiset ?? "", version: f.dandi?.version ?? "" })),
     options: v.options,
     voxel: v.voxel,
@@ -528,7 +571,6 @@ function readSpec(x) {
   return {
     v: 1,
     id: x.id,
-    name: text(x.name, 200) ?? "image",
     files,
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
@@ -536,8 +578,16 @@ function readSpec(x) {
     ...planes ? { planes } : {}
   };
 }
-async function filesOfSpec(s, get) {
+async function filesOfSpec(s, get = getJson) {
   const out = new Array(s.files.length);
+  const folders = /* @__PURE__ */ new Map();
+  const holds = async (f, path) => {
+    if (!f.dandiset || !f.version) return false;
+    const key = `${f.dandiset}/${f.version}/${folderOf(path)}`;
+    let p = folders.get(key);
+    if (!p) folders.set(key, p = folderFiles(f.dandiset, f.version, folderOf(path), get).catch(() => []));
+    return (await p).some((x) => x.asset === f.asset);
+  };
   let k = 0;
   await Promise.all(
     Array.from({ length: Math.min(6, s.files.length) }, async () => {
@@ -545,12 +595,24 @@ async function filesOfSpec(s, get) {
         const i = k++;
         const f = s.files[i];
         const { item: item2, digest } = await assetOf(f.asset, get);
-        out[i] = { name: item2.name, size: item2.size, digest, url: item2.url, dandi: { ...f, path: item2.path } };
+        out[i] = {
+          name: item2.name,
+          size: item2.size,
+          digest,
+          url: item2.url,
+          dandi: { ...await holds(f, item2.path) ? f : { asset: f.asset, dandiset: "", version: "" }, path: item2.path }
+        };
       }
     })
   );
   return out;
 }
+var SIZE_NOTE = /^Pixel size: /;
+var renamedPlanes = (s, files) => s.planes?.length === files.length ? files.filter((f, i) => {
+  const own = bidsProperties(f.dandi?.path ?? f.name);
+  const p = s.planes[i];
+  return own.sample !== void 0 && p.section !== own.sample || own.contrast !== void 0 && p.contrast !== own.contrast;
+}).length : 0;
 function describe(read, said) {
   const planes = Array.from({ length: read.size[0] }, (_, z) => {
     const own = read.planes?.[z];
@@ -562,8 +624,9 @@ function describe(read, said) {
   const known = planes.some((p) => Object.keys(p).length);
   return {
     ...read,
-    ...said.name ? { name: said.name } : {},
     voxel: said.voxel ?? read.voxel,
+    // where a pixel size came from is not said of another one
+    notes: said.voxel && (said.voxel[1] !== read.voxel[1] || said.voxel[2] !== read.voxel[2]) ? read.notes.filter((n) => !SIZE_NOTE.test(n)) : read.notes,
     shape: read.size[0] === 1 ? "plane" : said.shape ?? read.shape,
     ...known ? { planes } : {}
   };
@@ -625,13 +688,20 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 
+// packages/app/src/numbers.ts
+var positive = (text2) => {
+  const t = text2.trim();
+  const v = Number(t.replace(",", "."));
+  return t && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
+};
+var twoWays = (text2) => {
+  const m = text2.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
+  return m ? [m[1] + m[2], String(Number(`${m[1]}.${m[2]}`))] : null;
+};
+
 // packages/app/src/open-data.ts
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
-var positive = (t) => {
-  const v = Number(t.trim().replace(",", "."));
-  return t.trim() && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
-};
 var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6 };
 function installOpenData(o) {
   const { doc } = o;
@@ -956,6 +1026,9 @@ function installOpenData(o) {
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
       let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
+      if (voxel[2] === null && !c)
+        from = "Not in the image file. An asset id does not lead to its side files: a link to the dandiset does. ";
+      else if (voxel[2] === null && "sideFailed" in r && r.sideFailed) from = "Not in the image file. Its side files could not be read. ";
       const assets = r.files.map((f) => f.dandi?.asset);
       const k = voxel[2] === null ? knownPixel(await known, assets, im.info.planes) : null;
       if (k && "um" in k) {
@@ -964,7 +1037,7 @@ function installOpenData(o) {
       } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
       const info = describe(im.info, { voxel, planes: r.planes });
       if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
-      const thickness = r.thickness;
+      const thickness = "thickness" in r ? r.thickness : void 0;
       const complete = voxel[1] !== null && voxel[2] !== null && (info.size[0] === 1 || voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
       handle = im;
@@ -1076,8 +1149,16 @@ function installOpenData(o) {
       e.preventDefault();
       const x = positive(px.value);
       const d = positive(dz.value);
-      if (px.value.trim() && x === null) return tell("The pixel size is not a number above 0.", true);
-      if (dz.value.trim() && d === null) return tell("The distance between planes is not a number above 0.", true);
+      for (const [box2, what] of [
+        [px, "The pixel size"],
+        [py, "The height of a pixel"],
+        [dz, "The distance between planes"]
+      ]) {
+        const t = box2.value.trim();
+        const two = twoWays(t);
+        if (two) return tell(`${what}: ${t} can be read as ${two.join(" or ")}. Write one of these.`, true);
+        if (t && positive(t) === null) return tell(`${what} is not a number above 0.`, true);
+      }
       const y = uneven ? positive(py.value) ?? x : x;
       open.disabled = true;
       answered = null;
@@ -1132,8 +1213,15 @@ function installOpenData(o) {
       }
       handle?.close();
       handle = im;
-      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, name: s.name, ...s.planes ? { planes: s.planes } : {} });
-      return { info, files, windows: info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0) };
+      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
+      const n = renamedPlanes(s, files);
+      const say2 = n ? `The link or file gives ${n} plane${n === 1 ? "" : "s"} another section or contrast than the file name${n === 1 ? "" : "s"}.` : "";
+      return {
+        ...say2 ? { say: say2 } : {},
+        info,
+        files,
+        windows: info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0)
+      };
     },
     /** for tests: the readers' answers without the dialog */
     examine,

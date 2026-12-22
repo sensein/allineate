@@ -158,10 +158,12 @@ export function fileNgState(
   const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
   const controls: Record<string, unknown> = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  // three channels without colors of their own: red, green and blue, as the small pictures of the list
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? ['#ff0000', '#00ff00', '#0000ff'] : CHANNEL_COLORS;
   if (!v.rgb && n > 1)
     v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
       if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? CHANNEL_COLORS[i % CHANNEL_COLORS.length];
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
     });
   return {
     dimensions: dims,

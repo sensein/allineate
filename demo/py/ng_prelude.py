@@ -454,9 +454,12 @@ class trace:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
             else:
-                pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
+                pts = np.zeros((len(verts), 3)); pts[:, others] = verts
+                on = round(pos, 4)
+                if abs(on - pos) > 1e-3 * vs[ax]:                        # thin planes: rounding would take the points off the plane
+                    on = pos
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+                        "points_um": [[on if i == ax else round(float(c), 4) for i, c in enumerate(p)] for p in pts]}
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
             lab = st.get("label")

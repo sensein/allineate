@@ -749,11 +749,11 @@ window.__hwNg.setImage = async (info) => {
   if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
   await traceApi.rescale();
 };
-/** the opened image on its way to the screen: 'loading' until its first part is there, then 'shown'; or the reason it cannot be read */
+/** the opened image on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
-  const l = viewer.layerManager.managedLayers.find((m) => m.name === 'image'), bad = [...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError);
-  const parts = l && l.layer ? [...l.layer.renderLayers].map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded) : [];
-  return parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad[1].lastError) } : 'loading';
+  const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = [...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError);
+  const drawn = l && l.layer ? [...l.layer.renderLayers] : [], parts = drawn.map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
+  return parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad[1].lastError) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
 };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };

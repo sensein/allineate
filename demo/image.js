@@ -62,10 +62,11 @@ function fileNgState(v, url, panel, windows = null) {
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const controls = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? ["#ff0000", "#00ff00", "#0000ff"] : CHANNEL_COLORS;
   if (!v.rgb && n > 1)
     v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
       if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? CHANNEL_COLORS[i % CHANNEL_COLORS.length];
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
     });
   return {
     dimensions: dims,
@@ -135,8 +136,10 @@ var withVoxel = (levels, voxel) => levels.map((L) => ({ ...L, sp: L.factor.map((
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 // packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
 var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID}$`);
+var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
 
 // packages/app/src/image-spec.ts
 function specOf(v) {
@@ -144,7 +147,6 @@ function specOf(v) {
   return {
     v: 1,
     id: v.id,
-    name: v.name,
     files: v.files.map((f) => ({ asset: f.dandi?.asset ?? "", dandiset: f.dandi?.dandiset ?? "", version: f.dandi?.version ?? "" })),
     options: v.options,
     voxel: v.voxel,
@@ -152,9 +154,46 @@ function specOf(v) {
     ...planes?.some((p) => Object.values(p).some((x) => x !== void 0)) ? { planes } : {}
   };
 }
+
+// packages/app/src/own-image.ts
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var layersOf = (s) => Array.isArray(s.layers) ? s.layers.filter(isObj) : [];
+var volume = (source) => {
+  const url = typeof source === "string" ? source : isObj(source) ? source.url : null;
+  const m = typeof url === "string" ? /^zarr:\/\/https?:\/\/[^?#]*\/virtual\/(?:[0-9a-f]{32}\/)?(vol\/[^/?#]+)\/?$/.exec(url) : null;
+  return m ? m[1] : null;
+};
+var AXES = ["x", "y", "z"];
+var sameAxes = (a, b) => isObj(a) && isObj(b) && AXES.every((k) => {
+  const [p, q] = [a[k], b[k]];
+  return Array.isArray(p) && Array.isArray(q) && p[1] === q[1] && Math.abs(p[0] - q[0]) <= 1e-6 * Math.abs(q[0]);
+});
+function ownImage(ng, own) {
+  const state = isObj(ng) ? { ...ng } : {};
+  const base = layersOf(own).find((l) => l.type === "image");
+  const want = volume(base.source);
+  let out = 0;
+  state.layers = layersOf(state).flatMap((l) => {
+    if (l.type !== "image") return [l];
+    if (volume(l.source) === want) return [{ ...l, name: base.name, source: base.source }];
+    out++;
+    return [];
+  });
+  if (state.dimensions !== void 0 && !sameAxes(state.dimensions, own.dimensions)) {
+    for (const k of ["dimensions", "displayDimensions", "position", "crossSectionScale", "projectionScale"]) delete state[k];
+    if (!out) out = 1;
+  }
+  const n = layersOf(state).filter((l) => l.type === "image");
+  if (n.length > 1) state.layers = layersOf(state).filter((l) => l.type !== "image" || l === n[0]);
+  return {
+    state,
+    say: out ? "The view in the link or file does not fit the image it names. The named image is shown." : ""
+  };
+}
 export {
   fileNgState,
   fileVolumeAddress,
+  ownImage,
   planeLevels,
   specOf,
   withVoxel,

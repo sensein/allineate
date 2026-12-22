@@ -2,7 +2,7 @@
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
 import { type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
-import { bidsProperties, IMAGE_PROPERTIES, sideFile, stemOf } from './bids.js';
+import { bidsProperties, IMAGE_PROPERTIES, inheritedFrom, sideFile } from './bids.js';
 
 export const API = 'https://api.dandiarchive.org/api';
 const BLOBS = 'https://dandiarchive.s3.amazonaws.com/blobs';
@@ -154,15 +154,41 @@ export async function assetOf(id: string, get: Get = getJson, signal?: AbortSign
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
 
-/** the side file of an image, next to it */
-export const sideFileOf = (path: string): string => `${path.slice(0, path.lastIndexOf('/') + 1)}${stemOf(path)}.json`;
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
+const ADDRESS = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+export interface Listed {
+  path: string;
+  asset: string;
+  url: string;
+  size: number;
+}
+const FOLDER_PAGES = 20;
+/** the files directly in a folder of a dandiset (`''`: its top), at most 20,000 */
+export async function folderFiles(dandiset: string, version: string, folder: string, get: Get, signal?: AbortSignal): Promise<Listed[]> {
+  const out: Listed[] = [];
+  for (let page = 1; page <= FOLDER_PAGES; page++) {
+    const q = new URLSearchParams({ path_prefix: folder, page: String(page), page_size: '1000' });
+    const r = obj(await get(`${API}/dandisets/${dandiset}/versions/${version}/assets/paths/?${q}`, signal));
+    for (const x of Array.isArray(r.results) ? r.results : []) {
+      const a = obj(obj(x).asset);
+      const [path, asset, url, size] = [str(obj(x).path, 1000), str(a.asset_id, 40), str(a.url, 300), obj(x).aggregate_size];
+      if (folderOf(path) === folder && IS_UUID.test(asset) && ADDRESS.test(url)) out.push({ path, asset, url, size: Number(size) || 0 });
+    }
+    if (!r.next) break;
+  }
+  return out;
+}
+
+type Side = ReturnType<typeof sideFile> & { pixelFile?: string };
 
 export class DandiCollection implements Collection {
   readonly id: string;
   readonly title: string;
   readonly from: { kind: 'dandi'; dandiset: string; version: string };
   readonly properties = IMAGE_PROPERTIES;
-  private readonly side = new Map<string, Promise<ReturnType<typeof sideFile> | null>>();
+  private readonly folders = new Map<string, Promise<Listed[]>>();
+  private readonly json = new Map<string, Promise<unknown>>();
   constructor(
     readonly info: DandisetInfo,
     /** only what is under this folder, or this file */
@@ -208,24 +234,38 @@ export class DandiCollection implements Collection {
   thumbnail(i: CollectionItem, px: number, signal?: AbortSignal): Promise<Blob | null> {
     return this.makeThumbnail(i as DandiItem, px, signal);
   }
-  private sideOf(path: string, signal?: AbortSignal): Promise<ReturnType<typeof sideFile> | null> {
-    const name = sideFileOf(path);
-    let p = this.side.get(name);
+  private kept<T>(map: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
+    let p = map.get(key);
     if (!p) {
-      p = (async () => {
-        const q = new URLSearchParams({ path: name, page_size: '5' });
-        const r = obj(await this.get(`${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`, signal));
-        const a = (Array.isArray(r.results) ? r.results : []).map(row).find((x) => x?.path === name);
-        return a && a.size < 1e6 ? sideFile(await this.get(blobUrl(a.blob), signal)) : null;
-      })();
-      this.side.set(name, p);
-      p.catch(() => this.side.delete(name));
+      map.set(key, (p = make()));
+      p.catch(() => map.delete(key));
     }
     return p;
   }
-  async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems & { thickness?: number }> {
+  /** what the side files say about an image: its own, and those it inherits from (BIDS), the closest one first */
+  private async sideOf(path: string, signal?: AbortSignal): Promise<Side> {
+    const { id, version } = this.info;
+    const found: string[] = [];
+    const urls = new Map<string, string>();
+    for (let at = folderOf(path); ; at = folderOf(at.slice(0, -1))) {
+      const files = await this.kept(this.folders, at, () => folderFiles(id, version, at, this.get, signal));
+      for (const f of files) if (f.size < 1e6) urls.set(f.path, f.url);
+      found.push(
+        ...inheritedFrom(
+          path,
+          files.filter((f) => f.size < 1e6).map((f) => f.path),
+        ),
+      );
+      if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break; // the top of this BIDS dataset
+    }
+    const said = await inParts(found, 4, async (f) => obj(await this.kept(this.json, f, () => this.get(urls.get(f)!, signal))));
+    const k = said.findIndex((j) => j.PixelSize !== undefined);
+    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...(k >= 0 ? { pixelFile: found[k]! } : {}) };
+  }
+  async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems> {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
-    const side = await inParts(got, 6, (g) => this.sideOf(g.item.path, signal).catch(() => null)); // without it the panel asks
+    // without them the panel asks, and says that they could not be read
+    const side = await inParts(got, 6, (g) => this.sideOf(g.item.path, signal).catch(() => null));
     const files: FileRef[] = got.map(({ item: g, digest }) => ({
       name: g.name,
       size: g.size,
@@ -245,11 +285,13 @@ export class DandiCollection implements Collection {
     const voxel: ResolvedItems['voxel'] = [items.length > 1 ? null : same(0), same(1), same(2)];
     const t = side.map((s) => s?.thickness);
     const thick = t.length && t.every((x) => x !== undefined && x === t[0]) ? t[0] : undefined;
+    const from = [...new Set(side.map((s) => s?.pixelFile ?? ''))];
     return {
       files,
       planes,
       voxel,
-      ...(voxel[1] !== null ? { voxelFrom: items.length > 1 ? 'the side files of the images' : 'the side file of the image' } : {}),
+      ...(voxel[1] !== null ? { voxelFrom: from.length > 1 ? 'the side files of the images' : `the side file ${baseName(from[0]!)}` } : {}),
+      ...(side.includes(null) ? { sideFailed: true } : {}),
       ...(thick !== undefined ? { thickness: thick } : {}),
     };
   }
