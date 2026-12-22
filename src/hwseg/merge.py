@@ -21,6 +21,10 @@ must reproduce the same rules.
   independent listed reviewer, a signed acceptance. Signature verification (M5) is not implemented, so the gate
   refuses every document until a verifier exists; local review uses the accepted set without it.
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
+* The label-document conventions it reads and writes (coverage regions, ``<task>__<role>`` set names, ``params.status``
+  and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). An input written in an older
+  version keeps the meaning it was written with (:meth:`hwseg.labels.LabelDocument.from_dict`): for example, a
+  ``properties.complete`` box in it is not coverage.
 
 Every default (``ignore`` veto, strict majority, two votes minimum, IoU 0.5, point radius) is a field of
 :class:`MergeParams`, because the annotation lead has not confirmed them yet (design section 11). The values used are
@@ -540,7 +544,7 @@ def annotation_task(a: Annotation, doc: LabelDocument) -> str | None:
 
 
 def is_coverage_annotation(a: Annotation, doc: LabelDocument, task: str | None = None) -> bool:
-    """True for the 1.1.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
+    """True for the 1.3.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
     ``properties.complete = true`` means "every object of this task inside is annotated". Its task comes from
     :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task."""
     if a.type not in ("box", "polygon") or a.cls != BACKGROUND or a.properties.get("complete") is not True:

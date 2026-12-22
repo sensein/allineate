@@ -41,7 +41,11 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
+# The annotation-merge conventions (issue #25; docs/labels/SCHEMA.md, "Conventions added in 1.3.0") apply to documents
+# marked MERGE_RULES or later. An older document keeps its meaning: see _from_1_2 and LabelDocument.from_dict.
+MERGE_RULES = (1, 3, 0)
+LEGACY_1_2 = "legacy_1_2"  # where reading a document older than 1.3.0 moves what 1.3.0 would read differently
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
@@ -771,8 +775,9 @@ class LabelDocument:
         if errs:
             raise SchemaError(errs)
         doc = cls(VolumeRef.from_dict(d["volume"]), doc_id=d["doc_id"])
+        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for p in d["provenance"]:
-            doc.provenance[p["id"]] = Provenance.from_dict(p)
+            doc.provenance[p["id"]] = Provenance.from_dict(_from_1_2_provenance(p) if v < MERGE_RULES else p)
         for name, e in d["label_sets"].items():
             labels = SparseLabelArray.from_dict(e["labels"])
             if e["kind"] == "semantic":
@@ -782,18 +787,21 @@ class LabelDocument:
                         for k, v in e["instances"].items()}
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
-        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for a in d["annotations"]:
             if v < (1, 1, 0):
                 a = _from_1_0(a, doc.volume.voxel_size_um)
             if v < (1, 2, 0):
                 a = _from_1_1(a)
+            if v < MERGE_RULES:
+                a = _from_1_2(a)
             doc.annotations[a["id"]] = Annotation.from_dict(a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
         for k in set(d) - _KNOWN_KEYS:  # keys added by a newer minor version: keep them
             doc.extra[k] = copy.deepcopy(d[k])
+        if v < MERGE_RULES:
+            _legacy_set_names(doc)
         if deep:
             errs = validate_deep(doc)
             if errs:
@@ -908,6 +916,52 @@ def _from_1_1(a: dict) -> dict:
     old = a.get("legacy_1_1")
     a["legacy_1_1"] = {**(old if isinstance(old, dict) else {}), "label": a.pop("label")}
     return a
+
+
+def _from_1_2_provenance(p: dict) -> dict:
+    """Read a provenance record of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning.
+    Before 1.3.0 every consensus record was truth; since 1.3.0 only one whose ``params.status`` is ``"accepted"`` is
+    (the annotation-merge conventions, #25). So a consensus record gets that status, and ``params["legacy_1_2"]`` holds
+    the status it had, unchanged (``{}`` when it had none; a status meant nothing before 1.3.0). The key also marks the
+    status as set on reading, not given by a reviewer in a merge; the merge's gold gate needs a signed acceptance anyway."""
+    if not isinstance(p, dict) or p.get("source") != "consensus":
+        return p
+    prm = p.get("params") if isinstance(p.get("params"), dict) else {}
+    if prm.get("status") == ACCEPTED:
+        return p
+    old = prm.get(LEGACY_1_2)
+    moved = {**(old if isinstance(old, dict) else {}), **({"status": prm["status"]} if "status" in prm else {})}
+    return {**copy.deepcopy(p), "params": {**copy.deepcopy(prm), "status": ACCEPTED, LEGACY_1_2: moved}}
+
+
+def _from_1_2(a: dict) -> dict:
+    """Read an annotation of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning: since 1.3.0
+    a ``box`` or ``polygon`` of class ``background`` with ``properties.complete = true`` is a coverage region (#25);
+    before, ``properties`` were free-form and that meant nothing. Such a ``complete`` is moved, unchanged, to
+    ``extra["legacy_1_2"]["properties"]``."""
+    props = a.get("properties") if isinstance(a, dict) else None
+    if not (isinstance(props, dict) and props.get("complete") is True and a.get("type") in ("box", "polygon")
+            and a.get("class") == CLASS_BY_ID[BACKGROUND].name):
+        return a
+    a = copy.deepcopy(a)
+    old = a.get(LEGACY_1_2) if isinstance(a.get(LEGACY_1_2), dict) else {}
+    moved = old.get("properties") if isinstance(old.get("properties"), dict) else {}
+    a[LEGACY_1_2] = {**old, "properties": {**moved, "complete": a["properties"].pop("complete")}}
+    return a
+
+
+def _legacy_set_names(doc: LabelDocument) -> None:
+    """Label set names with ``__`` in a document older than 1.3.0, where ``__`` meant nothing, are listed in
+    ``doc.extra["legacy_1_2"]["set_names"]``: :func:`is_merge_set_name` reads them as plain sets, also after the document
+    is written back as 1.3.0."""
+    names = sorted(n for n in doc.label_sets if MERGE_SET_SEP in n)
+    if not names:
+        return
+    if not isinstance(doc.extra, dict):
+        doc.extra = {}
+    old = doc.extra.get(LEGACY_1_2)
+    old = old if isinstance(old, dict) else {}
+    doc.extra[LEGACY_1_2] = {**old, "set_names": sorted(set(old.get("set_names") or []) | set(names))}
 
 
 def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
@@ -1439,15 +1493,26 @@ def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, R
 # --------------------------------------------------------------------------------------------- training / evaluation policy
 
 
-MERGE_SET_SEP = "__"  # SCHEMA.md 1.1.0: <task>__<author> and <task>__candidate sets of a merged document
-ACCEPTED = "accepted"  # SCHEMA.md 1.1.0: params.status of a consensus record a reviewer accepted
+MERGE_SET_SEP = "__"  # SCHEMA.md 1.3.0: <task>__<author> and <task>__candidate sets of a merged document
+ACCEPTED = "accepted"  # SCHEMA.md 1.3.0: params.status of a consensus record a reviewer accepted
 
 
 def is_accepted_consensus(p: Provenance) -> bool:
-    """A consensus record that a reviewer accepted: ``params.status == "accepted"`` (SCHEMA.md 1.1.0). The merge's
+    """A consensus record that a reviewer accepted: ``params.status == "accepted"`` (SCHEMA.md 1.3.0). The merge's
     candidates (``"candidate"``) and consensus records without a status are not: only a reviewer's acceptance
-    promotes annotations to truth (docs/security/REVIEW.md)."""
+    promotes annotations to truth (docs/security/REVIEW.md). Consensus records of a document older than 1.3.0 were all
+    truth, and still are: :meth:`LabelDocument.from_dict` gives them this status when it reads such a document
+    (:func:`_from_1_2_provenance`)."""
     return p.source == "consensus" and (p.params or {}).get("status") == ACCEPTED
+
+
+def is_merge_set_name(doc: LabelDocument, name: str) -> bool:
+    """A merge author or candidate set (``<task>__<author>``, ``<task>__candidate``; SCHEMA.md 1.3.0): a name with
+    ``__``, except one the document already had before 1.3.0, where ``__`` meant nothing (:func:`_legacy_set_names`)."""
+    if MERGE_SET_SEP not in name:
+        return False
+    old = doc.extra.get(LEGACY_1_2) if isinstance(doc.extra, dict) else None
+    return not (isinstance(old, dict) and isinstance(old.get("set_names"), list) and name in old["set_names"])
 
 
 def _unaccepted_consensus_ids(doc: LabelDocument) -> list[int]:
@@ -1520,11 +1585,11 @@ def evaluation_labels(doc: LabelDocument, set_name: str, region=None, *, strict:
     """Class ids usable as evaluation truth: human labels and accepted consensus only. Voxels from pseudo or program
     sources, from consensus records no reviewer accepted (:func:`is_accepted_consensus`), and unknown/ignore voxels
     become 0 (not evaluated). ``strict=True`` (the gold set, used by ``hwseg.evaluate``) raises instead: for a merge
-    author or candidate set (a name with ``__``, SCHEMA.md 1.1.0: only the accepted ``<task>`` set is truth), and if
-    any weak-source or unaccepted-consensus voxel is present in the region."""
-    if strict and MERGE_SET_SEP in set_name:
+    author or candidate set (:func:`is_merge_set_name`; SCHEMA.md 1.3.0: only the accepted ``<task>`` set is truth),
+    and if any weak-source or unaccepted-consensus voxel is present in the region."""
+    if strict and is_merge_set_name(doc, set_name):
         raise SchemaError(f"{set_name}: a merge author or candidate set (name with '{MERGE_SET_SEP}') is never evaluation "
-                          "truth; only the accepted <task> set is (SCHEMA.md 1.1.0)")
+                          "truth; only the accepted <task> set is (SCHEMA.md 1.3.0)")
     cls, prov = doc.class_and_prov(set_name, region)
     weak_ids = [pid for pid, p in doc.provenance.items() if p.is_weak]
     weak = np.isin(prov, weak_ids)

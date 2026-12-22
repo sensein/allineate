@@ -470,7 +470,7 @@ def test_crop_a_merged_document_to_the_bank_view():
 
 
 # ------------------------------------------------------------------ only an accepted <task> set is truth (review of #63)
-# SCHEMA.md 1.1.0; each test below failed before its fix.
+# SCHEMA.md 1.3.0; each test below failed before its fix.
 
 
 def test_strict_evaluation_refuses_merge_author_and_candidate_sets(merged):
@@ -487,7 +487,7 @@ def test_strict_evaluation_refuses_merge_author_and_candidate_sets(merged):
 
 def plain_doc(status):
     """A plain 'regions' set (no merge): human white matter on plane 0, cortex from one consensus record on plane 1
-    with params.status = status (None: no status, as written before 1.1.0)."""
+    with params.status = status (None: no status)."""
     d = L.LabelDocument(VOL, doc_id=f"plain-{status}")
     h = d.add_provenance("human", annotator="a1", date=DATE)
     c = d.add_provenance("consensus", annotator="adj", date=DATE, derived_from=[h],

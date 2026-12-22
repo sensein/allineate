@@ -371,7 +371,7 @@ def test_objects_from_document_kinds_and_skips():
 
 
 def test_the_schema_example_of_a_coverage_region_validates_and_counts():
-    """docs/labels/SCHEMA.md (1.1.0 conventions) and the code agree on the coverage convention."""
+    """docs/labels/SCHEMA.md (1.3.0 conventions) and the code agree on the coverage convention."""
     text = (Path(__file__).resolve().parents[1] / "docs" / "labels" / "SCHEMA.md").read_text()
     section = text.split("### Coverage regions", 1)[1]
     example = json.loads(section.split("```json", 1)[1].split("```", 1)[0])
