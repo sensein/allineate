@@ -1,0 +1,404 @@
+"""Illumination fields of a stitched light-sheet slab (issue #233), in NumPy and SciPy only.
+
+A slab of DANDI:000108 is imaged as overlapping strips. Within one acquisition (one slab, one stain) the brightness
+errors have a simple form, measured in docs/models/ILLUMINATION.md:
+
+* every strip carries the same profile along its width (y): broad falloff plus fine bright and dark lines along x;
+* brightness changes with depth between the two faces of the slab;
+* strips differ from each other by a small constant factor, or none.
+
+So the model of the counts is, for strip i, row y of the strip and relative depth f (0 = first face, 1 = second)::
+
+    I = b + T * exp(a_i + p(y) + q(y) * (2 f - 1) + d(f))
+
+with T the tissue signal and b the count level without light. Nothing in it depends on x or on the place in the slab,
+except through the slab's two faces, which are smooth surfaces. The field can therefore not follow gray matter, layers
+or vessels. A smooth difference between regions stays in the image, whether it comes from the tissue, the stain or the
+light: the data cannot tell these apart.
+
+``estimate`` reads one coarse level (5 is enough) and returns an ``IlluminationField``. ``refine_rows`` adds the fine
+lines from a finer level. ``IlluminationField.fields`` gives a multiplicative and an additive field for any box of any
+level, so that ``corrected = multiplicative * raw + additive``; the stored data are never changed. Voxels without data
+(0) are ignored in the estimate. Everything is deterministic."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy import ndimage as ndi
+
+DEPTHS = 12                 # samples between the two faces of the slab
+CLAMP = (0.12, 0.90)        # the depth correction is held constant outside this range: partial volume at the faces
+A_SD = 0.05                 # expected spread of the strip factors (log units); keeps the chain of strips from drifting
+
+
+@dataclass
+class Strip:
+    """One strip at one level: raw counts (z, y, x) and the position of its first voxel in micrometers (z, y, x)."""
+    vol: np.ndarray
+    origin_um: tuple
+
+
+@dataclass
+class IlluminationField:
+    """The fitted model. Positions are in micrometers from the first voxel edge of the slab (``origin_um``)."""
+    spacing_um: tuple                       # of the level it was estimated on
+    origin_um: tuple                        # smallest strip origin
+    width_um: float                         # width of a strip along y
+    background: float                       # b, counts
+    strip_origin_um: list                   # per strip (z, y, x)
+    strip_log: np.ndarray                   # a_i
+    rows: np.ndarray                        # p at the rows of the estimation level
+    rows_depth: np.ndarray                  # q, same rows
+    depth: np.ndarray                       # d at (k + 0.5) / len(depth)
+    top_um: np.ndarray                      # first face of the slab over (y, x), on the grid of the estimation level
+    bottom_um: np.ndarray                   # second face
+    tissue: np.ndarray                      # columns that hold tissue
+    rows_fine: np.ndarray | None = None     # p at the rows of a finer level (refine_rows)
+    log_reference: float = 0.0              # subtracted, so that the median gain over the tissue is 1
+    record: dict = field(default_factory=dict)
+
+    # -------------------------------------------------------------------------------------------------- evaluation
+    def surfaces(self, y_um, x_um):
+        """The two faces (um along z from ``origin_um``) at every pair of y and x positions of the slab."""
+        q = np.meshgrid(np.asarray(y_um) / self.spacing_um[1] - 0.5, np.asarray(x_um) / self.spacing_um[2] - 0.5,
+                        indexing="ij")
+        return tuple(ndi.map_coordinates(s, q, order=1, mode="nearest") for s in (self.top_um, self.bottom_um))
+
+    def _rows(self, y_um, spacing):
+        """p and q at strip rows centred on ``y_um`` with the given row height (block mean of finer rows)."""
+        n = len(self.rows)
+        yc = (np.arange(n) + 0.5) * self.width_um / n
+        q = np.interp(y_um, yc, self.rows_depth)
+        fine = self.rows if self.rows_fine is None else self.rows_fine
+        h = self.width_um / len(fine)
+        k = int(round(spacing / h))
+        if k > 1 and len(fine) % k == 0:
+            fine = fine.reshape(-1, k).mean(1)
+            h *= k
+        return np.interp(y_um, (np.arange(len(fine)) + 0.5) * h, fine), q
+
+    def log_gain(self, strip, z_um, y_um, x_um):
+        """Log of the modelled gain of a strip at positions (um from the strip's own first voxel edge), (z, y, x)."""
+        o = np.asarray(self.strip_origin_um[strip], float) - np.asarray(self.origin_um, float)
+        z_um, y_um, x_um = (np.asarray(v, np.float64) for v in (z_um, y_um, x_um))
+        top, bottom = self.surfaces(y_um + o[1], x_um + o[2])
+        f = ((z_um + o[0])[:, None, None] - top[None]) / np.maximum(bottom - top, 1.0)[None]
+        f = np.clip(f, *CLAMP)
+        sp = float(y_um[1] - y_um[0]) if len(y_um) > 1 else self.spacing_um[1]
+        p, q = self._rows(y_um, sp)
+        d = np.interp(f, (np.arange(len(self.depth)) + 0.5) / len(self.depth), self.depth)
+        g = self.strip_log[strip] + p[None, :, None] + q[None, :, None] * (2 * f - 1) + d - self.log_reference
+        return g.astype(np.float32)
+
+    def fields(self, strip, spacing_um, box):
+        """(multiplicative, additive) fields for ``box`` = ((z0, z1), (y0, y1), (x0, x1)), voxels of a strip at the
+        level with ``spacing_um``. ``corrected = multiplicative * raw + additive``."""
+        pos = [(np.arange(a, b) + 0.5) * s for (a, b), s in zip(box, spacing_um)]
+        m = np.exp(-self.log_gain(strip, *pos))
+        return m, self.background * (1.0 - m)
+
+    def apply(self, strip, vol, spacing_um, start=(0, 0, 0)):
+        """Corrected counts (float32) of a crop of a strip that starts at voxel ``start``; voxels without data stay 0."""
+        v = np.asarray(vol, np.float32)
+        m, a = self.fields(strip, spacing_um, [(s, s + n) for s, n in zip(start, v.shape)])
+        return np.where(v > 0, np.maximum(m * v + a, 0.0), 0.0).astype(np.float32)
+
+    # ------------------------------------------------------------------------------------------------------ storage
+    def to_json(self):
+        out = {}
+        for k, v in self.__dict__.items():
+            if isinstance(v, np.ndarray):
+                v = v.astype(int).tolist() if v.dtype == bool else np.round(v.astype(float), 5).tolist()
+            elif k == "strip_origin_um":
+                v = [[float(c) for c in o] for o in v]
+            elif isinstance(v, tuple):
+                v = [float(c) for c in v]
+            out[k] = v
+        return json.dumps(out)
+
+    @classmethod
+    def from_json(cls, text):
+        d = json.loads(text)
+        for k in ("strip_log", "rows", "rows_depth", "depth", "top_um", "bottom_um", "rows_fine"):
+            d[k] = None if d[k] is None else np.asarray(d[k], np.float64)
+        d["tissue"] = np.asarray(d["tissue"], bool)
+        d["spacing_um"], d["origin_um"] = tuple(d["spacing_um"]), tuple(d["origin_um"])
+        return cls(**d)
+
+
+# ------------------------------------------------------------------------------------------------------------ helpers
+
+
+def _otsu(x, bins=256):
+    h, e = np.histogram(np.clip(x, None, np.percentile(x, 99.5)), bins)     # a few very bright voxels are not a class
+    c = 0.5 * (e[1:] + e[:-1])
+    w = np.cumsum(h).astype(float)
+    m = np.cumsum(h * c)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        s = (m[-1] * w / w[-1] - m) ** 2 / (w * (w[-1] - w))
+    s = np.where((w > 0.01 * w[-1]) & (w < 0.99 * w[-1]), s, -np.inf)
+    return float(c[np.nanargmax(s)])
+
+
+def _smooth(x, w, sigma):
+    """Gaussian mean of ``x`` with weights ``w``; far from any weight, the weighted mean of all."""
+    w = np.asarray(w, np.float64)
+    if w.sum() == 0:
+        return np.zeros(np.shape(x))
+    n = ndi.gaussian_filter(np.where(w > 0, np.nan_to_num(x), 0) * w, sigma, mode="nearest", truncate=6)
+    d = ndi.gaussian_filter(w, sigma, mode="nearest", truncate=6)
+    mean = float((np.nan_to_num(x) * w).sum() / w.sum())
+    return (n + 1e-6 * mean) / (d + 1e-6)
+
+
+def _faces(vol, background):
+    """Per column: the z edges (voxels) of the steepest rise and, after it, the steepest fall of log counts, and the
+    log counts between them. The place of a steep edge does not depend on any gain that is constant along z."""
+    l = np.log(np.maximum(ndi.uniform_filter(vol.astype(np.float32), (1, 3, 3)) - background, 1.0) + 3.0)
+    g = np.diff(ndi.gaussian_filter1d(l, 0.7, axis=0), axis=0)
+    peak = ndi.gaussian_filter1d(l, 1.0, axis=0).argmax(0)
+    k = np.arange(g.shape[0])[:, None, None]
+    up, down = np.where(k < peak[None], g, -np.inf), np.where(k >= peak[None], -g, -np.inf)
+
+    def edge(s):
+        i = np.clip(s.argmax(0), 1, s.shape[0] - 2)
+        a, b, c = (np.take_along_axis(s, (i + o)[None], 0)[0] for o in (-1, 0, 1))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            off = 0.5 * (a - c) / (a - 2 * b + c)
+        return i + 1 + np.clip(np.where(np.isfinite(off), off, 0.0), -0.5, 0.5)
+    top, bottom = edge(up), edge(down)
+    mid = np.clip(((top + bottom) / 2).astype(int), 0, vol.shape[0] - 1)
+    return top, bottom, np.take_along_axis(l, mid[None], 0)[0]
+
+
+def _flatten(vol, background, top_um, bottom_um, z0_um, dz, depths=DEPTHS):
+    """Log counts above background at ``depths`` relative depths between the faces, (depth, y, x); NaN without data."""
+    out = np.full((depths,) + vol.shape[1:], np.nan, np.float32)
+    v = vol.astype(np.float32)
+    for k in range(depths):
+        z = (top_um + (k + 0.5) / depths * (bottom_um - top_um) - z0_um) / dz - 0.5
+        i = np.floor(z).astype(int)
+        ok = (i >= 0) & (i + 1 < v.shape[0])
+        i = np.clip(i, 0, v.shape[0] - 2)
+        a, b = (np.take_along_axis(v, j[None], 0)[0] for j in (i, i + 1))
+        t = np.clip(z - i, 0, 1)
+        s = a * (1 - t) + b * t - background
+        out[k] = np.where(ok & (a > 0) & (b > 0) & (s > 2), np.log(np.maximum(s, 1e-3)), np.nan)
+    return out
+
+
+def _nanmedian(x, axis=None):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmedian(x, axis=axis)
+
+
+def _row_steps(sheets, min_n=40):
+    """Median log step between neighbouring rows over all strips, depths and x, with its standard error."""
+    n = sheets[0].shape[1]
+    d = [s[:, 1:] - s[:, :-1] for s in sheets]
+    pooled = np.concatenate([x.transpose(1, 0, 2).reshape(n - 1, -1) for x in d], 1)
+    count = np.isfinite(pooled).sum(1)
+    step = np.where(count >= min_n, _nanmedian(pooled, 1), 0.0)
+    per = np.array([_nanmedian(x.transpose(1, 0, 2).reshape(n - 1, -1), 1) for x in d])
+    m = np.isfinite(per).sum(0)
+    spread = 1.4826 * _nanmedian(np.abs(per - step[None]), 0)
+    se = np.where((count >= min_n) & (m > 1), 1.25 * np.nan_to_num(spread) / np.sqrt(np.maximum(m, 1)), 0.05)
+    return step, np.maximum(se, 0.02)
+
+
+def _overlaps(sheets, offsets, min_n=200):
+    """For each pair of neighbouring strips and each shared row: the median log ratio (second over first)."""
+    out = []
+    for i in range(len(sheets) - 1):
+        dy, dx = offsets[i + 1][1] - offsets[i][1], offsets[i + 1][2] - offsets[i][2]
+        A, B = sheets[i], sheets[i + 1]
+        n = A.shape[1] - dy
+        if n < 2:
+            continue
+        x0, x1 = max(0, dx), min(A.shape[2], B.shape[2] + dx)
+        q = B[:, :n, x0 - dx:x1 - dx] - A[:, dy:dy + n, x0:x1]
+        for u in range(n):
+            v = q[:, u][np.isfinite(q[:, u])]
+            if v.size >= min_n:
+                out.append((i, u, dy + u, float(np.median(v))))
+    return out
+
+
+def _solve(step, se, pairs, n_strips, n, a_sd=A_SD, a_fixed=None, pair_sd=0.02):
+    """Rows profile p and strip factors a: least squares over the row steps and the overlap ratios, with a weak pull
+    of a to 0 and mean(p) = 0. Overlap rows at the very edge of a strip count less (they are half dark)."""
+    A, y = [], []
+
+    def add(cols, value, sd):
+        r = np.zeros(n + n_strips)
+        for c, w in cols:
+            r[c] += w
+        A.append(r / sd)
+        y.append(value / sd)
+    for k in range(n - 1):
+        add([(k + 1, 1), (k, -1)], step[k], se[k])
+    for i, u, v, m in pairs:
+        sd = pair_sd if 1 <= u and v <= n - 2 else 4 * pair_sd
+        if a_fixed is None:
+            add([(u, 1), (n + i + 1, 1), (v, -1), (n + i, -1)], m, sd)
+        else:
+            add([(u, 1), (v, -1)], m - a_fixed[i + 1] + a_fixed[i], sd)
+    for i in range(n_strips):
+        add([(n + i, 1)], 0.0, a_sd)
+    A.append(np.r_[np.ones(n) / n, np.zeros(n_strips)] * 1e3)
+    y.append(0.0)
+    s = np.linalg.lstsq(np.array(A), np.array(y), rcond=None)[0]
+    return s[:n], s[n:]
+
+
+# ----------------------------------------------------------------------------------------------------------- estimate
+
+
+def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5, a_sd=A_SD):
+    """Fit the illumination model to the strips of one acquisition at one coarse level.
+
+    ``strips``: ``Strip`` records sorted along y, same shape along y. ``use_x``: boolean over the
+    columns of the slab that may enter the fit of the gains (None = all); the rest gives an independent check. ``faces_um``: smoothing width of the two
+    faces of the slab. Returns an ``IlluminationField``."""
+    sp = np.asarray(spacing_um, np.float64)
+    org = np.array([s.origin_um for s in strips], np.float64)
+    o0 = org.min(0)
+    off = np.round((org - o0) / sp).astype(int)
+    ny = strips[0].vol.shape[1]
+    if any(s.vol.shape[1] != ny for s in strips):
+        raise ValueError("strips differ in width")
+    shape = (off + np.array([s.vol.shape for s in strips])).max(0)
+
+    sample = np.concatenate([np.log(s.vol[s.vol > 0].astype(np.float32))[::7] for s in strips])
+    cut = _otsu(sample)
+    air = np.concatenate([s.vol[(s.vol > 0) & (s.vol < np.exp(cut))][::7] for s in strips])
+    b = float(np.percentile(air, 10)) if air.size else 0.0
+
+    # the two faces of the slab, from all strips on one grid
+    acc = np.zeros((4,) + tuple(shape[1:]))
+    for i, (s, o) in enumerate(zip(strips, off)):
+        t, e, lev = _faces(s.vol, b)
+        ok = lev > cut
+        sl = (slice(o[1], o[1] + ny), slice(o[2], o[2] + s.vol.shape[2]))
+        z0 = org[i, 0] - o0[0]
+        for c, v in enumerate((t * sp[0] + z0, e * sp[0] + z0, np.ones_like(t))):
+            acc[c][sl] += np.where(ok, v, 0)
+    w = acc[2]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        top, bottom = acc[0] / w, acc[1] / w
+    good = w > 0
+    typical = float(np.median((bottom - top)[good])) if good.any() else 0.0
+    good &= np.nan_to_num(np.abs(bottom - top - typical)) < min_thickness * typical
+    sig = (faces_um / sp[1], faces_um / sp[2])
+    for _ in range(3):                                       # drop columns whose faces are far from the smooth surface
+        T, E = _smooth(top, good, sig), _smooth(bottom, good, sig)
+        r = np.maximum(np.abs(np.nan_to_num(top) - T), np.abs(np.nan_to_num(bottom) - E))
+        good &= r < 2.0 * sp[0]
+    tissue = ndi.binary_opening(good, np.ones((3, 3)))
+    inside = ndi.binary_erosion(tissue, np.ones((3, 3)))
+    if use_x is not None:
+        inside &= np.asarray(use_x, bool)[None]
+
+    sheets = []
+    for i, (s, o) in enumerate(zip(strips, off)):
+        sl = (slice(o[1], o[1] + ny), slice(o[2], o[2] + s.vol.shape[2]))
+        F = _flatten(s.vol, b, T[sl], E[sl], org[i, 0] - o0[0], sp[0])
+        F[:, ~inside[sl]] = np.nan
+        sheets.append(F)
+    mids = (np.arange(DEPTHS) + 0.5) / DEPTHS
+    core = (mids > CLAMP[0]) & (mids < CLAMP[1])
+    step, se = _row_steps([F[core] for F in sheets])
+    pairs = _overlaps([F[core] for F in sheets], off)
+    p, a = _solve(step, se, pairs, len(strips), ny, a_sd)
+
+    # change of the row profile with depth: the same fit in three depth bands, reduced to a line in depth
+    bands = np.array_split(np.nonzero(core)[0], 3)
+    pb = []
+    for k in bands:
+        st, e_ = _row_steps([F[k] for F in sheets])
+        pb.append(_solve(st, e_, _overlaps([F[k] for F in sheets], off), len(strips), ny, a_sd, a)[0])
+    x = np.array([2 * mids[k].mean() - 1 for k in bands])
+    q = ((np.array(pb) - np.mean(pb, 0)) * (x - x.mean())[:, None]).sum(0) / ((x - x.mean()) ** 2).sum()
+
+    # depth profile: against the middle of the same column, so that the layout of the tissue does not enter
+    res = [F - p[None, :, None] - q[None, :, None] * (2 * mids - 1)[:, None, None] for F in sheets]
+    mid = np.abs(mids - 0.5) < 0.15
+    rel = np.concatenate([(F - _nanmedian(F[mid], 0)[None]).reshape(DEPTHS, -1)[:, ::3] for F in res], 1)
+    d = np.nan_to_num(_nanmedian(rel, 1))
+
+    out = IlluminationField(tuple(float(v) for v in sp), tuple(float(v) for v in o0), float(ny * sp[1]), b,
+                            [tuple(float(c) for c in o) for o in org], a, p, q, d, T, E, tissue)
+    fi = np.clip(mids, *CLAMP)
+    d_ = np.interp(fi, mids, d)
+    val = np.concatenate([(np.where(np.isfinite(F[:, :, ::4]), a[i] + p[None, :, None] + q[None, :, None]
+                                    * (2 * fi - 1)[:, None, None] + d_[:, None, None], np.nan)).ravel()
+                          for i, F in enumerate(sheets)])
+    out.log_reference = float(_nanmedian(val)) if np.isfinite(val).any() else 0.0
+    out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, tissue_threshold=float(np.exp(cut)),
+                      row_step_se=float(np.median(se)))
+    return out
+
+
+def refine_rows(fld, crops, spacing_um, min_n=200):
+    """Add the lines that are finer than the rows of the estimate. ``crops``: arrays (z, y, x) of a finer level with
+    the full strip width along y, from the middle of the slab's depth (thin in z, anywhere along x; a few from
+    different strips). Only the deviation of the fine rows from their own coarse block means is taken, so the broad
+    profile and the overlaps keep the values of ``estimate``. Returns ``fld`` with ``rows_fine`` set."""
+    n = crops[0].shape[1]
+    k, r = divmod(n, len(fld.rows))
+    if r or k < 2:
+        raise ValueError("the finer level must have a multiple of the rows of the estimate")
+    logs = []
+    for c in crops:
+        v = np.asarray(c, np.float32)
+        s = np.where(v > 0, v - fld.background, 0)
+        l = np.where(s > 0.25 * np.median(s[s > 0]) if (s > 0).any() else False, np.log(np.maximum(s, 1e-3)), np.nan)
+        # a slope of the slab's faces across the crop changes brightness slowly along y; it is not a line
+        logs.append(l)
+    step, _ = _row_steps(logs, min_n)
+    c = np.r_[0.0, np.cumsum(step)]
+    yc = (np.arange(len(fld.rows)) + 0.5) * k - 0.5
+    y = np.arange(n)
+    block = c.reshape(-1, k).mean(1)
+    fine = c - np.interp(y, yc, block)
+    base = np.interp(y, yc, fld.rows)
+    out = base + fine
+    out += np.repeat(fld.rows - out.reshape(-1, k).mean(1), k)     # block means are exactly those of the estimate
+    fld.rows_fine = out
+    return fld
+
+
+# ------------------------------------------------------------------------------------------------------------- stitch
+
+
+def stitch(vols, origins_um, spacing_um, feather_um=780.0):
+    """Mosaic of the strips (raw or corrected counts), cross-faded in log counts over the overlaps; 0 without data."""
+    sp = np.asarray(spacing_um, float)
+    org = np.asarray(origins_um, float)
+    off = np.round((org - org.min(0)) / sp).astype(int)
+    shape = (off + np.array([v.shape for v in vols])).max(0)
+    num, den = np.zeros(shape, np.float32), np.zeros(shape, np.float32)
+    fe = max(2.0, feather_um / sp[1])
+    for v, o in zip(vols, off):
+        n = v.shape[1]
+        t = np.clip((np.minimum(np.arange(n), n - 1 - np.arange(n)) + 0.5) / fe, 0, 1)
+        w = ((t * t * (3 - 2 * t) + 1e-3)[None, :, None] * (v > 0)).astype(np.float32)
+        sl = tuple(slice(a, a + m) for a, m in zip(o, v.shape))
+        num[sl] += w * np.log1p(v.astype(np.float32))
+        den[sl] += w
+    return np.where(den > 0, np.expm1(num / np.maximum(den, 1e-9)), 0.0).astype(np.float32)
+
+
+def sheet(mosaic, fld, spacing_um, depth=0.5):
+    """Counts on the surface at a relative depth between the two faces of the slab (0.5 = its center), (y, x). A
+    plane of constant z leaves the tissue where the slab is bent or tilted; this surface does not."""
+    sp = np.asarray(spacing_um, float)
+    y, x = ((np.arange(n) + 0.5) * s for n, s in zip(mosaic.shape[1:], sp[1:]))
+    top, bottom = fld.surfaces(y, x)
+    z = (top + depth * (bottom - top)) / sp[0] - 0.5
+    yy, xx = np.meshgrid(np.arange(mosaic.shape[1]), np.arange(mosaic.shape[2]), indexing="ij")
+    return ndi.map_coordinates(mosaic.astype(np.float32), [z, yy, xx], order=1, mode="nearest")

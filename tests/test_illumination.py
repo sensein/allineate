@@ -1,0 +1,136 @@
+"""Illumination fields of a stitched slab (issue #233) on a synthetic slab with known tissue, gains and faces."""
+import numpy as np
+import pytest
+
+from hwseg import illumination as IL
+
+SP = (82.0, 116.0, 82.0)
+B0 = 12.0
+
+
+def phantom(n=6, ny=64, step=57, nx=420, nz=40, seed=0, extra=None, bent=True):
+    """Strips of a slab: cortex-like bands, vessels and noise; known row profile, depth profile and strip factors."""
+    rng = np.random.default_rng(seed)
+    H = step * (n - 1) + ny
+    y, x = np.meshgrid(np.arange(H), np.arange(nx), indexing="ij")
+    r = np.hypot((y - H / 2) / (H * 0.47), (x - nx / 2) / (nx * 0.47))
+    wob = r + 0.05 * np.sin(np.arctan2(y - H / 2, x - nx / 2) * 9)
+    T = np.where(wob < 0.72, 300.0, np.where(wob < 0.86, 420.0, 360.0)) * np.exp(0.15 * np.sin(x / 90.0))
+    T[(rng.random(T.shape) < 0.004)] *= 3
+    if extra is not None:
+        T = T * np.exp(extra(y, x))
+    top = 10.0 + (4.0 * x / nx + 2.0 * np.sin(y / 120.0) if bent else 0.0)
+    thick = 12.5
+    k = np.arange(ny)
+    p = 0.25 * (k / ny - 0.5) + 0.2 * (k / ny - 0.5) ** 2 + 0.05 * np.sin(k * 1.3) + 0.06 * np.exp(-(k - 20.0) ** 2 / 4)
+    p -= p.mean()
+    a = rng.normal(0, 0.02, n)
+    z = np.arange(nz)[:, None, None]
+    f = (z + 0.5 - top) / thick
+    cover = np.clip(np.minimum(z + 1, top + thick) - np.maximum(z, top), 0, 1)
+    d = 0.8 * (np.clip(f, 0, 1) - 0.5)
+    slab = np.where(wob < 1, T, 0.0)[None] * np.exp(d) * cover
+    strips = []
+    for i in range(n):
+        s = slab[:, i * step:i * step + ny] * np.exp(a[i] + p)[None, :, None] + B0
+        s = np.clip(np.rint(s + rng.normal(0, 1, s.shape) * np.sqrt(np.maximum(s, 1)) * 0.3), 1, None)
+        strips.append(IL.Strip(s.astype(np.uint16), (0.0, i * step * SP[1], 0.0)))
+    truth = np.where(wob < 1, T, 0.0)
+    return strips, dict(p=p, a=a, truth=truth, inside=wob < 0.93)
+
+
+@pytest.fixture(scope="module")
+def fitted():
+    strips, t = phantom()
+    return strips, t, IL.estimate(strips, SP)
+
+
+def _center(fld, strips, corrected=True):
+    v = [fld.apply(i, s.vol, SP) if corrected else s.vol.astype(np.float32) for i, s in enumerate(strips)]
+    return IL.sheet(IL.stitch(v, [s.origin_um for s in strips], SP), fld, SP)
+
+
+def test_recovers_the_known_profile_and_faces(fitted):
+    strips, t, fld = fitted
+    assert abs(fld.background - B0) < 2
+    assert np.abs((fld.rows - t["p"])[1:-1]).max() < 0.03
+    a = fld.strip_log - fld.strip_log.mean() - (t["a"] - t["a"].mean())
+    assert np.abs(a).max() < 0.03
+    assert abs(fld.record["thickness_um"] / (12.5 * SP[0]) - 1) < 0.1
+    d = fld.depth[2:10]
+    assert abs((d[-1] - d[0]) - 0.8 * 7 / 12) < 0.08
+
+
+def test_corrected_center_matches_the_tissue(fitted):
+    strips, t, fld = fitted
+    m = t["inside"]
+    ref = np.log(t["truth"][m])
+    err = {}
+    for c in (False, True):
+        e = np.log(np.maximum(_center(fld, strips, c)[m] - fld.background, 1)) - ref
+        err[c] = np.std(e - np.median(e))
+    assert err[True] < 0.45 * err[False]
+
+
+def test_real_differences_survive():
+    slope = lambda y, x: 0.3 * (y / y.max() - 0.5)
+    s0, t = phantom()
+    s1, _ = phantom(extra=slope)
+    f0, f1 = IL.estimate(s0, SP), IL.estimate(s1, SP)
+    m = t["inside"]
+    d = np.log((_center(f1, s1)[m] - f1.background) / (_center(f0, s0)[m] - f0.background))
+    y = np.arange(m.shape[0])[:, None] / (m.shape[0] - 1) * np.ones(m.shape[1])
+    j = 0.3 * y[m]
+    assert np.polyfit(j, d, 1)[0] > 0.9
+
+
+def test_fields_reproduce_apply_and_leave_background(fitted):
+    strips, _, fld = fitted
+    v = strips[2].vol.copy()
+    v[5, 10, :7] = 0
+    m, a = fld.fields(2, SP, [(0, n) for n in v.shape])
+    out = fld.apply(2, v, SP)
+    assert np.allclose(np.where(v > 0, m * v + a, 0), out, atol=1e-3)
+    assert (out[5, 10, :7] == 0).all()                                      # no data stays no data
+    assert np.allclose(m * fld.background + a, fld.background, atol=1e-3)     # counts without light do not change
+
+
+def test_same_field_at_another_level(fitted):
+    """Correcting a finer level and averaging it gives the corrected coarse level."""
+    strips, _, fld = fitted
+    v = strips[3].vol[:, :, 100:140].astype(np.float32)
+    fine = v.repeat(2, 0).repeat(2, 1).repeat(2, 2)
+    o = fld.apply(3, fine, [s / 2 for s in SP], (0, 0, 200))
+    o = o.reshape(v.shape[0], 2, v.shape[1], 2, v.shape[2], 2).mean((1, 3, 5))
+    c = fld.apply(3, v, SP, (0, 0, 100))
+    ok = v > 60
+    assert np.median(np.abs(np.log(o[ok] / c[ok]))) < 0.01
+
+
+def test_refine_rows_adds_fine_lines():
+    strips, t = phantom()
+    fld = IL.estimate(strips, SP)
+    rng = np.random.default_rng(1)
+    k = np.arange(256)
+    line = 0.08 * np.sin(k * 2 * np.pi / 3.0)
+    crops = [400 * np.exp(np.repeat(t["p"], 4) + line)[None, :, None] * np.exp(rng.normal(0, 0.05, (4, 256, 200))) + B0
+             for _ in range(3)]
+    IL.refine_rows(fld, crops, [s / 4 for s in SP])
+    assert np.allclose(fld.rows_fine.reshape(-1, 4).mean(1), fld.rows, atol=1e-6)
+    r = fld.rows_fine - np.interp((k + 0.5) / 4 - 0.5, np.arange(64), fld.rows)
+    assert np.corrcoef(r[8:-8], line[8:-8])[0, 1] > 0.85
+
+
+def test_json_round_trip_and_determinism(fitted):
+    strips, _, fld = fitted
+    g = IL.IlluminationField.from_json(fld.to_json())
+    a, b = (f.apply(1, strips[1].vol, SP) for f in (fld, g))
+    assert np.abs(a - b).max() < 0.05 * 5
+    assert IL.estimate(strips, SP).to_json() == fld.to_json()
+
+
+def test_rejects_strips_of_different_width():
+    strips, _ = phantom(n=2)
+    strips[1].vol = strips[1].vol[:, :-1]
+    with pytest.raises(ValueError):
+        IL.estimate(strips, SP)
