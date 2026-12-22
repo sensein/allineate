@@ -35,15 +35,17 @@ with *T* the tissue, *b* the counts without light, *p* the profile across a stri
 
 The field depends on the row of the strip, on the depth between the faces and on the strip, and on nothing else. That is the safeguard: it is the same everywhere along x, so it cannot follow gray matter, layers or vessels. It can still take up real differences that run exactly along the strips or that the whole slab shares through its depth; see "Does it erase real structure?".
 
-**When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, and unusual strip factors.
+**When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, unusual strip factors, and a fit that no overlap entered.
 
 ```python
 from hwseg import illumination as IL
 fld = IL.estimate([IL.Strip(vol, origin_um) for ...], spacing_um)       # one coarse level, strips sorted along y
 mul, add = fld.fields(strip, spacing_um, ((z0, z1), (y0, y1), (x0, x1)))  # any level, any box of a strip
-even = mul * raw + add                                                    # or fld.apply(strip, raw, spacing_um, start)
+even = IL.correct(raw, mul, add)                                          # or fld.apply(strip, raw, spacing_um, start)
 text = fld.to_json()                                                      # and IlluminationField.from_json(text)
 ```
+
+`correct` is `mul * raw + add`, but 0 (no data) stays 0 and every other voxel is at least 0.5. The plain sum can reach 0 or less where a voxel is darker than the background, and would then read as missing data.
 
 `check_origins`, `repair_z`, `split_layers` and `drop_repeats` should be run on the strip positions first (`load` in the script below does it), see "Positions of the strips". `sheet` samples the surface at a given depth between the faces.
 
@@ -64,7 +66,7 @@ Medians in percent. "Strip pattern" is the part of the brightness along y that r
 
 These are the 36 slabs of the four test rounds below that the method accepts, all run with the final code. In places along x that were left out of the fit, the difference in the overlaps falls from 34.9 to 0.9.
 
-**All acquisitions.** Outside the held-out tissue there are 476. An earlier state of this code (before the voxel size was taken from the other strips) fitted 416 of them and refused 60 with a reason, mostly U01hm15x. The strip pattern fell from a median of 28.7 to 2.7 and became larger in none.
+**All acquisitions.** Outside the held-out tissue there are 476. The code fits 418 of them, 38 with a warning, and refuses 58: 36 have no two faces, in 10 the strips do not line up, 5 have almost no signal, 4 have no strip positions in the file and 3 no strip with data. 41 of the 58 are of U01hm15x. The strip pattern fell from a median of 28.7 to 2.7 and became larger in none; this was measured on the 416 that a slightly earlier state of the code fitted. Every refusal and warning is listed in [results.json](runs/illumination/results.json) under `_all_acquisitions`.
 
 **How the method was tested.** The six slabs of samples 99 and 128 were used to build it. Then came four rounds, each on slabs not used before. Every round but the last led to changes, so only round 4 tests something close to the final method:
 
@@ -130,7 +132,7 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 ## Limits
 
-- Tested on slabs about 1 to 4 mm thick at level 5. The high-magnification strips of U01hm15x (0.48 µm) fill the whole depth and have no faces; `estimate` refuses them.
+- Tested on slabs about 1 to 4 mm thick at level 5. The high-magnification strips of U01hm15x (0.48 µm) mostly fill the whole depth and have no faces: `estimate` refuses 41 of its 45 acquisitions. **Do not rely on the other four** (mEhm11206x15R4 CR, mEhm11206x15R5 SMI, mEhmAD062x15R4 GFAP, mEhmAD06x15R4 CR). They are fitted, but no overlap enters the fit, so their strips stay visible.
 - The faces are uncertain at torn edges and where stain is weak. The depth correction is held constant in the outer tenth of the slab for that reason.
 - Glow around the tissue (LEC) and small misplacements between strips are not corrected.
 
