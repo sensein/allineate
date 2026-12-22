@@ -1,6 +1,6 @@
 // ESLint (flat config). Lints the TypeScript packages, their tests and the build tooling with the full rule set. The page
-// sources in demo/ (modules not yet migrated into packages/) get the security rules only (issue #107) and keep their own
-// style until they move; the generated demo/*.js outputs (linted at their source), vendored bundles, demo/test/ and the
+// sources in demo/ (modules not yet migrated into packages/) get the security rules only (issues #107 and #74) and keep their
+// own style until they move; the generated demo/*.js outputs (linted at their source), vendored bundles, demo/test/ and the
 // archive in pilot/ are not linted.
 import fs from 'node:fs';
 import js from '@eslint/js';
@@ -27,6 +27,40 @@ const BROWSER_GLOBALS = { window: 'readonly', self: 'readonly', setTimeout: 'rea
  */
 const NO_CODE_FROM_STRINGS = { 'no-eval': 'error', 'no-new-func': 'error', 'no-implied-eval': 'error' };
 const NO_CODE_FROM_STRINGS_TYPED = { ...NO_CODE_FROM_STRINGS, '@typescript-eslint/no-implied-eval': 'error' };
+
+/**
+ * No HTML from strings (security review F9, issue #74): text that reaches an HTML string sink is parsed as markup, so a
+ * status line, a layer name or a peer's message could become an element or a script. Build elements with DOM methods and
+ * textContent instead. document.write parses its text as markup too (#107). The page sources and packages/ get the same
+ * list. Flat config does not merge a rule that two entries for the same file set: the later one replaces it, options and
+ * all. So no-restricted-properties is this one list (document.write and the sinks), and each block spreads it together with
+ * the code-from-strings rules; packages/app/test/html-sinks.test.ts checks that both fire in a page source and a package.
+ * demo/*.html is not linted: the same test scans it.
+ */
+const HTML_SINKS = ['innerHTML', 'outerHTML', 'insertAdjacentHTML'];
+const SINK_MESSAGE = 'HTML string sink: build elements with DOM methods and textContent (security review F9, #74).';
+const SINK_NAME = `/^(${HTML_SINKS.join('|')})$/`;
+/** What no-restricted-properties misses: a sink named in a string or an object key, and write() on any document. */
+const SINK_SYNTAX = [
+  `Literal[value=${SINK_NAME}]`, // Reflect.set(el, 'innerHTML', s)
+  `Property > Identifier.key[name=${SINK_NAME}]`, // Object.assign(el, { innerHTML: s })
+  "MemberExpression[property.name='writeln']",
+  "MemberExpression[property.name='write'][object.name=/[dD]oc/]", // doc.write(s), iframeDoc.write(s)
+  "MemberExpression[property.name='write'][object.property.name=/[dD]oc/]", // window.document.write(s), f.contentDocument.write(s)
+  'MemberExpression[computed=true][property.value=/^write(ln)?$/]', // x['write'](s)
+];
+const NO_HTML_FROM_STRINGS = {
+  'no-restricted-properties': [
+    'error',
+    ...['write', 'writeln'].map((property) => ({
+      object: 'document',
+      property,
+      message: 'document.write parses text as markup (#107, #74).',
+    })),
+    ...HTML_SINKS.map((property) => ({ property, message: SINK_MESSAGE })),
+  ],
+  'no-restricted-syntax': ['error', ...SINK_SYNTAX.map((selector) => ({ selector, message: SINK_MESSAGE }))],
+};
 
 export default tseslint.config(
   {
@@ -64,11 +98,15 @@ export default tseslint.config(
   {
     files: ['packages/**/*.ts'],
     languageOptions: { globals: BROWSER_GLOBALS, parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
-    rules: NO_CODE_FROM_STRINGS_TYPED,
+    rules: { ...NO_CODE_FROM_STRINGS_TYPED, ...NO_HTML_FROM_STRINGS },
   },
-  { files: ['packages/**/*.{js,mjs}'], languageOptions: { globals: BROWSER_GLOBALS }, rules: NO_CODE_FROM_STRINGS },
+  {
+    files: ['packages/**/*.{js,mjs}'],
+    languageOptions: { globals: BROWSER_GLOBALS },
+    rules: { ...NO_CODE_FROM_STRINGS, ...NO_HTML_FROM_STRINGS },
+  },
   // the page sources: security rules only, typed from tsconfig.demo.json (allowJs; TypeScript infers the types of plain
-  // JavaScript); document.write parses its text as markup
+  // JavaScript)
   {
     files: PAGE_SOURCES,
     languageOptions: {
@@ -79,16 +117,6 @@ export default tseslint.config(
       globals: BROWSER_GLOBALS,
     },
     plugins: { '@typescript-eslint': tseslint.plugin },
-    rules: {
-      ...NO_CODE_FROM_STRINGS_TYPED,
-      'no-restricted-properties': [
-        'error',
-        ...['write', 'writeln'].map((property) => ({
-          object: 'document',
-          property,
-          message: 'document.write parses text as markup (#107).',
-        })),
-      ],
-    },
+    rules: { ...NO_CODE_FROM_STRINGS_TYPED, ...NO_HTML_FROM_STRINGS },
   },
 );

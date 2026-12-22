@@ -1,8 +1,13 @@
 // Expandable status banner: what the viewer is doing right now (open, scan, stream, exposure, inference, 3D) with progress,
 // elapsed time, streaming stats, and a short log. Pure UI: tasks are started/updated/finished by the app.
 const el = (id) => document.getElementById(id);
-const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);   // task text may hold text from a link
 const fmtT = (ms) => (ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`);
+/** a task row: <li><b>kind</b> text <em>time</em></li>, every part as text (task labels and details carry status lines) */
+const row = (kind, text, time) => {
+  const li = document.createElement('li'), b = document.createElement('b'); b.textContent = kind; li.append(b, ' ' + text);
+  if (time) { const em = document.createElement('em'); em.textContent = time; li.append(' ', em); }
+  return li;
+};
 const clock = () => new Date().toLocaleTimeString([], { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0');
 export const banner = (() => {
   const tasks = new Map(), history = []; let seq = 0, pending = null, stream = () => null, timer = null, lastLog = '';
@@ -30,8 +35,11 @@ export const banner = (() => {
     const bar = el('bn-bar').firstElementChild; const frac = top && top.total ? Math.min(1, top.done / top.total) : null;
     bar.style.width = frac != null ? `${(frac * 100).toFixed(0)}%` : busy ? '40%' : '0%'; bar.className = frac == null && busy ? 'ind' : '';
     if (!el('bn-detail').hidden) {
-      el('bn-tasks').innerHTML = act.length || pending || s.inflight ? [...act.map((t) => `<li><b>${esc(t.kind)}</b> ${esc(t.label)}${t.detail ? ' · ' + esc(t.detail) : ''}${t.total ? ` · ${t.done}/${t.total}` : ''} <em>${fmtT(performance.now() - t.t0)}</em></li>`),
-        pending ? `<li><b>debounce</b> waiting for the view to settle <em>${Math.max(0, pending.until - performance.now()).toFixed(0)} ms</em></li>` : '', s.inflight ? `<li><b>stream</b> ${s.inflight} chunk requests in flight</li>` : ''].join('') : '<li>idle</li>';
+      const rows = [...act.map((t) => row(t.kind, `${t.label}${t.detail ? ' · ' + t.detail : ''}${t.total ? ` · ${t.done}/${t.total}` : ''}`, fmtT(performance.now() - t.t0))),
+        ...(pending ? [row('debounce', 'waiting for the view to settle', `${Math.max(0, pending.until - performance.now()).toFixed(0)} ms`)] : []),
+        ...(s.inflight ? [row('stream', `${s.inflight} chunk requests in flight`)] : [])];
+      if (!rows.length) { const li = document.createElement('li'); li.textContent = 'idle'; rows.push(li); }
+      el('bn-tasks').replaceChildren(...rows);
       el('bn-log').textContent = history.slice(-40).map((h) => `${h.t}  ${h.level === 'error' ? '! ' : '  '}${h.msg}`).join('\n');
     }
     if (pending && performance.now() > pending.until) pending = null;
