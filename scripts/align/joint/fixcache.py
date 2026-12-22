@@ -4,9 +4,13 @@ R=json.load(open(B+'v3/unitfault.json')); FIX={}; LOG=[]
 for o in R:
     if not o['sub'].startswith('sub-MITU01') or not o['faults'] or (o['s'],o['st'],o['sub']) in (('69','NN','sub-MITU01'),): continue
     f=f"{o['sub']}_ses-{o['ses']}_{o['s']}_{o['st']}_{o['run']}"; FIX[f]={e['chunk']:e['regular'] for e in o['faults']}; LOG.append((f,FIX[f]))
-DARK=json.load(open(B+'v3/dark.json')); OUT={'sub-MITU01_ses-20220322h10m15s10_15_YO_1':['5']}      # strips without tissue add nothing; strip 5 of 15 YO lacks 13 mm in its middle and does not fit
+DARK=json.load(open(B+'v3/dark.json')); OUT={'sub-MITU01_ses-20220322h10m15s10_15_YO_1':['5'],**{f'sub-MITU01_ses-20211123h17m20s20_76_{t}_1':['10','11','12'] for t in ('NN','YO','LEC')}}       # 76: at their regular places these strips lie outside the brain in the MRI
+XFIX={f'sub-MITU01_ses-20211007h18m22s29_28_{t}_1':('10','9',2550.) for t in ('NN','YO','LEC')}         # strip, neighbor, x from the neighbor (um): measured where they overlap
+#      # strips without tissue add nothing; strip 5 of 15 YO lacks 13 mm in its middle and does not fit
 def write(src,dst,f,lv,fn):
     d=np.load(src); k=dict(d); k['tr']=fn(k['chunk'],np.array(d['tr'],float)); np.savez(dst,**k)          # same order as stored files; load() sorts by y itself below
+    if f in XFIX:
+        c,nb,dx=XFIX[f]; h=[str(q) for q in k['chunk']]; k['tr'][h.index(c),2]=k['tr'][h.index(nb),2]+dx; np.savez(dst,**k)
     # load() expects the strips sorted along y
     d=np.load(dst); drop=set(DARK.get(f,[]))|set(OUT.get(f,[])); o=np.array([i for i in np.argsort(d['tr'][:,1],kind='stable') if str(d['chunk'][i]) not in drop]); n={q:d[q][o] for q in ('chunk','scale','tr','asset')}; n.update({f'v{i}':d[f'v{j}'] for i,j in enumerate(o)}); np.savez(dst,**n)
 def trend(fx):

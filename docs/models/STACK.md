@@ -69,7 +69,7 @@ The slabs were cut from one block, one after the other, so they can't cross. Fit
 - **It repairs the planes, not the error in the plane.** That stays at about 1.1 mm.
 - **Held-out slabs.** For 18 slabs, their own data were left out, and the plane was predicted from the neighbors. It lies 0.27 mm (median) from the plane measured on the slab itself; interpolating between the old planes of the two neighbors gives 0.34 mm. The mean falls from 0.42 to 0.29 mm, the largest error from 0.98 to 0.56 mm. Before two pairs of swapped slabs were found (see below), the median was 0.32 mm. Three of these four slabs are among the 18, so the lower number comes from better data, not from a better fit.
 - **The cut bends slowly and has no break.** From side to side, the tilt turns from +2.4° in front to -1.7° near number 100 and back to about 0°. Sections are 0.91 to 0.98 mm apart in the MRI, closest in front.
-- The planes were fitted before strips were brought back in 11, 28, 68 and 76 (see below). The checks were repeated with these strips; the planes were not refitted.
+- The planes were fitted before strips were brought back in 11, 28 and 68 (see below). The checks were repeated with these strips; the planes were not refitted.
 - With each slab's own thickness, 2.1 % overlap remains, most of it between 72 and 73: slab 72 is 1.5 mm thick.
 - **Worst overlaps before,** now gone: 161 and 162 (0.46 mm between their middles), 126 and 127 (0.40 mm), 19 and 20 (0.55 mm), 100 and 101 (0.57 mm). 85 and 86 were 1.1 mm apart (median), but crossed.
 
@@ -117,12 +117,16 @@ Many strips are stored at a wrong place. They were put right before the slabs we
 
 | What is wrong | Where, among the shown slabs | Repair |
 |---|---|---|
-| y stored in voxels instead of micrometers | all of 110 NN; strip 10 of 28 (all stains) and of 76 NN and YO; strips 10 to 12 of 76 LEC; strip 6 of 11 NN and YO; strips 2 to 4 of 68 LEC; the nearly empty last strip of 34, 72, 90, 94 and 109 | times the voxel height, then the regular spacing |
+| y stored in voxels instead of micrometers | all of 110 NN; strip 10 of 28 (all stains); strip 6 of 11 NN and YO; strips 2 to 4 of 68 LEC; the nearly empty last strip of 34, 72, 90, 94 and 109 | times the voxel height, then the regular spacing |
 | y multiplied by the voxel height twice | strips 2 to 4 of 68 NN | divided by the voxel height |
 | strips in reverse or mixed order | 64 NN, 67 NN and YO; 69 NN | the order that makes neighbors join; for 64 and 69 it is that of YO |
 | coarse level missing in the files | 16 LEC (7), 24 YO (4), 25 LEC (1), 26 NN (9), 53 LEC (5), 65 YO (2, 9) | made from the next finer level |
 
-An earlier version left many of these strips out as repeats. In 76, strips 10 to 12 follow from their numbers and match the MRI, but strips 9 and 10 join only weakly. Strip 5 of 15 YO is left out: 13 mm of its length are missing, and its content lies about 12 mm off.
+An earlier version left many of these strips out as repeats.
+
+- **Slab 76:** strips 10 to 12 hold tissue, but their place is not known; they are left out. At the places their numbers suggest, much of their tissue would lie outside the brain in the MRI, so the top of the slab is missing.
+- **Slab 28:** strip 10 is also displaced along x. It was moved by 2.6 mm to where it continues strip 9, in all three stains.
+- **Slab 15:** strip 5 of YO is left out: 13 mm of its length are missing, and its content lies about 12 mm off.
 
 | Stain | Slabs shown | Shown slabs without a usable image in this stain |
 |---|---|---|
@@ -157,7 +161,7 @@ An earlier version left many of these strips out as repeats. In 76, strips 10 to
   - *Strips that another stain has:* NN 23 (1), 53 (3, 6, 11), 67 (4), 112 (7 to 10); YO 23 (2), 24 (3, 6), 25 (8), 65 (8), 67 (8); LEC 26 (3, 4), 40 (5 to 9), 53 (1, 10), 81 (9). Most are in the archive, but incomplete.
   - *Strips without any signal:* NN 11 (1), YO 58 (10).
   - *Short strips,* which probably lack images inside (`short_strips_mm`): strips 5 and 6 of 19 (YO and LEC, 9 to 12 mm short), strip 8 of 20 (YO and LEC, 12 mm), and smaller gaps in 15, 24, 34, 36, 38, 53, 72, 76, 83, 85 and 105.
-  - *Slabs that go on beyond the last strip,* for 15 mm or more of its edge: **104** (only strips 1 to 6 exist) and **85** in every stain; less in 22, 23, 53, 64, 65, 69 and 112.
+  - *Slabs that go on beyond the last strip,* for 15 mm or more of its edge: **104** (only strips 1 to 6 exist), **76** (strips 10 to 12 are left out) and **85** in every stain; less in 22, 23, 53, 64, 65, 69 and 112.
 - In 13 pairs of slab and stain the files state wrong strip positions or voxel sizes; the matrices correct them strip by strip.
 - At coarse levels Neuroglancer draws the slabs up to 0.06 mm off, because all levels of a file state the same origin. The planned migration of 000108 fixes that. The matrices refer to level 0 and stay valid.
 

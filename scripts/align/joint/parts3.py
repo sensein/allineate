@@ -24,6 +24,7 @@ if __name__=='__main__':
             if mis: o['missing_strips']=mis
             if emp: o['empty_strips']=sorted(emp)
             if short and len(short)<len(r['strips']): o['short_strips_mm']=dict(short,full=full)
+            if s=='76': o['left_out_strips']=[10,11,12]
             if (s,st)==('15','YO'): o['left_out_strips']=[5]; o['short_strips_mm']={'5':58.4,'6':70.5,'full':71.1}
             if st!='LEC' and max(r['edge'])>=15: o['cut_off_mm']=[round(x) for x in r['edge']]
             if o: out.setdefault(s,{})[st]=o
