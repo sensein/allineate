@@ -429,6 +429,7 @@ function channelVolume(l) {
   const ids = zarrIdsOf(l);
   return ids.length ? { kind: "zarr", ids } : null;
 }
+var SP_TOL = 2e-4;
 function sameSpacing(a, b, tol = 1e-6) {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
 }
@@ -465,6 +466,7 @@ export {
   LUTS,
   MAX_CHANNELS,
   PRESETS,
+  SP_TOL,
   acquisitionStains,
   activeChannel,
   applyChannelState,

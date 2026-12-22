@@ -23,10 +23,10 @@ export function modeAfterLoad(savedUi, codePlaced) {
 
 /**
  * Wire the "Project file" controls. `restore({ ui, ng })` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
+ * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
  * (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, hook, uiState, restore, banner, assets, modes = () => null }) {
+export function installProject({ $, hook, uiState, restore, onScreen = () => null, banner, assets, modes = () => null }) {
   const zarrIds = new Set(assets.map((a) => a.zarr));
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
@@ -91,9 +91,11 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
   }
 
   /** the new frame's hook, once it is ready and Neuroglancer has the image layer */
-  async function nextHook(before, timeoutMs = 180000) {
+  async function nextHook(before, opened, timeoutMs = 180000) {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
+      // the file's labels belong to its own slab: never put them on another one that was chosen meanwhile
+      if (!opened || onScreen() !== opened) throw new Error('another slab was chosen, or the project\'s slab could not be opened: its labels were not loaded');
       const h = hook();
       try { if (h && h !== before && h.ready && h.trace && (h.viewState().layers || []).some((l) => l.type === 'image')) return h; } catch (e) { /* starting */ }
       await sleep(300);
@@ -131,8 +133,8 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
         ng.layers = ng.layers.filter((l) => !odd.includes(l)); notes.push(`left out ${odd.length} layer(s) with unknown sources`);
       }
       const before = h;
-      await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // never re-run models on view changes from a file
-      h = await nextHook(before);
+      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // never re-run models on view changes from a file
+      h = await nextHook(before, opened);
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your approval`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {

@@ -45,6 +45,8 @@ export interface Channel {
 }
 export interface OpenedSample {
   channels?: Channel[];
+  /** what is on screen, set together with its layers */
+  at?: { sub: string; stain: string; sample: string; session: string };
 }
 export interface ExploreShell {
   openSample?(o: {
@@ -64,6 +66,8 @@ export interface ExploreDeps {
   layers(): { name: string; visible?: boolean }[];
   /** the channels of what the shell opened last (also a link's view) */
   currentChannels(): Channel[];
+  /** the slab on screen, or null while one is being opened */
+  onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
   /** switch to another mode ("Show all controls" opens Workbench) */
@@ -479,9 +483,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
 
   // ------------------------------------------------------------ open
+  let openings = 0;
   async function openNow(s: Sample, primary: CatalogSlab) {
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const chans = channelsWith(s, primary).map((x) => x.stain);
+    const n = ++openings; // only the latest choice may say what is open
     opened = s;
     document.body.dataset.hwExploreOpening = '1';
     renderOpened(primary, []);
@@ -495,11 +501,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         channels: chans,
         skip: s.stains.flatMap((x) => x.broken),
       });
-      renderOpened(primary, cur?.channels ?? []);
+      if (n === openings) renderOpened(primary, cur?.channels ?? []);
     } catch (e) {
       d.log(`Could not open ${s.sub} sample ${s.sample}: ${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally {
-      delete document.body.dataset.hwExploreOpening;
+      if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
   let channels: Channel[] = [];
@@ -551,6 +557,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
   function tick() {
     if (state !== 'view') return;
+    // another slab was chosen elsewhere (the pickers, a project file): what is written here is not about it any more
+    const at = d.onScreen();
+    if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
+      opened = null;
+      channels = [];
+      vMeta.replaceChildren();
+      vSide.replaceChildren();
+      renderChannels();
+    }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
     if (JSON.stringify(list.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();

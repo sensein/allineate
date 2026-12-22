@@ -7,7 +7,7 @@
 // demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
-  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState,
+  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
   setBlend, setDisplay, setMuted, setOverlay, setSolo, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -121,7 +121,7 @@ export function installChannels(o) {
     if (g.mode === 'slab' && g.swOk) {                                         // our stitched slab of this stain, on the first channel's grid
       const z = new Slab(rows.map((r) => r.zarr)); await z.init();
       const L0 = z.levels[0];
-      if (!sameSpacing(L0.sp, g.sp)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
+      if (!sameSpacing(L0.sp, g.sp, SP_TOL)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
       const h = live ? o.hook() : null;
       if (live && !(h && h.volumes && h.volumes.slabUrl)) throw new Error('the viewer has not started');
       const url = live ? h.volumes.slabUrl(z.ids, g.values) : 'precomputed://' + virtualUrl(z.ids, g.values, location.href);
@@ -165,6 +165,7 @@ export function installChannels(o) {
     status(`adding ${stain}...`);
     try {
       const n = c.layers().filter((l) => l.type === 'image').length, layer = await channelLayer(stain, { ...o.at(), ...g }, n, true);
+      if (core() !== c) return;                                                // another slab was opened meanwhile
       c.setLayers((cur) => {
         const i = cur.findIndex((l) => l.type === 'image');
         if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
@@ -172,7 +173,7 @@ export function installChannels(o) {
         cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
       });
       status(`${stain} added`);
-    } catch (e) { extras = extras.filter((s) => s !== stain); status(`could not add ${stain}: ${e.message}`, true); }
+    } catch (e) { if (core() !== c) return; extras = extras.filter((s) => s !== stain); status(`could not add ${stain}: ${e.message}`, true); }
     read(true); render();
   }
   function removeStain(stain) {
@@ -220,11 +221,13 @@ export function installChannels(o) {
   }
   async function autoChannel(layer) {
     status('auto window: reading the image...');
+    const c = core();
     try {
       const w = autoWindow(await samplePlane(layer));
+      if (core() !== c) return;                                                // another slab was opened meanwhile: this window is not for it
       if (!w) { status('auto window: no image data in view', true); return; }
       edit((s) => setDisplay(s, layer, w)); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}, gamma ${w.gamma.toFixed(2)}`);
-    } catch (e) { status('auto window failed: ' + e.message, true); }
+    } catch (e) { if (core() === c) status('auto window failed: ' + e.message, true); }
   }
 
   // ---- rendering
@@ -333,7 +336,7 @@ export function installChannels(o) {
     decorate,
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
-    reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); },
+    reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();

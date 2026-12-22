@@ -684,9 +684,11 @@ function buildExplore(d) {
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
+  let openings = 0;
   async function openNow(s, primary) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const chans2 = channelsWith(s, primary).map((x) => x.stain);
+    const n = ++openings;
     opened = s;
     document.body.dataset.hwExploreOpening = "1";
     renderOpened(primary, []);
@@ -700,11 +702,11 @@ function buildExplore(d) {
         channels: chans2,
         skip: s.stains.flatMap((x) => x.broken)
       });
-      renderOpened(primary, cur?.channels ?? []);
+      if (n === openings) renderOpened(primary, cur?.channels ?? []);
     } catch (e) {
       d.log(`Could not open ${s.sub} sample ${s.sample}: ${e instanceof Error ? e.message : String(e)}`, "error");
     } finally {
-      delete document.body.dataset.hwExploreOpening;
+      if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
   let channels = [];
@@ -756,6 +758,14 @@ function buildExplore(d) {
   }
   function tick() {
     if (state !== "view") return;
+    const at = d.onScreen();
+    if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
+      opened = null;
+      channels = [];
+      vMeta.replaceChildren();
+      vSide.replaceChildren();
+      renderChannels();
+    }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list2 = channels.length ? channels : d.currentChannels();
     if (JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
@@ -1329,6 +1339,7 @@ async function installModes(o) {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
+    onScreen: () => shell.current?.at ?? null,
     onState: () => render2(),
     goMode: (m) => setMode(m),
     log: (msg, kind = "info") => {
@@ -2310,8 +2321,9 @@ async function installModes(o) {
     const strip = byId("strip");
     const modeSel = byId("mode");
     const val = (id) => byId(id)?.value ?? "";
-    const where = modeSel?.value === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
-    dataLine.textContent = `${val("sub")} · ${val("stain")} · sample ${val("sample")} · ${where}${cur ? "" : " …"}`;
+    const at = cur?.at ?? { sub: val("sub"), stain: val("stain"), sample: val("sample"), mode: modeSel?.value ?? "" };
+    const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
+    dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c;
