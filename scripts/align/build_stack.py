@@ -1,23 +1,13 @@
 """Neuroglancer stack of slabs in the scanner frame of the MRI (issue #239): one 3D affine per strip, and a merged overview clipped between each slab's faces."""
 import sys; B=__import__('os').environ['ALIGN_DIR'].rstrip('/')+'/'; sys.path[:0]=[B+'wt-follow/src',B+'wt-follow/scripts',B]
 from zflow import *; import illumination_eval as EV,hwseg.illumination as IL
-SPACING=.953; FACES_FROM={('10','LEC'):'NN',('20','LEC'):'NN',('53','LEC'):'NN'}; MRI='https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:'; ZIDS={l.split('\t')[1]:l.split('\t')[0] for l in list(open(B+'data/zarr/manifest.tsv'))[1:]}
-LIKE_YO={('64','NN'),('69','NN')}                                      # strips dealt out in reverse (64) or mixed order (69) across the slab; they belong where the files of YO put the same numbers
-_load=EV.load
-def _load_repaired(cache,sub,sample,stain,**k):
-    L=_load(cache,sub,sample,stain,**k)
-    if sub=='sub-MITU01' and (sample,stain) in LIKE_YO:
-        y={str(q['chunk']):q['tr'] for q in _load(cache,sub,sample,'YO',**k)}
-        for q in L: q['tr']=np.array(y[str(q['chunk'])],float); q['note']='positions of YO'
-        L=sorted(L,key=lambda q:q['tr'][1])
-    return L
-EV.load=_load_repaired
+SPACING=.953; FACES_FROM={('68','LEC'):'NN',('10','LEC'):'NN',('20','LEC'):'NN',('53','LEC'):'NN'}; MRI='https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:'; ZIDS={l.split('\t')[1]:l.split('\t')[0] for l in list(open(B+'data/zarr/manifest.tsv'))[1:]}
 STAIN_FIX=json.load(open(B+'rev244/stain_affine.json'))
 def slab(s,st,ses,Q,P):
     """everything needed for one slab. Q: photo mm -> slab mm (2 x 3), P: photo mm -> scanner mm (3 x 3)"""
-    L=EV.load(B+'data/evalcache2','sub-MITU01',s,st,session=ses); f=IL.estimate(EV.strips_of(L),L[0]['scale'])
+    L=EV.load(B+'data/evalcache3','sub-MITU01',s,st,session=ses); f=IL.estimate(EV.strips_of(L),L[0]['scale'])
     if (s,st) in FACES_FROM:                                             # haze misled the faces; stains of one session show the same slab in the same place
-        N_=EV.load(B+'data/evalcache2','sub-MITU01',s,FACES_FROM[s,st],session=ses); h=IL.estimate(EV.strips_of(N_),N_[0]['scale']); dz,dy,dx=np.array(f.origin_um)-np.array(h.origin_um); H,W=f.top_um.shape; y,x=(np.arange(H)+.5)*L[0]['scale'][1]+dy,(np.arange(W)+.5)*L[0]['scale'][2]+dx; t,e=h.surfaces(y,x); f.top_um,f.bottom_um=t-dz,e-dz; hs=N_[0]['scale']; f.tissue=ndi.map_coordinates(h.tissue.astype(float),np.meshgrid(y/hs[1]-.5,x/hs[2]-.5,indexing='ij'),order=0)>.5; f.record['thickness_um']=h.record['thickness_um']
+        N_=EV.load(B+'data/evalcache3','sub-MITU01',s,FACES_FROM[s,st],session=ses); h=IL.estimate(EV.strips_of(N_),N_[0]['scale']); dz,dy,dx=np.array(f.origin_um)-np.array(h.origin_um); H,W=f.top_um.shape; y,x=(np.arange(H)+.5)*L[0]['scale'][1]+dy,(np.arange(W)+.5)*L[0]['scale'][2]+dx; t,e=h.surfaces(y,x); f.top_um,f.bottom_um=t-dz,e-dz; hs=N_[0]['scale']; f.tissue=ndi.map_coordinates(h.tissue.astype(float),np.meshgrid(y/hs[1]-.5,x/hs[2]-.5,indexing='ij'),order=0)>.5; f.record['thickness_um']=h.record['thickness_um']
     # Q is in the frame of the stain it was fitted on. Where another stain shows the tissue elsewhere (other strip spacing), its own correction comes first
     c_=STAIN_FIX.get(s,{}).get(st)
     if c_: Q=np.asarray(Q,float); Q=np.c_[np.array(c_['A'])@Q[:,:2],np.array(c_['A'])@Q[:,2]+c_['t']]
@@ -31,7 +21,7 @@ def slab(s,st,ses,Q,P):
     return dict(sample=s,stain=st,session=ses,fld=f,L=L,A=A,M=M,n=n,T=T,Q=Q,P=P,mid=c,bow=np.percentile(r,[2,98]),b=f.background,signal=f.record['signal'])
 def as_filed(d):
     """{asset: (translation, voxel size)} at level 0, (z, y, x) in um, as the files state them, before any repair"""
-    f=np.load(B+f"data/evalcache2/sub-MITU01_ses-{d['session']}_{d['sample']}_{d['stain']}_1_L5.npz"); return {str(a):(np.array(t,float),np.array(c,float)/32) for a,t,c in zip(f['asset'],f['tr'],f['scale'])}
+    f=np.load(B+f"data/evalcache2/sub-MITU01_ses-{d['session']}_{d['sample']}_{d['stain']}_1_L5.npz"); o={str(a):(np.array(t,float),np.array(c,float)/32) for a,t,c in zip(f['asset'],f['tr'],f['scale'])}; o.update({q[6]:(np.array(q[4]),np.array(q[5])) for q in json.load(open(B+'v3/fromL4.json'))}); return o
 def layer(d,thr=.3):
     filed=as_filed(d)
     dims={'t':[1,'s'],"c'":[1,''],'z':[1e-6,'m'],'y':[1e-6,'m'],'x':[1e-6,'m']}; src=[]; m=d['M']

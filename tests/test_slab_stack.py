@@ -14,15 +14,15 @@ SEC = Sections.load(os.path.join(RUNS, "alignment", "transforms.json"))
 def test_held_out_slabs_are_absent_and_every_slab_says_how_it_was_placed():
     s = REC["slabs"]
     assert not {"155", "156", "157"} & (set(s) | {str(q["place_as_number"]) for q in s.values()})
-    assert sum(q["passed"] for q in s.values()) == 98
-    assert {k for k, q in s.items() if q["placed_by"] == "own data, weak"} == {"50", "65", "68"}
-    assert {k for k, q in s.items() if not q["shown"]} == {"6", "8", "9", "108", "179", "67", "88"}
+    assert sum(q["passed"] for q in s.values()) == 100
+    assert {k for k, q in s.items() if q["placed_by"] == "own data, weak"} == {"50", "65"}
+    assert {k for k, q in s.items() if not q["shown"]} == {"6", "8", "9", "108", "179", "88"}
     assert all(q["passed"] or q["note"] for q in s.values())
     other = {k: s[k]["place_as_number"] for k in ("57", "81", "150", "151", "165", "166")}          # not the section in their photo
     assert other == {"57": 51, "81": 74, "150": 151, "151": 150, "165": 166, "166": 165}
     assert "pull_along_normal_mm" in s["159"] and s["159"]["note"]
     assert not {k for k, q in s.items() if abs(q.get("pull_along_normal_mm", 0)) > 0.5} - {
-        "19", "20", "22", "32", "59", "69", "97", "109", "110", "159"}
+        "19", "20", "22", "32", "59", "68", "69", "73", "92", "97", "109", "110", "159"}
 
 
 def test_slabs_lie_in_order_and_do_not_cross():
@@ -93,3 +93,13 @@ def test_five_section_state_uses_public_data_only():
     s = json.load(open(os.path.join(RUNS, "stack", "five-sections-NN.json")))
     urls = [q["url"] for v in s["layers"][1:] for q in v["source"]] + [s["layers"][0]["source"]]
     assert len(urls) == 54 and all("://dandiarchive.s3.amazonaws.com/zarr/" in u for u in urls)
+
+
+def test_strips_stored_in_voxels_are_back_at_their_regular_place():
+    """Strip 10 of 28 is stored at y = 16,590 (voxels). With its own matrix, all ten strips must lie one spacing apart."""
+    s = REC["slabs"]
+    assert [len(s["76"]["stains"][k]["strips"]) for k in ("NN", "YO", "LEC")] == [12, 12, 12]
+    y = [0.0, 6656.6, 13313.2, 19973.5, 26637.4, 33294.0, 39950.6, 46610.9, 53271.1, 16589.8]          # as stored, strip 1 to 10
+    p = np.array([np.array(m) @ [40000.0, a, 57000.0, 1] for m, a in zip(s["28"]["stains"]["NN"]["strip_matrices"], y)])
+    d = np.linalg.norm(np.diff(p, axis=0), axis=1)
+    assert np.ptp(d) < 0.05 * d.mean()

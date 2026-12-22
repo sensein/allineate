@@ -16,7 +16,7 @@ def verdict(s):
     if 'odd_scale' in qc.get('flags',[]): why.append('unnatural scale')
     return why
 def piece(a):
-    s,st=a; q=D[s]; d=slab(s,st,q['slab']['session'],np.array(q['slab']['matrix']),np.array(q['mri']['matrix'])); f,L=d['fld'],d['L']; sp=np.array(L[0]['scale']); mos=IL.stitch(EV.with_model(f,L),[x['tr'] for x in L],sp); H,W=f.tissue.shape; c=np.array([[x,y,z,1] for x in (0,W*sp[2]/1000) for y in (0,H*sp[1]/1000) for z in (d['mid'][2]-2,d['mid'][2]+2)])@d['A'].T; lo=np.maximum(np.floor((c.min(0)[::-1]-t0)/step).astype(int),0); hi=np.minimum(np.ceil((c.max(0)[::-1]-t0)/step).astype(int)+1,SH); Pi=np.linalg.pinv(d['P'][:,:2]); Q=d['Q']; I=[];V=[]
+    s,st=a; q=D[s]; d=slab(s,st,q['slab'].get('sessions',{}).get(st,q['slab']['session']),np.array(q['slab']['matrix']),np.array(q['mri']['matrix'])); f,L=d['fld'],d['L']; sp=np.array(L[0]['scale']); mos=IL.stitch(EV.with_model(f,L),[x['tr'] for x in L],sp); H,W=f.tissue.shape; c=np.array([[x,y,z,1] for x in (0,W*sp[2]/1000) for y in (0,H*sp[1]/1000) for z in (d['mid'][2]-2,d['mid'][2]+2)])@d['A'].T; lo=np.maximum(np.floor((c.min(0)[::-1]-t0)/step).astype(int),0); hi=np.minimum(np.ceil((c.max(0)[::-1]-t0)/step).astype(int)+1,SH); Pi=np.linalg.pinv(d['P'][:,:2]); Q=d['Q']; I=[];V=[]
     for z in range(lo[0],hi[0]):
         y,x=np.mgrid[lo[1]:hi[1],lo[2]:hi[2]]; e=np.stack([t0[2]+x*step,t0[1]+y*step,np.full(x.shape,t0[0]+z*step)],-1)-d['P'][:,2]; off=e@d['n']; k=np.abs(off)<=SPACING/2+.01
         if not k.any(): continue
