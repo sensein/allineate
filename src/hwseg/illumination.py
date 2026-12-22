@@ -38,7 +38,15 @@ MAX_STRIP = 1.5             # a strip darker than the others by more than a fact
 SATURATED = 65535           # counts at the limit of the camera or the file say nothing about the gain
 MAX_DISAGREE = 0.25         # spread of the log ratio in an overlap above which two strips do not show the same tissue
 EXTREME = 0.5               # strip factors (log) that are reported as unusual
+MIN_COUNT = 0.5             # corrected counts of a voxel with data never fall below this: 0 means "no data"
 MIN_SIGNAL = 15.0           # counts above background; some acquisitions are empty but for a few counts
+
+
+def correct(raw, multiplicative, additive):
+    """Corrected counts (float32) from the two fields of ``IlluminationField.fields``: voxels without data (0) stay 0,
+    all others are at least ``MIN_COUNT``."""
+    v = np.asarray(raw, np.float32)
+    return np.where(v > 0, np.maximum(multiplicative * v + additive, MIN_COUNT), 0.0).astype(np.float32)
 
 
 @dataclass
@@ -110,7 +118,8 @@ class IlluminationField:
 
     def fields(self, strip, spacing_um, box):
         """(multiplicative, additive) fields for ``box`` = ((z0, z1), (y0, y1), (x0, x1)), voxels of a strip at the
-        level with ``spacing_um``. ``corrected = multiplicative * raw + additive``."""
+        level with ``spacing_um``. ``corrected = multiplicative * raw + additive``; use ``correct`` for that, because
+        the sum can be 0 or negative for voxels darker than the background, and 0 stands for "no data"."""
         pos = [(np.arange(a, b) + 0.5) * s for (a, b), s in zip(box, spacing_um)]
         m = np.exp(-self.log_gain(strip, *pos, row_um=spacing_um[1]))
         return m, self.background * (1.0 - m)
@@ -120,7 +129,7 @@ class IlluminationField:
         all others stay above 0."""
         v = np.asarray(vol, np.float32)
         m, a = self.fields(strip, spacing_um, [(s, s + n) for s, n in zip(start, v.shape)])
-        return np.where(v > 0, np.maximum(m * v + a, 0.5), 0.0).astype(np.float32)
+        return correct(v, m, a)
 
     # ------------------------------------------------------------------------------------------------------ storage
     def to_json(self):
@@ -418,6 +427,8 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]
     a[dark] = 0.0
     warn = []
+    if len(strips) > 1 and not any(q[0] not in bad for q in pairs):
+        warn.append("no overlap between strips entered the fit: steps between strips may remain")
     if bad:
         warn.append(f"strips {', '.join(f'{i + 1}-{i + 2}' for i in bad)} do not line up; their overlap was not used")
     if dark:
@@ -451,7 +462,8 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                           for i, F in enumerate(sheets)])
     out.log_reference = float(_nanmedian(val)) if np.isfinite(val).any() else 0.0
     out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, signal=signal,
-                      seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn, tissue_threshold=float(np.exp(cut)),
+                      seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn,
+                      tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
     return out
 

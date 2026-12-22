@@ -305,3 +305,25 @@ def test_pack_gives_the_same_field_back():
         for i in (0, 1):
             assert np.allclose(f.fields(i, sp, box)[0], g.fields(i, sp, box)[0], rtol=5e-3)
     assert IL.counts16([0.0, 0.5, 0.2, 7.5, 7.4, 1e6]).tolist() == [0, 1, 1, 8, 7, 65535]
+
+
+def test_a_fit_without_any_overlap_says_so(fitted):
+    strips, _, ref = fitted
+    assert not any("no overlap" in w for w in ref.record["warnings"])
+    apart = [IL.Strip(s.vol, (0.0, i * 70 * SP[1], 0.0)) for i, s in enumerate(strips)]        # a gap of 6 rows
+    fld = IL.estimate(apart, SP)
+    assert fld.record["seams_used"] == [] and any("no overlap" in w for w in fld.record["warnings"])
+    alone = IL.estimate(strips[2:3], SP)
+    assert not any("no overlap" in w for w in alone.record["warnings"])
+
+
+def test_correct_keeps_data_above_zero(fitted):
+    strips, _, fld = fitted
+    v = strips[2].vol.copy()
+    v[:, :, :50] = 1                                                          # darker than the background
+    v[3, 4, 5] = 0
+    m, a = fld.fields(2, SP, [(0, n) for n in v.shape])
+    assert (m * v + a)[v > 0].min() <= 0                                      # what a caller would get without it
+    out = IL.correct(v, m, a)
+    assert out[v > 0].min() == IL.MIN_COUNT and out[3, 4, 5] == 0 and out.dtype == np.float32
+    assert np.array_equal(out, fld.apply(2, v, SP))

@@ -98,8 +98,8 @@ var EvenField = class {
   }
   /**
    * log(corrected counts + 1) of a box of strip `id` (as Zarr.crop gives it for the stored counts). `sp`: the level's voxel
-   * size (um); `box`: [z0, z1, y0, y1, x0, x1] in the strip's voxels; `raw`: its counts. 0 (no data) stays 0, and voxels with
-   * data stay at 1 count or more.
+   * size (um); `box`: [z0, z1, y0, y1, x0, x1] in the strip's voxels; `raw`: its counts. 0 (no data) stays 0; every other
+   * voxel stays at 1 count or more (Python's `correct` keeps 0.5, which rounds to 1), so that it never reads as no data.
    */
   correct(id, sp, box, raw) {
     const w = this.where.get(id);
