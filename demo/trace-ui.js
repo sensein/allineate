@@ -128,6 +128,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, s.color || OUTLINE_COLOR, hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  // What the last export or project file holds: the labels as they were at `rev` of `store`. Labels a link redrew and a file just
+  // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
+  const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
+  let saved = mark();
+  /** null when nothing would be lost; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
+  function unsaved() {
+    const changed = store.edits.length > 0 && !(saved.store === store && saved.rev === store.rev);
+    return changed || drawing ? { own: changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0, changed, loaded: changed && hasLoaded(), drawing: !!drawing } : null;
+  }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
     const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
@@ -470,13 +479,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (why) skip(why, x); else ok.push(x);
       }
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
-      store = new TraceStore(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
+      store = new TraceStore(); saved = mark(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
       const idx = axisIndices(Object.keys(outlineDims(layer))) || dimIdx(), budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x, pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
         if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
         const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}) };
-        if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, refresh: false, budget, quiet: true })) n++;
+        const was = store.rev;
+        if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, refresh: false, budget, quiet: true })) { n++; if (saved.store === store && saved.rev === was && store.rev === was + 1) saved = mark(); }   // not when the person drew meanwhile
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
         if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) pin.add(y.a.id); break; }
         if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
@@ -554,7 +564,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    store.add(...edits); refreshLayers();
+    const kept = !unsaved(); store.add(...edits); if (kept) saved = mark(); refreshLayers();
     note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
   }
@@ -586,6 +596,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
     shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
     fillPolylines, exportJson, loadJson, loadFile,
+    // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
+    unsaved, mark, saved(m) { saved = m; },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },

@@ -12,6 +12,8 @@ export interface ZarrLevel {
 }
 /** strips the archive does not hold completely, found so far: zarr id -> what it lacks */
 export const lacking: Map<string, 'data' | 'place' | 'image'>;
+/** where the archive states that a strip lies: its translation (um, z y x), or null when it gives none */
+export function statedPlace(id: string): Promise<number[] | null>;
 export class Zarr implements VolumeLike {
   constructor(id: string);
   /** ms to wait before each retry of a failed chunk fetch (backoff) */

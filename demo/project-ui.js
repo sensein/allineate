@@ -26,7 +26,7 @@ export function modeAfterLoad(savedUi, codePlaced) {
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
  * (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, hook, uiState, restore, onScreen = () => null, banner, assets, modes = () => null }) {
+export function installProject({ $, hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, modes = () => null }) {
   const zarrIds = new Set(assets.map((a) => a.zarr));
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
@@ -76,7 +76,7 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
-    const { labels, said } = await labelsToSave(h);
+    const done = savePoint(h), { labels, said } = await labelsToSave(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
       ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
@@ -85,6 +85,7 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
     });
     const name = `allineate-project-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${PROJECT_SUFFIX}`, a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    done();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '';
     say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}`);
     return { name, bytes, report };
@@ -117,8 +118,10 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
     }
     const p = await readProject(bytes);                                            // validated; nothing in it has run
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
+    const lost = unsaved(hasView ? p.manifest.view.ui || {} : null);
     const ask = `Load the project file ${file.name}?\n\n${describeProject(p).map((l) => '- ' + l).join('\n')}\n\n`
-      + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.');
+      + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.')
+      + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
     // shows one plane, Explore and Workbench keep the file's); Workbench as well when the panel code is placed below

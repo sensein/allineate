@@ -56,6 +56,8 @@ export interface ExploreShell {
     session?: string;
     channels?: string[];
     skip?: string[];
+    /** called when the slab on screen is about to go; not called when the person stays with it (unsaved work) */
+    opening?: () => void;
   }): Promise<OpenedSample | null>;
 }
 export interface ExploreDeps {
@@ -487,11 +489,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   async function openNow(s: Sample, primary: CatalogSlab) {
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const chans = channelsWith(s, primary).map((x) => x.stain);
-    const n = ++openings; // only the latest choice may say what is open
-    opened = s;
-    document.body.dataset.hwExploreOpening = '1';
-    renderOpened(primary, []);
-    show('view');
+    let n = 0;
+    const opening = () => {
+      n = ++openings; // only the latest choice may say what is open
+      opened = s;
+      document.body.dataset.hwExploreOpening = '1';
+      renderOpened(primary, []);
+      show('view');
+    };
     try {
       const cur = await d.shell.openSample({
         sub: s.sub,
@@ -500,6 +505,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         session: primary.sessions[0],
         channels: chans,
         skip: s.stains.flatMap((x) => x.broken),
+        opening,
       });
       if (n === openings) renderOpened(primary, cur?.channels ?? []);
     } catch (e) {

@@ -24,6 +24,7 @@ import {
   parseChannelState,
   parseStainList,
   sameSpacing,
+  statedGap,
   sampleBox,
   serializeChannelState,
   setBlend,
@@ -353,6 +354,19 @@ describe('grids and acquisitions', () => {
     expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.564])).toBe(true);
     expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.5641])).toBe(false);
     expect(sameSpacing([1, 2], [1, 2, 3])).toBe(false);
+  });
+  it('finds how far apart the archive states two stains, by strip number', () => {
+    const a = new Map([
+      [1, [0, 0, 0]],
+      [2, [0, 5000, 0]],
+    ]);
+    const b = new Map([
+      [2, [70, 1300, 50]],
+      [3, [0, 90000, 0]],
+    ]);
+    expect(statedGap(a, b)).toEqual({ axis: 'y', um: 3700 });
+    expect(statedGap(a, a)).toEqual({ axis: 'z', um: 0 });
+    expect(statedGap(a, new Map([[3, [0, 0, 0]]]))).toBeNull();
   });
   it('offset transform of a channel whose slab starts elsewhere (voxels, x y z order)', () => {
     expect(offsetTransform([0, 100, 50], [0, 100, 50], sp)).toBeNull();

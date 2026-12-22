@@ -76,6 +76,14 @@ check('... and the next slab opens again', await viewer(p) && await p.isHidden('
 p = await open(link(SLAB), (id, f) => (id === gone.zarr && f === '.zattrs' ? 500 : undefined));
 await p.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#openfail');
 check('a server error is not a missing strip: the slab does not open with a gap', /HTTP 500/.test(t) && await p.isHidden('#missnote'), t); await p.context().close();
+// stains whose stated positions disagree: the page says by how much, only while both are shown
+const both = async (o, main, other) => { const p_ = await open(link({ ...o, stain: main, mode: 'slab' }), () => undefined); await viewer(p_);
+  await p_.evaluate(([o_, m, s]) => window.__shell.openSample({ ...o_, stain: m, channels: [s] }), [o, main, other]); await p_.waitForFunction((s) => { const h = window.__shell.hook(); return h && h.ready && h.core.layers().some((l) => l.name.startsWith(s + ' ')); }, other, { timeout: 90000 }); await p_.waitForTimeout(2000);
+  const t0 = await p_.textContent('#placenote'); await p_.evaluate((s) => window.__shell.hook().core.setLayers((c) => c.map((l) => (l.name.startsWith(s + ' ') ? { ...l, visible: true } : l))), other);
+  await p_.waitForFunction(() => document.getElementById('placenote').textContent, null, { timeout: 15000 }).catch(() => {}); const t1 = await p_.textContent('#placenote'); await p_.context().close(); return [t0, t1]; };
+const far = await both({ sub: 'MITU01', sample: '25', session: '20220315h17m32s36' }, 'YO', 'NN');
+check('two stains that the archive places apart: a note with the size, once both are shown', far[0] === '' && far[1] === 'The archive states different positions for these stains; they may not line up: NN is up to 3.8 mm from YO along y.', JSON.stringify(far));
+const near = await both({ sub: 'MITU01h3', sample: '4', session: SLAB.session }, 'LEC', 'NN'); check('two stains at the same stated place: no note', near.join('') === '', JSON.stringify(near));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

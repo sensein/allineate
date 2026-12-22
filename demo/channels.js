@@ -433,6 +433,18 @@ var SP_TOL = 2e-4;
 function sameSpacing(a, b, tol = 1e-6) {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
 }
+function statedGap(a, b) {
+  let best = null;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    ["z", "y", "x"].forEach((axis, d) => {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      if (!best || um > best.um) best = { axis, um };
+    });
+  }
+  return best;
+}
 function offsetTransform(origin0, origin, spUm) {
   const t = [2, 1, 0].map((a) => r3(((origin[a] ?? 0) - (origin0[a] ?? 0)) / (spUm[a] ?? 1)));
   if (t.every((v) => Math.abs(v) < 1e-6)) return null;
@@ -499,5 +511,6 @@ export {
   setOverlay,
   setSolo,
   stainFromName,
+  statedGap,
   zarrIdsOf
 };

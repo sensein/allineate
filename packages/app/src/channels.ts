@@ -577,6 +577,24 @@ export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
 }
 
+/** Largest difference between the places two stains of one acquisition have by their strips' stated positions (um, z y x, by strip
+ * number), along the axis where it is largest; null when they share no strip. */
+export function statedGap(
+  a: ReadonlyMap<number, readonly number[]>,
+  b: ReadonlyMap<number, readonly number[]>,
+): { axis: 'z' | 'y' | 'x'; um: number } | null {
+  let best: { axis: 'z' | 'y' | 'x'; um: number } | null = null;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    (['z', 'y', 'x'] as const).forEach((axis, d) => {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      if (!best || um > best.um) best = { axis, um };
+    });
+  }
+  return best;
+}
+
 /**
  * Source transform that places a channel's stitched-slab volume (its own grid starts at its own origin) in the first channel's
  * grid: the translation is the difference of the two origins (um, z y x) in voxels of size `spUm`. null when they coincide.

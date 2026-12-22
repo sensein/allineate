@@ -18,7 +18,18 @@ import {
   unpark,
   type ModeName,
 } from '../src/modes/state.js';
-import { decide, emptyReview, exportReview, progress, randomQueue, reviewCsv, step, validateQueue } from '../src/modes/review.js';
+import {
+  decide,
+  emptyReview,
+  exportReview,
+  progress,
+  randomQueue,
+  readQueue,
+  reviewCsv,
+  sameStrips,
+  step,
+  type ReviewState,
+} from '../src/modes/review.js';
 
 const LAYERS = [
   { name: 'slab (10 strips, stitched)', type: 'image' },
@@ -184,6 +195,8 @@ describe('Annotate', () => {
 });
 
 describe('Review', () => {
+  const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
+  const slab = { sub: 'MITU01', stain: 'YO', sample: '90', session: '20200101', mode: 'slab', strips: [id('a'), id('b')] };
   const spec = {
     seed: 7,
     n: 20,
@@ -204,7 +217,7 @@ describe('Review', () => {
     }
   });
   it('records decisions, moves to the next open item, exports JSON and CSV', () => {
-    let s = { ...emptyReview(), items: randomQueue({ ...spec, n: 3 }) };
+    let s: ReviewState = { ...emptyReview(), items: randomQueue({ ...spec, n: 3 }), slab };
     const rec = { reasons: ['boundary off'], note: '=SUM(A1)', reviewer: 'me', time: 't', view: { position: [1, 2, 3] }, layers: ['x'] };
     s = decide(s, { ...rec, decision: 'reject' });
     expect(s.i).toBe(1);
@@ -220,10 +233,29 @@ describe('Review', () => {
     const csv = reviewCsv(s).trim().split('\n');
     expect(csv).toHaveLength(3);
     expect(csv[1]).toContain("'=SUM(A1)"); // never a formula in a spreadsheet
+    // every export says which slab the positions are on (#249)
+    expect(j.slab).toEqual(slab);
+    expect(j).not.toHaveProperty('queue_without_slab');
+    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab$/);
+    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},$`));
+    const old = { ...s, unnamed: true };
+    expect(JSON.parse(exportReview(old)).queue_without_slab).toBe(true);
+    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes$/);
+    // and is read back as a queue of that slab
+    expect(readQueue(exportReview(s), 3)).toEqual({ items: s.items, slab });
+  });
+  it('reads the slab of a queue file; a file without one stays readable', () => {
+    const items = [{ position: [1, 2, 3] }];
+    expect(readQueue(JSON.stringify(items), 3).slab).toBeNull();
+    expect(readQueue(JSON.stringify({ schema: 'allineate.review/0', items, records: [] }), 3).slab).toBeNull();
+    expect(() => readQueue(JSON.stringify({ items, slab: { ...slab, strips: ['x'] } }), 3)).toThrow(/slab/);
+    expect(() => readQueue(JSON.stringify({ items, slab: 'MITU01' }), 3)).toThrow(/slab/);
+    expect(sameStrips(slab, { ...slab, strips: [...slab.strips].reverse() })).toBe(true);
+    expect(sameStrips(slab, { ...slab, strips: slab.strips.slice(1) })).toBe(false);
   });
   it('validates queue files', () => {
     expect(
-      validateQueue(
+      readQueue(
         JSON.stringify({
           items: [
             { position: [1, 2, 3], id: 'a' },
@@ -231,11 +263,11 @@ describe('Review', () => {
           ],
         }),
         3,
-      ).map((x) => x.id),
+      ).items.map((x) => x.id),
     ).toEqual(['a', "a'"]);
-    expect(() => validateQueue('{"items": []}', 3)).toThrow(/no items/);
-    expect(() => validateQueue(JSON.stringify([{ position: [1, 'x', 3] }]), 3)).toThrow(/position/);
-    expect(() => validateQueue(JSON.stringify([{ position: [1, 2] }]), 3)).toThrow(/3 numbers/);
+    expect(() => readQueue('{"items": []}', 3)).toThrow(/no items/);
+    expect(() => readQueue(JSON.stringify([{ position: [1, 'x', 3] }]), 3)).toThrow(/position/);
+    expect(() => readQueue(JSON.stringify([{ position: [1, 2] }]), 3)).toThrow(/3 numbers/);
   });
 });
 
