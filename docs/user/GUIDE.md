@@ -65,6 +65,10 @@ The opened sample replaces the list with its own panel: the channels (the other 
 the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
 list.
 
+**Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
+thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
+on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
+
 **Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
 strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 
@@ -109,6 +113,7 @@ the slab here** moves to the plane in the middle of the tissue at the current pl
 | move ten planes | Shift + mouse wheel |
 | switch between one panel and four (x-y, x-z, y-z, 3-D) | Space, with the mouse over a panel |
 | see every key and mouse binding | `h` |
+| Explore: full panel, thumbnails only, closed | `t` |
 
 ## 4. Draw and label regions (Annotate)
 

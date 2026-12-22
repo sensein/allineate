@@ -556,6 +556,7 @@ function buildExplore(d) {
     )
   );
   let active = false;
+  let width = "list";
   function show(s) {
     state = s;
     document.body.dataset.hwExplore = s;
@@ -563,12 +564,17 @@ function buildExplore(d) {
     if (s === "view") renderChannels();
     update();
   }
+  function setWidth(w) {
+    width = w;
+    update();
+    mark(true);
+  }
   function setActive(on) {
     active = on;
     update();
   }
   function update() {
-    const on = active && state === "browse";
+    const on = active && (width === "thumbs" || width === "list" && state === "browse");
     setListShown(on);
     if (on) load();
   }
@@ -596,7 +602,13 @@ function buildExplore(d) {
   ) : null;
   function card(s) {
     const primary = openStain(s, filters.stain);
-    const img = h("div", { className: "hw-ex-thumb", title: `${primary.stain}: the coarsest level, middle plane` });
+    const img = h("button", {
+      type: "button",
+      className: "hw-ex-thumb",
+      title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+      "aria-label": `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+      onclick: () => void openNow(s, primary)
+    });
     const stains = h(
       "div",
       { className: "hw-ex-stains" },
@@ -638,6 +650,7 @@ function buildExplore(d) {
       "li",
       { className: "hw-ex-card", dataset: { sub: s.sub, sample: s.sample } },
       img,
+      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, `${s.sub} · ${s.sample}`),
       h(
         "div",
         { className: "hw-ex-body" },
@@ -665,7 +678,7 @@ function buildExplore(d) {
           li.dataset.thumb = "none";
           return;
         }
-        img.replaceChildren(h("img", { src: t.url, alt: `${s.sub} sample ${s.sample}, ${primary.stain}` }));
+        img.replaceChildren(h("img", { src: t.url, alt: "" }));
         li.dataset.thumb = "yes";
         meta.append(` · grid ${t.shape.map((n) => n.toLocaleString("en-US")).join(" x ")} voxels`);
       });
@@ -680,6 +693,22 @@ function buildExplore(d) {
     clear.disabled = !Object.keys(filters).length;
     io?.disconnect();
     list.replaceChildren(...shown.map(card));
+    marked = "";
+    mark();
+  }
+  let marked = "";
+  function mark(reveal = false) {
+    const at = d.onScreen();
+    const key = at ? `${at.sub}/${at.sample}` : "";
+    if (key === marked && !reveal) return;
+    const changed = key !== marked;
+    marked = key;
+    for (const li of list.children) {
+      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample;
+      if (on) li.setAttribute("aria-current", "true");
+      else li.removeAttribute("aria-current");
+      if (on && width === "thumbs" && (reveal || changed)) li.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
@@ -761,6 +790,7 @@ function buildExplore(d) {
     if (!list2.length) chans.append(h("p", { className: "note" }, "Opening…"));
   }
   function tick() {
+    mark();
     if (state !== "view") return;
     const at = d.onScreen();
     if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
@@ -854,6 +884,7 @@ function buildExplore(d) {
     },
     ready,
     tick,
+    setWidth,
     setActive
   };
 }
@@ -891,6 +922,11 @@ function nudgePane(cur, key, shift, below) {
   if (key === shrink) return cur - step2;
   return null;
 }
+var LIST_KEY = "hw-explore-panel";
+var LIST_WIDTHS = ["list", "thumbs", "closed"];
+var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
+var stepListWidth = (w, by) => LIST_WIDTHS[LIST_WIDTHS.indexOf(w) + by] ?? w;
+var nextListWidth = (w) => LIST_WIDTHS[(LIST_WIDTHS.indexOf(w) + 1) % LIST_WIDTHS.length];
 
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
@@ -1382,7 +1418,57 @@ async function installModes(o) {
       status.append(notice);
     }
   });
-  app.append(explore.browse, explore.view);
+  const listLess = h("button", {
+    type: "button",
+    id: "hw-list-less",
+    "aria-keyshortcuts": "T",
+    onclick: () => setListWidth(stepListWidth(listWidth, 1))
+  });
+  const listMore = h("button", {
+    type: "button",
+    id: "hw-list-more",
+    "aria-keyshortcuts": "T",
+    onclick: () => setListWidth(stepListWidth(listWidth, -1))
+  });
+  const listSplit = h("div", { className: "hw-list-split", role: "group", "aria-label": "Width of the left panel" }, listLess, listMore);
+  app.append(listSplit, explore.browse, explore.view);
+  let listWidth = "list";
+  try {
+    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
+  } catch {
+  }
+  const LIST_TEXT = { list: "Show the full panel", thumbs: "Show thumbnails only", closed: "Close the panel" };
+  function applyListWidth() {
+    document.body.dataset.hwList = listWidth;
+    for (const [b, by] of [
+      [listLess, 1],
+      [listMore, -1]
+    ]) {
+      const to = stepListWidth(listWidth, by);
+      b.disabled = to === listWidth;
+      b.title = `${LIST_TEXT[to]} (key T goes through the three widths)`;
+      b.setAttribute("aria-label", LIST_TEXT[to]);
+    }
+    explore.setWidth(listWidth);
+  }
+  function setListWidth(w) {
+    if (w === listWidth) return;
+    const focused = document.activeElement;
+    listWidth = w;
+    applyListWidth();
+    if (focused === listLess || focused === listMore) {
+      const keep = focused.disabled ? focused === listLess ? listMore : listLess : focused;
+      keep.focus();
+      const taken = () => setTimeout(() => document.activeElement?.id === "ng" && keep.focus());
+      keep.addEventListener("blur", taken);
+      setTimeout(() => keep.removeEventListener("blur", taken), 500);
+    }
+    try {
+      localStorage.setItem(LIST_KEY, w);
+    } catch {
+    }
+    ngResize();
+  }
   chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
@@ -1912,6 +1998,7 @@ async function installModes(o) {
   function showData() {
     chooseMode("explore", () => {
       if (session.mode !== "explore") setMode("explore");
+      setListWidth("list");
       explore.show("browse");
       byId("hw-ex-sub")?.focus();
     });
@@ -2391,7 +2478,10 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "annotate") {
+    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+      used = true;
+      if (!e.repeat) setListWidth(nextListWidth(listWidth));
+    } else if (session.mode === "annotate") {
       const cls = classForKey(e.key, classes());
       used = true;
       if (cls !== null) setClass(cls);
@@ -2463,6 +2553,7 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
+  applyListWidth();
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? "view" : "browse");
   render2();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));

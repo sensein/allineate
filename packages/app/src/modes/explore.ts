@@ -38,6 +38,7 @@ import {
   type Sample,
 } from './catalog.js';
 import { h } from './dom.js';
+import type { ListWidth } from './pane.js';
 
 export interface Channel {
   stain: string;
@@ -93,6 +94,8 @@ export interface ExploreApi {
   ready: Promise<void>;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
+  /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
+  setWidth(w: ListWidth): void;
   /** whether Explore is the page's mode now: its list loads, and its thumbnails are made, only while it is shown */
   setActive(on: boolean): void;
 }
@@ -342,6 +345,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   );
 
   let active = false;
+  let width: ListWidth = 'list';
   function show(s: ExploreState) {
     state = s;
     document.body.dataset.hwExplore = s;
@@ -349,13 +353,18 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (s === 'view') renderChannels();
     update();
   }
+  function setWidth(w: ListWidth) {
+    width = w;
+    update();
+    mark(true);
+  }
   function setActive(on: boolean) {
     active = on;
     update();
   }
   /** the list is on screen: load the catalog (once) and let the thumbnails run; otherwise they wait */
   function update() {
-    const on = active && state === 'browse';
+    const on = active && (width === 'thumbs' || (width === 'list' && state === 'browse'));
     setListShown(on);
     if (on) load();
   }
@@ -389,7 +398,13 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   function card(s: Sample): HTMLLIElement {
     const primary = openStain(s, filters.stain);
-    const img = h('div', { className: 'hw-ex-thumb', title: `${primary.stain}: the coarsest level, middle plane` });
+    const img = h('button', {
+      type: 'button',
+      className: 'hw-ex-thumb',
+      title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+      'aria-label': `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+      onclick: () => void openNow(s, primary),
+    });
     const stains = h(
       'div',
       { className: 'hw-ex-stains' },
@@ -435,6 +450,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       'li',
       { className: 'hw-ex-card', dataset: { sub: s.sub, sample: s.sample } },
       img,
+      h('div', { className: 'hw-ex-cap', 'aria-hidden': 'true' }, `${s.sub} · ${s.sample}`),
       h(
         'div',
         { className: 'hw-ex-body' },
@@ -462,7 +478,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           li.dataset.thumb = 'none';
           return;
         }
-        img.replaceChildren(h('img', { src: t.url, alt: `${s.sub} sample ${s.sample}, ${primary.stain}` }));
+        img.replaceChildren(h('img', { src: t.url, alt: '' }));
         li.dataset.thumb = 'yes';
         meta.append(` · grid ${t.shape.map((n) => n.toLocaleString('en-US')).join(' x ')} voxels`);
       });
@@ -478,6 +494,23 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     clear.disabled = !Object.keys(filters).length;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     list.replaceChildren(...shown.map(card));
+    marked = '';
+    mark();
+  }
+  // the sample on screen is marked in the list; `reveal`: also scrolled to (when it changed, or the panel did)
+  let marked = '';
+  function mark(reveal = false) {
+    const at = d.onScreen();
+    const key = at ? `${at.sub}/${at.sample}` : '';
+    if (key === marked && !reveal) return;
+    const changed = key !== marked;
+    marked = key;
+    for (const li of list.children as HTMLCollectionOf<HTMLElement>) {
+      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample;
+      if (on) li.setAttribute('aria-current', 'true');
+      else li.removeAttribute('aria-current');
+      if (on && width === 'thumbs' && (reveal || changed)) li.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
   function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
@@ -562,6 +595,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!list.length) chans.append(h('p', { className: 'note' }, 'Opening…'));
   }
   function tick() {
+    mark();
     if (state !== 'view') return;
     // another slab was chosen elsewhere (the pickers, a project file): what is written here is not about it any more
     const at = d.onScreen();
@@ -669,6 +703,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     },
     ready,
     tick,
+    setWidth,
     setActive,
   };
 }
