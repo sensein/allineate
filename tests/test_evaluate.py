@@ -8,6 +8,7 @@ import pytest
 
 from hwseg.evaluate import consistency as K
 from hwseg.evaluate import models as M
+from hwseg.evaluate import stats as ST
 from hwseg.evaluate import views as V
 
 
@@ -102,14 +103,17 @@ def test_scale_consistency_passes_scale_aware_and_flags_voxel_scale_models():
     assert bad["in_range"]["est"] < 0.5
 
 
-def test_scale_consistency_regions_iou_and_fractions():
+def test_scale_consistency_regions_iou_and_fractions(monkeypatch):
     stacks = V.zoom_stacks(syn_stacks(levels=(0, 1, 2), edge=-100.0))
     r = K.scale_consistency(K.Runner(M.otsu_tissue()), stacks, n_boot=200)
     for key in ("0-1", "1-2", "0-2"):
         assert r["pairs"][key]["iou"]["tissue"]["est"] > 0.95
         assert r["pairs"][key]["abs_fraction_diff"]["tissue"]["est"] < 0.05
     assert r["adjacent"]["n"] == 8 and r["adjacent"]["n_clusters"] == 4
-    ci = r["pairs"]["0-1"]["log2_ratio"]
+    ci = r["pairs"]["0-1"]["log2_ratio"]                  # 4 acquisitions: fewer than 5 clusters, estimate only
+    assert ci["est"] is not None and ci["lo"] is None and ci["hi"] is None and ci["n_clusters"] == 4
+    monkeypatch.setattr(ST, "MIN_CI_CLUSTERS", 2)        # the interval itself, as it is computed from 5 clusters on
+    ci = K.scale_consistency(K.Runner(M.otsu_tissue()), stacks, n_boot=200)["pairs"]["0-1"]["log2_ratio"]
     assert ci["lo"] <= ci["est"] <= ci["hi"]
 
 
