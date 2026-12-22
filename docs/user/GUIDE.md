@@ -1,0 +1,308 @@
+# User guide
+
+allineate is a browser app for the light-sheet microscopy of the human brain in
+[DANDI:000108](https://dandiarchive.org/dandiset/000108). You find a sample, view its stains as channels in Neuroglancer,
+draw and label regions on a plane, save your work as a project file, and export the labels. Image data stream from the
+DANDI archive chunk by chunk. Nothing is uploaded, and no data or results are stored on a server.
+
+This guide describes the app as it is on `main` in December 2026. Features that are planned but not built are listed at
+the end. The screenshots were taken from `main` on 2026-12-22, in headless Chromium with software WebGPU, in a 1440 x 900
+window.
+
+## Contents
+
+1. [Open the app](#1-open-the-app)
+2. [Find and open a sample (Explore)](#2-find-and-open-a-sample-explore)
+3. [View it well: channels and navigation](#3-view-it-well-channels-and-navigation)
+4. [Draw and label regions (Annotate)](#4-draw-and-label-regions-annotate)
+5. [Save and reload a project](#5-save-and-reload-a-project)
+6. [Export the labels](#6-export-the-labels)
+7. [Compare two views](#7-compare-two-views)
+8. [Review a queue of views](#8-review-a-queue-of-views)
+9. [Models and Python (Workbench)](#9-models-and-python-workbench)
+10. [Share a link](#10-share-a-link)
+11. [Credits (About)](#11-credits-about)
+12. [Not built yet](#12-not-built-yet)
+13. [When something goes wrong](#13-when-something-goes-wrong)
+
+## 1. Open the app
+
+Open <https://sensein.github.io/allineate/> in a recent desktop browser.
+
+- **Service workers must be allowed.** The app stitches the strips of a slab into one volume through a service worker.
+  Some private-browsing modes block service workers.
+- **WebGPU** (recent Chrome or Edge) is needed for most models. ONNX models run on the CPU without it, more slowly.
+  Viewing, drawing and Python do not need it.
+- **Network access** to the DANDI API and the DANDI archive on Amazon S3 (the data), and to the EBI Ontology Lookup
+  Service (label search, optional).
+
+The top bar is the same in every mode:
+
+- the **mode switch**: Explore, Annotate, Compare, Review and Workbench. Switching modes keeps the view, the layers and
+  your drawings;
+- the **data line** (for example `MITU01 · YO · sample 90 · whole slab`), which goes back to the list of samples;
+- the **status** of the page. Click the arrow next to it to see the running tasks and the log;
+- **About**, **Copy link** and **Project**.
+
+To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.md#run-the-page-locally).
+
+## 2. Find and open a sample (Explore)
+
+The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
+API does not answer, the app uses a stored copy of the list and says so.
+
+![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
+
+1. Narrow the list with **Subject**, **Stain**, **Region** or **Search** (a sample id). The line under the filters counts
+   what is left. **Clear filters** shows everything again.
+2. Each card shows a thumbnail, the stains of the sample, the number of strips, the voxel size, the size on DANDI, the
+   region, the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding,
+   microscope).
+3. Click **Open** to load the sample with the stain shown on the button. Click a stain's name on the card to open the
+   sample with that stain as the main channel.
+
+The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
+the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
+list.
+
+**Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
+strip, and a box for a pasted DANDI or Neuroglancer link) still work.
+
+## 3. View it well: channels and navigation
+
+![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
+
+**Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
+color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
+presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **auto** sets a
+channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+[CHANNELS.md](CHANNELS.md) describes the panel in full.
+
+**Even illumination (whole slab)** removes the strips, the fine lines and the change of brightness with depth from the
+display. It can also add soft light or dark patches that are not in the tissue, so compare a finding with the stored
+image. It changes what you see only: models and Python read the stored values. Slabs are bent, so **Go to the middle of
+the slab here** moves to the plane in the middle of the tissue at the current place.
+
+**Navigation.** The viewer is Neuroglancer, so its usual controls apply in a cross-section panel:
+
+| To | Do this |
+|---|---|
+| pan | drag with the left mouse button (in Annotate, choose the **Pan** tool first); the arrow keys move one voxel |
+| zoom | Ctrl + mouse wheel |
+| move one plane in depth | mouse wheel, or `,` and `.` |
+| move ten planes | Shift + mouse wheel |
+| switch between one panel and four (x-y, x-z, y-z, 3-D) | Space, with the mouse over a panel |
+| see every key and mouse binding | `h` |
+
+## 4. Draw and label regions (Annotate)
+
+Click **Annotate** in the top bar (or on the sample's panel). The viewer shows one large plane, with the tools on the left,
+a plane navigator below and the annotation panel on the right.
+
+![Annotate: a polygon of class cortex (orange) and a freehand region of class white matter (blue) on one x-y plane.](img/annotate.jpg)
+
+**Draw a shape.** Each shape is bound to the plane you draw it on.
+
+| Tool | How |
+|---|---|
+| **Freehand** | Drag around a region. Releasing the button closes it. |
+| **Polygon** | Click the corners. Enter or a double-click finishes, Backspace removes the last corner, Esc cancels. |
+| **Line** | An open line: drag, or click the points and press Enter. |
+| **Edit** | Change a shape (see below). |
+| **Pan** | Pan and zoom without drawing. |
+
+- The plane menu at the bottom of the tool rail chooses the plane to draw on: `xy`, `xz` or `yz`.
+- The navigator under the viewer moves one plane (‹ ›) or ten planes (« »), or jumps with the slider.
+- **Brush**, **Erase**, **Fill** and **Point** are shown but not built yet.
+
+**Choose the label first.** A shape gets the label that is current when you draw it.
+
+- **Label set** chooses what you label: *regions* (the default), *tissue* or *layers*.
+- **Class** is the class of the label set, with a number key for each (for regions: `1` cortex, `2` white matter,
+  `3` background, `4` unknown, `5` ignore). The class sets the color of the fill.
+- **Label** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
+  **Ontologies** (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
+  Enter for the first suggestion. Anything else you type becomes a free-text label. A term is stored with its id (for
+  example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
+  to the class name, and **Relabel selected shape** gives the current label to the shape chosen with **Edit**.
+- Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
+  or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
+  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z).
+- **Annotator** is your name or initials. It is stored with each shape and in the files you save.
+  It is kept for this browser tab only, and it is not checked.
+
+**Edit a shape.** Choose **Edit**, then click a shape on its own plane. Drag a vertex to move it, press on an edge to add
+one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
+**Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes vertices, and **Open / close** turns a
+polygon into a line and back. Each edit is one undo step.
+
+**The regions list.** Open **Regions** in the right panel. It lists every shape with its label, kind, plane and author.
+
+<img src="img/regions.png" width="420" alt="The regions list: three shapes labeled with UBERON terms, each with its kind,
+plane and author, and the buttons Relabel, Rename and Delete.">
+
+- Click a row to go to its plane.
+- Per row you can hide or show the shape, change its outline color, **Relabel** it with the current label, **Rename** it
+  (free text) or **Delete** it. Hiding is for this view only: exports and links keep every shape.
+- **Filter by label** narrows the list, and **Planes** shows only the shapes on the plane through the current position.
+
+The plane numbers in the list count planes of the pyramid level the shapes are drawn on. The first shape picks that level
+from the zoom, so zoom in before you draw if you need fine outlines.
+
+**Reference overlay** shows a model result to correct (`M` flashes it), and **Blind** hides model results, Python layers
+and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
+**Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
+
+## 5. Save and reload a project
+
+A project file holds the whole session: the view, the channels, the model runs behind any result layers, every shape with
+its label and color, the painted labels, and who saved it when.
+
+1. Click **Project** in the top bar. (**Save to project**, under **Annotator** in Annotate, saves at once with the
+   options last chosen.)
+2. Choose what goes in: the Python code of result layers (on by default), the code in the Python editor (off), and names
+   (on). Then click **Save project**. The browser downloads `allineate-project-<date>-<time>.allineate.zip`, and the panel
+   lists what the file holds.
+
+   <img src="img/project.png" width="380" alt="The project panel after saving: the options, Save project, Load project,
+   and the summary of the saved file (the view, painted labels and three shapes, names).">
+
+3. To reload it, open **Project** and use **Load project**, or drop the file on the page. The app asks before it replaces
+   the current view, and lists any work there that is not saved. The view comes back, result layers are computed again,
+   and the shapes come back with their labels.
+
+**Unsaved work.** Shapes and painted labels count as saved once they are in a project file or a label export.
+Annotations drawn with Neuroglancer's own tools count once they are in a project file, and review decisions once they are
+exported. Before anything drops unsaved work (opening another sample or stain, **Fit whole slab**, a new review queue),
+the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
+work. Closing or reloading the tab makes the browser ask too.
+
+Shapes loaded from a project or a label file cannot be edited yet: their rows in the regions list say "from a file".
+[PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
+project file in Python.
+
+## 6. Export the labels
+
+**Export labels (JSON)** in Annotate (under **Annotator**) first lists what the file records, with an option
+to omit your current name. Then it downloads `labels-trace-<date>-<time>.json` in the
+[label schema](../labels/SCHEMA.md). It holds:
+
+- every shape as a vector annotation on its plane, with vertices in micrometers, its kind, its label (text, and for a term
+  the CURIE, IRI and ontology release), its class, author and time;
+- the painted labels of each label set;
+- a provenance record and a reference to the volume.
+
+**Load labels** (under **Advanced**) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
+the same format.
+
+## 7. Compare two views
+
+**Compare** shows two sets of layers side by side, A on the left and B on the right, linked by position, zoom and plane
+orientation.
+
+![Compare with the preset "Two stains of the same slab": YO on the left, NN on the right.](img/compare.jpg)
+
+- A **preset** fills both sides at once: *Model output vs your labels*, *Two stains of the same slab* or *Two models*.
+  A preset you cannot use yet is grayed out and says what it needs (for example a model result, or your labels).
+  *Two annotators' labels* waits for merging (#25).
+- Or tick the layers of each side by hand under **A** and **B**.
+- Untick **position**, **zoom** or **plane orientation** to unlink them. **Swap A and B** swaps the sides.
+- **Run both** and **Disagreement** are not built yet.
+
+## 8. Review a queue of views
+
+**Review** steps through a queue of views and records a decision for each.
+
+![Review: a queue of 20 random views on the left, the view in the middle, the decision panel on the right.](img/review.jpg)
+
+1. Make a queue: **New queue: 20 random views** (on the open plane), **Add this view**, or **Load a queue (JSON)**.
+2. For each item, decide **Accept** (`A`), **Reject** (`R`) or **Unsure** (`U`). Add reasons (missed regions, false
+   positives, boundary off, artifact, wrong scale) and a note if you like. `J` and `K` move to the next and previous items.
+3. **Back to the item's view** undoes your panning. **Fix in Annotate** opens the item in Annotate, and **Back to Review**
+   returns to it.
+4. **Export JSON** or **Export CSV** saves the decisions, with the slab and its strips. They are kept in the page only:
+   project files do not hold them yet. Fill in **Reviewer** with your name; it is not checked.
+
+A queue belongs to its slab. Opening another slab ends it (the page asks first if the decisions are not exported), and
+going back to the same slab keeps it. A queue file that does not say which slab it is for opens on the current slab, with
+a note to check that it is the right one.
+
+## 9. Models and Python (Workbench)
+
+**Workbench** has every control on the left (data, channels, models, display) and Python in a pane beside the viewer.
+Drag the divider to resize the pane, or click its handle to fold it away.
+
+![Workbench: all controls on the left, the viewer, and the Python pane with the Otsu tissue demo run on the view.](img/workbench.jpg)
+
+**Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
+**show experimental models** to list the experimental ones. They may cover only part of the view, change with brightness
+or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
+and adds the result as a segmentation layer. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+results and its card. No result has been checked against human labels yet.
+
+**Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
+code, then click **Run Python on this view**. **Self-test** checks that Python works in your browser. The first run loads
+Python and takes longer. Your code is kept in this browser.
+
+```python
+v = await ng.read(depth=5)          # the image under the view: v.data is log(intensity + 1), a numpy array (z, y, x)
+print(v)                            # shape, pyramid level, voxel size in um
+mask = (v.data > 6.0).astype("uint32")
+await ng.segmentation(mask, view=v, name="bright")   # adds the layer "py: bright"
+```
+
+Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The demos
+and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab lists the layers in the view, and the
+**Figures** tab is not built yet.
+
+## 10. Share a link
+
+**Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
+and your shapes. Whoever opens it gets the same view in the same mode.
+
+- When the view has Python layers, the page first says what the link would carry and offers a copy without them.
+  [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
+- Result layers are computed again in their browser from the parameters stored in the link. The page asks before it computes
+  more than three of them or downloads model weights.
+- The link is checked before it loads. Parts that are not allowed are left out, and data from another site or a custom shader
+  loads only if you agree.
+- **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
+  in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
+  [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
+- A link that names a model that has since become experimental or retired still opens, and says so.
+
+A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
+
+## 11. Credits (About)
+
+**About** in the top bar lists the credits: the data, the software in the page, the models in the app, the software for
+training and evaluation, the publications, the ontologies, the design references, how AI was used, how the work was
+checked, the people and contributors, and the licenses.
+
+<img src="img/about.png" width="480" alt="The About panel.">
+
+To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
+
+## 12. Not built yet
+
+| Feature | Issue |
+|---|---|
+| A voxel brush, an eraser, a fill tool and points (the shape tools exist) | [#21](https://github.com/sensein/allineate/issues/21) |
+| Editing shapes loaded from a project or a label file | [#254](https://github.com/sensein/allineate/issues/254) |
+| Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
+| Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
+| Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
+| Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
+| Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
+
+## 13. When something goes wrong
+
+- **Read the status first.** Click the arrow next to it for the running tasks and the log.
+- **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
+- **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
+  browsing.
+- **A stroke does nothing:** check that a drawing tool is chosen (not **Pan**) and that you draw on an x-y, x-z or y-z
+  panel. The status line says why a shape was refused.
+- **Python does not start:** run **Self-test** in Workbench.
+- **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
+  **Copy link**, your browser and its version, and the log from the status.
