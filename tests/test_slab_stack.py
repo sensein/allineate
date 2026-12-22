@@ -104,3 +104,13 @@ def test_strips_stored_in_voxels_are_back_at_their_regular_place():
     across = np.array(s["28"]["stains"]["NN"]["strip_matrices"][0])[:, 1]
     d = np.abs(np.diff(p, axis=0) @ (across / np.linalg.norm(across)))                             # strip 10 is also moved along x
     assert np.ptp(d) < 0.05 * d.mean()
+
+
+def test_overview_states_use_public_volumes_only():
+    src = {}
+    for name in ("all", "NN", "YO", "LEC"):
+        text = open(os.path.join(RUNS, "stack", f"stack-{name}.json")).read()
+        assert "127.0.0.1" not in text and "localhost" not in text
+        src[name] = [v["source"] for v in json.loads(text)["layers"]]
+        assert all(u.startswith("https://dandiarchive.s3.amazonaws.com/zarr/") for u in src[name])
+    assert set(src["all"]) == {u for k in ("NN", "YO", "LEC") for u in src[k]} and len(src["all"]) == 4
