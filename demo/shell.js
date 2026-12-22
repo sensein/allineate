@@ -215,6 +215,12 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
   }
 }
 const replaced = (bt) => { banner.finish(bt, true, 'not shown: another slab was chosen'); return null; };
+/** a link's or project file's state as the guard lets it load; run boxes are checked against the volume just opened; without an image layer of its own the sidebar's stays */
+function admitView(ng, what, src, ids, base) {
+  const s = guard.admit(ng, { what, levelsOf: (v) => (v.ids.join('+') === ids.join('+') && (v.virtual || v.ids.length > 1) === !!src.ids ? src.levels : null) });
+  if (!(s.layers || []).some((l) => l.type === 'image')) s.layers = [...base.layers.filter((l) => l.type === 'image'), ...(s.layers || [])];
+  return s;
+}
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
@@ -241,12 +247,6 @@ async function updateLacking(on) {
   return lines.join(' ');
 }
 
-/** a link's or project file's state as the guard lets it load; run boxes are checked against the volume just opened; without an image layer of its own the sidebar's stays */
-function admitView(ng, what, src, ids, base) {
-  const s = guard.admit(ng, { what, levelsOf: (v) => (v.ids.join('+') === ids.join('+') && (v.virtual || v.ids.length > 1) === !!src.ids ? src.levels : null) });
-  if (!(s.layers || []).some((l) => l.type === 'image')) s.layers = [...base.layers.filter((l) => l.type === 'image'), ...(s.layers || [])];
-  return s;
-}
 function legend() {
   const m = MODELS.find((x) => x.key === $('model').value);
   $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary'
