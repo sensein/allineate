@@ -62,6 +62,9 @@ A layer whose "code" is not text (a number, a list, an object) is refused outrig
 runs. The panel could only show something other than what Python would be given. The layer is marked `(not approved)`,
 stays empty, and is left out of copied links.
 
+Half of a character pair (a lone surrogate) is marked in the panel. It has the same SHA-256 as the replacement character
+U+FFFD, but Python refuses text that holds one, so such code never runs.
+
 ## What an approval covers
 
 An approval covers a piece of code (its SHA-256) on a data scope: the image source (volume ids, or the strips of a
