@@ -192,3 +192,14 @@ def test_an_acquisition_without_signal_is_an_error():
         s.vol = np.maximum(np.rint((s.vol - B0) / 50.0 + 2), 1).astype(np.uint16)
     with pytest.raises(ValueError, match="signal"):
         IL.estimate(strips, SP)
+
+
+def test_strips_at_two_depths_are_not_repeats_and_nominal_order_can_be_reversed():
+    vox = (0.337, 0.476, 0.337)                                              # sub-U01hm15x
+    reg = [(24, 2639, 0), (652, 2647, 0), (15, 1759, 0), (644, 1759, 0), (0, 890, 0), (646, 878, 0), (12, 13, 0), (656, 0, 0)]
+    assert IL.check_origins(reg, vox, 2048)[1] == "as stored"
+    assert sorted(IL.drop_repeats(reg, 2048 * 0.476)) == list(range(8))
+    nominal = [(z, y, 0) for y in (0, 1844.5, 3689.1) for z in (0, 1843.8)]
+    o, note = IL.check_origins(nominal, vox, 2048, nominal_reversed=True)
+    assert note == "voxels, reversed" and o[0, 1] > o[2, 1] > o[4, 1] == 0
+    assert abs(o[1, 0] - 621.4) < 0.2 and abs(o[2, 1] - 878.0) < 0.2

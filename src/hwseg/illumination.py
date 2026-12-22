@@ -404,11 +404,17 @@ def refine_rows(fld, crops, spacing_um, min_n=200):
 # ------------------------------------------------------------------------------------------------------------- stitch
 
 
-def drop_repeats(origins_um, width_um):
-    """Indices of the strips to keep, along y. An acquisition can hold strips that were taken again, or dark extra ones,
+def drop_repeats(origins_um, width_um, layer_um=300.0):
+    """Indices of the strips to keep, along y (within each layer, when strips lie at two depths: steps along z above
+    ``layer_um`` separate layers, as in sub-U01hm15x; those are not repeats). An acquisition can hold strips that were taken again, or dark extra ones,
     lying mostly over others; two strips on the same place would blend. The kept strips are the ones whose steps are
     closest to the usual step, at a small price for each strip left out (dynamic programming)."""
-    y = np.asarray(origins_um, float)[:, 1]
+    o = np.asarray(origins_um, float)
+    zs = np.argsort(o[:, 0], kind="stable")
+    layers = np.split(zs, np.nonzero(np.diff(o[zs, 0]) > layer_um)[0] + 1)
+    if len(layers) > 1:
+        return [int(q[i]) for q in layers for i in drop_repeats(o[q], width_um, np.inf)]
+    y = o[:, 1]
     order = np.argsort(y, kind="stable")
     v = y[order]
     if len(v) < 2 or np.diff(v).min() >= 0.6 * width_um:
@@ -432,22 +438,29 @@ def drop_repeats(origins_um, width_um):
     return keep[::-1]
 
 
-def check_origins(origins_um, voxel_um, width_vox):
+def check_origins(origins_um, voxel_um, width_vox, nominal_reversed=False):
     """Strip origins (z, y, x), repaired where the archive stores them in voxels instead of micrometers.
 
     ``voxel_um`` and ``width_vox`` are those of level 0. Neighbouring strips overlap by about a tenth of their width. In
     some acquisitions of DANDI:000108 the stored steps give an overlap above 40 % or a gap, and make sense only when read
-    as voxels; registering the strips to each other confirms it. Returns (origins, note), note = "as stored", "voxels"
-    (repaired) or "implausible" (left as stored: the place of the strips is not known)."""
+    as voxels. The images confirm it for sub-mEhm and for samples 110 and 179 of sub-MITU01. In sub-U01hm15x the strips
+    with such nominal positions run the other way along y: pass ``nominal_reversed`` for that subject, and the repaired
+    offsets are mirrored. Strips at two depths are allowed. Returns (origins, note), note = "as stored", "voxels",
+    "voxels, reversed" or "implausible" (left as stored: the place of the strips is not known)."""
     o = np.asarray(origins_um, float)
-    if len(o) < 2:
-        return o, "as stored"
     width = width_vox * voxel_um[1]
-    step = float(np.median(np.diff(np.sort(o[:, 1]))))
+    steps = np.diff(np.sort(o[:, 1]))
+    steps = steps[steps > 0.06 * width]                                     # strips of two layers share a place along y
+    if len(o) < 2 or not steps.size:
+        return o, "as stored" if len(o) < 2 else "implausible"
+    step = float(np.median(steps))
     if 0.6 < step / width <= 1.0:
         return o, "as stored"
     if 0.6 < step / width_vox <= 1.0:
-        return o * np.asarray(voxel_um, float), "voxels"
+        o = o * np.asarray(voxel_um, float)
+        if nominal_reversed:
+            o[:, 1] = o[:, 1].max() - o[:, 1]
+        return o, "voxels, reversed" if nominal_reversed else "voxels"
     return o, "implausible"
 
 

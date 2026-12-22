@@ -72,7 +72,8 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
                             **{f"v{i}": s["vol"] for i, s in enumerate(S)})
     d = np.load(f)
     k = 2 ** level
-    tr, note = IL.check_origins(d["tr"], np.asarray(d["scale"][0]) / k, d["v0"].shape[1] * k)
+    tr, note = IL.check_origins(d["tr"], np.asarray(d["scale"][0]) / k, d["v0"].shape[1] * k,
+                                 nominal_reversed=sub == "sub-U01hm15x")
     if note != "as stored":
         print(tag, "strip positions:", note)
     keep = IL.drop_repeats(tr, d["v0"].shape[1] * d["scale"][0][1])

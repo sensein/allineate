@@ -97,11 +97,17 @@ Known patterns were multiplied into the raw strips, and everything was estimated
 
 ## Positions of the strips
 
-The correction needs to know where strips overlap. Three problems turned up:
+The correction needs to know where strips overlap. Several problems turned up:
 
-- **Positions in voxels.** In 33 acquisitions, 21 of them from mEhm, the offsets along y make sense only when read as voxels instead of micrometers. For all 21 of mEhm, comparing neighboring strips confirms it (correlation 0.50 to 0.90 at the repaired place, 0.00 to 0.23 at the stored one). For most of the others it rests on the spacing alone. `check_origins` repairs these and says so.
+- **Positions in voxels.** In 35 acquisitions the offsets are stored in voxels instead of micrometers: 21 of mEhm, 9 of U01hm15x and 5 of MITU01. The images confirm it for all 21 of mEhm (correlation of neighbors 0.50 to 0.90 at the repaired place, 0.00 to 0.23 at the stored one) and for samples 110 and 179 of MITU01. Sample 88 (3 stains) has too little signal to tell. `check_origins` repairs these and says so.
+- **Reversed order.** In the 9 of U01hm15x the strips also run the other way along y (figure below). All registered acquisitions of that subject do the same. Pass `nominal_reversed=True` there.
+- **Two layers.** Many acquisitions of U01hm15x have strips at two depths, about 620 µm apart. They share a place along y and are not repeats; `drop_repeats` treats each layer by itself.
 - **Extra strips.** 37 acquisitions hold strips that lie mostly over others, sometimes dark. `drop_repeats` keeps the ones with even spacing.
 - **Strips without data** read as zeros. Zeros are ignored in the estimate and stay zero.
+
+![Strips in the stored order and reversed](figures/illumination/strip-order.jpg)
+
+*Sample mEhmAD06x15R2 of U01hm15x, YO. Left: the stored order, with a broken tissue edge. Right: reversed, with a continuous one.*
 
 ## Limits
 
