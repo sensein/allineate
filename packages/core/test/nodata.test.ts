@@ -2,7 +2,7 @@
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Slab, Zarr } from '@legacy/zarr.js';
+import { Slab, Zarr, lacking } from '@legacy/zarr.js';
 import { fovNorm } from '@legacy/nd/nd-seg.js';
 
 const level = (shape: number[], ty: number) => ({ path: '0', shape, chunks: [1, 4, 4], sp: [1, 1, 1], tr: [0, ty, 0] });
@@ -271,5 +271,49 @@ describe('Slab seam correction after a failed read', () => {
     fail = false;
     await s.setSeams(true);
     expect(s.seam).toBeInstanceOf(Map);
+  });
+});
+
+describe('strips the archive does not hold completely', () => {
+  /** an archive of strips a, b, c, ... 100 um apart along y; `broken`: file -> status, or metadata without a scale */
+  const archive = (broken: Record<string, number | 'no scale'>) => async (u: string) => {
+    const [, id, file] = u.match(/zarr\/([a-z])\/(.*)$/) as unknown as [string, string, string];
+    const b = broken[`${id}/${file}`];
+    if (typeof b === 'number') return new Response('<Error/>', { status: b });
+    if (file !== '.zattrs') return Response.json({ shape: [1, 1, 4, 120, 40], chunks: [1, 1, 4, 64, 40] });
+    const coordinateTransformations = [
+      { type: 'scale', scale: [1, 1, 1, 1, 1] },
+      { type: 'translation', translation: [0, 0, 0, 100 * (id.charCodeAt(0) - 97), 0] },
+    ];
+    return Response.json({ multiscales: [{ datasets: [{ path: '0', ...(b ? {} : { coordinateTransformations }) }] }] });
+  };
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('a slab leaves them out and says which; the others keep their places', async () => {
+    vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'c/0/.zarray': 403, 'd/.zattrs': 'no scale' }));
+    const s = new Slab(['a', 'b', 'c', 'd', 'e']);
+    await s.init();
+    expect(s.ids).toEqual(['b', 'e']);
+    expect(s.lacks).toEqual(['a', 'c', 'd']);
+    expect(s.members.length).toBe(2);
+    expect(['a', 'c', 'd'].map((k) => lacking.get(k))).toEqual(['data', 'data', 'place']);
+    expect((s.levels[0]!.offs as number[][]).map((o) => o[1])).toEqual([0, 300]);
+  });
+  it('none left, a single strip, and a failed read are errors with a plain reason', async () => {
+    vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'b/.zattrs': 404, 'c/.zattrs': 500 }));
+    await expect(new Slab(['a', 'b']).init()).rejects.toThrow(/no strip of this slab/);
+    await expect(new Zarr('a').init()).rejects.toThrow(/does not hold all files/);
+    await expect(new Slab(['a', 'c', 'e']).init()).rejects.toThrow(/HTTP 500/);
+  });
+  it('a strip with metadata and no image data is empty; one chunk is enough, and a failed read tells nothing', async () => {
+    const z = strip('q', 0, 1, []);
+    for (const [here, status, want] of [
+      ['none', 404, true],
+      ['0/0/1/1', 404, false],
+      ['none', 500, false],
+    ] as const) {
+      vi.stubGlobal('fetch', async (u: string) => new Response(null, { status: u.endsWith(here) ? 200 : status }));
+      expect(await z.empty()).toBe(want);
+    }
   });
 });

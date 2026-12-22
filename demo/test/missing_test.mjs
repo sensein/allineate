@@ -1,0 +1,66 @@
+// Strips the archive lists but does not hold completely: a slab opens with the strips that exist and the page names the others;
+// when none can be shown the page says so and the slab from before is gone; a server error is an error, not a missing strip.
+// The gaps are made here (routes answer 404 / 500); the rest is read from DANDI. Env: SITE=<assembled tree>, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { watchCsp } from './csp_watch.mjs';
+const PORT = +(process.env.PORT || 8439), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const BASE = `http://127.0.0.1:${PORT}/`, assets = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8'));
+const NN = assets.filter((a) => a.sub === 'MITU01h3' && a.sample === '4' && a.stain === 'NN').sort((a, b) => a.chunk - b.chunk);
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser);
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
+const SLAB = { sub: 'MITU01h3', stain: 'NN', sample: '4', session: NN[0].session, mode: 'slab' };
+/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive) */
+async function open(url, answer) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage();
+  await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/zarr\//, (r) => {
+    const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
+    return status ? r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '<?xml version="1.0"?><Error/>' }) : r.continue();
+  });
+  await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
+  return page;
+}
+const viewer = (p) => p.waitForFunction(() => { const h = window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, null, { timeout: 90000 }).then(() => true, () => false);
+const missnote = async (p, re) => { await p.waitForFunction((s) => new RegExp(s).test(document.getElementById('missnote').textContent), re, { timeout: 60000 }).catch(() => {}); return p.textContent('#missnote'); };
+const layerIds = (p) => p.evaluate(() => window.__shell.hook().core.layerSourceUrls().map((u) => u.split('/slab/')[1]));
+check('the slab of this test has strips to leave out', NN.length >= 3, `${NN.length} strips`);
+
+const gone = NN[0], half = NN[NN.length - 1];                                    // no metadata at all; one coarse level missing
+let p = await open(link(SLAB), (id, f) => ((id === gone.zarr && f === '.zattrs') || (id === half.zarr && f === '4/.zarray') ? 404 : undefined));
+let up = await viewer(p), t = await missnote(p, 'does not hold');
+const ids = up ? await layerIds(p) : [];
+check('two strips are not complete in the archive: the others are shown', up && ids.length === 1 && ids[0].split('+').length === NN.length - 2 && !ids[0].includes(gone.zarr) && !ids[0].includes(half.zarr), String(ids));
+check('... and the page names them', new RegExp(`does not hold all of strips ${gone.chunk} and ${half.chunk} of this slab \\(NN\\)`).test(t), t);
+await p.screenshot({ path: path.join(SHOTS, 'missing_strips.png') });
+// an older link can still name them
+const url = await p.evaluate(() => window.__shell.shareUrl()), old = new URLSearchParams(new URL(url).hash.slice(1)).get('s'); await p.context().close();
+p = await open(`${BASE}index.html#s=` + encodeURIComponent(old.replace(ids[0] || '-', `${gone.zarr}+${ids[0]}`)), (id, f) => (id === gone.zarr && f === '.zattrs' ? 404 : undefined));
+up = await viewer(p);
+const st = up ? await p.evaluate(async () => { const u = window.__shell.hook().core.layerSourceUrls()[0].replace('precomputed://', ''); return (await document.getElementById('ng').contentWindow.fetch(u + '/info')).status; }) : 0;
+check('a link that names a missing strip opens too', st === 200, String(st)); await p.context().close();
+
+p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
+check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
+
+// the pickers: from a slab that opens to one of which the archive holds nothing
+p = await open(link(SLAB), (id) => (NN.some((a) => a.zarr === id) ? undefined : 404)); up = await viewer(p);
+const pick = (v) => p.evaluate((v_) => { for (const [id, x] of Object.entries(v_)) { const e = document.getElementById(id); if (e.value !== x) { e.value = x; e.dispatchEvent(new Event('change', { bubbles: true })); } } }, v);
+await pick({ stain: 'YO' });
+await p.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 60000 }).catch(() => {});
+t = await p.textContent('#openfail');
+const left = await p.evaluate(() => ({ hook: !!window.__shell.hook(), current: window.__shell.current }));
+check('no strip can be shown: the page says so, and the slab from before is gone', up && /cannot be shown: the archive has no strip of this slab that can be placed/.test(t) && !left.hook && !left.current, `${t} ${JSON.stringify(left)}`);
+await p.screenshot({ path: path.join(SHOTS, 'missing_all.png') });
+await pick({ stain: 'NN', sample: '4', session: SLAB.session });
+check('... and the next slab opens again', await viewer(p) && await p.isHidden('#openfail')); await p.context().close();
+
+p = await open(link(SLAB), (id, f) => (id === gone.zarr && f === '.zattrs' ? 500 : undefined));
+await p.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#openfail');
+check('a server error is not a missing strip: the slab does not open with a gap', /HTTP 500/.test(t) && await p.isHidden('#missnote'), t); await p.context().close();
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+await browser.close(); srv.kill();
+console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

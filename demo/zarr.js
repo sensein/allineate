@@ -8,6 +8,17 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
   async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
     try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
 
+// Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
+// missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
+export const lacking = new Map();
+// A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
+async function meta(url) {
+  const r = await fetch(url);
+  if (r.status === 404 || r.status === 403) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
+  if (!r.ok) throw new Error(`could not read the strip's metadata (HTTP ${r.status}); try again`);
+  return r.json();
+}
+
 const abortError = (signal) => (signal && signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' }));
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms), onAbort = () => { clearTimeout(t); reject(abortError(signal)); };
@@ -17,15 +28,28 @@ export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
   async init() {
-    const attrs = await (await fetch(this.base + '/.zattrs')).json();
+    try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
+  }
+  async _init() {
+    const attrs = await meta(this.base + '/.zattrs');
     const ds = attrs.multiscales[0].datasets;
+    if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
     this.levels = await Promise.all(ds.map(async (d) => {
-      const za = await (await fetch(`${this.base}/${d.path}/.zarray`)).json();
-      const sc = d.coordinateTransformations.find((t) => t.type === 'scale').scale.slice(-3);
-      const tr = (d.coordinateTransformations.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
+      const za = await meta(`${this.base}/${d.path}/.zarray`), ct = d.coordinateTransformations;
+      const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
+      const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
       return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
     }));
     this.top = this.levels.length - 1;
+  }
+  // true when the archive holds the metadata of this strip but no image data: no chunk of the coarsest level is there. False when
+  // one is, or when that cannot be told. Asks for the middle first, so a normal strip costs one small request.
+  async empty() {
+    const L = this.levels[this.top], [nz, ny, nx] = L.shape.map((v, a) => Math.ceil(v / L.chunks[a])), at = [];
+    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) at.push([z, y, x]);
+    at.sort((a, b) => Math.abs(a[2] - nx / 2) - Math.abs(b[2] - nx / 2));
+    for (const c of at) { const r = await fetch(`${this.base}/${L.path}/0/0/${c.join('/')}`, { method: 'HEAD' }).catch(() => null); if (!r || (r.status !== 404 && r.status !== 403)) return false; }
+    return true;
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
   // stops retrying, once no caller is waiting for it any more
@@ -136,7 +160,12 @@ export class Slab {
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
   async init() {
-    await Promise.all(this.members.map((m) => m.init()));
+    // a strip the archive does not hold completely is left out; any other failure fails the slab
+    const got = await Promise.allSettled(this.members.map((m) => m.init())), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
+    if (bad) throw bad.reason;
+    const has = (_, i) => got[i].status === 'fulfilled';
+    if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
+    this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };

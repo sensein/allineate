@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab } from './zarr.js';
+import { Zarr, Slab, lacking } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
@@ -101,10 +101,39 @@ async function open(ngOverride = null, stains = [], skip = []) {             // 
     channels.reset(); viewStain = $('stain').value;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
-    banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
+    current = { ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
+    banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     updateInfo(); legend();
-  } catch (e) { banner.finish(bt, false, e.message); }
+    $('openfail').hidden = true;
+  } catch (e) {                                                                  // the slab from before must not stay on screen under this one's name
+    banner.finish(bt, false, e.message); current = null; $('ng').src = 'about:blank'; $('missnote').hidden = true;
+    $('openfail').textContent = `${$('sub').value} ${$('stain').value} sample ${$('sample').value} cannot be shown: ${e.message}.`; $('openfail').hidden = false; updateInfo();
+  }
+}
+// The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
+// acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
+// A strip in the layer can hold no image at all; the slab keeps its place, black.
+const looked = new Set();
+const names = (n) => `strip${n.length > 1 ? 's' : ''} ${n.join(', ').replace(/, (\d+)$/, ' and $1')}`;
+async function updateLacking(on) {
+  const lines = [];
+  for (const s of on) {
+    const a = assets.find((q) => q.zarr === s.ids[0]); if (!a) continue;
+    const rows = assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain);
+    await Promise.all(rows.filter((q) => !s.ids.includes(q.zarr) && !looked.has(q.zarr) && !lacking.has(q.zarr))
+      .map((q) => new Zarr(q.zarr).init().then(() => looked.add(q.zarr), () => {})));
+    await Promise.all(s.ids.filter((id) => !looked.has(id) && !lacking.has(id)).map(async (id) => {
+      let z = current && current.members.find((m) => m.base.endsWith(id));
+      try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) lacking.set(id, 'image'); else looked.add(id); } catch (e) { /* not known: said nowhere */ }
+    }));
+    for (const [what, text] of [['data', 'The archive does not hold all of'], ['place', 'The archive gives no voxel size and position for']]) {
+      const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
+      if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain}): left out, and the place stays black where no other strip covers it.`);
+    }
+    const none = rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === 'image').map((q) => q.chunk).sort((x, y) => x - y);
+    if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
+  }
+  return lines.join(' ');
 }
 
 function legend() {
@@ -116,7 +145,7 @@ function legend() {
 }
 function updateInfo() {
   const h = hook(), rows = [];
-  if (current) { rows.push(['Subject', $('sub').value]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
+  if (current) { rows.push(['Subject', $('sub').value]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
   const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -210,6 +239,7 @@ async function updateEven(h) {
   if (!fresh && key === evenKey) return;
   evenKey = key; evenView = h;
   if (fresh && on.some((s) => s.even)) $('even').checked = true;                  // a link that shows it
+  updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { $('missnote').textContent = t; $('missnote').hidden = !t; } });
   if (!on.length) return evenSay('For the whole slab only.', 'none');
   const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, reason: e.message, warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
