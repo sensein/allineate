@@ -132,8 +132,8 @@ In the CI runs of December 21, 2026, `runs-on: ubuntu-latest` gave the `ubuntu-2
 - **Runner image.** Option: name the image (`runs-on: ubuntu-26.04`, which is what `ubuntu-latest` runs now) in every
   job of the three workflows, and bump it by hand; a test would check that the jobs agree and that none says `-latest`.
   - For: a move of `ubuntu-latest` to the next Ubuntu release then happens in a pull request of its own. That move
-    changes the system libraries and the apt packages that `npx playwright install --with-deps` installs for the locked
-    Playwright, and the software WebGPU renderer the e2e tests use.
+    changes the system libraries that the locked Playwright's Chromium uses, and the software WebGPU renderer the e2e
+    tests use.
   - Against: one more pin, which Dependabot does not bump. GitHub retires old images on a published schedule, and a
     pinned job then fails with a clear message. The image's own packages still change weekly either way.
 - **Python.** Option: keep `"3.12"` (the newest patch).
@@ -147,8 +147,7 @@ Recommendation: name the image, and keep the Python patch floating. Either chang
 
 ## Not pinned here
 
-- The runner image (`ubuntu-latest`) and the apt packages that `npx playwright install --with-deps` installs (see the
-  decision above).
+- The runner image (`ubuntu-latest`) and its system libraries, which Chromium uses (see the decision above).
 - The Python interpreter: `actions/setup-python` gives the newest 3.12 patch release (see the decision above).
 - The Chromium that Playwright downloads: its version follows the locked `playwright` package, from Microsoft's CDN.
 - A Neuroglancer build passed to `scripts/e2e.sh` with `--ng-dist` / `NG_DIST` is trusted to be the pinned commit.
