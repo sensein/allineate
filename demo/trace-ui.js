@@ -20,7 +20,8 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt } from './trace.js';
+import { levelFactor } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -87,13 +88,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   let dimsSeen = null;
   const dimIdx = () => { const n = names(), d = { x: n.indexOf('x'), y: n.indexOf('y'), z: n.indexOf('z') }; if (d.x >= 0 && d.y >= 0 && d.z >= 0) dimsSeen = d; return dimsSeen || d; };
   async function makeGrid(level, srcSpec) {
-    const s = await openSource(srcSpec), L0 = s.z.levels[0], l = Math.max(0, Math.min(s.z.top, level)), L = s.z.levels[l], f = 2 ** l;
-    return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v) => v * f), asset: srcSpec.ids.join('+'), z: s.z };
+    const s = await openSource(srcSpec), L0 = s.z.levels[0], l = Math.max(0, Math.min(s.z.top, level)), L = s.z.levels[l], f = levelFactor(s.z.levels, l), fa = (a) => (typeof f === 'number' ? f : f[a]);
+    return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v, a) => v * fa(a)), asset: srcSpec.ids.join('+'), z: s.z };
   }
   async function ensureGrid() {
     const j = core.state(), src = imageSource(j);
     if (grid) { if (grid.asset !== src.ids.join('+')) throw new Error('these labels belong to another volume: clear them (or reload the page) first'); return grid; }
-    const d = j.dimensions || {}, s = await openSource(src), umPerPx = (j.crossSectionScale || 1) * ((d.x && d.x[0]) || 1e-6) * 1e6;
+    const d = j.dimensions || {}, s = await openSource(src), umPerPx = (j.crossSectionScale || 1) * (d.x && d.x[1] === '' ? 1 : ((d.x && d.x[0]) || 1e-6) * 1e6);   // an axis without a unit counts pixels
+    
     let lv = 0; for (let l = 0; l <= s.z.top; l++) if (s.z.levels[l].sp[2] <= umPerPx) lv = l;      // about one voxel per screen pixel, as ng.read() picks
     grid = await makeGrid(lv, src); return grid;
   }
@@ -125,7 +127,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function outlineAnnotation(e, names) {
     const s = e.shape, g = grid, gn = core.dimensionNames(), pos = core.position();
     const pts = outlinePoints(s, names, g.off, g.f, (k) => pos[gn.indexOf(k)] || 0);
-    const slab = planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], g.f);
+    const slab = planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], factorAt(g.f, s.axis));
     const m = { trace: 1, doc, level: g.level, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, s.color || OUTLINE_COLOR, hidden.has(s.id) ? 1 : 0] };
   }
@@ -306,7 +308,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
   function showsPlane(panel, s) {
     if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
-    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
+    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
   }
   function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
@@ -539,7 +541,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   // ---- export / import (label schema JSON)
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * g.f) * g.sp0[a]), level: g.level, dandiset: '000108', asset: g.asset };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, dandiset: '000108', asset: g.asset };
   }
   // anonymous (issue #76, "Omit my current name"): the records this export adds name "anonymous" instead of the current annotator,
   // in the provenance and as the author of the shapes drawn here under that name
@@ -635,7 +637,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     regions() {
       const pos = core.position(), gi = dimIdx();
       return store.edits.filter((e) => e.shape).map((e) => {
-        const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
+        const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
         return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
           color: s.color || OUTLINE_COLOR, hidden: hidden.has(s.id), here, ...(e.loaded ? { loaded: true } : {}) };
       });

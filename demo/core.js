@@ -12,7 +12,8 @@ function viewKey(state, ignoreLayer = () => false) {
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
 // packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg"];
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
 var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
@@ -30,7 +31,7 @@ var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 function newPageToken(random = (a) => crypto.getRandomValues(a)) {
   return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
 var toRequest = (m) => {
   try {
     return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
@@ -53,7 +54,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
 }
@@ -77,8 +78,9 @@ function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
 function volumeSourceUrl(which, id, base, token = null) {
-  return "precomputed://" + volumeUrl(which, id, base, token);
+  return which === "vol" ? zarrSourceUrl(which, id, base, token) : "precomputed://" + volumeUrl(which, id, base, token);
 }
+var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
   return ids.join("+") + (values === "even" ? "~e" : values ? "~s" : "");
 }
@@ -95,8 +97,9 @@ function splitSegId(idFull) {
   const i = idFull.indexOf(".");
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 function volumeIdOf(url) {
-  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  const m = url.match(VOLUME_URL);
   return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
@@ -121,7 +124,7 @@ function decodeParams(id) {
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
-var BYTES = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
+var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
 function slabInfo(levels) {
   const scales = levels.map((L, l) => ({
@@ -140,6 +143,7 @@ function segInfo(g) {
     type: "segmentation",
     data_type: "uint32",
     num_channels: 1,
+    ...g.pixelAxes ? { pixelAxes: g.pixelAxes } : {},
     scales: [{ key: "0", size: g.size, resolution: g.res, chunk_sizes: [[64, 64, 16]], encoding: "raw", voxel_offset: g.vo }]
   };
 }
@@ -210,6 +214,7 @@ function errorReply(status, message) {
   return { status: s, type: "text/plain; charset=utf-8", body: enc(message) };
 }
 var replyText = (r) => new TextDecoder().decode(r.body);
+var isMetaPath = (path) => path === "info" || path === ".zattrs" || /^\d+\/\.zarray$/.test(path);
 function checkReply(r, req, expected = null) {
   if (!r || typeof r !== "object") return errorReply(502, `virtual volume ${req.which}/${req.path}: the page sent no reply`);
   const { status, type, body } = r;
@@ -217,8 +222,8 @@ function checkReply(r, req, expected = null) {
   const st = typeof status === "number" && status >= 100 && status < 600 ? status : 200;
   const ty = typeof type === "string" ? type : "application/octet-stream";
   if (st < 200 || st >= 300) return { status: st, type: /^text\//.test(ty) ? ty : "text/plain; charset=utf-8", body };
-  if (req.path === "info") {
-    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: info is not JSON (${ty})`);
+  if (isMetaPath(req.path)) {
+    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: ${req.path} is not JSON (${ty})`);
     return { status: st, type: ty, body };
   }
   if (/^text\/|json/.test(ty)) return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk reply is ${ty}, not binary`);
@@ -348,6 +353,7 @@ function imageSource(layers) {
   if (!L) throw new Error("no image layer");
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
+    if (v && v.which === "vol") return { ids: [v.id], virtual: true, seams: false };
     const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
     if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
   }
@@ -395,6 +401,138 @@ function padRange([a, b], margin = 0.15) {
   return [a - m, b + m];
 }
 
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+function sampleRanges(size) {
+  const { samples: n, sampleBytes: b } = FINGERPRINT;
+  return Array.from({ length: n }, (_, i) => {
+    const at2 = Math.floor((size - b) * i / (n - 1));
+    return [at2, at2 + b];
+  });
+}
+var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+function planeLevels(size, voxel, target = 1024) {
+  const [nz, ny, nx] = size;
+  const out = [];
+  for (let f = 1; ; f *= 2) {
+    const shape = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
+    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
+    if (Math.max(shape[1], shape[2]) <= target) return out;
+  }
+}
+function volumeInfoJson(v, levels) {
+  return {
+    "@type": "neuroglancer_multiscale_volume",
+    type: "image",
+    data_type: v.dtype,
+    num_channels: v.channels.length,
+    pixelAxes: [v.voxel[2] === null, v.voxel[1] === null, v.voxel[0] === null],
+    scales: levels.map((L, l) => ({
+      key: String(l),
+      size: [L.shape[2], L.shape[1], L.shape[0]],
+      resolution: [L.sp[2] * 1e3, L.sp[1] * 1e3, L.sp[0] * 1e3],
+      chunk_sizes: [[256, 256, 1]],
+      encoding: "raw",
+      voxel_offset: [0, 0, 0]
+    }))
+  };
+}
+var levelFactor = (levels, l) => {
+  const f = levels[l]?.factor;
+  return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
+};
+
+// packages/core/src/zarrface.ts
+var DTYPE = {
+  uint8: "|u1",
+  int8: "|i1",
+  uint16: "<u2",
+  int16: "<i2",
+  uint32: "<u4",
+  int32: "<i4",
+  uint64: "<u8",
+  float32: "<f4"
+};
+var AXES = ["x", "y", "z"];
+var chunkOf = (s) => s.chunk_sizes[0];
+function zarrAttrs(info) {
+  const s0 = info.scales[0];
+  const many = info.num_channels > 1;
+  const place = (s, a) => s.voxel_offset[a] * s.resolution[a] + (s.resolution[a] - s0.resolution[a]) / 2;
+  const unit = (a) => info.pixelAxes?.[a] ? 1e3 : 1;
+  const zyx = [2, 1, 0];
+  return {
+    multiscales: [
+      {
+        version: "0.4",
+        axes: [
+          ...many ? [{ name: "c", type: "channel" }] : [],
+          ...zyx.map((a) => ({ name: AXES[a], type: "space", ...info.pixelAxes?.[a] ? {} : { unit: "nanometer" } }))
+        ],
+        datasets: info.scales.map((s) => ({
+          path: s.key,
+          coordinateTransformations: [
+            { type: "scale", scale: [...many ? [1] : [], ...zyx.map((a) => s.resolution[a] / unit(a))] },
+            { type: "translation", translation: [...many ? [0] : [], ...zyx.map((a) => place(s, a) / unit(a))] }
+          ]
+        }))
+      }
+    ]
+  };
+}
+function zarrArray(info, s) {
+  const c = info.num_channels > 1 ? [info.num_channels] : [];
+  const [cx, cy, cz] = chunkOf(s);
+  return {
+    zarr_format: 2,
+    shape: [...c, s.size[2], s.size[1], s.size[0]],
+    chunks: [...c, cz, cy, cx],
+    dtype: DTYPE[info.data_type],
+    compressor: null,
+    filters: null,
+    fill_value: 0,
+    order: "C",
+    dimension_separator: "/"
+  };
+}
+function parseZarrPath(path, channels) {
+  if (path === ".zattrs") return { kind: "attrs" };
+  const m = path.match(/^(\d{1,2})\/(\.zarray|\d+(?:\/\d+){2,3})$/);
+  if (!m) return null;
+  if (m[2] === ".zarray") return { kind: "array", scale: m[1] };
+  const n = m[2].split("/").map(Number);
+  if (channels > 1 && n.shift() !== 0) return null;
+  return n.length === 3 ? { kind: "chunk", scale: m[1], at: [n[2], n[1], n[0]] } : null;
+}
+function zarrChunkBox(s, at2) {
+  const c = chunkOf(s);
+  const o = s.voxel_offset;
+  const lo = (a) => o[a] + at2[a] * c[a];
+  return clipToScale([lo(0), lo(0) + c[0], lo(1), lo(1) + c[1], lo(2), lo(2) + c[2]], s);
+}
+var zarrChunkBytes = (info, s) => chunkOf(s).reduce((a, b) => a * b, 1) * info.num_channels * bytesPerVoxel(info.data_type);
+function wholeChunk(info, s, box, data) {
+  const total = zarrChunkBytes(info, s);
+  if (data.byteLength === total) return data;
+  const b = bytesPerVoxel(info.data_type);
+  const [cx, cy, cz] = chunkOf(s);
+  const w = box[1] - box[0];
+  const h = box[3] - box[2];
+  const d = box[5] - box[4];
+  const src = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (src.length !== w * h * d * info.num_channels * b)
+    throw new Error(`chunk has ${src.length} bytes, expected ${w * h * d * info.num_channels * b}`);
+  const out = new Uint8Array(total);
+  for (let c = 0; c < info.num_channels; c++)
+    for (let z = 0; z < d; z++)
+      for (let y = 0; y < h; y++) {
+        const from = ((c * d + z) * h + y) * w * b;
+        out.set(src.subarray(from, from + w * b), ((c * cz + z) * cy + y) * cx * b);
+      }
+  return out;
+}
+
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
@@ -431,6 +569,7 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/host.ts
+var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
 var VolumeError = class extends Error {
   constructor(status, message) {
@@ -531,8 +670,22 @@ var VolumeHost = class {
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
+      const z = req.which === "slab" ? null : parseZarrPath(req.path, info.num_channels);
       if (req.path === "info") r = jsonReply(info);
-      else {
+      else if (z?.kind === "attrs") r = jsonReply(zarrAttrs(info));
+      else if (z) {
+        const scale = info.scales.find((s) => s.key === z.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
+        if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
+        else {
+          const box = zarrChunkBox(scale, z.at);
+          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          expected = zarrChunkBytes(info, scale);
+          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info)));
+        }
+      } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
+        return errorReply(404, `no ${req.path}`);
+      } else {
         const ch = parseChunkPath(req.path);
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
@@ -624,7 +777,7 @@ function activated(reg) {
     check();
   });
 }
-var VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i;
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
@@ -1148,6 +1301,31 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
+var FILE_RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
+}`;
+var FILE_CHANNELS_MAX = 8;
+function fileShader(channels, rgb) {
+  if (rgb) return FILE_RGB_SHADER;
+  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
+  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
+  return [
+    ...k.map(
+      (i) => `#uicontrol invlerp value${i}(channel=${i})
+#uicontrol vec3 color${i} color(default="#ffffff")
+#uicontrol bool show${i} checkbox(default=true)`
+    ),
+    "void main() {",
+    "  vec3 v = vec3(0.0);",
+    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
+    "  emitRGB(min(v, vec3(1.0)));",
+    "}"
+  ].join("\n");
+}
+var squashed = (s) => s.replace(/\s+/g, " ").trim();
+var isFileShader = (s) => [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
+  (p) => squashed(p) === squashed(s)
+);
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -1417,7 +1595,7 @@ var SOURCE_KEYS = /* @__PURE__ */ new Set(["url", "transform", "subsources", "en
 var ANNOTATION_TYPES = /* @__PURE__ */ new Set(["point", "line", "axis_aligned_bounding_box", "ellipsoid", "polyline"]);
 var POINT_KEYS = ["point", "pointA", "pointB", "center", "radii"];
 var SOURCES_OF = {
-  image: ["zarr", "slab", "host"],
+  image: ["zarr", "slab", "file", "host"],
   segmentation: ["seg", "host"],
   annotation: ["local", "host"]
 };
@@ -1451,6 +1629,7 @@ void main() {
 }`;
 var squash = (s) => s.replace(/\s+/g, " ").trim();
 function isPresetShader(type, shader) {
+  if (type === "image" && isFileShader(shader)) return true;
   const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
@@ -1489,7 +1668,11 @@ function checkSrc(e, v, where, ctx) {
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
     for (const id of v.ids)
-      if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
+      if (typeof id === "string" && FILE_VOLUME_ID.test(id)) {
+        if (!ctx.fileIds?.has(id)) e.push(`${where}.ids: an image from a file that is not open here`);
+        else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
+          e.push(`${where}: an image from a file is read alone, as stored`);
+      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
@@ -1650,6 +1833,7 @@ function checkRunParams(p, ctx, levels = null) {
   }
   return e;
 }
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 var refused = (reason) => ({ kind: "refused", reason });
 function isLocalV4(a, b, c) {
   return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 && c === 0 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19) || a >= 224;
@@ -1723,10 +1907,19 @@ function classifySource(url, ctx) {
   }
   if (u.username || u.password) return refused("credentials in the source URL");
   const fmt = formats[0] ?? null;
-  const v = fmt === "precomputed" ? u.pathname.match(/\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/?$/) : null;
-  if (v && !u.search && !u.hash) {
+  const form = fmt === "precomputed" || fmt === "zarr" ? fmt : null;
+  const v = form ? u.pathname.match(VIRTUAL_VOLUME_PATH) : null;
+  if (v && !u.search && !u.hash && !(form === "zarr" && v[2] === "slab")) {
     const id = v[3];
-    const at2 = (kind) => "precomputed://" + new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
+    const at2 = (kind) => {
+      const p = new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
+      return form === "zarr" ? `zarr://${p}/` : `precomputed://${p}`;
+    };
+    if (v[2] === "vol") {
+      if (!FILE_VOLUME_ID.test(id)) return refused("a malformed image id");
+      if (!ctx.fileIds?.has(id)) return refused("an image from a file on someone's computer that is not open here");
+      return { kind: "file", id, url: at2("vol") };
+    }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
@@ -1758,12 +1951,12 @@ function classifySource(url, ctx) {
 function cleanControls(c, kind, limits) {
   if (!isObj(c)) return void 0;
   const out = {};
-  const loose = kind === "custom";
+  const loose = kind === "custom" || kind === "file";
   for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
     if (isNum(v)) out[k] = v;
     else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
-    else if (kind === "channel" && typeof v === "boolean") out[k] = v;
+    else if ((kind === "channel" || kind === "file") && typeof v === "boolean") out[k] = v;
     else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
       out[k] = v;
   }
@@ -1851,7 +2044,7 @@ function sanitizeState(state, ctx) {
         res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : "") });
         if (!hosts.has(c.host)) need.push(c.host);
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
-      if (c.kind === "seg" || c.kind === "slab") {
+      if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
         if (before !== c.url) res.notes.push({ layer: l.name, reason: "virtual volume pointed at this site" });
         return obj ? { ...obj, url: c.url } : c.url;
@@ -1929,7 +2122,8 @@ function sanitizeState(state, ctx) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
     } else if (layer.shaderControls !== void 0) {
       const channel = type === "image" && typeof layer.shader === "string" && squash(layer.shader) === squash(CHANNEL_SHADER);
-      const c = cleanControls(layer.shaderControls, custom ? "custom" : channel ? "channel" : "preset", limits);
+      const file = type === "image" && isFileShader(str(layer.shader));
+      const c = cleanControls(layer.shaderControls, custom ? "custom" : file ? "file" : channel ? "channel" : "preset", limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
@@ -2019,8 +2213,12 @@ export {
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
+  FILE_CHANNELS_MAX,
+  FILE_VOLUME_ID,
+  FINGERPRINT,
   HEADER_ONLY,
   HW_PREFIX,
+  KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
   Lru,
@@ -2077,6 +2275,7 @@ export {
   errorReply,
   expectedBytes,
   filePrecision,
+  fileShader,
   fovFromProbes,
   fovFromState,
   fovRange,
@@ -2084,17 +2283,21 @@ export {
   hashWithPageToken,
   headerPolicy,
   headersFor,
+  identityText,
   imageSource,
   inViewerSpace,
   isClaimRank,
   isClaimReply,
+  isFileShader,
   isHwLayer,
   isImageLayer,
   isLocalNetworkHost,
+  isMetaPath,
   isPresetShader,
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
+  levelFactor,
   metaPolicy,
   metaTags,
   newPageToken,
@@ -2106,9 +2309,11 @@ export {
   parseNgHash,
   parseSlabId,
   parseVirtualPath,
+  parseZarrPath,
   patchLayerSpec,
   permuteSpace,
   pickOwner,
+  planeLevels,
   precisionsOf,
   registerVolumeWorker,
   registryMap,
@@ -2120,6 +2325,7 @@ export {
   runSource,
   runWaitText,
   runWeights,
+  sampleRanges,
   sanitizePeerState,
   sanitizeState,
   scopedPath,
@@ -2137,14 +2343,21 @@ export {
   virtualRequestOf,
   virtualUrl,
   volumeIdOf,
+  volumeInfoJson,
   volumeKey,
   volumeSourceUrl,
   volumeUrl,
   waitForViewer,
   weightsUrl,
+  wholeChunk,
   withExposure,
   withHeaders,
   withPageToken,
   withSlabValues,
-  workerHeaders
+  workerHeaders,
+  zarrArray,
+  zarrAttrs,
+  zarrChunkBox,
+  zarrChunkBytes,
+  zarrSourceUrl
 };

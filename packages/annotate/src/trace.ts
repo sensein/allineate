@@ -61,6 +61,12 @@ export function planeAxis(normal: ArrayLike<number>, displayIdx: ArrayLike<numbe
   return name === 'x' || name === 'y' || name === 'z' ? name : null;
 }
 
+/** How many level-0 voxels one voxel of a level spans: one number, or one per axis (z, y, x) for a stack whose planes are never
+ * averaged with each other (docs/design/DATA-SOURCES.md). */
+export type Factor = number | Vec3;
+/** The factor along one axis. */
+export const factorAt = (f: Factor, axis: Axis): number => (typeof f === 'number' ? f : f[AXIS_INDEX[axis]]);
+
 /** Global level-0 coordinate -> continuous voxel coordinate of level `f` = 2^level (voxel centres at integers). */
 export const toLevelCoord = (g: number, off: number, f: number): number => (g - off) / f - 0.5;
 /** Global level-0 coordinate -> index of the level voxel that contains it. */
@@ -88,11 +94,11 @@ export const inSlab = (g: number, { plane, half }: { plane: number; half: number
  */
 export function fractionalTransform(
   off: ArrayLike<number>,
-  f: number,
+  f: Factor,
   spUm: ArrayLike<number>,
 ): { outputDimensions: Record<string, [number, string]>; matrix: number[][] } | null {
   const fr = [2, 1, 0].map((a) => {
-    const q = (off[a] ?? 0) / f;
+    const q = (off[a] ?? 0) / (typeof f === 'number' ? f : f[a]!);
     return q - Math.round(q);
   });
   if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
@@ -132,15 +138,18 @@ export function pathToPlane(
   axis: Axis,
   dimIdx: Record<Axis, number>,
   off: Vec3,
-  f: number,
+  f: Factor,
 ): { index: number; vertices: [number, number][] } {
   if (!points.length) return { index: 0, vertices: [] };
   const [pa, pb] = inPlaneAxes(axis);
   const ga = (p: ArrayLike<number>, ax: Axis) => p[dimIdx[ax]] ?? 0;
-  const index = toLevelIndex(ga(points[0]!, axis), off[AXIS_INDEX[axis]], f);
+  const index = toLevelIndex(ga(points[0]!, axis), off[AXIS_INDEX[axis]], factorAt(f, axis));
   const vertices: [number, number][] = [];
   for (const p of points) {
-    const v: [number, number] = [toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], f), toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], f)];
+    const v: [number, number] = [
+      toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], factorAt(f, pa)),
+      toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], factorAt(f, pb)),
+    ];
     const last = vertices[vertices.length - 1];
     if (!last || Math.abs(last[0] - v[0]) > 1e-6 || Math.abs(last[1] - v[1]) > 1e-6) vertices.push(v);
   }
@@ -403,11 +412,11 @@ export function outlinePoints(
   s: Pick<Shape, 'axis' | 'index' | 'vertices' | 'closed'>,
   names: readonly string[],
   off: Vec3,
-  f: number,
+  f: Factor,
   rest: (k: string) => number,
 ): number[][] {
   const [pa, pb] = inPlaneAxes(s.axis);
-  const at = (ax: Axis, v: number) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const at = (ax: Axis, v: number) => fromLevelCoord(v, off[AXIS_INDEX[ax]], factorAt(f, ax));
   const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]!] : s.vertices;
   return vs.map(([a, b]) => names.map((k) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k))));
 }
@@ -618,13 +627,13 @@ export function shapeGlobal(
   position: ArrayLike<number>,
   dimIdx: Record<Axis, number>,
   off: Vec3,
-  f: number,
+  f: Factor,
 ): number[][] {
   const [pa, pb] = inPlaneAxes(s.axis);
   return s.vertices.map(([a, b]) => {
     const g = Array.from(position);
-    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
-    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], factorAt(f, pa));
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], factorAt(f, pb));
     return g;
   });
 }
@@ -633,23 +642,26 @@ export function shapeGlobal(
  * Where to look at a shape (regions list, #149): the global level-0 coordinates of its plane (the centre of its label voxel
  * along its axis) and of the centre of its vertices' bounding box in the plane.
  */
-export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: number): Record<Axis, number> {
+export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: Factor): Record<Axis, number> {
   const [pa, pb] = inPlaneAxes(s.axis);
   const mid = (i: 0 | 1) => {
     const v = s.vertices.map((p) => p[i]);
     return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
   };
   const out = { z: 0, y: 0, x: 0 } as Record<Axis, number>;
-  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
-  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
-  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], factorAt(f, s.axis));
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], factorAt(f, pa));
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], factorAt(f, pb));
   return out;
 }
 
 /** A global position -> its in-plane label-level voxel coordinates [a, b] on a plane normal to `axis`. */
-export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: number): V2 {
+export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: Factor): V2 {
   const [pa, pb] = inPlaneAxes(axis);
-  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+  return [
+    toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], factorAt(f, pa)),
+    toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb)),
+  ];
 }
 
 /** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */

@@ -189,6 +189,7 @@ export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSour
   // our stitched slab, with or without a page token (the core's parser, so both URL forms mean the same here and everywhere)
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
+    if (v && v.which === 'vol') return { ids: [v.id], virtual: true, seams: false }; // an image opened from files (source.ts)
     const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
     // even illumination is for looking only: models and Python read the stored counts, so it is not part of the source (#236)
     // key order matters: the object is part of the run parameters encoded in segmentation volume ids

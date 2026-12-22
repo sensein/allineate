@@ -108,3 +108,33 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     ],
   };
 }
+
+// ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
+
+const FILE_RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
+}`;
+export const FILE_CHANNELS_MAX = 8;
+/** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */
+export function fileShader(channels: number, rgb: boolean): string {
+  if (rgb) return FILE_RGB_SHADER;
+  if (channels === 1) return '#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}';
+  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
+  return [
+    ...k.map(
+      (i) =>
+        `#uicontrol invlerp value${i}(channel=${i})\n#uicontrol vec3 color${i} color(default="#ffffff")\n#uicontrol bool show${i} checkbox(default=true)`,
+    ),
+    'void main() {',
+    '  vec3 v = vec3(0.0);',
+    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
+    '  emitRGB(min(v, vec3(1.0)));',
+    '}',
+  ].join('\n');
+}
+const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Whether a shader is one that fileShader() writes. */
+export const isFileShader = (s: string): boolean =>
+  [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
+    (p) => squashed(p) === squashed(s),
+  );

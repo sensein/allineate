@@ -240,6 +240,36 @@
    "used_for": "Polygon operations for StarDist non-maximum suppression (bundled into vendor/clipper.js by scripts/build.mjs); includes Tom Wu's jsbn"
   },
   {
+   "id": "geotiff",
+   "name": "geotiff",
+   "version": "3.0.5",
+   "licence": "MIT",
+   "url": "https://github.com/geotiffjs/geotiff.js",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-geotiff",
+   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licences are in the same file)"
+  },
+  {
+   "id": "fast-png",
+   "name": "fast-png",
+   "version": "8.0.0",
+   "licence": "MIT",
+   "url": "https://github.com/image-js/fast-png",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-fast-png",
+   "used_for": "Reading PNG images with 8 and 16 bit (bundled into vendor/fast-png.js by scripts/build.mjs, with fflate and iobuffer (MIT))"
+  },
+  {
+   "id": "jpeg-js",
+   "name": "jpeg-js",
+   "version": "0.4.4",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/jpeg-js/jpeg-js",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-jpeg-js",
+   "used_for": "Reading JPEG images with the same values in every browser (bundled into vendor/jpeg-js.js by scripts/build.mjs)"
+  },
+  {
    "id": "cellpose-port",
    "name": "Cellpose port (Neurodesk web apps)",
    "version": "Cellpose 3.1.1.1",

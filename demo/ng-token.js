@@ -2,10 +2,13 @@
 "use strict";
 (() => {
   // packages/core/src/volumes.ts
+  var VOLUME_KINDS = ["slab", "seg", "vol"];
+  var KINDS = VOLUME_KINDS.join("|");
   function newPageToken(random = (a) => crypto.getRandomValues(a)) {
     return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  var VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+  var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+  var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
   function withPageToken(text, site2, token2) {
     return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token2}/${kind}/`, site2).href}`);
   }
@@ -22,6 +25,7 @@
     if (out === text) return hash2;
     return "#!" + (text === raw ? out : encodeURIComponent(out));
   }
+  var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
   var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
   var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 

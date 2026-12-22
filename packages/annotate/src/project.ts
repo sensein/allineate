@@ -249,9 +249,9 @@ function withSourceUrl(l: LayerSpec, url: string): LayerSpec {
  * it, 32 hex digits) -> `.../virtual/<kind>/...`. A token means nothing outside its page, so a file goes without it, and the
  * page that loads it puts in its own. Other URLs are returned as they are.
  */
-export const withoutPageToken = (url: string): string => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg)\//, 'virtual/$1/');
+export const withoutPageToken = (url: string): string => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg|vol)\//, 'virtual/$1/');
 /** `virtual/[<page token>/]<kind>/` in a source URL: which kind of our virtual volumes it reads */
-const VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//;
+const VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg|vol)\//;
 /** Run parameters of a `virtual/[<page token>/]seg/<id>` source URL, or null when it is not one. */
 export function runParamsOf(url: string | undefined): Record<string, unknown> | null {
   const v = url ? volumeIdOf(withoutPageToken(url)) : null;

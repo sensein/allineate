@@ -21,7 +21,8 @@
       "@hwseg/models": ["./packages/models/src/index.ts"],
       "@hwseg/annotate": ["./packages/annotate/src/index.ts"],
       "@hwseg/collab": ["./packages/collab/src/index.ts"],
-      "@hwseg/app": ["./packages/app/src/index.ts"]
+      "@hwseg/app": ["./packages/app/src/index.ts"],
+      "@hwseg/readers": ["./packages/readers/src/index.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "types", "vitest.config.ts"]

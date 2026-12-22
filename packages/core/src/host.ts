@@ -21,6 +21,7 @@ import {
   errorReply,
   expectedBytes,
   jsonReply,
+  KINDS,
   Lru,
   parseChunkPath,
   slabInfo,
@@ -33,6 +34,10 @@ import {
   type VolumeReply,
   type VolumeRequest,
 } from './volumes.js';
+import { parseZarrPath, wholeChunk, zarrArray, zarrAttrs, zarrChunkBox, zarrChunkBytes } from './zarrface.js';
+
+/** Files of a Zarr that Neuroglancer asks for and our volumes do not have. */
+const ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 
 /** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
 /** At most one UI notice per this many ms for chunks that failed to read after their retries (an outage fails them all). */
@@ -209,8 +214,22 @@ export class VolumeHost {
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
+      const z = req.which === 'slab' ? null : parseZarrPath(req.path, info.num_channels);
       if (req.path === 'info') r = jsonReply(info);
-      else {
+      else if (z?.kind === 'attrs') r = jsonReply(zarrAttrs(info));
+      else if (z) {
+        const scale = info.scales.find((s) => s.key === z.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
+        if (z.kind === 'array') r = jsonReply(zarrArray(info, scale));
+        else {
+          const box = zarrChunkBox(scale, z.at);
+          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          expected = zarrChunkBytes(info, scale);
+          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info)));
+        }
+      } else if (req.which !== 'slab' && ZARR_PROBE.test(req.path)) {
+        return errorReply(404, `no ${req.path}`); // Neuroglancer looks for it and goes on without
+      } else {
         const ch = parseChunkPath(req.path);
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
@@ -358,7 +377,7 @@ function activated(reg: unknown): Promise<void> {
   });
 }
 
-const VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i; // the state in the hash may be URI-encoded
+const VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, 'i'); // the state in the hash may be URI-encoded
 /**
  * The address to reload a page at so that it asks for its virtual volumes again: where it is now, or, when Neuroglancer has
  * just written the hash without the layers (it does while it starts), where it was opened. Null: neither has a virtual volume.

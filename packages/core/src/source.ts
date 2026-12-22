@@ -1,0 +1,144 @@
+// The one description of an image that the app reads (docs/design/DATA-SOURCES.md, issue #269): what it is, its axes, voxel size,
+// data type, channels and levels, and what the file does not say. A reader (packages/readers) makes it together with a function that
+// returns the stored values of a box. Pure: no DOM, no network, no decoding.
+import type { DataType, LevelGeometry, PrecomputedInfo } from './volumes.js';
+
+/** `volume`: planes at known distances of one body; `sections`: planes that are not aligned; `plane`: one 2-D image. */
+export type VolumeShape = 'volume' | 'sections' | 'plane';
+
+/** One level: shape and spacing in z, y, x, and how many level-0 voxels one of its voxels spans on each axis. */
+export interface VolumeLevel extends LevelGeometry {
+  shape: [number, number, number];
+  /** um; an axis whose size is not known counts pixels (1 at level 0) */
+  sp: [number, number, number];
+  factor: [number, number, number];
+}
+/** A file as a project names it again: never a path. */
+export interface FileRef {
+  name: string;
+  size: number;
+  /**
+   * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive states it, `sha256:...`, or `sha256-samples:...` for a large
+   * file from the computer (of its size and FINGERPRINT.samples parts)
+   */
+  digest: string;
+  /** a file of the DANDI archive: where it is listed, and its address */
+  dandi?: { dandiset: string; version: string; asset: string; path: string };
+  url?: string;
+}
+/** How the files are read; part of the identity of the image, because it changes which pixel is where. */
+export interface ReadOptions {
+  /** the planes in reverse order */
+  reverse?: boolean;
+  /** which image series (OME-TIFF) and time point */
+  series?: number;
+  time?: number;
+}
+/** EXIF and TIFF orientation: 1 as stored, 2 to 8 turned or mirrored. */
+export type Orientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+/**
+ * What is known about one plane of a stack. In a stack of sections some neighbors are the same section in another contrast and some
+ * are nearby sections, so an index and one plane distance do not describe it. Everything but the index is optional.
+ */
+export interface PlaneInfo {
+  /** its file, or a name from the file */
+  name?: string;
+  /** which physical section it shows: planes with the same section show the same tissue */
+  section?: string;
+  /** stain or contrast (darkfield, Nissl, ...) */
+  contrast?: string;
+  /** um along the cut from the first plane */
+  position?: number;
+  /** how `position` and `section` are known */
+  from?: 'measured' | 'stated' | 'assumed';
+  /** uncertainty of `position` (um), when it is known */
+  error?: number;
+  /** the orientation the file states; the pixels are shown, annotated and exported turned by it (all coordinates are of the turned image) */
+  orientation?: Orientation;
+  /** its own height and width, when the planes of a stack differ: it stands at the upper left, with 0 around it */
+  size?: [number, number];
+}
+export interface VolumeInfo {
+  /** what labels, runs and approvals are tied to (fileVolumeId) */
+  id: string;
+  /** shown to the person */
+  name: string;
+  format: string;
+  shape: VolumeShape;
+  dtype: DataType;
+  /** samples per voxel; `rgb` when the three are one color image */
+  channels: { name: string; color?: string }[];
+  rgb: boolean;
+  /** z, y, x voxels of level 0 */
+  size: [number, number, number];
+  /** um per voxel (z, y, x); null: not known */
+  voxel: [number | null, number | null, number | null];
+  /** smallest and largest stored value, when the file says so or it was measured */
+  range: [number, number] | null;
+  files: FileRef[];
+  options: ReadOptions;
+  /** one per plane, in the order shown; left out when nothing is known */
+  planes?: PlaneInfo[];
+  /** plain sentences for the person: what was assumed or left out */
+  notes: string[];
+}
+
+/** The id of an image opened from files: `f` and 64 hex digits. */
+export const FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+
+export const FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 } as const;
+/** The parts of a file a sampled fingerprint reads: evenly spread, the first and the last megabyte included. */
+export function sampleRanges(size: number): [number, number][] {
+  const { samples: n, sampleBytes: b } = FINGERPRINT;
+  return Array.from({ length: n }, (_, i) => {
+    const at = Math.floor(((size - b) * i) / (n - 1));
+    return [at, at + b] as [number, number];
+  });
+}
+
+/** What the id is the hash of: the files' contents in reading order (not their names) and the options that move pixels. */
+export const identityText = (files: readonly FileRef[], options: ReadOptions): string =>
+  JSON.stringify(['allineate.image/1', files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+
+/** Levels made by averaging 2 x 2 pixels in the plane until the plane is at most `target` pixels wide and high; planes are never mixed. */
+export function planeLevels(
+  size: readonly [number, number, number],
+  voxel: readonly [number | null, number | null, number | null],
+  target = 1024,
+): VolumeLevel[] {
+  const [nz, ny, nx] = size;
+  const out: VolumeLevel[] = [];
+  for (let f = 1; ; f *= 2) {
+    const shape: [number, number, number] = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
+    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
+    if (Math.max(shape[1], shape[2]) <= target) return out;
+  }
+}
+
+/** `info` of an opened image. Axes without a known size count pixels: `pixelAxes` (x, y, z) says which (served without a unit, zarrface.ts). */
+export function volumeInfoJson(v: VolumeInfo, levels: readonly VolumeLevel[]): PrecomputedInfo {
+  return {
+    '@type': 'neuroglancer_multiscale_volume',
+    type: 'image',
+    data_type: v.dtype,
+    num_channels: v.channels.length,
+    pixelAxes: [v.voxel[2] === null, v.voxel[1] === null, v.voxel[0] === null],
+    scales: levels.map((L, l) => ({
+      key: String(l),
+      size: [L.shape[2], L.shape[1], L.shape[0]],
+      resolution: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000],
+      chunk_sizes: [[256, 256, 1]],
+      encoding: 'raw',
+      voxel_offset: [0, 0, 0],
+    })),
+  };
+}
+
+/** The factor of level `l` of a volume (z, y, x), or 2^l on every axis for volumes that do not say (the light-sheet strips). */
+export const levelFactor = (
+  levels: readonly (LevelGeometry & { factor?: readonly number[] })[],
+  l: number,
+): number | [number, number, number] => {
+  const f = levels[l]?.factor;
+  return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
+};
