@@ -9,6 +9,7 @@ import {
   applyPreset,
   asChannelLayer,
   autoWindow,
+  tissueWindow,
   channelVolume,
   channelFromLayer,
   channelKind,
@@ -609,5 +610,19 @@ describe('edge cases', () => {
     const withNaN = Float32Array.from([...v, ...new Float32Array(4000).fill(Number.NaN)]);
     expect(autoWindow(withNaN)).toEqual(autoWindow(v));
     expect(autoWindow(v, { floor: 20 })).toBeNull();
+  });
+});
+
+describe('the range of a stain where several are combined (issue #306)', () => {
+  it('spans the tissue, not the dark around it', () => {
+    const v = Float32Array.from({ length: 4000 }, (_, i) => (i < 2000 ? 3 + (i % 10) / 20 : 6 + (i % 200) / 200));
+    const w = tissueWindow(v)!;
+    expect(w.lo).toBeCloseTo(6.25, 1);
+    expect(w.hi).toBeCloseTo(7, 1);
+    expect(w.gamma).toBe(1);
+  });
+  it('leaves out what has no tissue', () => {
+    expect(tissueWindow(new Float32Array(5000))).toBeNull();
+    expect(tissueWindow([])).toBeNull();
   });
 });
