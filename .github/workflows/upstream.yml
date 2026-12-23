@@ -9,6 +9,7 @@ name: Newest Neuroglancer
 on:
   schedule:
     - cron: "23 3 * * 1"
+  push: { branches: [weekly-neuroglancer] }   # only to try it, removed before the pull request
   workflow_dispatch:
     inputs:
       commit:
