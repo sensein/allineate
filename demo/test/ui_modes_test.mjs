@@ -48,7 +48,7 @@ if (!(await ready(page))) { check('hook ready (old ?ui=modes flag)', false); awa
 check('the old ?ui=modes flag opens the same modes UI, in Explore', (await mode()) === 'explore' && await page.evaluate(() => !!window.__modes && !!document.getElementById('hw-top')));
 
 // ---------------------------------------------------------------- 2. the page as it opens
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(`http://localhost:${PORT}/?app=explore`);
 if (!(await ready(page))) { check('hook ready', false); await done(); }
 check('the modes UI loads without a flag (modes.js and modes.css served)', served.some((u) => /modes\.js/.test(u)) && served.some((u) => /modes\.css/.test(u)));
 let frame = ngFrame(page);

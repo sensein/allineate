@@ -16,6 +16,18 @@ function xPerPixel(state, zoom = state.crossSectionScale ?? 1) {
   const sides = shown.flatMap((k) => d[k]?.[0] ? [d[k][0]] : []);
   return sides.length && d.x?.[0] ? zoom * Math.min(...sides) / d.x[0] : zoom;
 }
+var VIEW_NORMAL = { xy: [0, 0, 1], xz: [0, 1, 0], yz: [1, 0, 0] };
+function cutAxis(state) {
+  const [a, b, c] = VIEW_NORMAL[typeof state.layout === "string" ? state.layout : "xy"] ?? VIEW_NORMAL.xy;
+  const q = state.crossSectionOrientation;
+  const [x, y, z, w] = Array.isArray(q) && q.length === 4 && q.every(Number.isFinite) ? q : [0, 0, 0, 1];
+  const [p, r, s] = [y * c - z * b + w * a, z * a - x * c + w * b, x * b - y * a + w * c];
+  const n = [a + 2 * (y * s - z * r), b + 2 * (z * p - x * s), c + 2 * (x * r - y * p)];
+  const i = n.findIndex((v) => Math.abs(v) > 0.9995);
+  const names = Array.isArray(state.displayDimensions) && state.displayDimensions.length === 3 ? state.displayDimensions : ["x", "y", "z"];
+  const name = i < 0 ? void 0 : names[i];
+  return name === "x" || name === "y" || name === "z" ? name : null;
+}
 
 // packages/core/src/source.ts
 var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
@@ -2773,6 +2785,7 @@ export {
   countsFromLog,
   createViewerCore,
   crossOriginFramed,
+  cutAxis,
   decodeParams,
   documentHeaders,
   encodeParams,

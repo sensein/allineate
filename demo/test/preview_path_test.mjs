@@ -130,13 +130,13 @@ const slabSources = async (base, wait = 60000) => {
 };
 
 // 1. production first: its worker (scope /allineate/) is registered before the preview is ever opened
-await page.goto(PROD);
+await page.goto(PROD + '?app=explore');
 await step('production page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
 
 // 2. the preview, in the same tab and profile
-await page.goto(PR);
+await page.goto(PR + '?app=explore');
 await step('preview page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 const scopes = async () => (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope))).sort();
@@ -165,7 +165,7 @@ await step('a preview link opened directly reloads once into the preview worker 
     else if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
-  await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
+  await p2.goto(PROD + '?app=explore'); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
   // only the link's own loads count, not the production warm-up that registers the worker: that page is left first (its
   // Neuroglancer frame may still be streaming its slab, and a response landing after the count was cleared read as the
   // link asking production for a volume, "200 prod"), and the count is cleared once it is gone
@@ -193,7 +193,7 @@ const prTab = page, served = () => prTab.frames().find((f) => /\/ng\/index\.html
   .evaluate(() => [...window.__hwNg.volumes.host.stats].filter(([k]) => k.startsWith('slab:')).reduce((n, [, v]) => n + v.requests, 0));
 const servedBefore = await served();
 page = await ctx.newPage();
-await page.goto(PROD);
+await page.goto(PROD + '?app=explore');
 await step('production page still loads after the preview, hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
