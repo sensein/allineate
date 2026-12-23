@@ -2295,6 +2295,7 @@ function parseEntries(json, dataset) {
       {
         ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
         region: text3(p.region, 80) || null,
+        note: text3(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
       }
@@ -3598,7 +3599,13 @@ function installOpenData(o) {
         handle = im;
         const { voxel: v } = im.info;
         const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
-        await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts2) }), r.files, void 0, late);
+        const ids = r.files.map((f) => f.dandi?.asset);
+        const k = voxel[2] === null ? knownPixel(await known, ids, im.info.planes) : null;
+        if (k && "um" in k) [voxel[1], voxel[2]] = k.um;
+        if (late()) return;
+        const info = describe(im.info, { voxel, planes: withFacts(r.planes, facts2) });
+        if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
+        await put(info, r.files, void 0, late);
       } catch (e) {
         if (!late()) throw e;
       }

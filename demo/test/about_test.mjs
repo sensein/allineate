@@ -29,7 +29,7 @@ async function openAbout(query) {
 }
 
 {
-  const { page, errs, inBanner } = await openAbout('');
+  const { page, errs, inBanner } = await openAbout('?app=explore');
   check('the About button sits in the status banner (in the modes\' top bar)', inBanner);
   const s = await page.evaluate(() => ({
     open: document.getElementById('about').open,

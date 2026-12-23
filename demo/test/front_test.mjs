@@ -1,0 +1,144 @@
+// The front page (issue #289): the bare address shows it and loads nothing heavy; every other address goes to the app; the keyboard
+// reaches everything; it fits on one screen of a computer or tablet, and a phone needs no sideways scrolling; every picture has a
+// scale bar; every dataset opens in Explore; the name in the top bar leads back; a project file or a folder opens the app.
+// Env: SITE=<assembled tree>; SHOT_DIR; PORT; RESULT_JSON
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';
+const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), BASE = `http://localhost:${PORT}/`;
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
+const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0]); if (f.endsWith('/')) f += 'index.html';
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser), checks = [], errs = [];
+const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 400) : '')); };
+const open = async (url, viewport = { width: 1440, height: 900 }, scheme = 'light') => {
+  const c = await browser.newContext({ viewport, colorScheme: scheme }), p = await c.newPage(); p.asked = []; p.bytes = 0;
+  p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => d.accept());
+  p.on('response', async (r) => { p.asked.push(r.url()); try { p.bytes += (await r.body()).length; } catch { /* gone */ } });
+  await p.goto(url); return p;
+};
+const front = (p) => p.waitForSelector('#front', { timeout: 20000 }).then(() => p.waitForLoadState('networkidle'));
+const shell = (p) => p.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 90000 }).then(() => true, () => false);
+const sees = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }, sel);
+
+// 1. the bare address
+const t0 = Date.now(), p = await open(BASE); await front(p); const ms = Date.now() - t0;
+const names = p.asked.map((u) => u.replace(BASE, ''));
+check('the bare address shows the front page, not the app', await sees(p, '#front h1') && !(await sees(p, '#app')) && !(await sees(p, '#banner')));
+check('it loads no viewer, model, Python or app code, and asks no other site', names.every((u) => /^(index\.html|start\.js|front\.js|front\.css|about\.js|collections\/index\.json|featured\/[\w-]+\.webp|favicon\.ico)?$/.test(u)), names.join(' '));
+check('the viewer was not started', p.frames().every((x) => x === p.mainFrame() || x.url() === 'about:blank' || !x.url()), p.frames().map((x) => x.url()).join());
+check('it is small', p.bytes < 700000, `${p.bytes} bytes before compression, ${ms} ms on this machine`);
+const f = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections/index.json'), 'utf8')), shown = f.datasets.filter((d) => !d.front.hidden).map((d) => d.id);
+check('the datasets of the file are there, the hidden ones are not', JSON.stringify(await p.$$eval('.f-card', (l) => l.map((e) => e.dataset.dataset))) === JSON.stringify(shown), shown.join());
+await p.evaluate(async () => { for (const i of document.querySelectorAll('#front img')) { i.loading = 'eager'; await i.decode(); } });
+check('every picture is drawn, and those of datasets are described', await p.$$eval('#front img', (l) => l.every((i) => i.naturalWidth > 0)) && await p.$$eval('.f-card img', (l) => l.every((i) => i.alt.length > 20)));
+check('one h1, and headings in order', await p.$$eval('#front h1, #front h2, #front h3', (l) => { const n = l.map((e) => +e.tagName[1]); return n.filter((x) => x === 1).length === 1 && n.every((x, i) => !i || x - n[i - 1] <= 1); }));
+check('the title of the page is that of the tab', await p.title() === await p.textContent('#front h1'), await p.title());
+
+// 1b. one screen, without scrolling: what matters is in view, nothing is cut or lies over something else, no text under 13 px
+const fit = () => { const all = (s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length), box = (e) => e.getBoundingClientRect(), short = (e) => (e.textContent || e.id || e.className).trim().slice(0, 30), bad = [];
+  for (const e of all('#front h1, #front h2, #front h3, #front .f-lead p, #front .f-state, #front .f-text, #front a, #front button, #front input, #front .f-shot')) { const b = box(e); if (b.bottom > innerHeight + 0.5 || b.right > innerWidth + 0.5 || b.top < 0 || b.left < 0) bad.push('outside: ' + short(e)); }
+  for (const c of all('.f-card, .f-ways, .f-lead, .f-zoom, .f-data')) { const k = [...c.children].filter((e) => e.getClientRects().length && e.tagName !== 'DIALOG'), o = box(c); k.forEach((e, i) => { const b = box(e); if (b.bottom > o.bottom + 1 || b.right > o.right + 1) bad.push('cut: ' + short(e)); for (const q of k.slice(i + 1)) { const d = box(q); if (Math.min(b.right, d.right) - Math.max(b.left, d.left) > 1 && Math.min(b.bottom, d.bottom) - Math.max(b.top, d.top) > 1) bad.push('over: ' + short(e) + ' / ' + short(q)); } }); }
+  for (const e of all('#front *')) if ([...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && parseFloat(getComputedStyle(e).fontSize) < 13) bad.push('small: ' + short(e));
+  for (const s of all('.f-shot')) { const m = [...s.querySelectorAll('span')].filter((e) => e.matches('.f-mark, .f-name, .f-bar') && e.getClientRects().length).map((e) => [e, box(e)]), o = box(s); m.forEach(([e, b], i) => { if (b.right > o.right || b.bottom > o.bottom || b.left < o.left) bad.push('cut on a picture: ' + short(e)); for (const [q, d] of m.slice(i + 1)) if (Math.min(b.right, d.right) > Math.max(b.left, d.left) && Math.min(b.bottom, d.bottom) > Math.max(b.top, d.top)) bad.push('over on a picture: ' + short(e) + ' / ' + short(q)); }); }
+  return { bad, page: document.documentElement.scrollHeight, window: innerHeight, pic: all('.f-pic').map((e) => Math.round(box(e).height)), zoom: all('.f-zoom .f-shot').map((e) => Math.round(box(e).height))[0] }; };
+for (const [width, height] of [[1728, 1117], [1728, 1000], [1440, 790], [1280, 700], [1194, 834], [834, 1194], [1180, 820], [820, 1180], [1024, 768], [768, 1024]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(300); const r = await p.evaluate(fit);
+  await p.screenshot({ path: path.join(OUT, `front-${width}x${height}.png`) });
+  check(`${width} x ${height}: all of it on one screen`, r.page <= r.window && !r.bad.length, JSON.stringify(r));
+  check(`${width} x ${height}: every dataset keeps its picture, name, sentence, button and Details`, r.pic.every((h) => h >= 90) && await p.$$eval('.f-card', (l) => l.every((c) => ['.f-pic img', 'h3', '.f-text', '.f-button', '.f-link'].every((s) => c.querySelector(s).getClientRects().length))) && (await p.$$eval('.f-button', (l) => l.every((e) => e.textContent === 'Open in Explore'))));
+  if (width <= 1250) check(`${width} x ${height}: a tablet leaves out size and method`, !(await p.$$eval('.f-card > .f-facts', (l) => l.some((e) => e.getClientRects().length))));
+  // fonts differ between systems: some room is left for wider letters
+  await p.evaluate(() => { document.getElementById('front').style.letterSpacing = '.3px'; }); await p.waitForTimeout(150); const wide = await p.evaluate(fit); await p.evaluate(() => { document.getElementById('front').style.letterSpacing = ''; });
+  check(`${width} x ${height}: also with wider letters`, wide.page <= wide.window && !wide.bad.length, JSON.stringify(wide)); }
+await p.setViewportSize({ width: 1728, height: 1117 }); check('a large window shows size and method on the cards', await p.$$eval('.f-card > .f-facts', (l) => l.every((e) => e.getClientRects().length)));
+await p.setViewportSize({ width: 1440, height: 790 }); await p.waitForTimeout(500);
+{ const um = [...f.front.zoom.steps.map((s) => s.um), ...shown.map((id) => f.datasets.find((d) => d.id === id).front.picture.um)];   // the bar against the picture as it is drawn
+  const off = await p.$$eval('.f-shot', (l, um) => l.map((s, i) => { const g = s.querySelector('img'), m = /^([\d.]+) (cm|mm|µm)$/.exec(s.querySelector('.f-bar span').textContent); if (!m) return 'none'; const k = Math.max(s.clientWidth / g.naturalWidth, s.clientHeight / g.naturalHeight), long = m[1] * { cm: 1e4, mm: 1e3, 'µm': 1 }[m[2]]; return Math.abs(s.querySelector('.f-bar i').getBoundingClientRect().width * um[i] / (g.naturalWidth * k) / long - 1) < 0.03 ? '' : m[0]; }).filter(Boolean), um);
+  check('every picture has a scale bar of the right length', !off.length, off.join()); }
+check('the three strips are named by their stains', JSON.stringify(await p.$$eval('.f-card[data-dataset="000108"] .f-mark', (l) => l.map((e) => e.textContent))) === '["YO","NN","LEC"]');
+for (const id of shown) { await p.click(`.f-card[data-dataset="${id}"] .f-link`); const t = await p.innerText('dialog.f-more[open]'), d = f.datasets.find((q) => q.id === id);
+  check(`"Details" of ${id} has license, archive, size and citation`, t.includes(d.license) && t.includes(d.front.archive.name) && t.includes(d.front.samples) && t.includes(d.citation.slice(0, 40))); if (id === shown[0]) await p.screenshot({ path: path.join(OUT, 'front-details.png') });
+  await p.keyboard.press('Escape'); if (await p.$('dialog.f-more[open]')) check('Escape closes it', false); }
+{ await p.addStyleTag({ content: 'html { font-size:24px }' }); await p.waitForTimeout(300); const r = await p.evaluate(fit), cut = r.bad.filter((s) => !/^outside/.test(s)); await p.screenshot({ path: path.join(OUT, 'front-large-text.png'), fullPage: true });
+  check('with larger text the page may scroll, and nothing is cut', !cut.length, JSON.stringify([r.page, r.window, cut])); await p.reload(); await front(p); }
+
+// 2. the keyboard
+{ const seen = []; await p.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
+  for (let i = 0; i < 60; i++) { await p.keyboard.press('Tab'); const s = await p.evaluate(() => { const e = document.activeElement; if (!e || e === document.body) return ''; const o = getComputedStyle(e); return `${e.closest('#front') ? '' : 'OUTSIDE '}${o.outlineStyle === 'none' ? 'NO-RING ' : ''}${e.id || e.textContent.trim().slice(0, 40)}`; }); if (!s || seen.includes(s) && /^allineate/.test(s)) break; seen.push(s); }
+  const want = await p.evaluate(() => [...document.querySelectorAll('#front a[href]:not([tabindex="-1"]), #front button, #front input:not([hidden])')].filter((e) => e.getClientRects().length).length);
+  check('Tab reaches every control, with a visible ring, and nothing hidden', seen.length === want && !seen.some((s) => /OUTSIDE|NO-RING/.test(s)), `${seen.length} of ${want}: ${seen.join(' | ')}`); }
+await p.click('text=About and credits'); await p.waitForFunction(() => document.getElementById('about').dataset.ready === '1' && document.getElementById('about').getClientRects().length > 0, null, { timeout: 20000 });
+check('About opens on the front page', true); await p.keyboard.press('Escape');
+
+// 3. a dandiset by its number; a pasted view; back
+await p.fill('#f-dandi', '000108'); await p.keyboard.press('Enter'); await p.waitForURL('**/?data=000108'); check('a dandiset number goes to the app', await shell(p));
+await p.goBack(); await front(p); check('back leads to the front page', await sees(p, '#front h1'));
+await p.evaluate(() => { location.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { app: 'annotate', sub: 'MITU01h3', stain: 'NN', sample: '4' } })); });
+check('an address with a view, put in on the front page, opens the view', await shell(p) && (await p.evaluate(() => document.body.dataset.hwMode)) === 'annotate' && !(await sees(p, '#front')));
+await p.context().close();
+
+// 4. links skip the page
+for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
+  const q = await open(BASE + u); check(`skips the page: ${u.slice(0, 34)}`, await shell(q) && !(await q.$('#front')) && await sees(q, '#hw-top')); await q.context().close(); }
+
+// 5. the first dataset opens in Explore; the name in the top bar leads back
+{ const q = await open(BASE); await front(q); await q.click('.f-card .f-button'); const up = await shell(q);
+  const s = f.datasets[0].front.view.ui; await q.waitForFunction(() => window.__shell.current, null, { timeout: 90000 });
+  const at = await q.evaluate(() => ({ ...window.__shell.current.at, mode: document.body.dataset.hwMode }));
+  check('the first dataset opens in Explore on its slab', up && at.mode === 'explore' && at.sub === s.sub && at.sample === s.sample, JSON.stringify(at));
+  await q.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === 3; }, null, { timeout: 120000 });
+  check('with three stains, and no question about the link', await q.evaluate(() => !document.querySelector('dialog[open]') && !(window.__stateGuard && window.__stateGuard.last && window.__stateGuard.last.refused.length)));
+  check('with the slabs of that dataset beside it', await q.waitForFunction(() => document.body.dataset.hwList === 'thumbs' && document.querySelectorAll('.hw-panel[data-for="explore"] img, .hw-panel[data-for="explore"] canvas').length > 0, null, { timeout: 30000 }).then(() => true, () => false));
+  await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, 'front-opened.png') });
+  await q.click('a.hw-brand'); await front(q); check('the name in the top bar leads to the page', await sees(q, '#front h1')); await q.context().close(); }
+
+// what the archive says of the images of the first views: tests do not ask the live API
+const INFO = { '521153a6-7b11-4ce3-96ff-813cc77e6ed4': ['53e4e1bf-d6a7-4346-9fc8-e500aad10b33', 'derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr', 225002504509, 'e105d763ffc07fb421f85f6d1a4c88e6-761--225002504509'], 'ead846ff-77d2-4984-be40-6259148527ed': ['cbaf26b7-01c0-49dc-9674-7bfe9a4b0759', 'derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr', 4368212520, 'e584f22d6fb48762a4a14a8d688a19a4-11--4368212520'] };
+const archive = (q) => stubDandiApi(q.context(), (r) => { const id = /\/assets\/([0-9a-f-]{36})\/info\//.exec(r.request().url())?.[1], [zarr, path, size, sum] = INFO[id] || [];
+  return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(zarr ? { asset_id: id, blob: null, zarr, path, size, modified: '2026-12-22T00:00:00Z', metadata: { digest: { 'dandi:dandi-zarr-checksum': sum } } } : { count: 0, next: null, previous: null, results: [] }) }); });
+// 5b. the other datasets open in Explore too, with their images beside the view (images come from the archive)
+for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden)) { const q = await open(BASE); await archive(q); await front(q); const t = Date.now(); await q.click(`.f-card[data-dataset="${d.id}"] .f-button`);
+  const up = await q.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && window.__shell.current.image; }, null, { timeout: 150000 }).then(() => true, () => false);
+  const s = await q.evaluate(() => { const h = window.__shell.hook(); return { mode: document.body.dataset.hwMode, name: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name, state: h && h.ready ? h.core.state() : {}, asks: document.querySelectorAll('dialog[open]').length, said: document.getElementById('imagenote').hidden ? '' : document.getElementById('imagenote').textContent }; }), v = d.front.view;
+  check(`${d.id} opens in Explore on its first view`, up && s.mode === 'explore' && s.name === v.ui.name && !s.asks && !s.said && ['position', 'crossSectionOrientation'].every((k) => v.ng[k].every((n, i) => Math.abs(n - s.state[k][i]) < 0.6)), JSON.stringify([Date.now() - t, s]));
+  const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length;
+  check(`with the images of ${d.id} beside it`, await q.waitForFunction((n) => document.body.dataset.hwList === 'thumbs' && document.querySelectorAll('.hw-panel[data-for="explore"] img').length >= Math.min(n, 4), n, { timeout: 30000 }).then(() => true, () => false));
+  await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, `front-opened-${d.id}.png`) }); await q.context().close(); }
+
+for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.hidden)) { const q = await open(BASE); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
+  const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length; await q.waitForTimeout(6000); const t = await q.evaluate(() => document.body.innerText);
+  check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); await q.screenshot({ path: path.join(OUT, `front-browse-${d.id}.png`) }); await q.context().close(); }
+
+// 6. a folder and a project file open the app in place
+{ const q = await open(BASE); await front(q); await q.click('#f-folder'); const up = await shell(q); await q.waitForSelector('dialog[open]', { timeout: 90000 });
+  check('"Choose a folder" opens the app with its dialog', up && /folder/i.test(await q.textContent('dialog[open]')) && !(await sees(q, '#front')) && q.url().endsWith('?app=explore'));
+  await q.goBack(); await front(q); check('and back leads to the front page', await sees(q, '#front h1')); await q.context().close(); }
+// back with unsaved work: the browser asks; a person who stays keeps the app and its address
+{ const q = await open(BASE); q.removeAllListeners('dialog'); let asked = 0; q.on('dialog', (d) => { if (d.type() === 'beforeunload') { asked++; d.dismiss().catch(() => {}); } else d.accept().catch(() => {}); });
+  await front(q); await q.click('#f-folder'); await shell(q); await q.waitForSelector('dialog[open]', { timeout: 90000 }); await q.keyboard.press('Escape'); await q.mouse.click(700, 20);
+  await q.evaluate(() => addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; })); await q.evaluate(() => history.back()); await q.waitForTimeout(3000);
+  check('back, then stay: the app and its address stay', asked === 1 && q.url().endsWith('?app=explore') && await sees(q, '#hw-top') && !(await sees(q, '#front')), `${asked} ${q.url()}`); await q.context().close(); }
+{ const q = await open(BASE); await front(q); await q.setInputFiles('#f-project', { name: 'x.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from('not a project') });
+  const said = await q.waitForFunction(() => window.__project && window.__project.last && window.__project.last.msg, null, { timeout: 120000 }).then((h) => h.jsonValue(), () => '');
+  check('a project file goes to the app, which reads it', /\S/.test(said), said); await q.context().close(); }
+
+// 7. a phone, and dark colors; the list not there
+{ const q = await open(BASE, { width: 390, height: 844 }, 'dark'); await front(q); const w = await q.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  check('a phone needs no sideways scrolling', w[0] <= w[1], w.join('/'));
+  const small = await q.$$eval('#front .f-button, #front button:not(.f-link)', (l) => l.map((e) => e.getBoundingClientRect().height).filter((x) => x && x < 36)); check('buttons are large enough for a finger', !small.length, small.join());
+  await q.evaluate(async () => { for (const i of document.querySelectorAll('#front img')) { i.loading = 'eager'; await i.decode(); } }); await q.screenshot({ path: path.join(OUT, 'front-phone.png'), fullPage: true }); await q.context().close(); }
+for (const scheme of ['light', 'dark']) { const q = await open(BASE, { width: 390, height: 844 }, scheme); await front(q);
+  const low = await q.evaluate(() => { const rgb = (s) => s.match(/[\d.]+/g).map(Number), lum = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const back = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] === 1) return c; if (c[3] > 0) return c.slice(0, 3).map((v) => v * c[3] + 255 * (1 - c[3])); } return [255, 255, 255]; };   // over a picture: as over white, the worst case
+    return [...document.querySelectorAll('#front *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length).map((e) => { const [a, b] = [lum(rgb(getComputedStyle(e).color)), lum(back(e))].sort((x, y) => y - x); return [+((a + 0.05) / (b + 0.05)).toFixed(2), e.textContent.trim().slice(0, 30)]; }).filter((x) => x[0] < 4.5); });
+  check(`text stands out by at least 4.5 to 1 (${scheme})`, !low.length, JSON.stringify(low)); await q.context().close(); }
+{ const c = await browser.newContext(), q = await c.newPage(); await q.route('**/collections/index.json', (r) => r.fulfill({ status: 404 })); await q.goto(BASE); await front(q);
+  check('without the list the page says so and the other ways in stay', /could not be loaded/.test(await q.textContent('#front')) && await sees(q, '#f-dandi')); await c.close(); }
+
+check('no page errors', !errs.length, errs.slice(0, 4).join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
+await browser.close(); srv.close(); const bad = checks.filter((c) => !c.ok).length; console.log(`front: ${checks.length - bad}/${checks.length} passed`);
+if (process.env.RESULT_JSON) fs.writeFileSync(process.env.RESULT_JSON, JSON.stringify({ checks }));
+process.exit(bad ? 1 : 0);

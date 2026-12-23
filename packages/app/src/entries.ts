@@ -14,9 +14,12 @@
 //     "facts": { "section": "12", "contrast": "Nissl", "position": 4800, "from": "measured" },     Facts (facts.ts): only what is
 //                                              known; position in um along the cut; from: measured, stated or assumed
 //     "thumb": "001278/12.jpg",                                      a small picture next to the file; optional
+//     "note": "one or two sentences to show with the image, when a person must know them; optional",
 //     "open": { "assets": [ { "asset": "<asset id>", "dandiset": "001278", "version": "draft" } ] } }
 // Several assets are the planes of one stack, in order; a volume stands alone. When this app cannot open the image yet:
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
+//
+// demo/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
 //
 // The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
 import { bidsProperties } from './bids.js';
@@ -46,6 +49,8 @@ export interface Entry {
   facts: Facts;
   /** relative to index.json */
   thumb: string | null;
+  /** what a person must know when looking at it, or '' */
+  note: string;
   open: EntryOpen;
 }
 
@@ -130,6 +135,7 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
       {
         ...{ dataset, id, name, path, subject, sample, facts, open },
         region: text(p.region, 80) || null,
+        note: text(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : '',
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null,
       },
