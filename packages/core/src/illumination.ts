@@ -118,6 +118,11 @@ export class EvenField {
     }
   }
 
+  /** whether the correction holds values for a strip */
+  knows(id: string): boolean {
+    return this.empty.has(id) || (this.where.has(id) && !this.where.get(id)!.layer.d.error);
+  }
+
   /** Why the page's slab cannot take this correction (strips the field does not know, or places that differ), or null. */
   mismatch(strips: readonly StripGeometry[]): string | null {
     let ref: { page: readonly number[]; field: Vec3 } | null = null;

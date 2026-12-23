@@ -828,7 +828,7 @@ describe('checkRunParams, classifySource and helpers', () => {
   });
   it('checkSlabId', () => {
     expect(checkSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true, even: false });
-    expect(checkSlabId(`${A}+${B}~e`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: true }); // even illumination (#236)
+    expect(checkSlabId(`${A}+${B}~e`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: true, joined: true }); // even illumination (#236)
     expect(checkSlabId(A)).toEqual({ ids: [A], seams: false, even: false });
     expect(checkSlabId(`${A}~x`)).toBeNull();
     expect(checkSlabId(`${A}~s~e`)).toBeNull();

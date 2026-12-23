@@ -68,8 +68,8 @@ function fillModels() {
 const NO_MODELS = 'None of the models applies to this image. All of them (cells, nuclei, vessels, tissue, regions, layers) were made for the light-sheet slabs of DANDI 000108.';
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-let statedPlaces = false;                                                       // the view was saved before the strips were shown at corrected places (#295): it keeps the old ones
-const slabValues = () => (!$('even').checked ? false : statedPlaces ? 'even' : 'joined');   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
+let linkPlaces = '';                                                          // version of the corrected places that the opened view was made with (#295)
+const slabValues = () => ($('even').checked ? 'joined' : false);   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
 // The slab on screen, and the one place that names it: `at` (subject, stain, sample, acquisition, mode, strip) is set together with
 // the layers. Null while a slab is being opened or when it could not be: there is then no viewer page either, so models, Python,
 // tracing, links and project files have nothing to work on. The pickers say what was chosen last, not what is on screen.
@@ -173,7 +173,7 @@ function clearView(waiting) {
 // a choice in the pickers: one choice can change several of them, so the opening starts when they have settled
 const SETTLE = 150;
 function choose(go = () => {}) {
-  leave(pickers(), () => { go(); const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }, () => setPickers(seen.at.mode === 'image' ? seen.pickers : seen.at));
+  leave(pickers(), () => { go(); linkPlaces = ''; const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }, () => setPickers(seen.at.mode === 'image' ? seen.pickers : seen.at));
 }
 
 /** the other stains of the acquisition (Explore, issue #150) as hidden image layers, each at its own place on the main stain's grid */
@@ -209,7 +209,7 @@ async function openingPlane(src) {
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
   const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
-  nameNote = note; statedPlaces = !!ngOverride && /\/slab\/[0-9a-f+-]+~e/.test(JSON.stringify(ngOverride));
+  nameNote = note;
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
@@ -476,7 +476,7 @@ $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').val
 $('run').onclick = () => { const h = hook(); if (h) { h.setDepth($('depth').value); if (h.setDiam) h.setDiam($('diam').value); if (h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); } if (h && $('model').value) h.runModel($('model').value); };
 $('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checked && !!$('model').value, $('model').value); };
 $('fit').onclick = () => leave(pickers(), () => open());
-// ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
+// ---- even illumination (issue #236): the same slabs with ~j in their volume id. Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
 const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'Even illumination is for looking only: models and Python read the stored values, each from one strip, at the same places.';
 const READING = 'reading…', EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
@@ -502,7 +502,6 @@ async function updateEven(h) {
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
   if (fresh && on.length) $('even').checked = on.some((s) => s.even);            // the switch says what the layers show
-  if (on.some((s) => s.even)) statedPlaces = !on.some((s) => s.joined);          // switched off, it keeps what the view had
   updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
   if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
@@ -518,7 +517,7 @@ async function updateEven(h) {
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
   const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
-  $('joinnow').hidden = !(statedPlaces && at.some((a) => a.known)); const places = placesText(on, at, stain, statedPlaces, results); if (places) lines.push(places);
+  placesNow = on.some((s) => s.joined) ? at.map((a) => a.version).find(Boolean) || '' : ''; const places = placesText(on, at, stain, results); if (places) lines.push(places);
   if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
   evenSay(lines.join('\n'), slabs);
 }
@@ -544,21 +543,27 @@ async function updatePlaces(h) {
   $('placenote').textContent = say.length ? `The archive states different positions for these stains; they may not line up: ${say.join(', ')}.` : ''; $('placenote').hidden = !say.length;
 }
 // what the note says about the places of the strips (#295, docs/models/STRIPS.md). `results`: the places that results and shapes on screen were made with
-function placesText(on, at, stain, old, results) {
-  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), um = Math.round(Math.max(0, ...known.flatMap((s) => s.um))), joined = known.filter((s) => s.joined), say = [];
+let placesNow = '';                                                             // version of the corrected places on screen, for links
+function placesText(on, at, stain, results) {
+  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`), um = far(Math.max(0, ...known.flatMap((s) => s.um))), joined = known.filter((s) => s.joined);
+  const list = (of, text) => of.map((s) => `${stain(s)} ${text(s)}`).join('; '), some = (key) => joined.filter((s) => s[key].length);
   const why = all.map((s) => s.failed).find(Boolean); if (why) say.push(`The table with the places of the strips could not be used (${why}). The strips are shown where the archive states them, so they may not fit together. Reload the page to try again.`);
   const lost = all.filter((s) => s.joined && !s.known && !s.failed && s.strips > 1).map(stain); if (lost.length) say.push(`Not known where the strips fit together, shown where the archive states them: ${lost.join(', ')}.`);
   if (joined.length) {
-    const gaps = joined.filter((s) => s.unknown.length).map((s) => `${stain(s)} ${s.unknown.map((p) => p.join('–')).join(', ')}`), left = joined.filter((s) => s.left.length).map((s) => `${stain(s)} ${s.left.join(', ')}`), rows = joined.filter((s) => s.stretch > 0.01).map((s) => `${stain(s)} ${Math.round(100 * s.stretch)} %`);
-    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. Tissue lies up to ${um} µm from where the archive states it, and so do shapes drawn at the stated places.`);
-    if (rows.length) say.push(`To make them fit, rows are left out or shown twice. Sizes across the strips (y) change by up to: ${rows.join(', ')}.`);
-    if (gaps.length) say.push(`These strips do not fit together, or it is not known how. They are joined as the archive states: ${gaps.join('; ')}.`);
-    if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${left.join('; ')}.`);
-  } else if (known.length) say.push($('even').checked && old ? `This view was saved with the strips where the archive states them, and it still shows them there, so that shapes stay on the tissue they were drawn on. Tissue can be out of place by up to ${um} µm.` : `Switched on, the page also shows the strips where they fit together, which moves tissue by up to ${um} µm. Shapes and results do not move.`);
-  if (known.length && results.includes(joined.length ? 'stated' : 'corrected')) say.push(`Some results or shapes on screen were made with the strips at ${joined.length ? 'the stated' : 'corrected'} places. They stay there, up to ${um} µm beside the tissue shown now.`);
+    const tall = joined.filter((s) => Math.abs(s.height[1] / s.height[0] - 1) > 0.005), rows = joined.filter((s) => s.stretch > 0.01), turned = joined.filter((s) => s.turned).map(stain);
+    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. Tissue lies up to ${um} from where the archive states it, and so do shapes drawn at the stated places.`);
+    if (tall.length) say.push(`The voxel height is corrected as well: ${list(tall, (s) => `${s.height[1].toFixed(2)} µm, the archive states ${s.height[0].toFixed(2)} µm`)}. This is our estimate from the images. In depth the voxels keep the stated size, so these stains fit together in the middle of the slab, and are up to 0.2 mm apart at its faces.`);
+    if (rows.length) say.push(`To make them fit, rows are left out or shown twice. Sizes across the strips (y), measured on screen, change by up to: ${list(rows, (s) => `${Math.round(100 * s.stretch)} %`)}.`);
+    if (turned.length) say.push(`${turned.join(', ')}: this image is turned by about half a degree against the other stains, so its strips cannot meet exactly. About 40 µm remain at each joint.`);
+    const back = some('back'); if (back.length) say.push(`Strips that the stored slab leaves out, because the archive states them on top of others, are shown where they belong: ${list(back, (s) => s.back.join(', '))}.`);
+    const gaps = some('unknown'); if (gaps.length) say.push(`It could not be measured how these strips fit together, so they may not: ${list(gaps, (s) => s.unknown.map((p) => p.join('–')).join(', '))}.`);
+    const left = some('left'); if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${list(left, (s) => s.left.join(', '))}.`);
+  } else if (known.length) say.push(`Switched on, the page also shows the strips where they fit together, which moves tissue by up to ${um}. Shapes and results do not move.`);
+  const now = joined.length ? `corrected ${joined[0].version}` : 'stated', other = known.length ? results.filter((r) => r !== now) : [];
+  if (other.length) say.push(`Some results or shapes on screen were made with the strips at other places (${other.join(', ')}; now ${now}). They stay there, up to ${um} beside the tissue shown now.`);
+  if (joined.length && linkPlaces && linkPlaces !== joined[0].version) say.push(`This view was made with version ${linkPlaces} of the corrected places, the page now has version ${joined[0].version}: what it points at can lie a little beside the tissue.`);
   return say.join(' ');
 }
-$('joinnow').onclick = () => { const h = hook(); if (!(h && h.ready)) return; statedPlaces = false; $('even').checked = true; swapEven(h); };
 const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };
 let depthKey = '';
 async function updateDepth(h) {                                                  // how far the plane on screen is from the slab's middle, at the current x and y
@@ -582,7 +587,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -921,7 +926,7 @@ function applyUi(ui, pick = {}) {
   $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-  $('even').checked = pick.even ?? !!ui.even; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
+  $('even').checked = pick.even ?? !!ui.even; linkPlaces = typeof ui.places === 'string' ? ui.places.slice(0, 20) : ''; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it

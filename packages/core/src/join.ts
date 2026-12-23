@@ -9,15 +9,15 @@
  *  - stated: as the archive puts it (what the page showed before, and still shows with the corrections off);
  *  - true:   as measured, in um. Later strips lie up to 0.6 mm from where they are stated;
  *  - page:   what the page shows with the corrections on. Page and true place differ by one function of y, `warp`, that all
- *            stains of an acquisition share: so tissue that lies together in two stains does so on the page, at a seam both strips
- *            show the same tissue, and the middle of every strip stays at its stated place. The correction is spread over the
- *            quarter of a strip on each side of a seam, or evenly where rows have to be left out or shown twice for it.
- *            In return the slab as a whole keeps the small slant (about 0.4 degrees) of the stated places.
+ *            stains of an acquisition share: so tissue that lies together in two stains does so on the page, and at a seam both
+ *            strips show the same tissue. The middle of every strip of one stain stays at its stated place, unless that is plainly
+ *            wrong. The correction is spread over the quarter of a strip on each side of a seam, or evenly where rows have to be
+ *            left out or shown twice for it. In return the slab keeps the small slant (about 0.4 degrees) of the stated places.
  * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: hwseg.places). No value is interpolated: whole
  * voxels are moved, row by row.
  *
- * Some seams stay as stated: where nothing could be measured, or where the tissue moved so far that a warp would distort it. The
- * warp jumps there (`unknown`).
+ * Where nothing could be measured, a strip follows the one above it by the stated step (`unknown`). A strip that the table does not
+ * know stays as stated, below the others (`left`).
  *
  * Which strip: rows above the cut show the upper strip, rows below it the lower one; `BLEND_UM` around the cut they are mixed.
  *
@@ -37,15 +37,13 @@ export const FADE_UM = 800;
 
 export type Vec3 = [number, number, number];
 
-/** A knot of the warp: page y (um), then what to add to a page place to get the true one (um; z, y, x), then 0, or the page y (um)
- *  between this knot and the next where the strips stay as stated */
-export type KnotRow = [number, number, number, number, number];
-/** A strip: its number, true place of its first voxel (um; z, y, x), and 1 if its place is not known: it then stays where it is
- *  stated, below the others */
-export type StripRow = [number, number, number, number, 0 | 1];
+/** A knot of the warp: page y (um), then what to add to a page place to get the true one (um; z, y, x) */
+export type KnotRow = [number, number, number, number];
+/** A strip: its number and the true place of its first voxel (um; z, y, x) */
+export type StripRow = [number, number, number, number];
 /**
  * A seam: numbers of the upper and the lower strip, the cut as a row of the upper one, how it is known (1 measured in this stain
- * or through another one, 2 the usual step, 0 not known or not corrected: as stated), and the log of the brightness of the lower
+ * or through another one, 2 the usual step, 0 not known: the stated step), and the log of the brightness of the lower
  * strip against the upper one at the cut, for stored values and for even illumination.
  */
 export type SeamRow = [number, number, number, 0 | 1 | 2, number, number];
@@ -54,6 +52,8 @@ export type SeamRow = [number, number, number, 0 | 1 | 2, number, number];
 export interface StainRow {
   /** height of a voxel along y (um) with which this stain lies on the others. The page keeps the stated one for its scale. */
   h: number;
+  /** the image is turned a little against the other stains: its strips then do not meet exactly */
+  turned?: true;
   strips: StripRow[];
   seams: SeamRow[];
 }
@@ -61,6 +61,8 @@ export interface StainRow {
 /** `demo/joins.json`: every acquisition, by `sub/session/sample`. */
 export interface JoinTable {
   v: 2;
+  /** version of the places: shapes and links made at another one may lie beside the tissue */
+  places: string;
   slabs: Record<string, { knots: KnotRow[]; stains: Record<string, StainRow> }>;
 }
 
@@ -107,6 +109,8 @@ export class StripJoin {
     private readonly stain: StainRow,
     /** stated voxel size of level 0 (um; z, y, x) */
     private readonly sp: Vec3,
+    /** version of the places */
+    readonly version = '',
   ) {
     this.strips = strips;
     this.half = BLEND_UM / sp[1];
@@ -114,7 +118,7 @@ export class StripJoin {
     this.org = [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a)))) as Vec3;
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q) => q[0] === s.chunk);
-      return r && !r[4] ? { i, at: [r[1], r[2], r[3]] } : null;
+      return r ? { i, at: [r[1], r[2], r[3]] } : null;
     });
     const top = this.places.filter((p): p is Placed => !!p).sort((a, b) => a.at[1] - b.at[1]);
     this.order = top.map((p) => p.i);
@@ -125,20 +129,8 @@ export class StripJoin {
       const h = stain.h;
       // without a row: the middle of the overlap, or of the gap
       const y = r ? a.at[1] + r[2] * h : (a.at[1] + ca.shape[1] * h + b.at[1]) / 2;
-      const jump = this.jumpBetween(a, b);
-      return { cut: ((jump ?? this.pageY(y)) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
+      return { cut: (this.pageY(y) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
     });
-  }
-
-  /** the page y (um) at which the warp jumps between the middles of two strips, if it does */
-  private jumpBetween(a: Placed, b: Placed): number | null {
-    const mid = (p: Placed) => p.at[1] + (this.strips[p.i]!.shape[1] * this.stain.h) / 2;
-    const [ya, yb] = [mid(a), mid(b)];
-    for (const [k, q] of this.knots.entries()) {
-      const next = this.knots[k + 1];
-      if (next && q[4] && q[4] + q[2] > ya && q[4] + next[2] < yb) return q[4];
-    }
-    return null;
   }
 
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
@@ -149,13 +141,12 @@ export class StripJoin {
     const a = K[i]!;
     const b = K[i + 1];
     if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    if (a[4]) return y < a[4] ? [a[1], a[2], a[3]] : [b[1], b[2], b[3]];
     const t = (y - a[0]) / (b[0] - a[0]);
     const near = clip((t - 0.5) / SPREAD + 0.5);
     const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
     return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
   }
-  /** the page y (um) that shows the true y `t` (um); near a jump the closest there is */
+  /** the page y (um) that shows the true y `t` (um) */
   private pageY(t: number): number {
     let y = t - this.warp(t)[1];
     for (let k = 0; k < 30; k++) {
@@ -207,6 +198,22 @@ export class StripJoin {
     return Math.exp(part(this.seams[k]) - part(this.seams[k - 1]));
   }
 
+  /** The first voxel after the strips with a known place, per axis at level 0: corrected places can end after the stated ones. */
+  get end(): Vec3 {
+    const end: Vec3 = [0, 0, 0];
+    for (const i of this.order) {
+      const { shape } = this.strips[i]!;
+      const p = this.places[i]!;
+      const rows = Math.ceil((this.pageY(p.at[1] + shape[1] * this.stain.h) - this.org[1]) / this.sp[1]);
+      const at0 = this.shift(i, 0, Math.max(0, rows - shape[1]));
+      const at1 = this.shift(i, 0, rows - 1);
+      [Math.max(at0[0], at1[0]) + shape[0], rows, Math.max(at0[2], at1[2]) + shape[2]].forEach(
+        (v, a) => (end[a as 0 | 1 | 2] = Math.max(end[a]!, v)),
+      );
+    }
+    return end;
+  }
+
   /** The strip shown at row `y` of level `l`: the one with the larger share. */
   stripAt(l: number, y: number): number {
     let best = this.order[0]!;
@@ -243,7 +250,7 @@ export class StripJoin {
     return p ? at3((a) => at(p.at, a) + (at(voxel, a) + 0.5) * at(size, a)) : null;
   }
 
-  /** Seams that stay as the archive states them, and strips without a known place. As pairs of strip numbers. */
+  /** Seams that could not be measured, as pairs of strip numbers. */
   get unknown(): [number, number][] {
     const n = (i: number) => this.strips[i]!.chunk;
     return this.seams.flatMap((s, k): [number, number][] => (s.how ? [] : [[n(this.order[k]!), n(this.order[k + 1]!)]]));
@@ -251,6 +258,14 @@ export class StripJoin {
   /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
   get left(): number[] {
     return this.strips.filter((_, i) => !this.places[i]).map((s) => s.chunk);
+  }
+  /** what the page says of a stain beside its places */
+  get turned(): boolean {
+    return !!this.stain.turned;
+  }
+  /** voxel height (um) as stated, and as used for the places */
+  get height(): [number, number] {
+    return [this.sp[1], this.stain.h];
   }
   /** The largest move of anything on screen against its stated place (um; z, y, x). A strip that was out of order is not counted. */
   get largest(): Vec3 {
@@ -273,7 +288,6 @@ export class StripJoin {
   get stretch(): number {
     let most = Math.abs(this.sp[1] / this.stain.h - 1);
     this.knots.slice(0, -1).forEach((a, k) => {
-      if (a[4]) return;
       const b = this.knots[k + 1]!;
       const s = (b[2] - a[2]) / (b[0] - a[0]);
       most = Math.max(most, Math.abs((1 + (Math.abs(s) > EVEN_FROM ? s : s / SPREAD)) * (this.sp[1] / this.stain.h) - 1));
@@ -296,7 +310,13 @@ export interface JoinAsset {
 /** What a slab (demo/zarr.js) tells of its strips */
 export interface SlabStrips {
   ids: readonly string[];
-  members: readonly { levels: readonly { tr: readonly number[]; sp: readonly number[]; shape: readonly number[] }[] }[];
+  members: readonly StripLevels[];
+  /** strips that the slab leaves out because they lie over another one as stated: shown when the table knows their place */
+  dropped?: readonly string[];
+  spare?: readonly StripLevels[];
+}
+interface StripLevels {
+  levels: readonly { tr: readonly number[]; sp: readonly number[]; shape: readonly number[] }[];
 }
 
 const isNumbers = (r: unknown, n: number): r is number[] =>
@@ -306,16 +326,17 @@ const isNumbers = (r: unknown, n: number): r is number[] =>
 export function checkJoins(t: unknown): JoinTable {
   const o = (t && typeof t === 'object' ? t : {}) as Partial<JoinTable>;
   if (o.v !== 2) throw new Error(`joins.json: version ${String(o.v)}, this page reads version 2`);
+  if (typeof o.places !== 'string' || !o.places) throw new Error('joins.json: no version of the places');
   if (!o.slabs || typeof o.slabs !== 'object') throw new Error('joins.json: no slabs');
   return o as JoinTable;
 }
 
 /** What is wrong with the entry of a stain, or null */
 function faultOf(knots: unknown, s: StainRow): string | null {
-  if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 5))) return 'knots';
+  if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 4))) return 'knots';
   if (knots.some((k: number[], i) => i && k[0]! <= (knots as number[][])[i - 1]![0]!)) return 'order of the knots';
   if (!(s.h > 1 && s.h < 10)) return 'voxel height';
-  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 5))) return 'strips';
+  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4))) return 'strips';
   if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return 'a strip twice';
   if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return 'seams';
   return null;
@@ -323,21 +344,27 @@ function faultOf(knots: unknown, s: StainRow): string | null {
 
 /** The join of a slab, or null when the table holds nothing for its image: then the page shows the strips as stated. */
 export function joinOf(slab: SlabStrips, table: JoinTable, assets: readonly JoinAsset[]): StripJoin | null {
-  const rows = slab.ids.map((id) => assets.find((a) => a.zarr === id));
-  const first = rows[0];
-  if (!first || rows.some((r) => !r) || slab.members.length < 2) return null;
+  const asset = (id: string) => assets.find((a) => a.zarr === id);
+  const first = asset(slab.ids[0]!);
+  if (!first || slab.ids.some((id) => !asset(id))) return null;
   const key = [first.sub, first.session, first.sample].join('/');
   const entry = table.slabs[key];
   const stain = entry?.stains?.[first.stain];
   if (!entry || !stain) return null;
   const fault = faultOf(entry.knots, stain);
   if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
-  const strips = slab.members.map((m, i): JoinStrip => {
+  const strip = (id: string, m: StripLevels): JoinStrip => {
     const L = m.levels[0]!;
-    return { id: slab.ids[i]!, chunk: rows[i]!.chunk, um: [...L.tr] as Vec3, shape: [...L.shape] as Vec3 };
-  });
-  if (strips.filter((s) => stain.strips.some((r) => r[0] === s.chunk && !r[4])).length < 2) return null;
-  return new StripJoin(strips, entry.knots, stain, [...slab.members[0]!.levels[0]!.sp] as Vec3);
+    return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr] as Vec3, shape: [...L.shape] as Vec3 };
+  };
+  const known = (s: JoinStrip) => stain.strips.some((r) => r[0] === s.chunk);
+  const shown = slab.members.map((m, i) => strip(slab.ids[i]!, m));
+  const back = (slab.spare ?? [])
+    .map((m, i) => strip(slab.dropped![i]!, m))
+    .filter((s) => known(s) && !shown.some((q) => q.chunk === s.chunk));
+  const strips = [...shown, ...back];
+  if (strips.filter(known).length < 2) return null;
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0]!.levels[0]!.sp] as Vec3, table.places);
 }
 
 /** Reads `joins.json` once. A failed read is tried once more, then it stays failed: places must not change while a page is open. */

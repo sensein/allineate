@@ -140,16 +140,15 @@ export const zarrSourceUrl = (which: VolumeKind, id: string, base: string, token
   'zarr://' + volumeUrl(which, id, base, token) + '/';
 
 /**
- * What a stitched slab's voxels hold: the stored counts (false), the counts with even illumination ('even', issue #236), or the
- * counts of the former seam correction (true). 'joined' is even illumination with the strips at corrected places, the sharper one
- * where two overlap (issue #295, join.ts): what the page shows with the corrections on. Views saved before that hold 'even', and
- * keep the places as the archive states them. The page no longer offers `true` and 'even'; links made with them still open.
+ * What a stitched slab's voxels hold: the stored counts (false), even illumination (issue #236) with the strips at corrected places
+ * and the sharper one where two overlap ('joined', issue #295, join.ts), or the counts of the former seam correction (true), which
+ * the page no longer offers.
  */
-export type SlabValues = boolean | 'even' | 'joined';
+export type SlabValues = boolean | 'joined';
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined), `~e` (even) or `~s` (seams). */
+/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined) or `~s` (seams). */
 export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
-  return ids.join('+') + (values === 'joined' ? '~j' : values === 'even' ? '~e' : values ? '~s' : '');
+  return ids.join('+') + (values === 'joined' ? '~j' : values ? '~s' : '');
 }
 
 /** The strips and values of a stitched slab's volume id; `joined` (always with `even`) only where it holds */
@@ -160,12 +159,12 @@ export interface SlabId {
   joined?: true;
 }
 
-/** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
+/** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. `~e` stands in older links for `~j`. */
 export function parseSlabId(id: string): SlabId | null {
   const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sej])?$/);
   if (!m) return null;
-  const joined = m[2] === '~j';
-  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined || m[2] === '~e', ...(joined ? { joined } : {}) };
+  const joined = m[2] === '~j' || m[2] === '~e';
+  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined, ...(joined ? { joined } : {}) };
 }
 
 /** The URL of a stitched slab with other values; URLs that are not a stitched slab stay as they are. */

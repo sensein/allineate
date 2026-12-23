@@ -1,7 +1,8 @@
 """Places in a stitched slab of DANDI:000108 whose strips lie at corrected places (issue #295, docs/models/STRIPS.md).
 
 The page shows the strips of a slab either where the archive states them or, with even illumination on, where they fit
-together. A label file says which: ``volume.places`` is "corrected" or "stated" (absent: stated). This module converts
+together. A label file says which: ``volume.places`` is "corrected 3.3" (the version of
+the places, ``places`` of the table) or "stated" (absent: stated). This module converts
 between the voxels of the slab on the page and the stored voxels of the strips, with the same table (demo/joins.json) and the
 same rules as packages/core/src/join.ts. Only the standard library and NumPy are used::
 
@@ -26,6 +27,7 @@ class StripPlaces:
     def __init__(self, table: dict, slab: str, stain: str, strips: dict):
         if table.get("v") != 2:
             raise ValueError(f"joins.json: version {table.get('v')}, this reader knows version 2")
+        self.version = f"corrected {table['places']}"   # what volume.places of a label file made with this table says
         try:
             entry = table["slabs"][slab]
             own = entry["stains"][stain]
@@ -35,16 +37,14 @@ class StripPlaces:
         self.strips = {int(c): (np.array(t, float), np.array(s, float), tuple(n)) for c, (t, s, n) in strips.items()}
         self.sp = next(iter(self.strips.values()))[1]
         self.origin = np.min([s[0] for s in self.strips.values()], axis=0)
-        self.place = {int(r[0]): np.array(r[1:4], float) for r in own["strips"] if not r[4] and int(r[0]) in self.strips}
+        self.place = {int(r[0]): np.array(r[1:4], float) for r in own["strips"] if int(r[0]) in self.strips}
         self.order = sorted(self.place, key=lambda c: self.place[c][1])
         self.cuts = []   # row of the slab from which on the next strip is shown
         cut = {(int(r[0]), int(r[1])): r[2] for r in own["seams"]}
         for a, b in zip(self.order, self.order[1:]):
-            ya, yb, na, nb = self.place[a][1], self.place[b][1], self.strips[a][2][1], self.strips[b][2][1]
+            ya, yb, na = self.place[a][1], self.place[b][1], self.strips[a][2][1]
             y = ya + cut[(a, b)] * self.h if (a, b) in cut else (ya + na * self.h + yb) / 2
-            jump = next((k[4] for k, n in zip(self.knots, self.knots[1:])
-                         if k[4] and k[4] + k[2] > ya + na * self.h / 2 and k[4] + n[2] < yb + nb * self.h / 2), None)
-            self.cuts.append(((self._page_y(y) if jump is None else jump) - self.origin[1]) / self.sp[1])
+            self.cuts.append((self._page_y(y) - self.origin[1]) / self.sp[1])
 
     def warp(self, y_um: float) -> np.ndarray:
         """What to add to a place on the page at ``y_um`` to get the true place (um; z, y, x). The same for all stains."""
@@ -54,8 +54,6 @@ class StripPlaces:
         if i + 1 == len(k) or y_um <= a[0]:
             return a[1:4].copy()
         b = k[i + 1]
-        if a[4]:
-            return (a if y_um < a[4] else b)[1:4].copy()
         t = (y_um - a[0]) / (b[0] - a[0])
         near = min(1.0, max(0.0, (t - 0.5) / SPREAD + 0.5))
         ty = t if abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) else near

@@ -209,7 +209,7 @@ export class Slab {
       (dup === undefined ? keep : dropped).push(i);
     });
     keep.sort((a, b) => yr(this.members[a])[0] - yr(this.members[b])[0]);   // seams pair each strip with the one above it
-    this.dropped = dropped.map((i) => this.ids[i]); this.members = keep.map((i) => this.members[i]); this.ids = keep.map((i) => this.ids[i]); void top0;
+    this.dropped = dropped.map((i) => this.ids[i]); this.spare = dropped.map((i) => this.members[i]); this.members = keep.map((i) => this.members[i]); this.ids = keep.map((i) => this.ids[i]); void top0;
     const nl = Math.min(...this.members.map((m) => m.levels.length)); this.top = nl - 1; this.levels = [];
     for (let l = 0; l < nl; l++) {
       const sp = this.members[0].levels[l].sp, org = [0, 1, 2].map((a) => Math.min(...this.members.map((m) => m.levels[l].tr[a])));
@@ -227,7 +227,13 @@ export class Slab {
   // The same slab with its strips joined (issue #295): `join` is a StripJoin (packages/core/src/join.ts) made for it. Strips lie at corrected places, and
   // where two overlap the sharper one is shown, with one brightness at the cut. Alone or with even(); it shares the strips and their chunk cache.
   // `own`: every voxel is the stored value of one strip, not mixed and without the change of brightness (for models and Python).
-  joined(join, own = false) { const z = Object.create(this); z.join = join; z.joinOwn = own; z.seamOn = false; return z; }
+  // Its grid starts where the stated one does, and ends later where the last strips lie further on than stated.
+  joined(join, own = false) {
+    const z = Object.create(this), end = join.end, member = new Map([...this.members.entries()].map(([i, m]) => [this.ids[i], m]).concat((this.dropped || []).map((id, i) => [id, this.spare[i]])));
+    z.join = join; z.joinOwn = own; z.seamOn = false; z.ids = join.strips.map((s) => s.id); z.members = z.ids.map((id) => member.get(id));   // also a strip left out above, when its place is known
+    z.levels = this.levels.map((L, l) => ({ ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) }));
+    return z;
+  }
   // Counts of a box of the joined slab, not rounded, 0 = no data. Each strip is read once, for the rows it is shown in, and its voxels
   // are moved whole; two strips are mixed only in the few rows around a cut. Where the strip on screen has no data, the other fills in.
   async _joined(level, z0, z1, y0, y1, x0, x1, signal) {
@@ -245,7 +251,7 @@ export class Slab {
       }
       if (!b) return null;
       const raw = await m.counts(level, ...b, signal);
-      return { i, rows, b, v: this.field ? this.field.corrected(this.ids[i], m.levels[level].sp, b, raw) : raw };
+      return { i, rows, b, v: this.field && this.field.knows(this.ids[i]) ? this.field.corrected(this.ids[i], m.levels[level].sp, b, raw) : raw };
     };
     // a strip's rows into the box: how(y) 0 as they are, 1 mixed (logs, by share), 2 only where there is no data yet
     const place = (g, how) => {
