@@ -12,7 +12,8 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
   (subject, stain, sample, model, depth) and the mode the page shows;
 - the image layers (from the DANDI archive);
 - for an image from **Open data**: the asset ids, in their order, with the dandiset, the pixel size and what is known about
-  each plane. The page that opens the link asks the archive for the files again and checks that they are the same;
+  each plane. The page that opens the link asks the archive for the files again and checks that they are the same. An image
+  from your computer cannot be in a link: the page says so and offers a project file, which names the files and their folder;
 - every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);

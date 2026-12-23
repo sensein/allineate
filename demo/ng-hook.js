@@ -448,7 +448,7 @@ async function computePy(P) {                                                   
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
-{ const t = installTrace({ core, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -756,11 +756,17 @@ window.__hwNg.setImage = async (info) => {
   if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
   await traceApi.rescale();
 };
-/** the opened image on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
+/** the image opened from files that is on screen (its id), and the plane the view is at */
+const fileOnScreen = () => { const l = core && core.layers().find((q) => q.type === 'image' && q.visible !== false), v = l && volumeIdOf(layerSourceUrl(l) || ''), id = v && v.which === 'vol' ? v.id.split('.')[0] : null; return id && fileVolumes.has(id) ? id : null; };
+const planeZ = () => Math.floor(core.position()[core.dimensionNames().indexOf('z')] ?? 0);
+const lookAtPlane = () => { try { const id = fileOnScreen(); if (id) fileVolumes.look(id, planeZ()); } catch (e) { /* the layers are being rebuilt */ } };   // the plane on screen is read before its neighbors
+viewer.navigationState.position.changed.add(lookAtPlane); viewer.layerManager.layersChanged.add(lookAtPlane);
+/** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
-  const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = [...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError);
+  const id = fileOnScreen(), plane = id && fileVolumes.problem(id, planeZ());
+  const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = plane ? plane.why : (!id && ([...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError) || [])[1]?.lastError);
   const drawn = l && l.layer ? [...l.layer.renderLayers] : [], parts = drawn.map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
-  return parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad[1].lastError) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
+  return plane && plane.lasting ? { error: plane.why } : parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
 };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };

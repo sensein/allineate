@@ -35,7 +35,7 @@ What is saved:
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
-| Sources | The DANDI 000108 zarr assets the view reads (subject, stain, sample, session). The image data itself is not copied. |
+| Sources | The DANDI assets the view reads (for 000108: subject, stain, sample, session). For images on your computer: their folder's name, and each file's path in it, size and checksum. The image data itself is not copied. |
 | Who and when | The time of saving and the annotator name, as this page knows them. Nothing checks them: treat them as what the file claims. |
 
 ## Load
