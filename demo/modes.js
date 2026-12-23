@@ -3328,7 +3328,7 @@ function installStructures(o) {
     const all = outlinedPlanes(s);
     if (v.normal !== madeShape(s).axis || all.length < 2) return stepPlane(d);
     const now2 = v.mid[v.normal];
-    const to = d > 0 ? all.find((z) => z > now2 + 0.5) : all.findLast((z) => z < now2 - 0.5);
+    const to = d > 0 ? all.find((z) => z > now2 + 0.5) : all.filter((z) => z < now2 - 0.5).pop();
     if (to !== void 0) toPlane(to);
   }
   const goMade = () => {
