@@ -346,7 +346,7 @@ check('B: the editor shows the code in Workbench', await B.page.isVisible('#pyco
 // the shapes in Annotate's regions list, marked as loaded from a file
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
 await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
-const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.querySelector('.region-go').textContent));
+const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.textContent));
 check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
   JSON.stringify(rowsB));
 t0 = Date.now();
