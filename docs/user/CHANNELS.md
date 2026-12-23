@@ -76,7 +76,7 @@ In strip mode, each channel is the same strip (chunk) of its stain.
 | --- | --- |
 | stain check boxes | add or remove the stains of this acquisition as channels |
 | **Gray / Fire / Red-green / Composite** | [presets](#presets) |
-| **additive blending** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
+| **Add the channels up** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
 | color swatch | the channel's color (any color) |
 | **S** | solo: show only this channel; click again to end the solo |
 | **M** | mute: hide this channel |
@@ -97,7 +97,7 @@ same color, window and gamma; edits made there show up in the panel within a sec
 
 ## Presets
 
-A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns additive blending on and keeps each
+A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns **Add the channels up** on and keeps each
 channel's window, gamma and opacity.
 
 | Preset | What it shows |
@@ -118,8 +118,8 @@ The composite palette starts with green and magenta, which stay distinct for peo
 ends (click **S** again, or apply a preset). Muting the soloed channel ends the solo. The panel's title shows the channels
 and `(solo)` while one is soloed.
 
-With additive blending (the default) Neuroglancer adds the channels' colors: where YO (green) and NN (magenta) are both
-bright, the image is white. With additive blending off, each channel is drawn over the ones before it with its opacity, as
+With **Add the channels up** (the default) Neuroglancer adds the channels' colors: where YO (green) and NN (magenta) are both
+bright, the image is white. With it off, each channel is drawn over the ones before it with its opacity, as
 Neuroglancer does for any stack of image layers.
 
 ## Automatic window
