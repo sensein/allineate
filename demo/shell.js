@@ -137,6 +137,11 @@ function unsaved(next) {
   const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
   return out;
 }
+/** what "Save project" would keep of the work on screen and no file holds yet: shapes, Neuroglancer's annotations, corrected facts */
+function unsavedCount() {
+  const h = hook(); if (!h || !h.ready) return 0;
+  try { const t = h.trace && h.trace.unsaved(), notes = savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0); } catch (e) { return 0; }
+}
 let answer = () => {};                                                          // settles the question that is open
 $('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
 $('leave').onclose = () => answer($('leave').returnValue === 'go');              // Escape: stay
@@ -852,58 +857,71 @@ $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
 
-// ---- the regions list (issue #149): every shape, with its label (and source badge), kind, plane and author; per row show /
-// hide, recolor, relabel (the current label), rename (free text) and delete; a click on a row moves the view to its plane.
+// ---- the list of annotations (issue #149): one short row per shape with its color, label, plane and stain, whether it is saved, a box to
+// show it and a button to delete it. A click on a row goes to the shape and chooses it; the chosen row also has what else is known, Relabel
+// (the current label) and Rename (free text). A shape chosen in the image, or just drawn, marks its row.
 // Built with createElement / textContent only (labels and authors can come from links and files).
 const AXIS_PLANE = { z: 'x-y', y: 'x-z', x: 'y-z' };
-let regionsSig = '';
+const node = (tag, className, text = '', props = {}) => Object.assign(document.createElement(tag), { className, textContent: text, ...props });
+let regionsSig = '', chosenRow = '';
+/** the stain a shape was drawn on: of its image in a stack, else of the slab on screen */
+const stainOf = (r) => { const im = current && current.image; return im ? (r.axis === 'z' && im.planes && im.planes[r.plane] && im.planes[r.plane].contrast) || '' : (current && current.at.stain) || ''; };
+const goToShape = (r) => traceDo(async (tt) => {
+  if (tt.hold()) return;                                                         // a shape is being drawn: the plane stays
+  if (window.__modes) window.__modes.lookAlong(r.axis); tt.goTo(r.id); tt.choose(r.id);
+});
 function regionRow(r) {
-  const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0';
-  const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
-  go.type = 'button'; go.className = 'region-go'; go.title = r.planes[0] === r.planes[1] ? 'Go to its plane' : `Go to its plane. The shape counts for the planes ${r.axis} ${r.planes.join(' to ')}`;
-  badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
-  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane}${r.planes[1] - r.planes[0] > 6 || (!r.drawnHere && r.planes[1] > r.planes[0]) ? ` (${r.planes.join(' to ')})` : ''}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
-  go.append(badge, ' ' + r.label.text, meta);
-  go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
-  const tools = document.createElement('div'); tools.className = 'region-tools';
-  const shown = document.createElement('input'), lab = document.createElement('label'); shown.type = 'checkbox'; shown.checked = !r.hidden; shown.className = 'region-shown';
+  const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0'; if (r.chosen) li.setAttribute('aria-current', 'true');
+  const stain = stainOf(r), thick = r.planes[1] - r.planes[0] > 6 || (!r.drawnHere && r.planes[1] > r.planes[0]) ? ` (${r.planes.join(' to ')})` : '';
+  const go = node('button', 'region-go', '', { type: 'button', title: `${r.label.text}: go to it${r.planes[0] === r.planes[1] ? '' : `. It fills the planes ${r.axis} ${r.planes.join(' to ')}`}` });
+  go.append(node('span', 'region-label', r.label.source === 'list' ? r.label.text.replace(/_/g, ' ') : r.label.text), ' ', node('span', 'region-meta', `${r.axis} ${r.plane}${thick}${stain ? ' · ' + stain : ''}`)); go.onclick = () => goToShape(r);
+  const shown = node('input', 'region-shown', '', { type: 'checkbox', checked: !r.hidden, title: 'Show it in this view (files keep it either way)' }); shown.setAttribute('aria-label', `Show ${r.label.text}`);
   shown.onchange = () => traceDo(async (tt) => { tt.setHidden(r.id, !shown.checked); });
-  lab.append(shown, 'shown');
-  const color = document.createElement('input'); color.type = 'color'; color.value = r.color; color.className = 'region-color'; color.title = 'Outline color'; color.setAttribute('aria-label', 'outline color');
+  const color = node('input', 'region-color', '', { type: 'color', value: r.color, title: 'Color of the outline' }); color.setAttribute('aria-label', 'outline color');
   color.onchange = () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'color', color: color.value }); });
-  const btn = (text, cls, f, title = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = cls; if (title) b.title = title; b.onclick = f; return b; };
-  const relabel = btn('Relabel', 'region-relabel', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: currentLabel() }); }), 'Give it the current label (Trace regions, Label)');
+  const btn = (text, cls, f, title) => Object.assign(node('button', cls, text, { type: 'button', title }), { onclick: f });
+  const tools = node('div', 'region-tools');
+  const relabel = btn('Relabel', 'region-relabel', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: currentLabel() }); }), 'Give it the label chosen for new shapes');
   const rename = btn('Rename', 'region-rename', () => {
-    const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'region-name'; inp.value = r.label.text; inp.maxLength = 256; inp.setAttribute('aria-label', 'new name');
+    const inp = node('input', 'region-name', '', { type: 'text', value: r.label.text, maxLength: 256 }); inp.setAttribute('aria-label', 'new name');
     inp.onkeydown = (ev) => {
       if (ev.key === 'Escape') { renderRegions(true); return; }
       if (ev.key !== 'Enter') return;
       const l = textLabel(inp.value, r.cls); if (!l) return;
       traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: l }); }).then(() => renderRegions(true));
     };
-    tools.replaceChildren(inp); inp.focus();
-  }, 'Rename it (a free-text label)');
-  const del = btn('Delete', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }));
-  if (r.filling) { li.dataset.filling = '1'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane} · being filled … · ${r.author || 'anonymous'}`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
-  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: cannot be edited yet'; }
-  tools.append(lab, color, relabel, rename, del); li.append(go, tools);
+    tools.replaceChildren(inp); inp.focus(); inp.select();
+  }, 'Type a name of your own');
+  const del = btn('×', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }), 'Delete it (Ctrl or Cmd + Z brings it back)'); del.setAttribute('aria-label', `Delete ${r.label.text}`);
+  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'Loaded from a file: cannot be edited yet'; }
+  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
+  const state = node('span', 'region-saved', r.saved ? '' : '●', { title: r.saved ? 'Saved' : 'Not saved yet' }); state.setAttribute('role', 'img'); state.setAttribute('aria-label', state.title); state.dataset.saved = r.saved ? '1' : '0';
+  if (r.filling) { li.dataset.filling = '1'; go.lastChild.textContent = `${r.axis} ${r.plane} · being filled …`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
+  tools.append(more, relabel, rename); li.append(color, go, state, shown, del, tools);
   return li;
 }
 function renderRegions(force = false) {
   const t = traceApi(); if (!t || !t.regions) return;
-  if (!force && document.activeElement && document.activeElement.classList.contains('region-name')) return;   // someone is typing a name
-  const all = t.regions(), q = $('regions-filter').value.trim(), here = $('regions-plane').value === 'here';
+  const list = $('regions-list'), at = document.activeElement;
+  if (!force && at && at.classList.contains('region-name')) return;             // someone is typing a name
+  const all = t.regions(), q = $('regions-filter').value.trim(), here = $('regions-plane').value === 'here', now = all.find((r) => r.chosen);
   const rows = all.filter((r) => (!here || r.here) && (!q || matchScore(r.label.text, q) > 0 || (r.label.term || '').toLowerCase().includes(q.toLowerCase())));
-  const sig = JSON.stringify([rows, all.length]); if (!force && sig === regionsSig) return; regionsSig = sig;
-  $('regions-list').replaceChildren(...rows.map((r) => regionRow(r)));
-  $('regions-count').textContent = all.length ? `${rows.length} of ${all.length} shapes` : 'No shapes yet: draw one in Trace regions.';
+  const sig = JSON.stringify([rows.map((r) => ({ ...r, here: 0, stain: stainOf(r) })), all.length]); if (!force && sig === regionsSig) return; regionsSig = sig;
+  const held = list.contains(at) ? [at.closest('li').dataset.id, at.classList[0]] : null;   // the control that has the keyboard keeps it
+  list.replaceChildren(...rows.map((r) => regionRow(r)));
+  if (held) { const li = [...list.children].find((x) => x.dataset.id === held[0]), el = li && li.querySelector('.' + held[1]); if (el) el.focus({ preventScroll: true }); }
+  $('regions-find').hidden = all.length < 6 && !q && !here;
+  $('regions-count').textContent = !all.length ? 'None yet. Choose a label below, then draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
+  $('regions-n').textContent = all.length ? String(all.length) : '';
+  const id = now ? now.id : ''; if (id !== chosenRow) { chosenRow = id; const li = list.querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }
 }
 $('regions-filter').oninput = () => renderRegions(true);
 $('regions-plane').onchange = () => renderRegions(true);
-setInterval(() => { if ($('regionspanel').open) renderRegions(); }, 500);
+const listNow = () => { if ($('regionspanel').open) renderRegions(); };
+setInterval(listNow, 500);
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); t.listen(listNow); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
@@ -1028,7 +1046,7 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
-window.__shell = { toggleEven, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
