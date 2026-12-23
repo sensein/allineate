@@ -1285,18 +1285,21 @@ function buildExplore(d) {
   }
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample] && "measured";
+    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
     const subs = /* @__PURE__ */ new Map();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
     const all = [...subs.values()];
     const measured = all.filter((l) => l.some((s) => placed(s) === "measured"));
     const stated = all.filter((l) => !measured.includes(l) && l.some((s) => placed(s) === "stated"));
+    const counted = (n) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"}`;
     const names = (l) => l.length > 4 ? `${l.length} subjects` : l.map((x) => x[0].sub).join(", ");
-    const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s) => !placed(s)).length]).filter(([, n]) => n).map(([x, n]) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"} of ${x}`).join(" and ");
+    const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s) => !placed(s)).length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x}`).join(" and ");
     const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
+    const beside = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
     const known = [
       measured.length ? `Measured for ${names(measured)}.` : "",
+      beside && `${beside[0].toUpperCase()}${beside.slice(1)}`,
       stated.length ? `As the data state it for ${names(stated)}.` : "",
       tail && `${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.`
     ];
@@ -1309,6 +1312,7 @@ function buildExplore(d) {
     about.textContent = one ? [one.license && `License: ${one.license}.`, one.citation && `Cite: ${one.citation}`].filter(Boolean).join(" ") : "";
     about.title = about.textContent;
     about.hidden = !about.textContent;
+    intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
   function renderList() {
     sayDataset();
@@ -1455,7 +1459,7 @@ function buildExplore(d) {
     }
     const now = here();
     if (now && !stepping && !(failedAt && failedAt === now.key)) {
-      if (asked && now.key !== asked.key) chosen = "";
+      if (asked && (now.key !== asked.key || now.stain !== asked.stain)) chosen = "";
       asked = now;
     }
     const from = asked;
@@ -1515,7 +1519,7 @@ function buildExplore(d) {
     const got = await Promise.all(
       index.map(
         (x) => get(x.entries).then((j) => parseEntries(j, x.id)).catch((e) => {
-          d.log(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`, "error");
+          tell(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`);
           return null;
         })
       )

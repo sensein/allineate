@@ -68,7 +68,7 @@ check('a link with a dataset opens the list of that dataset', await until(p, () 
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
 check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections.', await p.textContent('#hw-ex-dataset'));
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
-check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-status')), await p.textContent('#hw-status'));
+check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
 
 // 2. what only Neuroglancer opens
 const ng = await p.$$eval('#hw-ex-list .hw-ex-card[data-stain="DAPI"]', (l) => l.map((e) => ({ thumb: e.querySelector('a.hw-ex-thumb')?.href, link: e.querySelector('.hw-ex-out a')?.href, rel: e.querySelector('.hw-ex-out a')?.rel, text: e.querySelector('.hw-ex-out')?.textContent, open: !!e.querySelector('.hw-ex-open') })));
@@ -96,6 +96,7 @@ const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.p
 check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
 const q = await fresh(link);
 check('... and opens the image with the thumbnails of that dataset beside it, the current one marked', await shows(q, 3) && await q.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwList === 'thumbs') && await until(q, () => document.querySelectorAll('#hw-ex-list > li').length === 4 && document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/3', null, 30000), await q.evaluate(() => JSON.stringify([document.body.dataset.hwMode, document.body.dataset.hwList, document.querySelectorAll('#hw-ex-list > li').length])));
+check('what the list says about the image is not taken for a change by the link', !(await visible(q, '#imagenote')));
 check('the width that the person chose is not changed by it', await q.evaluate(() => localStorage.getItem('hw-explore-panel')) === null); await q.screenshot({ path: path.join(SHOTS, 'explore_datasets_link.png') }); await q.context().close();
 
 // 6. a filter that the list does not have

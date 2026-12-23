@@ -20,6 +20,7 @@ import {
 } from './folder.js';
 import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
 import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
+import { listedFacts } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
@@ -906,7 +907,16 @@ export function installOpenData(o: OpenDataOptions) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
-    const n = renamedPlanes(s, files);
+    let n = renamedPlanes(s, files);
+    if (n && !local)
+      n = renamedPlanes(
+        s,
+        files,
+        await listedFacts(
+          new URL('collections/', import.meta.url).href,
+          files.map((f) => f.dandi?.asset ?? ''),
+        ),
+      );
     const one = n === 1;
     const other = n
       ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`

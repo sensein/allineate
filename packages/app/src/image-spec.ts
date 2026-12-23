@@ -12,7 +12,7 @@ import {
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
 import { assetOf, folderFiles, getJson, type Get, type Listed } from './dandi.js';
-import { guessFacts } from './facts.js';
+import { guessFacts, type Facts } from './facts.js';
 import { folderOf } from './side-files.js';
 
 export interface SpecAsset {
@@ -163,13 +163,16 @@ export async function filesOfSpec(s: { files: readonly SpecAsset[] }, get: Get =
 
 /** a note that says how the pixel size is known */
 const SIZE_NOTE = /^Pixel size: /;
-/** How many planes a spec gives another section or contrast than the name of their file does. */
-export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[]): number =>
+/** How many planes a spec gives another section or contrast than the name of their file does, or `listed`: what the site's own lists say. */
+export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[], listed: readonly (Facts | undefined)[] = []): number =>
   s.planes?.length === files.length
     ? files.filter((f, i) => {
         const path = f.dandi?.path ?? f.local?.path ?? f.name;
         const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
-        const [section, contrast] = [own.sample ?? guess.section, own.contrast ?? guess.contrast];
+        const [section, contrast] = [
+          listed[i]?.section ?? own.sample ?? guess.section,
+          listed[i]?.contrast ?? own.contrast ?? guess.contrast,
+        ];
         const p = s.planes![i]!;
         return (section !== undefined && p.section !== section) || (contrast !== undefined && p.contrast !== contrast);
       }).length

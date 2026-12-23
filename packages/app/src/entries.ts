@@ -124,3 +124,23 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
   });
   return { entries, dropped: rows.length - entries.length };
 }
+
+/** What the lists of the site say about these assets, one by one; undefined for those they do not have. `base`: the folder of index.json. */
+export async function listedFacts(base: string, assets: readonly string[]): Promise<(Facts | undefined)[]> {
+  const get = async (file: string): Promise<unknown> => {
+    const r = await fetch(new URL(file, base).href);
+    return r.ok ? r.json() : null;
+  };
+  const found = new Map<string, Facts>();
+  try {
+    const all = await Promise.all(
+      parseIndex(await get('index.json'))
+        .map(async (d) => parseEntries(await get(d.entries), d.id).entries)
+        .map((p) => p.catch(() => [])),
+    );
+    for (const e of all.flat()) if ('assets' in e.open && e.open.assets.length === 1) found.set(e.open.assets[0]!.asset, e.facts);
+  } catch {
+    /* no lists: nothing is said */
+  }
+  return assets.map((a) => found.get(a));
+}

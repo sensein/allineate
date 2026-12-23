@@ -708,6 +708,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       : '';
     about.title = about.textContent;
     about.hidden = !about.textContent;
+    intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
   }
   function renderList() {
     sayDataset();
@@ -957,7 +958,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         get(x.entries)
           .then((j) => parseEntries(j, x.id))
           .catch((e: unknown) => {
-            d.log(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`, 'error');
+            tell(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`);
             return null;
           }),
       ),
