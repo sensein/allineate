@@ -393,6 +393,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/annotate_test.mjs
       # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4

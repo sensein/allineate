@@ -10,6 +10,7 @@ import {
   defaultPairing,
   encodeModes,
   newSession,
+  opensOnStains,
   pairingFor,
   pairingOf,
   paletteKeys,
@@ -143,13 +144,31 @@ describe('Compare', () => {
   it('pairs A = image and labels, B = image and model results by default, and only names layers that exist', () => {
     expect(defaultPairing(LAYERS)).toEqual({
       a: ['slab (10 strips, stitched)', 'trace: regions', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs', 'allineate cells'],
+      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs'], // the cells are hidden
     });
     expect(pairingFor({ a: ['gone', 'python blobs'], b: ['trace outlines'], link: [] }, LAYERS)).toEqual({
       a: ['python blobs'],
       b: ['trace outlines'],
     });
     expect(pairingFor({ a: ['gone'], b: [], link: [] }, LAYERS)).toEqual(defaultPairing(LAYERS));
+  });
+});
+
+describe('Compare opens on two stains', () => {
+  const YO = { name: 'YO slab', type: 'image' };
+  const NN = { name: 'NN slab', type: 'image', visible: false };
+  const CH = [
+    { stain: 'YO', layer: 'YO slab' },
+    { stain: 'NN', layer: 'NN slab' },
+  ];
+  it('when there are two, and no result to compare', () => {
+    expect(opensOnStains([YO, NN], CH)).toBe(true);
+    expect(opensOnStains([YO, NN, { name: 'trace: regions', type: 'segmentation' }], CH)).toBe(true);
+    expect(opensOnStains([YO], CH.slice(0, 1))).toBe(false);
+    expect(opensOnStains([YO, NN, { name: 'allineate cells', type: 'segmentation' }], CH)).toBe(false);
+  });
+  it('and a hidden stain is on neither side of the plain pairing', () => {
+    expect(defaultPairing([YO, NN])).toEqual({ a: ['YO slab'], b: ['YO slab'] });
   });
 });
 
