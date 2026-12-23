@@ -204,6 +204,8 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
    already show and hide each one, so the manager's own stain boxes (which add and remove channels) are left out */
 #hw-ex-chanslot #chanpanel { margin-top:8px; border-top:1px solid var(--line); }
 #hw-explore-view:has(#hw-ex-channels > label + label) #hw-ex-chanslot :is(#ch-stains, .ch-intro) { display:none; }
+/* a sample that came with a link has one box above and all its stains in the manager: one row of boxes, the manager's */
+#hw-explore-view:has(#ch-stains label + label):not(:has(#hw-ex-channels > label + label)) #hw-ex-channels { display:none; }
 
 /* Compare (#151): what it is for, presets, and the empty state */
 #hw-cmp-explain, .hw-presets-wrap, #hw-cmp-empty { grid-column:1 / -1; margin:0; }
