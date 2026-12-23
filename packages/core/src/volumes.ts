@@ -141,19 +141,31 @@ export const zarrSourceUrl = (which: VolumeKind, id: string, base: string, token
 
 /**
  * What a stitched slab's voxels hold: the stored counts (false), the counts with even illumination ('even', issue #236), or the
- * counts of the former seam correction (true). The page no longer offers the last one; links made with it still open.
+ * counts of the former seam correction (true). 'joined' is even illumination with the strips at corrected places, the sharper one
+ * where two overlap (issue #295, join.ts): what the page shows with the corrections on. Views saved before that hold 'even', and
+ * keep the places as the archive states them. The page no longer offers `true` and 'even'; links made with them still open.
  */
-export type SlabValues = boolean | 'even';
+export type SlabValues = boolean | 'even' | 'joined';
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~e` (even) or `~s` (seams). */
+/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined), `~e` (even) or `~s` (seams). */
 export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
-  return ids.join('+') + (values === 'even' ? '~e' : values ? '~s' : '');
+  return ids.join('+') + (values === 'joined' ? '~j' : values === 'even' ? '~e' : values ? '~s' : '');
+}
+
+/** The strips and values of a stitched slab's volume id; `joined` (always with `even`) only where it holds */
+export interface SlabId {
+  ids: string[];
+  seams: boolean;
+  even: boolean;
+  joined?: true;
 }
 
 /** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
-export function parseSlabId(id: string): { ids: string[]; seams: boolean; even: boolean } | null {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
-  return m ? { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: m[2] === '~e' } : null;
+export function parseSlabId(id: string): SlabId | null {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sej])?$/);
+  if (!m) return null;
+  const joined = m[2] === '~j';
+  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined || m[2] === '~e', ...(joined ? { joined } : {}) };
 }
 
 /** The URL of a stitched slab with other values; URLs that are not a stitched slab stay as they are. */

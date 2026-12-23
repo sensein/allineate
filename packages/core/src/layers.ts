@@ -181,6 +181,8 @@ export interface ImageSource {
   ids: string[];
   virtual: boolean;
   seams: boolean;
+  /** the strips at corrected places, joined as the page shows them (issue #295); absent: as the archive places them */
+  joined?: true;
 }
 
 /** The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. */
@@ -193,9 +195,10 @@ export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSour
     const file = v && v.which === 'vol' ? parseFileVolumeAddress(v.id) : null; // an image opened from files
     if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
-    // even illumination is for looking only: models and Python read the stored counts, so it is not part of the source (#236)
+    // even illumination is for looking only: models and Python read the counts without it, so it is not part of the source (#236).
+    // Places are: a result must lie on the tissue that the person sees
     // key order matters: the object is part of the run parameters encoded in segmentation volume ids
-    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams, ...(slab.joined ? { joined: true as const } : {}) };
   }
   const txt = JSON.stringify(L.source);
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''))];

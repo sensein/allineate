@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Strips of a slab are joined where they fit together (issue #295)
+
+With even illumination on, a slab shows its strips at measured places, and the sharper of two strips where they overlap. The overlaps
+were blurred before, because the archive states many places wrongly by about 0.05 mm per strip. Links and project files saved before
+this keep the places they were made with; the note under the switch offers the new ones. See [STRIPS.md](models/STRIPS.md).
+
 ### Virtual volumes are served by the tab that opened them (page tokens, issue #73)
 
 Every virtual volume URL (the stitched slab, model segmentations, painted labels) now names the Neuroglancer tab that
