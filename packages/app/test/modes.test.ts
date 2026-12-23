@@ -336,3 +336,13 @@ describe('Neuroglancer layout helpers', () => {
     expect(layers.map((l) => l.visible)).toEqual([true, false]);
   });
 });
+
+describe("Explore's groups and order in a link (issue #272)", () => {
+  it('are carried when they are not the default, and anything unknown is dropped', () => {
+    expect(encodeModes(newSession())).not.toHaveProperty('explore');
+    const s = { ...newSession(), explore: { group: ['contrast', 'region'], order: 'date' } };
+    expect(decodeModes(encodeModes(s), '').session.explore).toEqual(s.explore);
+    const odd = { explore: { group: ['contrast', 'contrast', '__proto__', 7, 'subject', 'region'], order: 'size' } };
+    expect(decodeModes(odd, '').session.explore).toEqual({ group: ['contrast', 'subject'], order: 'position' });
+  });
+});
