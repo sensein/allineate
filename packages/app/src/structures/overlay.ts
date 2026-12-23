@@ -109,6 +109,24 @@ export function boxOf(rings: readonly Pair[][]): { min: Pair; max: Pair } {
   return { min, max };
 }
 
+/** How thick a drawn shape is: of a band its width, of a disc its radius; of a line, which has none, a tenth of its extent. */
+export function thickness(rings: readonly Pair[][], closed: boolean): number {
+  if (!closed) {
+    const { min, max } = boxOf(rings);
+    return Math.max(max[0] - min[0], max[1] - min[1]) / 10;
+  }
+  let [area, border] = [0, 0];
+  for (const r of rings) {
+    let sum = 0;
+    r.forEach((p, i) => {
+      const q = r[(i + 1) % r.length]!;
+      sum += p[0] * q[1] - q[0] * p[1];
+      border += Math.hypot(q[0] - p[0], q[1] - p[1]);
+    });
+    area += Math.abs(sum) / 2;
+  }
+  return border ? (2 * area) / border : 0;
+}
 export interface Overlay {
   /** what to draw; the chosen structure stands out */
   set(shapes: readonly DrawnShape[], chosen: string | null): void;

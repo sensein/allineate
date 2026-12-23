@@ -442,7 +442,7 @@ export function wrongSlab(im: SlabImage, o: OpenedSlab): string | null {
   if (size.some((d) => !(d <= 0.005)))
     return `the set gives a voxel of ${im.voxel.join(' x ')} um, the slab has ${o.voxel.map((v) => +v.toFixed(4)).join(' x ')} um`;
   for (const [stain, ids] of Object.entries(im.stains)) {
-    const on = o.strips[stain];
+    const on = Object.hasOwn(o.strips, stain) ? o.strips[stain] : undefined;
     if (!on) return `it has no stain ${stain}`;
     const other = on.filter((id) => !ids.includes(id));
     const gone = ids.filter((id) => !on.includes(id) && !o.leftOut.includes(id));
@@ -498,6 +498,8 @@ export interface SeenView extends Depth {
   values?: string;
   /** false: the picture was still getting sharper */
   loaded?: boolean;
+  /** how sharp the picture was: the voxel size of the finest level that was there all over the view; null when none was yet */
+  picture_voxel?: number | null;
   /** false: the outlines were hidden */
   outlines?: boolean;
 }
@@ -510,7 +512,11 @@ export interface Answer {
   shown: { version: number; label: ShapeLabel };
   /** when the name or the outline was answered last; empty before the first of them */
   at: string;
-  /** when anything of this was changed last, a comment included */
+  /** what orders two copies: the last change of the judgment (name, outline, right name), and of the comment. Always later than the change
+   * before it, so with a clock that was set back it can be later than `at`. */
+  judged: string;
+  commented: string;
+  /** the later of the two */
   changed: string;
   seconds: number;
   view: SeenView | null;
@@ -532,14 +538,36 @@ export const newAnswers = (now: string, reviewer = ''): Answers => ({ reviewer, 
 export const isDone = (a: Answer | undefined): boolean => !!a && a.name !== null && (a.name === 'not there' || a.outline !== null);
 
 export type AnswerPatch = Partial<Pick<Answer, 'name' | 'outline' | 'correct_label' | 'comment'>>;
+/** now, or just after the change that this one replaces: another computer's clock may be ahead, and the later change must stay the later one */
+function after(now: string, was: string | undefined): string {
+  if (!was || was < now) return now;
+  const t = Date.parse(was) + 1;
+  return Number.isFinite(t) && t < 253402300800000 ? new Date(t).toISOString() : now;
+}
+const latest = (a: string, b: string): string => (a > b ? a : b);
+const sameLabel = (a: ShapeLabel | null, b: ShapeLabel | null) => a?.text === b?.text && a?.term === b?.term;
+/** something that was said is not said any more */
+const replaced = (was: Answer, next: Answer): boolean =>
+  (was.name !== null && was.name !== next.name) ||
+  (was.outline !== null && was.outline !== next.outline) ||
+  (was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label));
+const EARLIER = 50;
+const withoutEarlier = (a: Answer): Answer => {
+  const q = { ...a };
+  delete q.earlier;
+  return q;
+};
 /**
  * The answers with one structure changed. Only an answer about the name or the outline sets `at` and `view`: a comment written later says
- * nothing about what was on the screen at the answer. A finished answer that is changed is kept in `earlier`, so that it leaves a trace, and
- * what the person thought before the maker's notes is not lost.
+ * nothing about what was on the screen at the answer. A judgment that is replaced is kept in `earlier`, so that it leaves a trace, and what
+ * the person thought before the maker's notes is not lost.
  */
 export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: string; view: SeenView | null; seconds: number }): Answers {
   const was = a.by[s.id];
-  const judged = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
+  const looked = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
+  const judges = patch.name !== undefined || patch.outline !== undefined || patch.correct_label !== undefined;
+  const judged = judges ? after(at.now, was?.judged) : (was?.judged ?? '');
+  const commented = patch.comment !== undefined ? after(at.now, was?.commented) : (was?.commented ?? '');
   const next: Answer = {
     structure: s.id,
     name: was?.name ?? null,
@@ -548,27 +576,57 @@ export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: 
     comment: was?.comment ?? '',
     ...patch,
     shown: { version: shownVersion(s).version, label: s.label },
-    at: judged ? at.now : (was?.at ?? ''),
-    changed: at.now,
+    at: looked ? at.now : (was?.at ?? ''),
+    judged,
+    commented,
+    changed: latest(judged, commented),
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
-    view: judged ? at.view : (was?.view ?? null),
+    view: looked ? at.view : (was?.view ?? null),
+    ...((judges ? s.id in a.notesSeen : was?.after_notes) ? { after_notes: true as const } : {}),
   };
   if (next.name === 'not there') next.outline = null;
   if (next.name === 'right') next.correct_label = null;
-  if (s.id in a.notesSeen) next.after_notes = true;
-  const earlier = [...(was?.earlier ?? [])];
-  if (was && isDone(was) && (was.name !== next.name || was.outline !== next.outline)) {
-    const old = { ...was };
-    delete old.earlier;
-    earlier.push(old);
-  }
-  if (earlier.length) next.earlier = earlier.slice(-50);
+  const earlier = [...(was?.earlier ?? []), ...(was && replaced(was, next) ? [withoutEarlier(was)] : [])];
+  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
   return { ...a, by: { ...a.by, [s.id]: next } };
 }
-/** Two copies of the answers of one person, from two tabs or a file: of each structure the one that was changed last. */
+/** which judgment this is: the same one has the same key in every copy */
+const judgmentKey = (a: Answer) => JSON.stringify([a.judged, a.name, a.outline, a.correct_label?.text, a.correct_label?.term]);
+/**
+ * Two copies of the answer for one structure. The judgment (name, outline, right name) and the comment are joined apart, of each the later
+ * one. A judgment that loses and is not merely a step on the way to one that is kept goes into `earlier`.
+ */
+function joinAnswer(a: Answer, b: Answer): Answer {
+  const [ka, kb] = [judgmentKey(a), judgmentKey(b)];
+  const [won, lost] = a.judged > b.judged || (a.judged === b.judged && ka >= kb) ? [a, b] : [b, a];
+  const said = a.commented > b.commented || (a.commented === b.commented && a.comment >= b.comment) ? a : b;
+  const chain = new Map<string, Answer>();
+  for (const q of [...(a.earlier ?? []), ...(b.earlier ?? [])]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  chain.delete(judgmentKey(won));
+  if (ka !== kb && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
+    chain.set(judgmentKey(lost), withoutEarlier(lost));
+  const earlier = [...chain.values()].sort((p, q) => (p.judged < q.judged ? -1 : p.judged > q.judged ? 1 : 0)).slice(-EARLIER);
+  return {
+    structure: won.structure,
+    name: won.name,
+    outline: won.outline,
+    correct_label: won.correct_label,
+    comment: said.comment,
+    shown: won.shown,
+    at: won.at,
+    judged: won.judged,
+    commented: said.commented,
+    changed: latest(won.judged, said.commented),
+    seconds: Math.max(a.seconds, b.seconds),
+    view: won.view,
+    ...(won.after_notes ? { after_notes: true as const } : {}),
+    ...(earlier.length ? { earlier } : {}),
+  };
+}
+/** Two copies of the answers of one person, from two tabs or a file, structure by structure. Whichever comes first, the result is the same. */
 export function mergeAnswers(a: Answers, b: Answers): Answers {
   const by = { ...a.by };
-  for (const [id, x] of Object.entries(b.by)) if (!by[id] || x.changed > by[id]!.changed) by[id] = x;
+  for (const [id, x] of Object.entries(b.by)) by[id] = by[id] ? joinAnswer(by[id], x) : x;
   const notesSeen = { ...b.notesSeen };
   for (const [id, t] of Object.entries(a.notesSeen)) if (!notesSeen[id] || t < notesSeen[id]!) notesSeen[id] = t;
   return { reviewer: a.reviewer || b.reviewer, started: b.started && b.started < a.started ? b.started : a.started, by, notesSeen };
@@ -662,7 +720,9 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
         label: sanitizeLabel(shown.label) ?? known.get(v.structure)!.label,
       },
       at: s(v.at, 60),
-      changed: s(v.changed, 60) || s(v.at, 60),
+      judged: s(v.judged, 60),
+      commented: s(v.commented, 60),
+      changed: s(v.changed, 60),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view:
         view && c && AXES.includes(view.axis as Axis)
@@ -675,6 +735,7 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
               stains: Array.isArray(view.stains) ? view.stains.filter((q): q is string => typeof q === 'string').slice(0, 50) : [],
               ...(typeof view.values === 'string' ? { values: view.values.slice(0, 20) } : {}),
               ...(typeof view.loaded === 'boolean' ? { loaded: view.loaded } : {}),
+              ...(isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {}),
               ...(typeof view.outlines === 'boolean' ? { outlines: view.outlines } : {}),
             }
           : null,

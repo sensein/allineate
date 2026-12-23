@@ -1,7 +1,7 @@
 // The review of labeled structures (issue #288): reading a set from somebody else, the answers, links, terms, and where outlines fall.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { crossings, onPlane, panelView, toPixels } from '../src/structures/overlay.js';
+import { crossings, onPlane, thickness, panelView, toPixels } from '../src/structures/overlay.js';
 import {
   answer,
   exportAnswers,
@@ -126,6 +126,8 @@ describe('the slab on screen', () => {
     ...o,
   });
   it('is the one of the set', () => expect(wrongSlab(im, on())).toBeNull());
+  it('has no stain with the name of something every object has', () =>
+    expect(wrongSlab({ ...im, stains: { constructor: [YO[0]!] } } as never, on())).toContain('no stain constructor'));
   it('may leave out strips that the page knows and does not use', () => {
     expect(wrongSlab(im, on({ strips: { YO: YO.slice(1), NN, LEC }, leftOut: [YO[0]!] }))).toBeNull();
   });
@@ -252,15 +254,60 @@ describe('answers', () => {
     const only = answer(newAnswers('t0'), s0, { comment: 'x' }, moved).by.granule!;
     expect([only.at, only.view]).toEqual(['', null]);
   });
-  it('joins the answers of two tabs: of each structure the later one', () => {
+  it('joins the answers of two tabs, whichever comes first', () => {
     const one = answer(answer(newAnswers('t0', 'Ann'), s0, { name: 'right' }, at('t1')), s1, { name: 'wrong' }, at('t5'));
     const two = answer(answer(newAnswers('t0'), s0, { name: "can't tell" }, at('t3')), s1, { name: 'right' }, at('t2'));
     for (const m of [mergeAnswers(one, two), mergeAnswers(two, one)]) {
       expect([m.by.granule!.name, m.by.polymorphic!.name, m.reviewer]).toEqual(["can't tell", 'wrong', 'Ann']);
+      expect([m.by.granule!.earlier!.map((q) => q.name), m.by.polymorphic!.earlier!.map((q) => q.name)]).toEqual([['right'], ['right']]);
+      expect(mergeAnswers(mergeAnswers(m, one), two)).toEqual(m);
     }
-    // a comment is a change too, whatever the time of the answer
-    const later = answer(one, s0, { comment: 'x' }, at('t9'));
-    expect(mergeAnswers(two, later).by.granule!.comment).toBe('x');
+  });
+  it('two windows on one structure: a judgment in one and a comment in the other are both kept', () => {
+    const one = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t1'));
+    const two = answer(newAnswers('t0'), s0, { comment: 'x' }, at('t2'));
+    for (const m of [mergeAnswers(one, two), mergeAnswers(two, one)]) {
+      expect(m.by.granule).toMatchObject({
+        name: 'right',
+        outline: 'right',
+        comment: 'x',
+        at: 't1',
+        judged: 't1',
+        commented: 't2',
+        view: VIEW,
+      });
+      expect(m.by.granule!.earlier).toBeUndefined();
+    }
+  });
+  it('two windows on one structure: the judgment that loses stays in `earlier`, the steps to a judgment do not', () => {
+    const base = answer(newAnswers('t0'), s0, { name: 'right' }, at('t1'));
+    const one = answer(base, s0, { outline: 'right' }, at('t2'));
+    const two = answer(newAnswers('t0'), s0, { name: "can't tell", outline: "can't tell" }, at('t3'));
+    for (const m of [mergeAnswers(one, two), mergeAnswers(two, one), mergeAnswers(mergeAnswers(base, two), one)]) {
+      expect(m.by.granule!.name).toBe("can't tell");
+      expect(m.by.granule!.earlier!.map((q) => [q.name, q.outline]).filter((q) => q[1])).toEqual([['right', 'right']]);
+    }
+    expect(mergeAnswers(base, one).by.granule!.earlier).toBeUndefined();
+    expect(mergeAnswers(one, base)).toEqual(one);
+  });
+  it('a change is later than the one it replaces, also when the clock of another computer was ahead', () => {
+    const ahead = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right', comment: 'a' }, at('2026-01-01T10:03:00.000Z'));
+    const changed = answer(ahead, s0, { outline: 'off' }, at('2026-01-01T10:00:00.000Z'));
+    expect(changed.by.granule).toMatchObject({ at: '2026-01-01T10:00:00.000Z', judged: '2026-01-01T10:03:00.001Z' });
+    const said = answer(changed, s0, { comment: 'b' }, at('2026-01-01T10:00:05.000Z'));
+    for (const m of [mergeAnswers(ahead, said), mergeAnswers(said, ahead)]) {
+      expect([m.by.granule!.outline, m.by.granule!.comment, m.by.granule!.earlier!.map((q) => q.outline)]).toEqual(['off', 'b', ['right']]);
+    }
+  });
+  it('a right name that is replaced stays in `earlier`; a comment after the notes does not mark the judgment', () => {
+    const name = (text: string) => ({ source: 'text' as const, text });
+    let a = answer(newAnswers('t0'), s0, { name: 'wrong', outline: 'off', correct_label: name('hilus') }, at('t1'));
+    a = { ...a, notesSeen: { granule: 't2' } };
+    a = answer(a, s0, { comment: 'x' }, at('t3'));
+    expect(a.by.granule!.after_notes).toBeUndefined();
+    a = answer(a, s0, { correct_label: name('CA3') }, at('t4'));
+    expect(a.by.granule).toMatchObject({ after_notes: true, correct_label: name('CA3') });
+    expect(a.by.granule!.earlier!.map((q) => q.correct_label?.text)).toEqual(['hilus']);
   });
   it('goes to the next one without an answer, and says when there is none', () => {
     const ids = ['a', 'b', 'c'];
@@ -401,6 +448,17 @@ describe('where an outline falls', () => {
     const s = { at: 7.2, shown: [5, 9] as [number, number] };
     expect([7.5, 8.5, 9.5].map((z) => onPlane(s, z))).toEqual(['on', 'near', null]);
     expect(onPlane({ at: 7.2, shown: null }, 8.5)).toBeNull();
+  });
+  it('is as thick as a band is wide and as a disc has a radius', () => {
+    const band = [[0, 0], [0, 500], [20, 500], [20, 0]] as [number, number][]; // prettier-ignore
+    const disc = Array.from({ length: 90 }, (_, i): [number, number] => [
+      40 * Math.cos((i * Math.PI) / 45),
+      40 * Math.sin((i * Math.PI) / 45),
+    ]);
+    expect(thickness([band], true)).toBeCloseTo(19.2, 1);
+    expect(thickness([band, band], true)).toBeCloseTo(19.2, 1);
+    expect(thickness([disc], true)).toBeCloseTo(40, 0);
+    expect(thickness([[[0, 0], [30, 200]]], false)).toBe(20); // prettier-ignore
   });
   it('cuts through an outline with a hole', () => {
     const sq = (r: number): [number, number][] => [

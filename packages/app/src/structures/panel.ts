@@ -4,7 +4,7 @@
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
 import { byId, download, h } from '../modes/dom.js';
-import { boxOf, createOverlay, onPlane, type DrawnShape, type Overlay, type OverlayViewer } from './overlay.js';
+import { boxOf, createOverlay, onPlane, thickness, type DrawnShape, type Overlay, type OverlayViewer } from './overlay.js';
 import {
   AXES,
   IN_PLANE,
@@ -244,12 +244,20 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!f || !set) return;
     try {
       const a = readAnswers(await f.text(), set, sha);
+      const [mine, theirs] = [answers?.reviewer.trim() ?? '', a.reviewer.trim()];
+      if (
+        answers &&
+        Object.keys(answers.by).length &&
+        mine.toLowerCase() !== theirs.toLowerCase() &&
+        !confirm(`This file holds the answers of ${theirs || 'somebody without a name'}, not of ${mine || 'you'}. Mix them with yours?`)
+      )
+        return;
       const before = Object.keys(answers?.by ?? {}).length;
       answers = answers ? mergeAnswers(answers, a) : a;
       saved = false;
       if (answers.reviewer) reviewer.value = answers.reviewer;
       const fresh = Object.keys(answers.by).length - before;
-      answersSaid = `${Object.keys(a.by).length} answers were read, ${fresh} of them new. Of each structure the later answer counts.`;
+      answersSaid = `${Object.keys(a.by).length} answers were read, ${fresh} of them new. The later answer counts; the other one stays in the file.`;
       await keep();
       render();
     } catch (e) {
@@ -651,7 +659,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       complain(problems);
       return false;
     }
-    flushComment();
+    flush();
+    clearTerm();
     if (!mayDrop()) return false;
     await writing;
     const hash = sum ?? (await sha256Of(text));
@@ -759,7 +768,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       do {
         more_ = false;
         if (sha !== id || !answers) break;
-        const goingIn = new Map([...pendingIds].map((q) => [q, answers!.by[q]]));
+        const goingIn = new Map<string, Answer | undefined>();
         try {
           await keepReview(id, (now_): KeptReview => {
             let all = answers!;
@@ -774,8 +783,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
               answers = all;
               saved = false;
               renderList();
-              if (!right.contains(document.activeElement)) renderRight();
+              if (document.activeElement !== comment && document.activeElement !== search) renderRight();
             }
+            goingIn.clear(); // a write that is tried again
+            for (const q of pendingIds) goingIn.set(q, answers!.by[q]);
             const p = progress(of, all, showing);
             return {
               sha256: id,
@@ -788,6 +799,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             };
           });
           kept = true;
+          if (goingIn.size) windows_?.postMessage(id);
           for (const [q, a] of goingIn) if (sha === id && answers?.by[q] === a) pendingIds.delete(q);
           if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
@@ -800,12 +812,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     writing = write();
     return writing;
   }
-  // another tab may have gone on with this review
+  // another window may go on with this review: it says so, and this one reads what is new (and says nothing itself, having nothing new)
+  const windows_ = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('allineate-review');
+  windows_?.addEventListener('message', (e) => {
+    if (set && e.data === sha) void keep();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && set) void keep();
   });
   function close() {
-    flushComment();
+    flush();
+    clearTerm();
     if (!mayDrop()) return;
     goes++;
     quiet(false);
@@ -829,7 +846,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
   async function saveFile() {
     if (!set || !answers) return;
-    flushComment();
+    flush();
     await keep(); // with what another tab answered
     if (!set || !answers) return;
     const who = (answers.reviewer || 'answers').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
@@ -855,7 +872,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   // ------------------------------------------------------------ the image
   const signText = h('p', { role: 'status' });
   const signBtn = h('button', { type: 'button', id: 'hw-sign-again', onclick: () => tryAgain() }, 'Try again');
-  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, signBtn);
+  const skipBtn = h('button', { type: 'button', id: 'hw-sign-skip', onclick: () => goNext() }, 'Skip');
+  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, signBtn, skipBtn);
+  let nothing = false; // no picture for a long time
   let failed = '';
   function tryAgain() {
     const s = byIdOf(chosen);
@@ -873,30 +892,83 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ? ''
         : why
           ? `This is not the image of the set: ${why}. Its structures are left out.`
-          : failed || 'Loading the picture...';
+          : failed || (nothing ? 'There is no picture yet. The connection may be slow.' : 'Loading the picture...');
     sign.hidden = !text;
-    signBtn.hidden = !why && !failed;
+    signBtn.hidden = !why && !failed && !nothing;
+    skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text) signText.textContent = text;
   }
-  /** a first picture of the image is there, at any sharpness */
-  const pictured = (): boolean => {
+  const PATIENCE = 30_000;
+  /** the counts of loaded chunks that Neuroglancer makes for each level when it draws a layer */
+  interface LevelCounts {
+    frameNumber: number;
+    numBins: number;
+    spatialScales: Map<number, number>;
+    value: ArrayLike<number>;
+  }
+  const levelCounts = (): LevelCounts[] => {
+    const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
+    const all = (o.core()?.viewer.layerManager?.managedLayers ?? []) as unknown as {
+      name: string;
+      visible: boolean;
+      layer?: { renderLayers?: { renderScaleHistogram?: LevelCounts }[] } | null;
+    }[];
+    return all
+      .filter((m) => m.visible && on.has(m.name))
+      .flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+  };
+  const framesDrawn = (): Map<LevelCounts, number> => {
     try {
-      const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
-      type Part = { layerChunkProgressInfo?: { numVisibleChunksAvailable: number } };
-      const all = (o.core()?.viewer.layerManager?.managedLayers ?? []) as unknown as {
-        name: string;
-        visible: boolean;
-        layer?: { renderLayers?: Part[] } | null;
-      }[];
-      return all.some(
-        (m) =>
-          m.visible &&
-          on.has(m.name) &&
-          (m.layer?.renderLayers ?? []).some((p) => (p.layerChunkProgressInfo?.numVisibleChunksAvailable ?? 0) > 0),
-      );
+      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
     } catch {
-      return false;
+      return new Map();
     }
+  };
+  /**
+   * How sharp the picture is: the voxel size (in the viewer's unit) of the finest level that is there all over the view, null when none is.
+   * With `before`, only what was drawn after that counts: the frame before belongs to another view.
+   */
+  function pictureNow(before?: Map<LevelCounts, number>): { voxel: number | null; good(need: number): boolean } {
+    const layers: { have: number; asked: number }[] = [];
+    try {
+      for (const q of levelCounts()) {
+        if (!q.spatialScales.size && q.frameNumber < 0) continue; // a layer that draws nothing in a cross-section
+        let [have, asked] = [Infinity, Infinity];
+        if (before?.get(q) !== q.frameNumber)
+          for (const [voxel, row] of q.spatialScales) {
+            let [here, missing] = [0, 0];
+            for (let k = 0; k < q.numBins; k++) {
+              here += q.value[row * q.numBins * 2 + k]!;
+              missing += q.value[row * q.numBins * 2 + q.numBins + k]!;
+            }
+            if (here && !missing) have = Math.min(have, voxel);
+            asked = Math.min(asked, voxel);
+          }
+        layers.push({ have, asked });
+      }
+    } catch {
+      /* the frame is starting */
+    }
+    const worst = layers.length ? Math.max(...layers.map((l) => l.have)) : Infinity;
+    return {
+      voxel: Number.isFinite(worst) ? worst : null,
+      // the viewer asks for no finer level than the screen can show
+      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01),
+    };
+  }
+  /** the size of a voxel of the image along an axis, in the viewer's unit */
+  const scaleOf = (k: Axis): number => {
+    const space = o.core()?.viewer.coordinateSpace.value as { names: readonly string[]; scales?: ArrayLike<number> } | undefined;
+    return space?.scales?.[space.names.indexOf(k)] ?? 0;
+  };
+  /** the voxel size at which the structure can be judged: a quarter of its thickness, and at most four pixels of the screen */
+  const voxelFor = (s: Structure): number => {
+    const m = madeShape(s);
+    const [a, b] = IN_PLANE[m.axis].map(scaleOf) as Pair;
+    const v = overlay?.o.view();
+    const pixel = v ? Math.hypot(...AXES.map((k) => v.right[k] * scaleOf(k))) : Infinity;
+    const rings = m.rings.map((r) => r.map(([p, q]): Pair => [p * a, q * b]));
+    return Math.min(thickness(rings, m.closed) / 4, pixel * 4);
   };
   /** where the slab on screen lies in the brain, when that is known */
   const frameNow = (): { f: SlabFrame; all: Frames } | null => {
@@ -971,14 +1043,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   async function choose(id: string | null, again = false) {
     const s = byIdOf(id);
     if (!s || !set) return;
-    flushComment();
+    flush();
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
+      clearTerm(); // what was typed is about the one before
       [clock, clockAt] = [0, 0];
       picture = false;
     }
-    late = false;
+    late = nothing = false;
     failed = '';
     chosen = s.id;
     const im = imageOf(s);
@@ -1049,14 +1122,27 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (me !== goes) return;
     drawOutlines();
     render();
-    // no answer before there is something to see: two frames for the new view to be asked for, then its first part
-    await wait(120);
-    for (let k = 0; k < 250 && !pictured(); k++) {
-      if (me !== goes) return;
+    // no answer before the picture is sharp enough for this structure. After half a minute with a coarse one that one will do, and the page
+    // and the file say so; without any picture there is no answer.
+    const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s)];
+    let coarse = 0; // since when there is any picture
+    for (;;) {
       await wait(100);
+      if (me !== goes) return;
+      const waited = performance.now() - start;
+      // a view that is the one before is not drawn again
+      const now_ = pictureNow(sharp() || waited > 5000 ? undefined : before);
+      if (now_.good(need)) break;
+      if (now_.voxel !== null) coarse ||= performance.now();
+      late = !!coarse && performance.now() - coarse > PATIENCE;
+      if (late) break;
+      const none = !coarse && waited > PATIENCE;
+      if (nothing !== none) {
+        nothing = none;
+        renderSign();
+      }
     }
-    if (me !== goes) return;
-    late = !pictured();
+    nothing = false;
     picture = true;
     render();
   }
@@ -1231,6 +1317,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const im = imageOf(s);
     const r = (x: number, n = 1) => +x.toFixed(n);
     const perPx = Math.hypot(...AXES.map((k) => v.right[k] * unitOf(k)));
+    const at_ = pictureNow().voxel;
+    const metre = scaleOf(q);
     const flat = im.voxel[AXES.indexOf(a)] === null || im.unit === 'pixel';
     return {
       image: placeOf(s).image,
@@ -1241,6 +1329,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       stains: im.kind === 'slab' ? stainsOn() : [],
       ...(shell.imageShown ? { values: shell.imageShown } : {}),
       loaded: sharp(),
+      picture_voxel: at_ !== null && metre ? +((at_ / metre) * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id),
     };
   }
@@ -1264,11 +1353,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   function say(patch: AnswerPatch) {
     if (!canAnswer()) return;
     put(patch);
+    if (!takesName(answers?.by[chosen ?? ''])) clearTerm();
     render();
     if (patch.name === 'wrong') search.focus();
   }
   function goNext() {
-    flushComment();
+    flush();
     const ids = showable();
     const to = nextOpen(ids, answers!, chosen);
     if (to && to !== chosen) return void choose(to);
@@ -1321,7 +1411,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       put({ comment: text });
     }
   }
-  window.addEventListener('pagehide', flushComment);
+  /** what is typed and not taken over yet: the comment, and a name that was not picked in the list */
+  function flush() {
+    flushComment();
+    flushTerm();
+  }
+  window.addEventListener('pagehide', flush);
   comment.onkeydown = (e) => {
     if (e.key === 'Escape' && !e.isComposing) comment.blur(); // back to the keys of the page
   };
@@ -1331,6 +1426,20 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   };
 
   // ------------------------------------------------------------ the right name
+  let termFor: string | null = null; // the structure that the text in the field is about
+  function clearTerm() {
+    termFor = null;
+    search.value = '';
+    results.replaceChildren();
+  }
+  /** a name that was typed and not picked counts as typed */
+  function flushTerm() {
+    const text = search.value.trim().replace(/\s+/g, ' ').slice(0, 256);
+    const a = chosen === null ? undefined : answers?.by[chosen];
+    if (termFor === null || termFor !== chosen || text.length < 2 || !a || !takesName(a)) return;
+    if (a.correct_label?.text !== text) put({ correct_label: { source: 'text', text } });
+  }
+  const takesName = (a: Answer | undefined) => a?.name === 'wrong' || a?.name === 'not there';
   function renderTerms() {
     const q = search.value.trim();
     if (!lists) {
@@ -1343,9 +1452,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     const hits = searchTerms(lists ?? [], q);
     const pick = (l: ShapeLabel) => () => {
-      search.value = '';
+      clearTerm();
       say({ correct_label: l });
-      results.replaceChildren();
       corrected.focus({ preventScroll: true }); // the next keys are answers again, and a screen reader says the name
     };
     const row = (main: string, sub: string, l: ShapeLabel) =>
@@ -1368,14 +1476,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         : 'This site has no list of terms. Type the name in your own words.';
   }
   search.onfocus = renderTerms;
-  search.oninput = renderTerms;
+  search.oninput = () => {
+    termFor = chosen;
+    renderTerms();
+  };
   search.onkeydown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       results.querySelector('button')?.click();
     } else if (e.key === 'Escape') {
-      search.value = '';
-      results.replaceChildren();
+      clearTerm();
       search.blur();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -1545,7 +1655,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     q2.classList.toggle('hw-off', a?.name === 'not there');
     for (const b of [both, unsure, ...nameBtns.values()]) b.disabled = !can;
     both.setAttribute('aria-pressed', String(a?.name === 'right' && a.outline === 'right'));
-    nameBox.hidden = a?.name !== 'wrong' && a?.name !== 'not there';
+    nameBox.hidden = !takesName(a);
     (nameBox.querySelector('label') as HTMLElement).textContent =
       a?.name === 'not there' ? 'What is there instead? (optional)' : 'What is it?';
     const c = a?.correct_label;
@@ -1770,7 +1880,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       applySides();
       if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)!), shell.current)) void choose(chosen);
       if (active) return;
-      flushComment();
+      flush();
       quiet(false);
     },
     key,

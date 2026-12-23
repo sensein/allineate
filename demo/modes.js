@@ -2448,7 +2448,7 @@ function wrongSlab(im, o) {
   if (size3.some((d) => !(d <= 5e-3)))
     return `the set gives a voxel of ${im.voxel.join(" x ")} um, the slab has ${o.voxel.map((v) => +v.toFixed(4)).join(" x ")} um`;
   for (const [stain, ids] of Object.entries(im.stains)) {
-    const on = o.strips[stain];
+    const on = Object.hasOwn(o.strips, stain) ? o.strips[stain] : void 0;
     if (!on) return `it has no stain ${stain}`;
     const other = on.filter((id) => !ids.includes(id));
     const gone = ids.filter((id) => !on.includes(id) && !o.leftOut.includes(id));
@@ -2477,9 +2477,26 @@ var NAME_ANSWERS = ["right", "some", "wrong", "not there", "can't tell"];
 var OUTLINE_ANSWERS = ["right", "some", "off", "can't tell"];
 var newAnswers = (now, reviewer = "") => ({ reviewer, started: now, by: {}, notesSeen: {} });
 var isDone = (a2) => !!a2 && a2.name !== null && (a2.name === "not there" || a2.outline !== null);
+function after(now, was) {
+  if (!was || was < now) return now;
+  const t = Date.parse(was) + 1;
+  return Number.isFinite(t) && t < 2534023008e5 ? new Date(t).toISOString() : now;
+}
+var latest = (a2, b) => a2 > b ? a2 : b;
+var sameLabel = (a2, b) => a2?.text === b?.text && a2?.term === b?.term;
+var replaced = (was, next) => was.name !== null && was.name !== next.name || was.outline !== null && was.outline !== next.outline || was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label);
+var EARLIER = 50;
+var withoutEarlier = (a2) => {
+  const q = { ...a2 };
+  delete q.earlier;
+  return q;
+};
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
-  const judged = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
+  const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
+  const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
+  const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
+  const commented = patch.comment !== void 0 ? after(at.now, was?.commented) : was?.commented ?? "";
   const next = {
     structure: s.id,
     name: was?.name ?? null,
@@ -2488,26 +2505,51 @@ function answer(a2, s, patch, at) {
     comment: was?.comment ?? "",
     ...patch,
     shown: { version: shownVersion(s).version, label: s.label },
-    at: judged ? at.now : was?.at ?? "",
-    changed: at.now,
+    at: looked ? at.now : was?.at ?? "",
+    judged,
+    commented,
+    changed: latest(judged, commented),
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
-    view: judged ? at.view : was?.view ?? null
+    view: looked ? at.view : was?.view ?? null,
+    ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {}
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
-  if (s.id in a2.notesSeen) next.after_notes = true;
-  const earlier = [...was?.earlier ?? []];
-  if (was && isDone(was) && (was.name !== next.name || was.outline !== next.outline)) {
-    const old = { ...was };
-    delete old.earlier;
-    earlier.push(old);
-  }
-  if (earlier.length) next.earlier = earlier.slice(-50);
+  const earlier = [...was?.earlier ?? [], ...was && replaced(was, next) ? [withoutEarlier(was)] : []];
+  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
+}
+var judgmentKey = (a2) => JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]);
+function joinAnswer(a2, b) {
+  const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
+  const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
+  const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
+  const chain = /* @__PURE__ */ new Map();
+  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  chain.delete(judgmentKey(won));
+  if (ka !== kb && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
+    chain.set(judgmentKey(lost), withoutEarlier(lost));
+  const earlier = [...chain.values()].sort((p, q) => p.judged < q.judged ? -1 : p.judged > q.judged ? 1 : 0).slice(-EARLIER);
+  return {
+    structure: won.structure,
+    name: won.name,
+    outline: won.outline,
+    correct_label: won.correct_label,
+    comment: said.comment,
+    shown: won.shown,
+    at: won.at,
+    judged: won.judged,
+    commented: said.commented,
+    changed: latest(won.judged, said.commented),
+    seconds: Math.max(a2.seconds, b.seconds),
+    view: won.view,
+    ...won.after_notes ? { after_notes: true } : {},
+    ...earlier.length ? { earlier } : {}
+  };
 }
 function mergeAnswers(a2, b) {
   const by2 = { ...a2.by };
-  for (const [id, x] of Object.entries(b.by)) if (!by2[id] || x.changed > by2[id].changed) by2[id] = x;
+  for (const [id, x] of Object.entries(b.by)) by2[id] = by2[id] ? joinAnswer(by2[id], x) : x;
   const notesSeen = { ...b.notesSeen };
   for (const [id, t] of Object.entries(a2.notesSeen)) if (!notesSeen[id] || t < notesSeen[id]) notesSeen[id] = t;
   return { reviewer: a2.reviewer || b.reviewer, started: b.started && b.started < a2.started ? b.started : a2.started, by: by2, notesSeen };
@@ -2570,7 +2612,9 @@ function readAnswers(text3, set, sha256) {
         label: sanitizeLabel(shown.label) ?? known.get(v.structure).label
       },
       at: s(v.at, 60),
-      changed: s(v.changed, 60) || s(v.at, 60),
+      judged: s(v.judged, 60),
+      commented: s(v.commented, 60),
+      changed: s(v.changed, 60),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view: view && c && AXES.includes(view.axis) ? {
         image: s(view.image, 100),
@@ -2581,6 +2625,7 @@ function readAnswers(text3, set, sha256) {
         stains: Array.isArray(view.stains) ? view.stains.filter((q) => typeof q === "string").slice(0, 50) : [],
         ...typeof view.values === "string" ? { values: view.values.slice(0, 20) } : {},
         ...typeof view.loaded === "boolean" ? { loaded: view.loaded } : {},
+        ...isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {},
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
       } : null,
       ...v.after_notes === true ? { after_notes: true } : {}
@@ -2706,6 +2751,23 @@ function boxOf(rings) {
         if (p[k] > max[k]) max[k] = p[k];
       }
   return { min, max };
+}
+function thickness(rings, closed) {
+  if (!closed) {
+    const { min, max } = boxOf(rings);
+    return Math.max(max[0] - min[0], max[1] - min[1]) / 10;
+  }
+  let [area, border] = [0, 0];
+  for (const r of rings) {
+    let sum = 0;
+    r.forEach((p, i) => {
+      const q = r[(i + 1) % r.length];
+      sum += p[0] * q[1] - q[0] * p[1];
+      border += Math.hypot(q[0] - p[0], q[1] - p[1]);
+    });
+    area += Math.abs(sum) / 2;
+  }
+  return border ? 2 * area / border : 0;
 }
 function createOverlay(viewer, doc) {
   let shapes = [];
@@ -3229,12 +3291,15 @@ function installStructures(o) {
     if (!f || !set) return;
     try {
       const a2 = readAnswers(await f.text(), set, sha);
+      const [mine, theirs] = [answers?.reviewer.trim() ?? "", a2.reviewer.trim()];
+      if (answers && Object.keys(answers.by).length && mine.toLowerCase() !== theirs.toLowerCase() && !confirm(`This file holds the answers of ${theirs || "somebody without a name"}, not of ${mine || "you"}. Mix them with yours?`))
+        return;
       const before = Object.keys(answers?.by ?? {}).length;
       answers = answers ? mergeAnswers(answers, a2) : a2;
       saved = false;
       if (answers.reviewer) reviewer.value = answers.reviewer;
       const fresh = Object.keys(answers.by).length - before;
-      answersSaid = `${Object.keys(a2.by).length} answers were read, ${fresh} of them new. Of each structure the later answer counts.`;
+      answersSaid = `${Object.keys(a2.by).length} answers were read, ${fresh} of them new. The later answer counts; the other one stays in the file.`;
       await keep();
       render2();
     } catch (e) {
@@ -3608,7 +3673,8 @@ Cancel, and press "Save my answers" to keep them.`
       complain(problems);
       return false;
     }
-    flushComment();
+    flush();
+    clearTerm();
     if (!mayDrop()) return false;
     await writing;
     const hash = sum ?? await sha256Of(text3);
@@ -3704,7 +3770,7 @@ Cancel, and press "Save my answers" to keep them.`
       do {
         more_ = false;
         if (sha !== id || !answers) break;
-        const goingIn = new Map([...pendingIds].map((q) => [q, answers.by[q]]));
+        const goingIn = /* @__PURE__ */ new Map();
         try {
           await keepReview(id, (now_) => {
             let all = answers;
@@ -3718,8 +3784,10 @@ Cancel, and press "Save my answers" to keep them.`
               answers = all;
               saved = false;
               renderList();
-              if (!right.contains(document.activeElement)) renderRight();
+              if (document.activeElement !== comment && document.activeElement !== search) renderRight();
             }
+            goingIn.clear();
+            for (const q of pendingIds) goingIn.set(q, answers.by[q]);
             const p = progress2(of, all, showing);
             return {
               sha256: id,
@@ -3732,6 +3800,7 @@ Cancel, and press "Save my answers" to keep them.`
             };
           });
           kept2 = true;
+          if (goingIn.size) windows_?.postMessage(id);
           for (const [q, a2] of goingIn) if (sha === id && answers?.by[q] === a2) pendingIds.delete(q);
           if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
@@ -3744,11 +3813,16 @@ Cancel, and press "Save my answers" to keep them.`
     writing = write();
     return writing;
   }
+  const windows_ = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("allineate-review");
+  windows_?.addEventListener("message", (e) => {
+    if (set && e.data === sha) void keep();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && set) void keep();
   });
   function close() {
-    flushComment();
+    flush();
+    clearTerm();
     if (!mayDrop()) return;
     goes++;
     quiet(false);
@@ -3771,7 +3845,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   async function saveFile() {
     if (!set || !answers) return;
-    flushComment();
+    flush();
     await keep();
     if (!set || !answers) return;
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
@@ -3795,7 +3869,9 @@ Cancel, and press "Save my answers" to keep them.`
   }
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
-  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, signBtn);
+  const skipBtn = h("button", { type: "button", id: "hw-sign-skip", onclick: () => goNext() }, "Skip");
+  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, signBtn, skipBtn);
+  let nothing = false;
   let failed = "";
   function tryAgain() {
     const s = byIdOf(chosen);
@@ -3808,21 +3884,63 @@ Cancel, and press "Save my answers" to keep them.`
   function renderSign() {
     const s = byIdOf(chosen);
     const why = s && refused.get(imageOf(s));
-    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || "Loading the picture...";
+    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text3;
-    signBtn.hidden = !why && !failed;
+    signBtn.hidden = !why && !failed && !nothing;
+    skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
   }
-  const pictured = () => {
+  const PATIENCE = 3e4;
+  const levelCounts = () => {
+    const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
+    const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
+    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+  };
+  const framesDrawn = () => {
     try {
-      const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
-      const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
-      return all.some(
-        (m) => m.visible && on.has(m.name) && (m.layer?.renderLayers ?? []).some((p) => (p.layerChunkProgressInfo?.numVisibleChunksAvailable ?? 0) > 0)
-      );
+      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
     } catch {
-      return false;
+      return /* @__PURE__ */ new Map();
     }
+  };
+  function pictureNow(before) {
+    const layers = [];
+    try {
+      for (const q of levelCounts()) {
+        if (!q.spatialScales.size && q.frameNumber < 0) continue;
+        let [have, asked] = [Infinity, Infinity];
+        if (before?.get(q) !== q.frameNumber)
+          for (const [voxel, row] of q.spatialScales) {
+            let [here, missing] = [0, 0];
+            for (let k = 0; k < q.numBins; k++) {
+              here += q.value[row * q.numBins * 2 + k];
+              missing += q.value[row * q.numBins * 2 + q.numBins + k];
+            }
+            if (here && !missing) have = Math.min(have, voxel);
+            asked = Math.min(asked, voxel);
+          }
+        layers.push({ have, asked });
+      }
+    } catch {
+    }
+    const worst = layers.length ? Math.max(...layers.map((l) => l.have)) : Infinity;
+    return {
+      voxel: Number.isFinite(worst) ? worst : null,
+      // the viewer asks for no finer level than the screen can show
+      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01)
+    };
+  }
+  const scaleOf = (k) => {
+    const space = o.core()?.viewer.coordinateSpace.value;
+    return space?.scales?.[space.names.indexOf(k)] ?? 0;
+  };
+  const voxelFor = (s) => {
+    const m = madeShape(s);
+    const [a2, b] = IN_PLANE[m.axis].map(scaleOf);
+    return thickness(
+      m.rings.map((r) => r.map(([p, q]) => [p * a2, q * b])),
+      m.closed
+    ) / 4;
   };
   const frameNow = () => {
     const s = byIdOf(chosen);
@@ -3890,14 +4008,15 @@ Cancel, and press "Save my answers" to keep them.`
   async function choose(id, again2 = false) {
     const s = byIdOf(id);
     if (!s || !set) return;
-    flushComment();
+    flush();
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
+      clearTerm();
       [clock, clockAt] = [0, 0];
       picture = false;
     }
-    late = false;
+    late = nothing = false;
     failed = "";
     chosen = s.id;
     const im = imageOf(s);
@@ -3965,13 +4084,24 @@ Cancel, and press "Save my answers" to keep them.`
     if (me !== goes) return;
     drawOutlines();
     render2();
-    await wait(120);
-    for (let k = 0; k < 250 && !pictured(); k++) {
-      if (me !== goes) return;
+    const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s)];
+    let coarse = 0;
+    for (; ; ) {
       await wait(100);
+      if (me !== goes) return;
+      const waited = performance.now() - start;
+      const now_ = pictureNow(sharp() || waited > 5e3 ? void 0 : before);
+      if (now_.good(need)) break;
+      if (now_.voxel !== null) coarse ||= performance.now();
+      late = !!coarse && performance.now() - coarse > PATIENCE;
+      if (late) break;
+      const none = !coarse && waited > PATIENCE;
+      if (nothing !== none) {
+        nothing = none;
+        renderSign();
+      }
     }
-    if (me !== goes) return;
-    late = !pictured();
+    nothing = false;
     picture = true;
     render2();
   }
@@ -4130,6 +4260,8 @@ Cancel, and press "Save my answers" to keep them.`
     const im = imageOf(s);
     const r = (x, n = 1) => +x.toFixed(n);
     const perPx = Math.hypot(...AXES.map((k) => v.right[k] * unitOf(k)));
+    const at_ = pictureNow().voxel;
+    const metre = scaleOf(q);
     const flat = im.voxel[AXES.indexOf(a2)] === null || im.unit === "pixel";
     return {
       image: placeOf(s).image,
@@ -4140,6 +4272,7 @@ Cancel, and press "Save my answers" to keep them.`
       stains: im.kind === "slab" ? stainsOn() : [],
       ...shell.imageShown ? { values: shell.imageShown } : {},
       loaded: sharp(),
+      picture_voxel: at_ !== null && metre ? +(at_ / metre * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id)
     };
   }
@@ -4163,11 +4296,12 @@ Cancel, and press "Save my answers" to keep them.`
   function say(patch) {
     if (!canAnswer()) return;
     put(patch);
+    if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
     render2();
     if (patch.name === "wrong") search.focus();
   }
   function goNext() {
-    flushComment();
+    flush();
     const ids = showable();
     const to = nextOpen(ids, answers, chosen);
     if (to && to !== chosen) return void choose(to);
@@ -4217,7 +4351,11 @@ Cancel, and press "Save my answers" to keep them.`
       put({ comment: text3 });
     }
   }
-  window.addEventListener("pagehide", flushComment);
+  function flush() {
+    flushComment();
+    flushTerm();
+  }
+  window.addEventListener("pagehide", flush);
   comment.onkeydown = (e) => {
     if (e.key === "Escape" && !e.isComposing) comment.blur();
   };
@@ -4225,6 +4363,19 @@ Cancel, and press "Save my answers" to keep them.`
     flushComment();
     render2();
   };
+  let termFor = null;
+  function clearTerm() {
+    termFor = null;
+    search.value = "";
+    results.replaceChildren();
+  }
+  function flushTerm() {
+    const text3 = search.value.trim().replace(/\s+/g, " ").slice(0, 256);
+    const a2 = chosen === null ? void 0 : answers?.by[chosen];
+    if (termFor === null || termFor !== chosen || text3.length < 2 || !a2 || !takesName(a2)) return;
+    if (a2.correct_label?.text !== text3) put({ correct_label: { source: "text", text: text3 } });
+  }
+  const takesName = (a2) => a2?.name === "wrong" || a2?.name === "not there";
   function renderTerms() {
     const q = search.value.trim();
     if (!lists) {
@@ -4237,9 +4388,8 @@ Cancel, and press "Save my answers" to keep them.`
     }
     const hits = searchTerms(lists ?? [], q);
     const pick = (l) => () => {
-      search.value = "";
+      clearTerm();
       say({ correct_label: l });
-      results.replaceChildren();
       corrected.focus({ preventScroll: true });
     };
     const row = (main, sub, l) => h("li", {}, h("button", { type: "button", dataset: { term: l.term ?? "" }, onclick: pick(l) }, h("b", {}, main), h("span", {}, sub)));
@@ -4257,14 +4407,16 @@ Cancel, and press "Save my answers" to keep them.`
       termSay.textContent = lists.length ? `Names from ${lists.map((l) => `${l.prefix} ${l.version} (${l.credit}, ${l.license})`).join(" and ")}, or your own words.` : "This site has no list of terms. Type the name in your own words.";
   }
   search.onfocus = renderTerms;
-  search.oninput = renderTerms;
+  search.oninput = () => {
+    termFor = chosen;
+    renderTerms();
+  };
   search.onkeydown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       results.querySelector("button")?.click();
     } else if (e.key === "Escape") {
-      search.value = "";
-      results.replaceChildren();
+      clearTerm();
       search.blur();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -4417,7 +4569,7 @@ Cancel, and press "Save my answers" to keep them.`
     q2.classList.toggle("hw-off", a2?.name === "not there");
     for (const b of [both, unsure, ...nameBtns.values()]) b.disabled = !can;
     both.setAttribute("aria-pressed", String(a2?.name === "right" && a2.outline === "right"));
-    nameBox.hidden = a2?.name !== "wrong" && a2?.name !== "not there";
+    nameBox.hidden = !takesName(a2);
     nameBox.querySelector("label").textContent = a2?.name === "not there" ? "What is there instead? (optional)" : "What is it?";
     const c = a2?.correct_label;
     corrected.replaceChildren(
@@ -4620,7 +4772,7 @@ Cancel, and press "Save my answers" to keep them.`
       applySides();
       if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)), shell.current)) void choose(chosen);
       if (active) return;
-      flushComment();
+      flush();
       quiet(false);
     },
     key,
