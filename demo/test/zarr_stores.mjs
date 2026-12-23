@@ -15,9 +15,9 @@ function* grid(n) { const p = n.map(() => 0); for (let i = 0; i < count(n); i++)
  * A store. `axes`: OME axes, one per dimension; `shape`: of the finest level; `value(position)`: the value there (position in the order of
  * the axes); `chunk`: the part that is read at once; `shard`: how many of them a shard holds per dimension (v3); `scale`, `place`: of the
  * finest level in the units of the axes (place: the center of the first voxel); `levels`; `halve`: which dimensions get coarser;
- * `version`: of OME-Zarr; `codec`: gzip or none; `damage`: cut every chunk short.
+ * `into`: { name, affine } of another space that a 0.6 file puts the image into; `version`: of OME-Zarr; `codec`: gzip or none; `damage`: cut every chunk short.
  */
-export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape, dtype = 'uint8', value, chunk, shard = null, scale, place = null, levels = 1, halve = axes.map((a) => a.type === 'space'), omero, gzip = true, damage = false, codecName = 'gzip', separator = '/' }) {
+export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape, dtype = 'uint8', value, chunk, shard = null, scale, place = null, levels = 1, halve = axes.map((a) => a.type === 'space'), omero, gzip = true, damage = false, codecName = 'gzip', separator = '/', into = null }) {
   const out = new Map(), put = (k, x) => out.set(k, Buffer.isBuffer(x) ? x : Buffer.from(JSON.stringify(x))), T = ARRAYS[dtype], six = /^0\.6/.test(version);
   const pack = (a) => { let b = Buffer.from(a.buffer, a.byteOffset, a.byteLength); if (gzip) b = zlib.gzipSync(b); return damage ? b.subarray(0, b.length >> 1) : b; };
   let now = { shape, data: null }; const at = (s, p) => p.reduce((i, q, d) => i * s[d] + q, 0);
@@ -49,7 +49,7 @@ export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape
       }
     }
   }
-  const multi = { name: 'made up', datasets, ...(six ? { coordinateSystems: [{ name: 'physical', axes }] } : { axes }) }, ome = { version, multiscales: [multi], ...(omero ? { omero } : {}) };
+  const multi = { name: 'made up', datasets, ...(six ? { coordinateSystems: ['physical', ...(into ? [into.name] : [])].map((name) => ({ name, axes })), ...(into ? { coordinateTransformations: [{ type: 'affine', affine: into.affine, input: { name: 'physical' }, output: { name: into.name } }] } : {}) } : { axes }) }, ome = { version, multiscales: [multi], ...(omero ? { omero } : {}) };
   if (v === 2) { put('.zgroup', { zarr_format: 2 }); put('.zattrs', { multiscales: [{ version, ...multi }], ...(omero ? { omero } : {}) }); }
   else put('zarr.json', { zarr_format: 3, node_type: 'group', attributes: { ome } });
   return out;
