@@ -132,9 +132,9 @@ fill on.
 
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
 `stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
-where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected`, `stated` (as the archive states them; also
-when it is absent) or `mixed`. `params` is free-form, so
-no version changes. Absent: not known, as in every shape drawn before.
+where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.3`),
+`stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
+at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape

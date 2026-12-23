@@ -40,7 +40,7 @@ await page.waitForTimeout(1000);
 const stored = await chunk(page), at = await view(page);
 await setEven(page, true); await page.waitForFunction(() => window.__shell.hook().core.layerSourceUrls().some((u) => u.endsWith('~j')), null, { timeout: 30000 }).catch(() => {});
 const even = await chunk(page); await page.waitForTimeout(2000);
-check('switched on: the chunks change, and no data stays no data (its border moves with the strips)', stored.status === 200 && even.status === 200 && Math.abs(even.mean - stored.mean) > 0.5 && Math.abs(even.zeros / stored.zeros - 1) < 0.05, JSON.stringify({ stored, even }));
+check('switched on: the chunks change, and no data stays no data (its border moves with the strips)', stored.status === 200 && even.status === 200 && Math.abs(even.mean - stored.mean) > 0.5 && Math.abs(even.zeros - stored.zeros) < 2 * 128 * 32, JSON.stringify({ stored, even }));
 check('the view stays where it is', (await view(page)) === at, `${at} -> ${await view(page)}`);
 await page.click('#slabmid'); await page.waitForFunction(() => /^This plane is \d µm/.test(document.getElementById('slabdepth').textContent), null, { timeout: 30000 }).catch(() => {});
 check('"Go to the middle of the slab here" moves the plane there, and says so', /^This plane is \d µm from the middle/.test(await page.textContent('#slabdepth')), await page.textContent('#slabdepth'));
@@ -113,7 +113,7 @@ const pc = await open(`${BASE}index.html?channels=NN`); check('an address that o
 { const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), p8 = await ctx.newPage();
   await ctx.route(/zarr\/[0-9a-f-]{36}\//, (r) => (/\/ng\//.test(r.request().frame().url()) ? r.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : r.continue()));
   await p8.goto(link({ ...SLAB, mode: 'slab', even: true })); t = await note(p8, 'could not be loaded');
-  check('the picture cannot be loaded: the page says so, not that stored values are shown', /picture of NN could not be loaded/.test(t) && !/are shown/.test(t) && (await p8.textContent('#evenstate')) === 'not loaded', t); await ctx.close(); }
+  check('the picture cannot be loaded: the page says so, not that stored values are shown', /picture of NN could not be loaded/.test(t) && !/are shown/.test(t) && (await p8.textContent('#evenstate')) === 'not loaded', `${await p8.textContent('#evenstate')}: ${t}`); await ctx.close(); }
 
 // the site cannot serve the correction for a while: nothing is shown as corrected that is not, and it comes back by itself
 { let down = true;

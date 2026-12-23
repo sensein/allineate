@@ -8,8 +8,10 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 ### Strips of a slab are joined where they fit together (issue #295)
 
 With even illumination on, a slab shows its strips at measured places, and the sharper of two strips where they overlap. The overlaps
-were blurred before, because the archive states many places wrongly by about 0.05 mm per strip. Links and project files saved before
-this keep the places they were made with; the note under the switch offers the new ones. See [STRIPS.md](models/STRIPS.md).
+were blurred before, because the archive states many places wrongly by about 0.05 mm per strip. All stains of a slab share one set of
+places, so they lie on each other. For images from November 2021 on, the voxel height of YO is corrected as well. Shapes, results and
+links record the version of the places; the note under the switch says when they were made with other ones. Shapes drawn before this
+do not move. See [STRIPS.md](models/STRIPS.md).
 
 ### Virtual volumes are served by the tab that opened them (page tokens, issue #73)
 

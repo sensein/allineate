@@ -305,7 +305,7 @@ A link, a project file and (later) a peer message carry a Neuroglancer state tha
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
 
 - **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
-  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~e|~j]` of listed zarrs, `~e` being even illumination, #236, and `~j` that with joined strips, #295; `virtual/seg/<id>` whose run parameters pass
+  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~j]` of listed zarrs, `~j` being even illumination with joined strips, #236, #295; `virtual/seg/<id>` whose run parameters pass
   `checkRunParams`), pointed at this site whatever host the link names (a page token in the path, `virtual/<token>/...`, is
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an

@@ -526,7 +526,7 @@ async function updateEven(h) {
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
   const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
-  placesNow = on.some((s) => s.joined) ? at.map((a) => a.version).find(Boolean) || '' : ''; const places = placesText(on, at, stain, results); if (places) lines.push(places);
+  placesNow = on.some((s) => s.joined) ? at.map((a) => a.version).find(Boolean) || '' : ''; const loaded = (_, i) => !answers[i].failed, places = placesText(on.filter(loaded), at.filter(loaded), stain, results); if (places) lines.push(places);
   if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
   evenSay(lines.join('\n'), slabs);
 }
