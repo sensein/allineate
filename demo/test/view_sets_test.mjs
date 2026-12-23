@@ -58,7 +58,7 @@ const views = async (page) => {
     });
   });
 };
-const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(of.length > 1 ? of.map((s) => s + ' in color') : of); });
+const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : of); });
 const names = (l) => l.map((v) => v.name).join(' | ');
 const own = (page) => page.evaluate(() => window.__shell.hook().core.layers().map((l) => [l.name, l.visible !== false]));
 const info = (page) => page.evaluate(() => window.__shell.hook().sets.info());
@@ -149,8 +149,8 @@ try {
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
-  check('F steps through the stains and round', new Set(seen).size === 3 && seen[0] === seen[3], seen.join(' > ')); await page.context().close();
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
+  check('F steps through the stains and the MRI and round', new Set(seen).size === 4 && seen[0] === seen[4], seen.join(' > ')); await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
