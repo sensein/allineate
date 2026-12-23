@@ -2617,25 +2617,53 @@ function answer(a2, s, patch, at) {
     changed: latest(judged, commented),
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
     view: looked ? at.view : was?.view ?? null,
-    ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {}
+    ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
+    ...!judges && was?.from ? { from: was.from } : {},
+    ...patch.comment === void 0 ? { ...was?.comment_from ? { comment_from: was.comment_from } : {}, ...was?.comment_in ? { comment_in: was.comment_in } : {} } : at.window ? { comment_in: at.window } : {}
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
-  const earlier = [...was?.earlier ?? [], ...was && replaced(was, next) ? [withoutEarlier(was)] : []];
+  const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
   if (earlier.length) next.earlier = earlier.slice(-EARLIER);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
-var judgmentKey = (a2) => JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]);
+var judgmentKey = (a2) => JSON.stringify(
+  a2.name === null && a2.outline === null && !a2.correct_label ? [a2.comment] : [a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]
+);
 function joinAnswer(a2, b) {
   const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
+  const said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
   const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
   const chain = /* @__PURE__ */ new Map();
   for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
   chain.delete(judgmentKey(won));
-  if (ka !== kb && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
+  if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
-  const earlier = [...chain.values()].sort((p, q) => p.judged < q.judged ? -1 : p.judged > q.judged ? 1 : 0).slice(-EARLIER);
+  for (const [k, p] of chain)
+    if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
+      chain.delete(k);
+  const unsaid = said === a2 ? b : a2;
+  chain.delete(JSON.stringify([said.comment]));
+  if (unsaid.comment && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
+    chain.set(JSON.stringify([unsaid.comment]), {
+      structure: unsaid.structure,
+      name: null,
+      outline: null,
+      correct_label: null,
+      comment: unsaid.comment,
+      shown: unsaid.shown,
+      at: "",
+      judged: "",
+      commented: unsaid.commented,
+      changed: unsaid.commented,
+      seconds: 0,
+      view: null,
+      ...unsaid.comment_from ? { comment_from: unsaid.comment_from } : {},
+      ...unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}
+    });
+  const when = (q) => q.judged || q.commented;
+  const earlier = [...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0).slice(-EARLIER);
   return {
     structure: won.structure,
     name: won.name,
@@ -2650,10 +2678,26 @@ function joinAnswer(a2, b) {
     seconds: Math.max(a2.seconds, b.seconds),
     view: won.view,
     ...won.after_notes ? { after_notes: true } : {},
+    ...won.from ? { from: won.from } : {},
+    ...said.comment_from ? { comment_from: said.comment_from } : {},
+    ...said.comment_in ? { comment_in: said.comment_in } : {},
     ...earlier.length ? { earlier } : {}
   };
 }
-function mergeAnswers(a2, b) {
+var samePerson = (a2, b) => a2.trim().toLowerCase() === b.trim().toLowerCase();
+function signed(q, who, among) {
+  const name = (was) => samePerson(was ?? who, among) ? void 0 : was ?? who;
+  const { from, comment_from, earlier, ...rest } = q;
+  const [f, c] = [name(from), name(comment_from)];
+  return {
+    ...rest,
+    ...f && (q.name || q.outline || q.correct_label) ? { from: f } : {},
+    ...c && q.comment ? { comment_from: c } : {},
+    ...earlier ? { earlier: earlier.map((p) => signed(p, who, among)) } : {}
+  };
+}
+function mergeAnswers(a2, b_) {
+  const b = a2.reviewer && b_.reviewer && !samePerson(a2.reviewer, b_.reviewer) ? { ...b_, by: Object.fromEntries(Object.entries(b_.by).map(([id, q]) => [id, signed(q, b_.reviewer, a2.reviewer)])) } : b_;
   const by2 = { ...a2.by };
   for (const [id, x] of Object.entries(b.by)) by2[id] = by2[id] ? joinAnswer(by2[id], x) : x;
   const notesSeen = { ...b.notesSeen };
@@ -2689,6 +2733,7 @@ function exportAnswers(set, sha256, a2, saved, page = { app: "allineate", images
     1
   ) + "\n";
 }
+var TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/;
 function readAnswers(text3, set, sha256) {
   let j;
   try {
@@ -2701,6 +2746,7 @@ function readAnswers(text3, set, sha256) {
   if (of.sha256 !== sha256)
     throw new Error(of.id === set.id ? "these answers are for another version of this set" : "these answers are for another set");
   const s = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+  const t = (v) => typeof v === "string" && TIME.test(v) && Date.parse(v) <= Date.now() + 864e5 ? v : "";
   const known = new Map(set.structures.map((q) => [q.id, q]));
   const one = (v) => {
     if (!isObj2(v) || typeof v.structure !== "string" || !known.has(v.structure)) return null;
@@ -2717,10 +2763,10 @@ function readAnswers(text3, set, sha256) {
         version: Number.isInteger(shown.version) ? shown.version : 0,
         label: sanitizeLabel(shown.label) ?? known.get(v.structure).label
       },
-      at: s(v.at, 60),
-      judged: s(v.judged, 60),
-      commented: s(v.commented, 60),
-      changed: s(v.changed, 60),
+      at: t(v.at),
+      judged: t(v.judged),
+      commented: t(v.commented),
+      changed: t(v.changed),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view: view && c && AXES.includes(view.axis) ? {
         image: s(view.image, 100),
@@ -2734,7 +2780,10 @@ function readAnswers(text3, set, sha256) {
         ...isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {},
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
       } : null,
-      ...v.after_notes === true ? { after_notes: true } : {}
+      ...v.after_notes === true ? { after_notes: true } : {},
+      ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
+      ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
+      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}
     };
   };
   const by2 = {};
@@ -2747,7 +2796,7 @@ function readAnswers(text3, set, sha256) {
   }
   const reviewer = s(j.reviewer, 200);
   const notesSeen = {};
-  for (const [id, t] of Object.entries(isObj2(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(t, 60);
+  for (const [id, at] of Object.entries(isObj2(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(at, 60);
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
@@ -2858,6 +2907,14 @@ function boxOf(rings) {
       }
   return { min, max };
 }
+var within = ([x, y], r) => {
+  let on = false;
+  r.forEach(([ax, ay], i) => {
+    const [bx, by2] = r[(i + 1) % r.length];
+    if (ay > y !== by2 > y && x < ax + (y - ay) * (bx - ax) / (by2 - ay)) on = !on;
+  });
+  return on;
+};
 function thickness(rings, closed) {
   if (!closed) {
     const { min, max } = boxOf(rings);
@@ -2871,7 +2928,8 @@ function thickness(rings, closed) {
       sum += p[0] * q[1] - q[0] * p[1];
       border += Math.hypot(q[0] - p[0], q[1] - p[1]);
     });
-    area += Math.abs(sum) / 2;
+    const inside = rings.filter((o) => o !== r && r[0] && within(r[0], o)).length;
+    area += (inside % 2 ? -1 : 1) * Math.abs(sum) / 2;
   }
   return border ? 2 * area / border : 0;
 }
@@ -3066,6 +3124,8 @@ function createOverlay(viewer, doc) {
 }
 
 // packages/app/src/structures/store.ts
+var reviewKey = (sha256, person) => `${sha256}|${person.trim().toLowerCase()}`;
+var setOf = (r) => r.of ?? r.sha256;
 var SETS = "sets";
 var REVIEWS = "reviews";
 var KEEP = 30;
@@ -3105,6 +3165,7 @@ var got = (r) => () => r.result;
 var keptReviews = async () => (await run("readonly", [REVIEWS], (t) => got(t.objectStore(REVIEWS).getAll())).catch(() => [])).sort(
   (a2, b) => b.at - a2.at
 );
+var lastReview = async (sha256) => (await keptReviews()).find((r) => setOf(r) === sha256);
 var keptReview = (sha256) => run("readonly", [REVIEWS], (t) => got(t.objectStore(REVIEWS).get(sha256))).catch(() => void 0);
 var keptSet = async (sha256) => (await run("readonly", [SETS], (t) => got(t.objectStore(SETS).get(sha256))).catch(
   () => void 0
@@ -3113,16 +3174,25 @@ var keepSet = (sha256, text3) => run("readwrite", [SETS], (t) => got(t.objectSto
 var keepReview = (sha256, merge) => run("readwrite", [REVIEWS], (t) => {
   const s = t.objectStore(REVIEWS);
   const r = s.get(sha256);
-  r.onsuccess = () => s.put(merge(r.result));
+  r.onsuccess = () => {
+    const next = merge(r.result);
+    if (next) s.put(next);
+  };
   return () => void 0;
 });
+var dropReview = (sha256) => run("readwrite", [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
 async function tidyReviews() {
-  for (const r of (await keptReviews()).slice(KEEP))
-    if (r.saved || !r.done)
+  const all = await keptReviews();
+  for (const r of all.slice(KEEP))
+    if (r.saved || !r.done) {
+      all.splice(all.indexOf(r), 1);
+      const last = !all.some((q) => setOf(q) === setOf(r));
       await run("readwrite", [REVIEWS, SETS], (t) => {
         t.objectStore(REVIEWS).delete(r.sha256);
-        return got(t.objectStore(SETS).delete(r.sha256));
+        if (last) t.objectStore(SETS).delete(setOf(r));
+        return () => void 0;
       });
+    }
 }
 
 // packages/app/src/structures/terms.ts
@@ -3367,8 +3437,8 @@ function installStructures(o) {
       ...all.slice(0, 5).map(
         (r) => h(
           "button",
-          { type: "button", className: "hw-set-again", dataset: { sha: r.sha256 }, onclick: () => void openKept(r.sha256) },
-          r.title,
+          { type: "button", className: "hw-set-again", dataset: { sha: setOf(r) }, onclick: () => void openKept(setOf(r), r.sha256) },
+          r.reviewer ? `${r.title}, ${r.reviewer}` : r.title,
           h("span", { className: "hw-badge" }, `${r.done} of ${r.total}`)
         )
       )
@@ -3397,13 +3467,25 @@ function installStructures(o) {
     if (!f || !set) return;
     try {
       const a2 = readAnswers(await f.text(), set, sha);
-      const [mine, theirs] = [answers?.reviewer.trim() ?? "", a2.reviewer.trim()];
-      if (answers && Object.keys(answers.by).length && mine.toLowerCase() !== theirs.toLowerCase() && !confirm(`This file holds the answers of ${theirs || "somebody without a name"}, not of ${mine || "you"}. Mix them with yours?`))
-        return;
-      const before = Object.keys(answers?.by ?? {}).length;
-      answers = answers ? mergeAnswers(answers, a2) : a2;
+      await settleName();
+      const [mine, theirs] = [answers?.reviewer ?? "", a2.reviewer.trim()];
+      const has = Object.keys(answers?.by ?? {}).length > 0;
+      let how = "mine";
+      if (!samePerson(mine, theirs) && (mine || has)) {
+        const whose = theirs ? `of ${theirs}` : "of somebody who gave no name";
+        how = await ask(`This file holds the answers ${whose}. The answers here are ${mine ? `of ${mine}` : "without a name"}.`, [
+          ...theirs ? [["theirs", `Go on as ${theirs}`]] : [["mine", "They are mine"]],
+          ...has ? [["mix", `Add them here, marked as ${theirs ? `those of ${theirs}` : "not named"}`]] : [],
+          ["no", "Do not load them"]
+        ]);
+      }
+      if (!answers || how === null || how === "no") return;
+      if (how === "theirs") await become(theirs);
+      const before = Object.keys(answers.by).length;
+      const NONE = "not named";
+      answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a2, reviewer: theirs || NONE }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
       saved = false;
-      if (answers.reviewer) reviewer.value = answers.reviewer;
+      reviewer.value = answers.reviewer;
       const fresh = Object.keys(answers.by).length - before;
       answersSaid = `${Object.keys(a2.by).length} answers were read, ${fresh} of them new. The later answer counts; the other one stays in the file.`;
       await keep();
@@ -3530,7 +3612,7 @@ function installStructures(o) {
     rule,
     outlineRow,
     unsure,
-    h("label", { htmlFor: "hw-set-comment" }, "Comment (optional)"),
+    h("label", { htmlFor: "hw-set-comment" }, "Comment (optional; Esc leaves it)"),
     comment,
     h("div", { className: "hw-row" }, back, next),
     notes
@@ -3628,18 +3710,101 @@ function installStructures(o) {
     reviewer.value = localStorage.getItem("hw-reviewer") ?? "";
   } catch {
   }
-  reviewer.onchange = () => {
-    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
+  reviewer.onchange = () => void settleName();
+  function ask(text3, options) {
+    return new Promise((res) => {
+      const d = h("dialog", { id: "hw-set-ask", "aria-label": "Question" }, h("p", {}, text3));
+      const done = (v) => {
+        d.remove();
+        res(v);
+      };
+      for (const [v, t] of options) d.append(h("button", { type: "button", dataset: { say: v }, onclick: () => done(v) }, t));
+      d.addEventListener("cancel", () => done(null));
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+  let settling = null;
+  const settleName = () => settling ??= settle().finally(() => settling = null);
+  async function settle() {
+    const to = reviewer.value.trim();
+    let moved_ = false;
+    if (set && answers && answers.reviewer !== to) {
+      const was = answers.reviewer;
+      const n = Object.keys(answers.by).length;
+      const theirs = samePerson(was, to) || !to ? void 0 : await keptReview(reviewKey(sha, to));
+      if (samePerson(was, to) || !was && !theirs) await rename(to);
+      else if (!n) {
+        await become(to);
+        moved_ = true;
+      } else {
+        const how = !to ? "stay" : await ask(
+          `${n === 1 ? "The answer" : `The ${n} answers`} here ${n === 1 ? "is" : "are"} ${was ? `of ${was}` : "without a name"}.`,
+          [
+            ["stay", was ? `Go on as ${was}` : "Go on without a name"],
+            ["new", theirs ? `Go on as ${to} (${theirs.done} of ${theirs.total} answered)` : `Start new as ${to}`],
+            ["same", was ? `Same person: change the name to ${to}` : `They are of ${to}`]
+          ]
+        );
+        if (how === "new") {
+          await become(to);
+          moved_ = true;
+        } else if (how === "same") await rename(to);
+        else reviewer.value = answers?.reviewer ?? was;
+      }
+    }
     try {
       localStorage.setItem("hw-reviewer", reviewer.value.trim());
     } catch {
     }
-    if (set) void keep();
-  };
+    return moved_;
+  }
+  async function rename(to) {
+    if (!set || !answers) return;
+    await writing;
+    const old = reviewKey(sha, answers.reviewer);
+    answers = { ...answers, reviewer: to };
+    await keep();
+    if (kept2 && old !== reviewKey(sha, to)) await dropReview(old).catch(() => {
+    });
+  }
+  async function become(to) {
+    if (!set || !answers) return;
+    flush();
+    if (!mayDrop()) {
+      reviewer.value = answers.reviewer;
+      return;
+    }
+    await keep();
+    const old = await keptReview(reviewKey(sha, to));
+    let next_ = newAnswers(now(), to);
+    let saved_ = true;
+    if (old)
+      try {
+        [next_, saved_] = [{ ...readAnswers(old.answers, set, sha), reviewer: to }, old.saved];
+      } catch {
+      }
+    clearTerm();
+    pendingIds.clear();
+    dropNote(`${NOTE}${sha}:${tab}`);
+    [answers, saved, answersSaid, reviewer.value] = [next_, saved_, "", to];
+    [clock, clockAt] = [0, 0];
+    await keep();
+    if (card.hidden || cardKind !== "start") {
+      started = false;
+      showCard("start");
+    } else startText();
+    render2();
+    void choose(firstId());
+  }
   const cardBody = h("div", { className: "hw-card-body" });
   const card = h("div", { id: "hw-set-card", hidden: true, role: "dialog", "aria-label": "About this review" }, cardBody);
+  let cardKind = "start";
+  let startText = () => {
+  };
   function showCard(kind, problems = []) {
     card.hidden = false;
+    cardKind = kind;
     const nameField = () => h("p", { className: "hw-card-name" }, h("label", { htmlFor: "hw-set-name" }, "Your name (it goes into the file)"), reviewer);
     if (kind === "wrong") {
       cardBody.replaceChildren(
@@ -3668,11 +3833,12 @@ function installStructures(o) {
     }
     const n = set.structures.length;
     const makers = [...new Set(set.structures.map((s) => s.maker))].map((m) => set.makers[m]);
-    const go = h(
-      "button",
-      { type: "button", id: "hw-card-start", className: "hw-main", onclick: () => begin() },
-      !p.done ? "Start" : p.done < p.total ? `Go on (${p.done} of ${p.total} answered)` : "Look at my answers"
-    );
+    const go = h("button", { type: "button", id: "hw-card-start", className: "hw-main", onclick: () => void begin() });
+    startText = () => {
+      const q = progress2(set, answers, showing);
+      go.textContent = !q.done ? "Start" : q.done < q.total ? `Go on (${q.done} of ${q.total} answered)` : "Look at my answers";
+    };
+    startText();
     cardBody.replaceChildren(
       h("h1", {}, set.title),
       h(
@@ -3718,10 +3884,11 @@ function installStructures(o) {
     );
     if (active) go.focus();
   }
-  function begin() {
+  async function begin() {
+    await settleName();
+    if (!set || card.hidden) return;
     started = true;
     card.hidden = true;
-    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
     void keep();
     document.activeElement?.blur();
     if (!chosen) firstOne();
@@ -3767,13 +3934,13 @@ Cancel, and press "Save my answers" to keep them.`
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
-  async function openKept(sum) {
+  async function openKept(sum, who) {
     const text3 = await keptSet(sum);
     if (text3 === void 0)
       return complain(["This browser does not hold the set any more. Open its file again: your answers are still here."]);
-    if (await openText(text3, sum)) address(null);
+    if (await openText(text3, sum, who)) address(null);
   }
-  async function openText(text3, sum) {
+  async function openText(text3, sum, who) {
     const { set: read, problems } = readReviewSet(text3);
     if (!read) {
       complain(problems);
@@ -3784,7 +3951,7 @@ Cancel, and press "Save my answers" to keep them.`
     if (!mayDrop()) return false;
     await writing;
     const hash = sum ?? await sha256Of(text3);
-    const old = await keptReview(hash);
+    const old = who ? await keptReview(who) : await lastReview(hash);
     goes++;
     card.hidden = true;
     [set, sha] = [read, hash];
@@ -3798,17 +3965,26 @@ Cancel, and press "Save my answers" to keep them.`
         answers = readAnswers(old.answers, read, hash);
         saved = old.saved;
         facts.images = JSON.parse(old.answers).images ?? {};
-        if (answers.reviewer) reviewer.value = answers.reviewer;
+        reviewer.value = answers.reviewer;
       } catch {
       }
     }
     const notes_ = noteKeys(hash);
+    const others_ = [];
     for (const k of notes_)
       try {
-        answers = mergeAnswers(answers, readAnswers(localStorage.getItem(k) ?? "", read, hash));
+        const a2 = readAnswers(localStorage.getItem(k) ?? "", read, hash);
+        if (!Object.keys(a2.by).length) continue;
+        if (!old && !Object.keys(answers.by).length) answers = { ...answers, reviewer: a2.reviewer };
+        if (!samePerson(a2.reviewer, answers.reviewer)) {
+          others_.push(a2);
+          continue;
+        }
+        answers = mergeAnswers(answers, a2);
         saved = false;
       } catch {
       }
+    reviewer.value = answers.reviewer;
     pendingIds.clear();
     chosen = null;
     started = false;
@@ -3826,6 +4002,18 @@ Cancel, and press "Save my answers" to keep them.`
       () => false
     );
     await keep();
+    if (old && kept2 && old.sha256 !== reviewKey(hash, answers.reviewer)) await dropReview(old.sha256).catch(() => {
+    });
+    for (const a2 of others_)
+      await keepReview(reviewKey(hash, a2.reviewer), (now_) => {
+        let all = a2;
+        if (now_)
+          try {
+            all = mergeAnswers(readAnswers(now_.answers, read, hash), a2);
+          } catch {
+          }
+        return keptAs(hash, read, all, false, now_?.at ?? 0);
+      }).catch(() => kept2 = false);
     if (kept2) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {
     });
@@ -3861,6 +4049,20 @@ Cancel, and press "Save my answers" to keep them.`
       return [];
     }
   };
+  const keptAs = (id, of, a2, saved_, at) => {
+    const p = progress2(of, a2, showing);
+    return {
+      sha256: reviewKey(id, a2.reviewer),
+      of: id,
+      reviewer: a2.reviewer,
+      title: of.title,
+      answers: exportAnswers(of, id, a2, now(), facts),
+      total: p.total,
+      done: p.done,
+      saved: saved_,
+      at
+    };
+  };
   let writing = Promise.resolve();
   let busy = false;
   let more_ = false;
@@ -3870,15 +4072,17 @@ Cancel, and press "Save my answers" to keep them.`
       return writing;
     }
     if (!set || !answers) return writing;
-    const [id, of] = [sha, set];
+    const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
+    const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
     busy = true;
     const write = async () => {
       do {
         more_ = false;
-        if (sha !== id || !answers) break;
+        if (!same()) break;
         const goingIn = /* @__PURE__ */ new Map();
         try {
-          await keepReview(id, (now_) => {
+          await keepReview(who, (now_) => {
+            if (!same()) return null;
             let all = answers;
             if (now_)
               try {
@@ -3894,27 +4098,19 @@ Cancel, and press "Save my answers" to keep them.`
             }
             goingIn.clear();
             for (const q of pendingIds) goingIn.set(q, answers.by[q]);
-            const p = progress2(of, all, showing);
-            return {
-              sha256: id,
-              title: of.title,
-              answers: exportAnswers(of, id, all, now(), facts),
-              total: p.total,
-              done: p.done,
-              saved,
-              at: Date.now()
-            };
+            return keptAs(id, of, all, saved, Date.now());
           });
           kept2 = true;
           if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a2] of goingIn) if (sha === id && answers?.by[q] === a2) pendingIds.delete(q);
-          if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
           kept2 = false;
         }
       } while (more_);
       busy = false;
       renderSaved();
+      if (set && answers && !same()) await keep();
     };
     writing = write();
     return writing;
@@ -3950,6 +4146,7 @@ Cancel, and press "Save my answers" to keep them.`
     void writing.then(renderKept);
   }
   async function saveFile() {
+    if (await settleName()) return;
     if (!set || !answers) return;
     flush();
     await keep();
@@ -4127,6 +4324,7 @@ Cancel, and press "Save my answers" to keep them.`
     chosen = s.id;
     const im = imageOf(s);
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
+    if (!ready) picture = false;
     notes.open = false;
     render2();
     list2.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
@@ -4190,12 +4388,19 @@ Cancel, and press "Save my answers" to keep them.`
     if (me !== goes) return;
     drawOutlines();
     render2();
+    await waitPicture(s, me);
+  }
+  let looks = 0;
+  async function waitPicture(s, me) {
+    const mine = ++looks;
+    picture = false;
     const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s)];
     let coarse = 0;
     for (; ; ) {
       await wait(100);
-      if (me !== goes) return;
+      if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
+      if (waited > 300 && !right.classList.contains("hw-wait")) render2();
       const now_ = pictureNow(sharp() || waited > 5e3 ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
@@ -4341,6 +4546,12 @@ Cancel, and press "Save my answers" to keep them.`
     const v = o.core()?.viewer.layerManager?.managedLayers ?? [];
     return (shell.current?.channels ?? []).filter((q) => v.find((l) => l.name === q.layer)?.visible).map((q) => q.stain);
   };
+  function toStain(st) {
+    const s = byIdOf(chosen);
+    if (!s || stainsOn().join() === st) return;
+    showStain(st);
+    if (ready) void waitPicture(s, goes);
+  }
   const stainList = () => {
     const s = byIdOf(chosen);
     const im = s && imageOf(s);
@@ -4349,7 +4560,7 @@ Cancel, and press "Save my answers" to keep them.`
   };
   function nextStain(d) {
     const all = stainList().map((q) => q.stain);
-    if (all.length > 1) showStain(all[(Math.max(0, all.indexOf(stainsOn()[0] ?? "")) + d + all.length) % all.length]);
+    if (all.length > 1) toStain(all[(Math.max(0, all.indexOf(stainsOn()[0] ?? "")) + d + all.length) % all.length]);
   }
   function toggleOutlines() {
     outlinesOn = !outlinesOn;
@@ -4392,7 +4603,7 @@ Cancel, and press "Save my answers" to keep them.`
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3 });
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -4493,10 +4704,11 @@ Cancel, and press "Save my answers" to keep them.`
       if (!q) return;
     }
     const hits = searchTerms(lists ?? [], q);
-    const pick = (l) => () => {
+    const pick = (l) => (e) => {
       clearTerm();
       say({ correct_label: l });
-      corrected.focus({ preventScroll: true });
+      if (e.detail > 0) corrected.focus({ preventScroll: true });
+      else comment.focus();
     };
     const row = (main, sub, l) => h("li", {}, h("button", { type: "button", dataset: { term: l.term ?? "" }, onclick: pick(l) }, h("b", {}, main), h("span", {}, sub)));
     results.replaceChildren(
@@ -4619,6 +4831,7 @@ Cancel, and press "Save my answers" to keep them.`
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text3, kind] = badge(answers.by[id]);
       if (mark.textContent !== text3) mark.textContent = text3;
+      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : "";
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute("aria-current", "true");
       else go.removeAttribute("aria-current");
@@ -4740,7 +4953,7 @@ Cancel, and press "Save my answers" to keep them.`
             dataset: { stain: q.stain },
             title: "Show this stain (F: the next one)",
             "aria-pressed": String(on.includes(q.stain)),
-            onclick: () => showStain(q.stain)
+            onclick: () => toStain(q.stain)
           },
           STAIN_NAMES[q.stain] && STAIN_NAMES[q.stain] !== q.stain ? `${q.stain} (${STAIN_NAMES[q.stain]})` : q.stain
         )
@@ -4771,7 +4984,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   function key(e) {
     if (!set) return false;
-    if (!card.hidden) return false;
+    if (!card.hidden || settling) return false;
     const k = e.key.toLowerCase();
     const at = e.target;
     const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(":focus-visible");
@@ -4876,7 +5089,11 @@ Cancel, and press "Save my answers" to keep them.`
       active = v;
       overlay?.o.show(active && outlinesOn);
       applySides();
-      if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)), shell.current)) void choose(chosen);
+      const s = byIdOf(chosen);
+      if (active && set && started && s) {
+        if (!isShown(imageOf(s), shell.current)) void choose(chosen);
+        else if (ready) void waitPicture(s, goes);
+      }
       if (active) return;
       flush();
       quiet(false);
@@ -6130,13 +6347,13 @@ async function installModes(o) {
     const now = slabNow();
     if (!now) return;
     if (review.slab) {
-      if (!sameStrips(review.slab, now)) dropReview();
+      if (!sameStrips(review.slab, now)) dropReview2();
     } else if (session.review) {
       linkSlab ??= now;
       if (!sameStrips(linkSlab, now)) session.review = null;
     }
   }
-  function dropReview() {
+  function dropReview2() {
     review = emptyReview();
     session.review = null;
     reviewReturn = null;
@@ -6511,7 +6728,7 @@ async function installModes(o) {
       planeSel.value = to;
       setPlane(to);
     },
-    dropReview,
+    dropReview: dropReview2,
     notice: decoded.notice,
     structures
   };

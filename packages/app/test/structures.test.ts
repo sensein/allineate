@@ -321,23 +321,81 @@ describe('answers', () => {
   it('comes back from the file, for this very set only', async () => {
     const sha = await sha256Of(EXAMPLE);
     let a = answer(
-      { ...newAnswers('t0', 'Ann'), notesSeen: { granule: 't0b' } },
+      { ...newAnswers('2025-12-31T00:00:00.000Z', 'Ann'), notesSeen: { granule: '2026-01-01T01:00:00.000Z' } },
       s0,
       { name: 'wrong', outline: 'right', comment: '<b>x</b>' },
-      at('t1'),
+      at('2026-01-01T00:00:00.000Z'),
     );
-    a = answer(a, s1, { name: "can't tell" }, at('t2'));
-    const text = exportAnswers(set, sha, a, 't9');
+    a = answer(a, s1, { name: "can't tell" }, at('2026-01-02T00:00:00.000Z'));
+    const text = exportAnswers(set, sha, a, '2026-01-09T00:00:00.000Z');
     const j = JSON.parse(text) as Json;
     expect(j).toMatchObject({
       reviewer: 'Ann',
-      saved: 't9',
+      saved: '2026-01-09T00:00:00.000Z',
       set: { id: 'example', set_version: 1, sha256: sha },
       open: ['polymorphic', 'band', 'vessel'],
     });
     expect(readAnswers(text, set, sha)).toEqual(a);
     expect(() => readAnswers(text, set, 'other')).toThrow('another version');
     expect(() => readAnswers('{}', set, sha)).toThrow('does not hold answers');
+  });
+  it('a time that is no time, or lies far ahead, does not win against a real one', async () => {
+    const sha = await sha256Of(EXAMPLE);
+    const mine = answer(
+      newAnswers('2026-01-01T00:00:00.000Z', 'Ann'),
+      s0,
+      { name: 'right', outline: 'right' },
+      at('2026-01-02T00:00:00.000Z'),
+    );
+    for (const time of ['zzz', '9999-12-31T23:59:59.999Z', '2026-13-45T00:00:00.000Z']) {
+      const file = JSON.parse(exportAnswers(set, sha, answer(newAnswers('t0', 'Ann'), s0, { name: 'not there' }, at(time)), 't9')) as Json;
+      const other = readAnswers(JSON.stringify(file), set, sha);
+      for (const m of [mergeAnswers(mine, other), mergeAnswers(other, mine)]) {
+        expect(m.by.granule!.name).toBe('right');
+        expect(m.by.granule!.earlier!.map((q) => q.name)).toEqual(['not there']);
+      }
+    }
+  });
+  it('a comment that loses against one from another window is kept, once; the steps of typing are not', () => {
+    const said = (comment: string, now: string, window: string, base = newAnswers('t0')) =>
+      answer(base, s0, { comment }, { ...at(now), window });
+    const one = said('from A', 't1', 'a');
+    const two = said('from B', 't2', 'b');
+    for (const m of [mergeAnswers(one, two), mergeAnswers(two, one), mergeAnswers(mergeAnswers(one, two), one)]) {
+      expect(m.by.granule!.comment).toBe('from B');
+      expect(m.by.granule!.earlier!.map((q) => [q.name, q.comment, q.commented])).toEqual([[null, 'from A', 't1']]);
+    }
+    expect(mergeAnswers(said('from A, and more', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
+    expect(mergeAnswers(said('fr', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
+    expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier).toBeUndefined();
+  });
+  it('answers of two people say who gave which', async () => {
+    const sha = await sha256Of(EXAMPLE);
+    const day = (n: number) => `2026-01-0${n}T00:00:00.000Z`;
+    const ann = answer(newAnswers(day(1), 'Ann'), s0, { name: 'right', outline: 'right', comment: 'ann says' }, at(day(2)));
+    let bob = answer(newAnswers(day(1), 'Bob'), s0, { name: 'right', outline: 'off', comment: 'bob says' }, at(day(3)));
+    bob = answer(bob, s1, { name: 'wrong', outline: 'off' }, at(day(3)));
+    const m = mergeAnswers(ann, bob);
+    expect(m.reviewer).toBe('Ann');
+    expect(m.by.granule).toMatchObject({ outline: 'off', from: 'Bob', comment: 'bob says', comment_from: 'Bob' });
+    expect(m.by.granule!.earlier!.map((q) => [q.outline, q.from, q.comment])).toEqual([['right', undefined, 'ann says']]);
+    expect(m.by.polymorphic!.from).toBe('Bob');
+    expect(readAnswers(exportAnswers(set, sha, m, day(4)), set, sha)).toEqual(m);
+    // given back to Bob they are his own again, and those of Ann are marked
+    const back = mergeAnswers(bob, m);
+    expect([back.by.granule!.from, back.by.granule!.earlier!.map((q) => q.from)]).toEqual([undefined, ['Ann']]);
+    // a judgment changed by Ann is hers; the one of Bob stays before it
+    const next = answer(m, s1, { outline: 'right' }, at(day(5))).by.polymorphic!;
+    expect([next.from, next.earlier!.map((q) => [q.outline, q.from])]).toEqual([undefined, [['off', 'Bob']]]);
+    expect(mergeAnswers(ann, { ...bob, reviewer: ' ann' }).by.polymorphic!.from).toBeUndefined();
+  });
+  it('a half answer that a later one completes does not stay in `earlier`', () => {
+    const half = answer(newAnswers('t0'), s0, { name: 'right' }, at('t1'));
+    const whole = answer(half, s0, { outline: 'right' }, at('t2'));
+    const other = answer(newAnswers('t0'), s0, { name: "can't tell", outline: "can't tell" }, at('t3'));
+    expect(mergeAnswers(mergeAnswers(half, other), whole).by.granule!.earlier!.map((q) => [q.name, q.outline])).toEqual([
+      ['right', 'right'],
+    ]);
   });
   it('does not put the notes of the maker into the answers', async () => {
     const text = exportAnswers(set, 'x', answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t1')), 't2');
@@ -459,6 +517,17 @@ describe('where an outline falls', () => {
     expect(thickness([band, band], true)).toBeCloseTo(19.2, 1);
     expect(thickness([disc], true)).toBeCloseTo(40, 0);
     expect(thickness([[[0, 0], [30, 200]]], false)).toBe(20); // prettier-ignore
+  });
+  it('leaves a hole out of the thickness', () => {
+    const square = (a: number, b: number): [number, number][] => [
+      [a, a],
+      [b, a],
+      [b, b],
+      [a, b],
+    ];
+    // a frame: 100 x 100 without 80 x 80 inside, so bands 10 wide
+    expect(thickness([square(0, 100), square(10, 90)], true)).toBeCloseTo((2 * 3600) / 720);
+    expect(thickness([square(10, 90), square(0, 100)], true)).toBeCloseTo(10);
   });
   it('cuts through an outline with a hole', () => {
     const sq = (r: number): [number, number][] => [

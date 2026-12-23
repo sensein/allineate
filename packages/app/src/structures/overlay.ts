@@ -110,6 +110,14 @@ export function boxOf(rings: readonly Pair[][]): { min: Pair; max: Pair } {
 }
 
 /** How thick a drawn shape is: of a band its width, of a disc its radius; of a line, which has none, a tenth of its extent. */
+const within = ([x, y]: Pair, r: readonly Pair[]): boolean => {
+  let on = false;
+  r.forEach(([ax, ay], i) => {
+    const [bx, by] = r[(i + 1) % r.length]!;
+    if (ay > y !== by > y && x < ax + ((y - ay) * (bx - ax)) / (by - ay)) on = !on;
+  });
+  return on;
+};
 export function thickness(rings: readonly Pair[][], closed: boolean): number {
   if (!closed) {
     const { min, max } = boxOf(rings);
@@ -123,7 +131,9 @@ export function thickness(rings: readonly Pair[][], closed: boolean): number {
       sum += p[0] * q[1] - q[0] * p[1];
       border += Math.hypot(q[0] - p[0], q[1] - p[1]);
     });
-    area += Math.abs(sum) / 2;
+    // a ring inside another one is a hole in it
+    const inside = rings.filter((o) => o !== r && r[0] && within(r[0], o)).length;
+    area += ((inside % 2 ? -1 : 1) * Math.abs(sum)) / 2;
   }
   return border ? (2 * area) / border : 0;
 }

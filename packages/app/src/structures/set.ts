@@ -522,6 +522,12 @@ export interface Answer {
   view: SeenView | null;
   /** the maker's notes had been shown when this was answered */
   after_notes?: true;
+  /** who gave the judgment, and who wrote the comment, when it is not the reviewer of the file */
+  from?: string;
+  comment_from?: string;
+  /** the window the comment was typed in: a later text of the same window replaces it for good */
+  comment_in?: string;
+  /** what was replaced or lost, in the order of time. One without a name and an outline is a comment that lost against another. */
   earlier?: Answer[];
 }
 export interface Answers {
@@ -562,7 +568,12 @@ const withoutEarlier = (a: Answer): Answer => {
  * nothing about what was on the screen at the answer. A judgment that is replaced is kept in `earlier`, so that it leaves a trace, and what
  * the person thought before the maker's notes is not lost.
  */
-export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: string; view: SeenView | null; seconds: number }): Answers {
+export function answer(
+  a: Answers,
+  s: Structure,
+  patch: AnswerPatch,
+  at: { now: string; view: SeenView | null; seconds: number; window?: string },
+): Answers {
   const was = a.by[s.id];
   const looked = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
   const judges = patch.name !== undefined || patch.outline !== undefined || patch.correct_label !== undefined;
@@ -583,29 +594,72 @@ export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: 
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
     view: looked ? at.view : (was?.view ?? null),
     ...((judges ? s.id in a.notesSeen : was?.after_notes) ? { after_notes: true as const } : {}),
+    ...(!judges && was?.from ? { from: was.from } : {}),
+    ...(patch.comment === undefined
+      ? { ...(was?.comment_from ? { comment_from: was.comment_from } : {}), ...(was?.comment_in ? { comment_in: was.comment_in } : {}) }
+      : at.window
+        ? { comment_in: at.window }
+        : {}),
   };
   if (next.name === 'not there') next.outline = null;
   if (next.name === 'right') next.correct_label = null;
-  const earlier = [...(was?.earlier ?? []), ...(was && replaced(was, next) ? [withoutEarlier(was)] : [])];
+  const earlier = [...(was?.earlier ?? []), ...(was && (replaced(was, next) || (judges && was.from)) ? [withoutEarlier(was)] : [])];
   if (earlier.length) next.earlier = earlier.slice(-EARLIER);
   return { ...a, by: { ...a.by, [s.id]: next } };
 }
-/** which judgment this is: the same one has the same key in every copy */
-const judgmentKey = (a: Answer) => JSON.stringify([a.judged, a.name, a.outline, a.correct_label?.text, a.correct_label?.term]);
+/** which judgment this is: the same one has the same key in every copy; a comment that lost is known by its text */
+const judgmentKey = (a: Answer) =>
+  JSON.stringify(
+    a.name === null && a.outline === null && !a.correct_label
+      ? [a.comment]
+      : [a.judged, a.name, a.outline, a.correct_label?.text, a.correct_label?.term],
+  );
 /**
  * Two copies of the answer for one structure. The judgment (name, outline, right name) and the comment are joined apart, of each the later
- * one. A judgment that loses and is not merely a step on the way to one that is kept goes into `earlier`.
+ * one. A judgment that loses and is not merely a step on the way to one that is kept goes into `earlier`; so does a comment of another
+ * window that loses.
  */
 function joinAnswer(a: Answer, b: Answer): Answer {
   const [ka, kb] = [judgmentKey(a), judgmentKey(b)];
+  const said_ = (q: Answer) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a.judged > b.judged || (a.judged === b.judged && ka >= kb) ? [a, b] : [b, a];
   const said = a.commented > b.commented || (a.commented === b.commented && a.comment >= b.comment) ? a : b;
   const chain = new Map<string, Answer>();
   for (const q of [...(a.earlier ?? []), ...(b.earlier ?? [])]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
   chain.delete(judgmentKey(won));
-  if (ka !== kb && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
+  if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
-  const earlier = [...chain.values()].sort((p, q) => (p.judged < q.judged ? -1 : p.judged > q.judged ? 1 : 0)).slice(-EARLIER);
+  // a half answer that another one completes is a step to it
+  for (const [k, p] of chain)
+    if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
+      chain.delete(k);
+  const unsaid = said === a ? b : a;
+  chain.delete(JSON.stringify([said.comment]));
+  if (
+    unsaid.comment &&
+    !said.comment.includes(unsaid.comment) &&
+    (!said.comment_in || said.comment_in !== unsaid.comment_in) &&
+    (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) &&
+    ![...chain.values()].some((q) => q.comment === unsaid.comment)
+  )
+    chain.set(JSON.stringify([unsaid.comment]), {
+      structure: unsaid.structure,
+      name: null,
+      outline: null,
+      correct_label: null,
+      comment: unsaid.comment,
+      shown: unsaid.shown,
+      at: '',
+      judged: '',
+      commented: unsaid.commented,
+      changed: unsaid.commented,
+      seconds: 0,
+      view: null,
+      ...(unsaid.comment_from ? { comment_from: unsaid.comment_from } : {}),
+      ...(unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}),
+    });
+  const when = (q: Answer) => q.judged || q.commented;
+  const earlier = [...chain.values()].sort((p, q) => (when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0)).slice(-EARLIER);
   return {
     structure: won.structure,
     name: won.name,
@@ -620,11 +674,35 @@ function joinAnswer(a: Answer, b: Answer): Answer {
     seconds: Math.max(a.seconds, b.seconds),
     view: won.view,
     ...(won.after_notes ? { after_notes: true as const } : {}),
+    ...(won.from ? { from: won.from } : {}),
+    ...(said.comment_from ? { comment_from: said.comment_from } : {}),
+    ...(said.comment_in ? { comment_in: said.comment_in } : {}),
     ...(earlier.length ? { earlier } : {}),
   };
 }
-/** Two copies of the answers of one person, from two tabs or a file, structure by structure. Whichever comes first, the result is the same. */
-export function mergeAnswers(a: Answers, b: Answers): Answers {
+/** the same person: capitals and spaces at the ends do not count */
+export const samePerson = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** the answers of `who` as they stand among those of somebody else */
+function signed(q: Answer, who: string, among: string): Answer {
+  const name = (was: string | undefined) => (samePerson(was ?? who, among) ? undefined : (was ?? who));
+  const { from, comment_from, earlier, ...rest } = q;
+  const [f, c] = [name(from), name(comment_from)];
+  return {
+    ...rest,
+    ...(f && (q.name || q.outline || q.correct_label) ? { from: f } : {}),
+    ...(c && q.comment ? { comment_from: c } : {}),
+    ...(earlier ? { earlier: earlier.map((p) => signed(p, who, among)) } : {}),
+  };
+}
+/**
+ * Two copies of the answers of one person, from two tabs or a file, structure by structure. Whichever comes first, the result is the same.
+ * Answers of somebody else are joined into those of `a`, and say from whom they are.
+ */
+export function mergeAnswers(a: Answers, b_: Answers): Answers {
+  const b =
+    a.reviewer && b_.reviewer && !samePerson(a.reviewer, b_.reviewer)
+      ? { ...b_, by: Object.fromEntries(Object.entries(b_.by).map(([id, q]) => [id, signed(q, b_.reviewer, a.reviewer)])) }
+      : b_;
   const by = { ...a.by };
   for (const [id, x] of Object.entries(b.by)) by[id] = by[id] ? joinAnswer(by[id], x) : x;
   const notesSeen = { ...b.notesSeen };
@@ -690,6 +768,7 @@ export function exportAnswers(
   );
 }
 
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/;
 /** Answers from a file (to go on with on another computer) or from the browser's store, checked; throws with the reason. */
 export function readAnswers(text: string, set: ReviewSet, sha256: string): Answers {
   let j: unknown;
@@ -703,6 +782,8 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
   if (of.sha256 !== sha256)
     throw new Error(of.id === set.id ? 'these answers are for another version of this set' : 'these answers are for another set');
   const s = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+  // a time orders two copies: one that is not a time, or lies more than a day ahead, must not win
+  const t = (v: unknown) => (typeof v === 'string' && TIME.test(v) && Date.parse(v) <= Date.now() + 864e5 ? v : '');
   const known = new Map(set.structures.map((q) => [q.id, q]));
   const one = (v: unknown): Answer | null => {
     if (!isObj(v) || typeof v.structure !== 'string' || !known.has(v.structure)) return null;
@@ -719,10 +800,10 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
         version: Number.isInteger(shown.version) ? (shown.version as number) : 0,
         label: sanitizeLabel(shown.label) ?? known.get(v.structure)!.label,
       },
-      at: s(v.at, 60),
-      judged: s(v.judged, 60),
-      commented: s(v.commented, 60),
-      changed: s(v.changed, 60),
+      at: t(v.at),
+      judged: t(v.judged),
+      commented: t(v.commented),
+      changed: t(v.changed),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view:
         view && c && AXES.includes(view.axis as Axis)
@@ -740,6 +821,9 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
             }
           : null,
       ...(v.after_notes === true ? { after_notes: true as const } : {}),
+      ...(s(v.from, 200) ? { from: s(v.from, 200) } : {}),
+      ...(s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {}),
+      ...(s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}),
     };
   };
   const by: Answers['by'] = {};
@@ -752,7 +836,7 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
   }
   const reviewer = s(j.reviewer, 200);
   const notesSeen: Answers['notesSeen'] = {};
-  for (const [id, t] of Object.entries(isObj(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(t, 60);
+  for (const [id, at] of Object.entries(isObj(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(at, 60);
   return { reviewer: reviewer === 'anonymous' ? '' : reviewer, started: s(j.started, 60), by, notesSeen };
 }
 

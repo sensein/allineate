@@ -192,6 +192,7 @@ body[data-hw-guest] #banner:not([data-state="error"]) #bn-line { visibility:hidd
 #hw-set-wait { display:none; grid-area:main; z-index:15; align-self:center; justify-self:center; max-width:min(460px, 90%); padding:12px 20px; border-radius:10px; background:rgba(20,21,26,.88); color:#fff; font-size:15px; text-align:center; pointer-events:none; } #hw-set-wait p { margin:0; } #hw-set-wait button { width:auto; margin:10px 4px 0; pointer-events:auto; } #hw-set-wait [hidden] { display:none; }
 body[data-hw-mode="review"][data-hw-review="set"] #hw-set-wait:not([hidden]) { display:block; }
 #hw-set-rule { margin:3px 0 0; } .hw-answers button[hidden] { display:none; }
+#hw-set-ask { max-width:26em; padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); } #hw-set-ask p { margin:0 0 10px; } #hw-set-ask button { display:block; width:100%; margin:6px 0 0; text-align:left; }
 #hw-set-card { display:none; grid-area:main; z-index:20; align-self:stretch; justify-self:stretch; overflow:auto; background:color-mix(in srgb, var(--bg) 82%, transparent); padding:24px; }
 body[data-hw-mode="review"] #hw-set-card:not([hidden]) { display:flex; }
 .hw-card-body { margin:auto; width:min(560px, 100%); background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 32px rgba(0,0,0,.3); padding:22px 26px; }

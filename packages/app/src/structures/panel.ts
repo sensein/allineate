@@ -21,6 +21,7 @@ import {
   progress,
   readAnswers,
   readReviewSet,
+  samePerson,
   sha256Of,
   shownVersion,
   unpackSet,
@@ -41,7 +42,19 @@ import {
   upTurn,
   wrongSlab,
 } from './set.js';
-import { keepReview, keepSet, keptReview, keptReviews, keptSet, tidyReviews, type KeptReview } from './store.js';
+import {
+  dropReview,
+  keepReview,
+  keepSet,
+  keptReview,
+  keptReviews,
+  keptSet,
+  lastReview,
+  reviewKey,
+  setOf,
+  tidyReviews,
+  type KeptReview,
+} from './store.js';
 import { loadTerms, searchTerms, type TermList } from './terms.js';
 import { FIT_NOTE, isMirrored, readFrames, sidesOf, whereText, type Frames, type SlabFrame } from './where.js';
 
@@ -212,8 +225,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         .map((r) =>
           h(
             'button',
-            { type: 'button', className: 'hw-set-again', dataset: { sha: r.sha256 }, onclick: () => void openKept(r.sha256) },
-            r.title,
+            { type: 'button', className: 'hw-set-again', dataset: { sha: setOf(r) }, onclick: () => void openKept(setOf(r), r.sha256) },
+            r.reviewer ? `${r.title}, ${r.reviewer}` : r.title,
             h('span', { className: 'hw-badge' }, `${r.done} of ${r.total}`),
           ),
         ),
@@ -244,18 +257,28 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!f || !set) return;
     try {
       const a = readAnswers(await f.text(), set, sha);
-      const [mine, theirs] = [answers?.reviewer.trim() ?? '', a.reviewer.trim()];
-      if (
-        answers &&
-        Object.keys(answers.by).length &&
-        mine.toLowerCase() !== theirs.toLowerCase() &&
-        !confirm(`This file holds the answers of ${theirs || 'somebody without a name'}, not of ${mine || 'you'}. Mix them with yours?`)
-      )
-        return;
-      const before = Object.keys(answers?.by ?? {}).length;
-      answers = answers ? mergeAnswers(answers, a) : a;
+      await settleName();
+      const [mine, theirs] = [answers?.reviewer ?? '', a.reviewer.trim()];
+      const has = Object.keys(answers?.by ?? {}).length > 0;
+      let how: string | null = 'mine';
+      if (!samePerson(mine, theirs) && (mine || has)) {
+        const whose = theirs ? `of ${theirs}` : 'of somebody who gave no name';
+        how = await ask(`This file holds the answers ${whose}. The answers here are ${mine ? `of ${mine}` : 'without a name'}.`, [
+          ...(theirs ? [['theirs', `Go on as ${theirs}`]] : [['mine', 'They are mine']]),
+          ...(has ? [['mix', `Add them here, marked as ${theirs ? `those of ${theirs}` : 'not named'}`]] : []),
+          ['no', 'Do not load them'],
+        ] as [string, string][]);
+      }
+      if (!answers || how === null || how === 'no') return;
+      if (how === 'theirs') await become(theirs);
+      const before = Object.keys(answers.by).length;
+      const NONE = 'not named';
+      answers =
+        how === 'mix'
+          ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a, reviewer: theirs || NONE }), reviewer: mine }
+          : mergeAnswers(answers, { ...a, reviewer: answers.reviewer || theirs });
       saved = false;
-      if (answers.reviewer) reviewer.value = answers.reviewer;
+      reviewer.value = answers.reviewer;
       const fresh = Object.keys(answers.by).length - before;
       answersSaid = `${Object.keys(a.by).length} answers were read, ${fresh} of them new. The later answer counts; the other one stays in the file.`;
       await keep();
@@ -384,7 +407,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     rule,
     outlineRow,
     unsure,
-    h('label', { htmlFor: 'hw-set-comment' }, 'Comment (optional)'),
+    h('label', { htmlFor: 'hw-set-comment' }, 'Comment (optional; Esc leaves it)'),
     comment,
     h('div', { className: 'hw-row' }, back, next),
     notes,
@@ -491,20 +514,111 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   } catch {
     /* private mode */
   }
-  reviewer.onchange = () => {
-    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
+  reviewer.onchange = () => void settleName();
+  /** a question with its answers as buttons; null: the person closed it */
+  function ask(text: string, options: [string, string][]): Promise<string | null> {
+    return new Promise((res) => {
+      const d = h('dialog', { id: 'hw-set-ask', 'aria-label': 'Question' }, h('p', {}, text));
+      const done = (v: string | null) => {
+        d.remove();
+        res(v);
+      };
+      for (const [v, t] of options) d.append(h('button', { type: 'button', dataset: { say: v }, onclick: () => done(v) }, t));
+      d.addEventListener('cancel', () => done(null));
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+  let settling: Promise<boolean> | null = null;
+  /**
+   * The name in the field against the one the answers have. Answers of one person never become those of another without a question. True: the
+   * page went on to another person.
+   */
+  const settleName = (): Promise<boolean> => (settling ??= settle().finally(() => (settling = null)));
+  async function settle(): Promise<boolean> {
+    const to = reviewer.value.trim();
+    let moved_ = false;
+    if (set && answers && answers.reviewer !== to) {
+      const was = answers.reviewer;
+      const n = Object.keys(answers.by).length;
+      const theirs = samePerson(was, to) || !to ? undefined : await keptReview(reviewKey(sha, to));
+      if (samePerson(was, to) || (!was && !theirs)) await rename(to);
+      else if (!n) {
+        await become(to);
+        moved_ = true;
+      } else {
+        const how = !to
+          ? 'stay'
+          : await ask(
+              `${n === 1 ? 'The answer' : `The ${n} answers`} here ${n === 1 ? 'is' : 'are'} ${was ? `of ${was}` : 'without a name'}.`,
+              [
+                ['stay', was ? `Go on as ${was}` : 'Go on without a name'],
+                ['new', theirs ? `Go on as ${to} (${theirs.done} of ${theirs.total} answered)` : `Start new as ${to}`],
+                ['same', was ? `Same person: change the name to ${to}` : `They are of ${to}`],
+              ],
+            );
+        if (how === 'new') {
+          await become(to);
+          moved_ = true;
+        } else if (how === 'same') await rename(to);
+        else reviewer.value = answers?.reviewer ?? was;
+      }
+    }
     try {
       localStorage.setItem('hw-reviewer', reviewer.value.trim());
     } catch {
       /* private mode */
     }
-    if (set) void keep();
-  };
+    return moved_;
+  }
+  /** another name for the same person: what was kept under the old one is kept under the new one */
+  async function rename(to: string) {
+    if (!set || !answers) return;
+    await writing;
+    const old = reviewKey(sha, answers.reviewer);
+    answers = { ...answers, reviewer: to };
+    await keep();
+    if (kept && old !== reviewKey(sha, to)) await dropReview(old).catch(() => {});
+  }
+  /** on to the answers of another person; those of this one stay in this browser */
+  async function become(to: string) {
+    if (!set || !answers) return;
+    flush();
+    if (!mayDrop()) {
+      reviewer.value = answers.reviewer;
+      return;
+    }
+    await keep();
+    const old = await keptReview(reviewKey(sha, to));
+    let next_ = newAnswers(now(), to);
+    let saved_ = true;
+    if (old)
+      try {
+        [next_, saved_] = [{ ...readAnswers(old.answers, set, sha), reviewer: to }, old.saved];
+      } catch {
+        /* nothing usable was kept */
+      }
+    clearTerm();
+    pendingIds.clear();
+    dropNote(`${NOTE}${sha}:${tab}`);
+    [answers, saved, answersSaid, reviewer.value] = [next_, saved_, '', to];
+    [clock, clockAt] = [0, 0];
+    await keep();
+    if (card.hidden || cardKind !== 'start') {
+      started = false;
+      showCard('start');
+    } else startText();
+    render();
+    void choose(firstId());
+  }
   const cardBody = h('div', { className: 'hw-card-body' });
   const card = h('div', { id: 'hw-set-card', hidden: true, role: 'dialog', 'aria-label': 'About this review' }, cardBody);
   type CardKind = 'start' | 'end' | 'wrong';
+  let cardKind: CardKind = 'start';
+  let startText = () => {};
   function showCard(kind: CardKind, problems: string[] = []) {
     card.hidden = false;
+    cardKind = kind;
     const nameField = () =>
       h('p', { className: 'hw-card-name' }, h('label', { htmlFor: 'hw-set-name' }, 'Your name (it goes into the file)'), reviewer);
     if (kind === 'wrong') {
@@ -534,11 +648,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     const n = set.structures.length;
     const makers = [...new Set(set.structures.map((s) => s.maker))].map((m) => set!.makers[m]!);
-    const go = h(
-      'button',
-      { type: 'button', id: 'hw-card-start', className: 'hw-main', onclick: () => begin() },
-      !p.done ? 'Start' : p.done < p.total ? `Go on (${p.done} of ${p.total} answered)` : 'Look at my answers',
-    );
+    const go = h('button', { type: 'button', id: 'hw-card-start', className: 'hw-main', onclick: () => void begin() });
+    startText = () => {
+      const q = progress(set!, answers!, showing);
+      go.textContent = !q.done ? 'Start' : q.done < q.total ? `Go on (${q.done} of ${q.total} answered)` : 'Look at my answers';
+    };
+    startText();
     cardBody.replaceChildren(
       h('h1', {}, set.title),
       h(
@@ -592,10 +707,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     );
     if (active) go.focus();
   }
-  function begin() {
+  async function begin() {
+    await settleName();
+    if (!set || card.hidden) return;
     started = true;
     card.hidden = true;
-    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
     void keep();
     (document.activeElement as HTMLElement | null)?.blur();
     if (!chosen) firstOne();
@@ -647,13 +763,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
-  async function openKept(sum: string) {
+  async function openKept(sum: string, who: string) {
     const text = await keptSet(sum);
     if (text === undefined)
       return complain(['This browser does not hold the set any more. Open its file again: your answers are still here.']);
-    if (await openText(text, sum)) address(null);
+    if (await openText(text, sum, who)) address(null);
   }
-  async function openText(text: string, sum?: string): Promise<boolean> {
+  async function openText(text: string, sum?: string, who?: string): Promise<boolean> {
     const { set: read, problems } = readReviewSet(text);
     if (!read) {
       complain(problems);
@@ -664,7 +780,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!mayDrop()) return false;
     await writing;
     const hash = sum ?? (await sha256Of(text));
-    const old = await keptReview(hash);
+    const old = who ? await keptReview(who) : await lastReview(hash);
     goes++;
     card.hidden = true; // the first screen of the set before must not start this one
     [set, sha] = [read, hash];
@@ -678,19 +794,28 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         answers = readAnswers(old.answers, read, hash);
         saved = old.saved;
         facts.images = (JSON.parse(old.answers) as { images?: PageFacts['images'] }).images ?? {};
-        if (answers.reviewer) reviewer.value = answers.reviewer;
+        reviewer.value = answers.reviewer;
       } catch {
         /* nothing usable was kept */
       }
     }
     const notes_ = noteKeys(hash);
+    const others_: Answers[] = [];
     for (const k of notes_)
       try {
-        answers = mergeAnswers(answers, readAnswers(localStorage.getItem(k) ?? '', read, hash));
+        const a = readAnswers(localStorage.getItem(k) ?? '', read, hash);
+        if (!Object.keys(a.by).length) continue;
+        if (!old && !Object.keys(answers.by).length) answers = { ...answers, reviewer: a.reviewer };
+        if (!samePerson(a.reviewer, answers.reviewer)) {
+          others_.push(a);
+          continue;
+        }
+        answers = mergeAnswers(answers, a);
         saved = false;
       } catch {
         /* not a note that can be read */
       }
+    reviewer.value = answers.reviewer;
     pendingIds.clear();
     chosen = null;
     started = false;
@@ -709,6 +834,19 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       () => false,
     );
     await keep();
+    if (old && kept && old.sha256 !== reviewKey(hash, answers.reviewer)) await dropReview(old.sha256).catch(() => {});
+    // a note of somebody else goes to what is kept of that person
+    for (const a of others_)
+      await keepReview(reviewKey(hash, a.reviewer), (now_) => {
+        let all = a;
+        if (now_)
+          try {
+            all = mergeAnswers(readAnswers(now_.answers, read, hash), a);
+          } catch {
+            /* not readable: written over */
+          }
+        return keptAs(hash, read, all, false, now_?.at ?? 0);
+      }).catch(() => (kept = false));
     // what the notes held is in the store now
     if (kept) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {});
@@ -749,6 +887,20 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return [];
     }
   };
+  const keptAs = (id: string, of: ReviewSet, a: Answers, saved_: boolean, at: number): KeptReview => {
+    const p = progress(of, a, showing);
+    return {
+      sha256: reviewKey(id, a.reviewer),
+      of: id,
+      reviewer: a.reviewer,
+      title: of.title,
+      answers: exportAnswers(of, id, a, now(), facts),
+      total: p.total,
+      done: p.done,
+      saved: saved_,
+      at,
+    };
+  };
   let writing: Promise<unknown> = Promise.resolve();
   let busy = false;
   let more_ = false;
@@ -762,15 +914,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return writing;
     }
     if (!set || !answers) return writing;
-    const [id, of] = [sha, set];
+    const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
+    const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
     busy = true;
     const write = async () => {
       do {
         more_ = false;
-        if (sha !== id || !answers) break;
+        if (!same()) break;
         const goingIn = new Map<string, Answer | undefined>();
         try {
-          await keepReview(id, (now_): KeptReview => {
+          await keepReview(who, (now_): KeptReview | null => {
+            if (!same()) return null;
             let all = answers!;
             if (now_)
               try {
@@ -787,27 +941,19 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             }
             goingIn.clear(); // a write that is tried again
             for (const q of pendingIds) goingIn.set(q, answers!.by[q]);
-            const p = progress(of, all, showing);
-            return {
-              sha256: id,
-              title: of.title,
-              answers: exportAnswers(of, id, all, now(), facts),
-              total: p.total,
-              done: p.done,
-              saved,
-              at: Date.now(),
-            };
+            return keptAs(id, of, all, saved, Date.now());
           });
           kept = true;
           if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a] of goingIn) if (sha === id && answers?.by[q] === a) pendingIds.delete(q);
-          if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+          for (const [q, a] of goingIn) if (same() && answers?.by[q] === a) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
           kept = false;
         }
       } while (more_);
       busy = false;
       renderSaved();
+      if (set && answers && !same()) await keep(); // another set or person came in the meantime
     };
     writing = write();
     return writing;
@@ -845,6 +991,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     void writing.then(renderKept);
   }
   async function saveFile() {
+    if (await settleName()) return; // another person: there is nothing of theirs to save yet
     if (!set || !answers) return;
     flush();
     await keep(); // with what another tab answered
@@ -1056,6 +1203,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     chosen = s.id;
     const im = imageOf(s);
     ready = ready && !again && !!was && imageOf(was) === im && isShown(im, shell.current);
+    if (!ready) picture = false; // opened again: what was on screen before says nothing
     notes.open = false;
     render();
     (list.querySelector('[aria-current]') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
@@ -1122,14 +1270,23 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (me !== goes) return;
     drawOutlines();
     render();
-    // no answer before the picture is sharp enough for this structure. After half a minute with a coarse one that one will do, and the page
-    // and the file say so; without any picture there is no answer.
+    await waitPicture(s, me);
+  }
+  let looks = 0;
+  /**
+   * No answer before the picture is sharp enough for this structure. After half a minute with a coarse one that one will do, and the page
+   * and the file say so; without any picture there is no answer.
+   */
+  async function waitPicture(s: Structure, me: number) {
+    const mine = ++looks;
+    picture = false;
     const [before, start, need] = [framesDrawn(), performance.now(), voxelFor(s)];
     let coarse = 0; // since when there is any picture
     for (;;) {
       await wait(100);
-      if (me !== goes) return;
+      if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
+      if (waited > 300 && !right.classList.contains('hw-wait')) render();
       // a view that is the one before is not drawn again
       const now_ = pictureNow(sharp() || waited > 5000 ? undefined : before);
       if (now_.good(need)) break;
@@ -1289,6 +1446,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const v = o.core()?.viewer.layerManager?.managedLayers ?? [];
     return (shell.current?.channels ?? []).filter((q) => v.find((l) => l.name === q.layer)?.visible).map((q) => q.stain);
   };
+  /** a stain the person asks for: its picture has to come before an answer counts */
+  function toStain(st: string) {
+    const s = byIdOf(chosen);
+    if (!s || stainsOn().join() === st) return;
+    showStain(st);
+    if (ready) void waitPicture(s, goes);
+  }
   /** the stains of the image in the order of the set, whichever was opened first */
   const stainList = () => {
     const s = byIdOf(chosen);
@@ -1298,7 +1462,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   };
   function nextStain(d: number) {
     const all = stainList().map((q) => q.stain);
-    if (all.length > 1) showStain(all[(Math.max(0, all.indexOf(stainsOn()[0] ?? '')) + d + all.length) % all.length]!);
+    if (all.length > 1) toStain(all[(Math.max(0, all.indexOf(stainsOn()[0] ?? '')) + d + all.length) % all.length]!);
   }
   function toggleOutlines() {
     outlinesOn = !outlinesOn;
@@ -1343,7 +1507,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000 });
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -1451,10 +1615,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       if (!q) return;
     }
     const hits = searchTerms(lists ?? [], q);
-    const pick = (l: ShapeLabel) => () => {
+    const pick = (l: ShapeLabel) => (e: MouseEvent) => {
       clearTerm();
       say({ correct_label: l });
-      corrected.focus({ preventScroll: true }); // the next keys are answers again, and a screen reader says the name
+      // who typed may type on: those letters are a comment and no answers. After a click, and after Escape, the keys are answers again.
+      if (e.detail > 0) corrected.focus({ preventScroll: true });
+      else comment.focus();
     };
     const row = (main: string, sub: string, l: ShapeLabel) =>
       h('li', {}, h('button', { type: 'button', dataset: { term: l.term ?? '' }, onclick: pick(l) }, h('b', {}, main), h('span', {}, sub)));
@@ -1592,6 +1758,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text, kind] = badge(answers.by[id]);
       if (mark.textContent !== text) mark.textContent = text;
+      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : '';
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute('aria-current', 'true');
       else go.removeAttribute('aria-current');
@@ -1726,7 +1893,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             dataset: { stain: q.stain },
             title: 'Show this stain (F: the next one)',
             'aria-pressed': String(on.includes(q.stain)),
-            onclick: () => showStain(q.stain),
+            onclick: () => toStain(q.stain),
           },
           STAIN_NAMES[q.stain] && STAIN_NAMES[q.stain] !== q.stain ? `${q.stain} (${STAIN_NAMES[q.stain]})` : q.stain,
         ),
@@ -1761,7 +1928,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
 
   function key(e: KeyboardEvent): boolean {
     if (!set) return false;
-    if (!card.hidden) return false;
+    if (!card.hidden || settling) return false;
     const k = e.key.toLowerCase();
     // Space and Enter press a button only for a person who went to it with the keyboard
     const at = e.target as HTMLElement | null;
@@ -1878,7 +2045,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       active = v;
       overlay?.o.show(active && outlinesOn);
       applySides();
-      if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)!), shell.current)) void choose(chosen);
+      const s = byIdOf(chosen);
+      if (active && set && started && s) {
+        if (!isShown(imageOf(s), shell.current)) void choose(chosen);
+        else if (ready) void waitPicture(s, goes); // it may have been moved, or show another stain
+      }
       if (active) return;
       flush();
       quiet(false);

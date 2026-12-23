@@ -96,8 +96,13 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
   the two. Two copies of the answers, from two windows or a file, are joined with them: the later judgment and the later comment, each for
   itself. A change is always later than the one it replaces, also when the clock of another computer was ahead, so `judged` can be a
   little later than `at`, the time on the clock.
-- **`earlier`** keeps every judgment that was replaced, or that lost when two copies were joined. An answer given after the person had opened the maker's notes has
-  `after_notes`. `notes_seen` says when they were opened.
+- **`earlier`** keeps every judgment that was replaced, or that lost when two copies were joined. A comment that
+  lost, because another window wrote a later one, stands there as an entry with a comment and no judgment. An answer given after the
+  person had opened the maker's notes has `after_notes`. `notes_seen` says when they were opened.
+- **`from`** and **`comment_from`** name another person: their file was added to the answers of `reviewer`, and this judgment or this
+  comment is theirs. **`comment_in`** says which window of the page wrote the comment. Answers of one person never go under the name of
+  another without a question: the page asks when a name is changed and when the file of somebody else is loaded, and it keeps the answers
+  of each person apart.
 - **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good
   it is.
 - The maker's notes are not in this file. The name of the person is as typed, and not checked.
