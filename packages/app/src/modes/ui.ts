@@ -64,6 +64,7 @@ import {
   blindHides,
   classForKey,
   compareLayout,
+  ARRANGE_KEY,
   decodeModes,
   encodeModes,
   isResultLayer,
@@ -192,6 +193,14 @@ export interface InstallOptions {
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
+  if (!/(^|[#&])s=/.test(location.hash)) {
+    // no link says how Explore's list stands: as the person left it (checked like a link)
+    try {
+      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
+    } catch {
+      /* private mode, or not JSON */
+    }
+  }
   let review: ReviewState = emptyReview();
   let reviewReturn: number | null = null;
   let exportedRecords = review.records; // the decisions of the last export
@@ -323,6 +332,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let notice: HTMLElement | null = null;
   const explore = buildExplore({
     shell,
+    arrangement: session.explore,
+    onArrange: (a) => {
+      session.explore = a;
+      try {
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a));
+      } catch {
+        /* private mode */
+      }
+    },
     catalogUrl: new URL('catalog.json', o.css).href,
     setLayersVisible: (names, on) => {
       const v = viewer();
@@ -1500,6 +1518,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
+    } else if (session.mode === 'explore' && (k === 'j' || k === 'k') && !e.shiftKey) {
+      used = true;
+      if (!e.repeat) explore.go(k === 'j' ? 1 : -1);
     } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();

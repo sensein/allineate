@@ -23,10 +23,13 @@ import {
   NO_REGION,
   openStain,
   parseCatalog,
+  parsePositions,
   samplesOf,
   sessionDate,
   sidecarRows,
   STAIN_NOTES,
+  stainOrder,
+  subjectOrder,
   LISTING_MAX_PAGES,
   liveCatalog,
   listingUrl,
@@ -34,11 +37,25 @@ import {
   type Catalog,
   type CatalogSlab,
   type ListedAsset,
+  type Positions,
   type Filters,
   type Sample,
 } from './catalog.js';
 import { h } from './dom.js';
+import {
+  arrange,
+  gapsOf,
+  sectionKey,
+  sectionsOf,
+  stepIn,
+  withAssumedPositions,
+  type Arrangement,
+  type Gap,
+  type Group,
+  type Placed,
+} from '../arrange.js';
 import type { ListWidth } from './pane.js';
+import { EXPLORE_GROUPS, EXPLORE_ORDERS } from './state.js';
 
 export interface Channel {
   stain: string;
@@ -63,6 +80,9 @@ export interface ExploreShell {
 }
 export interface ExploreDeps {
   shell: ExploreShell;
+  /** how the list starts, and what it is told when the person changes it (it is part of a link) */
+  arrangement: Arrangement;
+  onArrange(a: Arrangement): void;
   /** show or hide image layers by name (the viewer's eye toggle) */
   setLayersVisible(names: string[], on: boolean): void;
   /** the layers in the view now, with their visibility */
@@ -92,6 +112,8 @@ export interface ExploreApi {
   readonly opened: Sample | null;
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
+  /** open the next (1) or the previous (-1) sample of the list */
+  go(by: number): void;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
   /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
@@ -284,12 +306,31 @@ const select = (id: string, label: string, onchange: () => void) => {
   return { s, wrap: h('label', { className: 'hw-ex-filter' }, h('span', {}, label), s) };
 };
 
+const GROUP_TEXT: Record<(typeof EXPLORE_GROUPS)[number], string> = {
+  subject: 'subject',
+  contrast: 'stain',
+  region: 'region',
+  month: 'month of imaging',
+};
+const ORDER_TEXT: Record<(typeof EXPLORE_ORDERS)[number], string> = {
+  position: 'along the brain',
+  section: 'sample number',
+  date: 'date of imaging',
+};
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const gapText = (g: Gap): string =>
+  g.by === 'position'
+    ? `Gap: about ${g.missing} section${g.missing === 1 ? '' : 's'} missing`
+    : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
+
 export function buildExplore(d: ExploreDeps): ExploreApi {
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
   let state: ExploreState = 'browse';
   const filters: Filters = {};
+  let arrangement = d.arrangement;
+  let positions: Positions = {};
 
   // ------------------------------------------------------------ the list
   const intro = h('p', { className: 'note', id: 'hw-ex-intro' }, 'Loading the catalog of DANDI 000108…');
@@ -305,6 +346,29 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     maxLength: 64,
     oninput: () => setFilter('text', fText.value),
   });
+  const option = ([value, text]: readonly [string, string]) => h('option', { value }, text);
+  const orderNote = h('p', { className: 'note', id: 'hw-ex-order-note' });
+  const group1 = select('hw-ex-group', 'Group by', () => rearrange());
+  const group2 = select('hw-ex-group2', 'Then by', () => rearrange());
+  const order = select('hw-ex-order', 'Order', () => rearrange());
+  order.s.append(...EXPLORE_ORDERS.map((k) => option([k, ORDER_TEXT[k]])));
+  function rearrange() {
+    arrangement = { group: [group1.s.value, group1.s.value && group2.s.value].filter(Boolean), order: order.s.value };
+    fillArrange();
+    d.onArrange(arrangement);
+    renderList();
+  }
+  function fillArrange() {
+    const [a = '', b = ''] = arrangement.group;
+    const keys = (not: string) => EXPLORE_GROUPS.filter((k) => k !== not).map((k) => option([k, GROUP_TEXT[k]]));
+    group1.s.replaceChildren(option(['', 'nothing']), ...keys(''));
+    group2.s.replaceChildren(option(['', 'nothing']), ...keys(a));
+    group1.s.value = a;
+    group2.s.value = b;
+    group2.s.disabled = !a;
+    order.s.value = arrangement.order;
+  }
+  fillArrange();
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
   const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
@@ -331,7 +395,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       fStain.wrap,
       fRegion.wrap,
       h('label', { className: 'hw-ex-filter' }, h('span', {}, 'Search'), fText),
+      group1.wrap,
+      group2.wrap,
+      order.wrap,
     ),
+    orderNote,
     h('div', { className: 'hw-ex-bar' }, count, clear, allControls),
     none,
     list,
@@ -348,6 +416,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     'div',
     { className: 'hw-panel', id: 'hw-explore-view', dataset: { for: 'explore', area: 'left', explore: 'view' } },
     back,
+    h(
+      'div',
+      { className: 'hw-row' },
+      h(
+        'button',
+        { type: 'button', id: 'hw-ex-prev', title: 'The previous sample of the list (key K)', onclick: () => go(-1) },
+        '‹ Previous',
+      ),
+      h('button', { type: 'button', id: 'hw-ex-next', title: 'The next sample of the list (key J)', onclick: () => go(1) }, 'Next ›'),
+    ),
     vTitle,
     h('h4', {}, 'Channels'),
     h(
@@ -422,8 +500,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         )
       : null;
 
-  function card(s: Sample): HTMLLIElement {
-    const primary = openStain(s, filters.stain);
+  function card({ s, primary, gap }: Shown): HTMLLIElement {
     const img = h(
       'button',
       {
@@ -481,7 +558,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       : null;
     const li = h(
       'li',
-      { className: 'hw-ex-card', dataset: { sub: s.sub, sample: s.sample } },
+      { className: 'hw-ex-card', dataset: { sub: s.sub, sample: s.sample, stain: primary.stain } },
+      gap && h('div', { className: 'hw-ex-gap note' }, gapText(gap)),
       img,
       h('div', { className: 'hw-ex-cap', 'aria-hidden': 'true' }, `${s.sub} · ${s.sample}`),
       h(
@@ -521,13 +599,30 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     return li;
   }
 
+  /** which places along the brain are measured, from the data at hand */
+  function sayOrder() {
+    const subs = [...new Set(samples.map((s) => s.sub))];
+    const measured = subs.filter((x) => positions[x]);
+    const without = measured
+      .map((x) => [x, samples.filter((s) => s.sub === x && !positions[x]![s.sample]).length] as const)
+      .filter(([, n]) => n);
+    const but = without.map(([x, n]) => `${NUMBERS[n] ?? n} sample${n === 1 ? '' : 's'} of ${x}`).join(' and ');
+    const rest = [measured.length < subs.length ? 'other subjects' : '', but].filter(Boolean);
+    const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : (rest[0] ?? '');
+    orderNote.hidden = arrangement.order !== 'position' || !samples.length;
+    orderNote.textContent = !measured.length
+      ? 'The place along the brain is not measured: samples stand by their number.'
+      : `Measured for ${measured.join(', ')}.${tail ? ` ${tail[0]!.toUpperCase()}${tail.slice(1)} stand by their number.` : ''}`;
+  }
   function renderList() {
+    sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
-    list.replaceChildren(...shown.map(card));
+    cards = [];
+    list.replaceChildren(...rows());
     marked = '';
     mark();
   }
@@ -535,16 +630,169 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let marked = '';
   function mark(reveal = false) {
     const at = d.onScreen();
-    const key = at ? `${at.sub}/${at.sample}` : '';
+    const key = at ? `${at.sub}/${at.sample}/${at.stain}` : '';
+    const byStain = arrangement.group.includes('contrast');
     if (key === marked && !reveal) return;
     const changed = key !== marked;
     marked = key;
     for (const li of list.children as HTMLCollectionOf<HTMLElement>) {
-      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample;
+      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample && (!byStain || li.dataset.stain === at.stain);
       if (on) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
       if (on && width === 'thumbs' && (reveal || changed)) li.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+  }
+
+  // ------------------------------------------------------------ groups, order, gaps (arrange.ts)
+  interface Slab extends Placed {
+    s: Sample;
+    slab: CatalogSlab;
+  }
+  interface Shown {
+    s: Sample;
+    /** the stain its picture shows, and it opens with */
+    primary: CatalogSlab;
+    gap?: Gap | undefined;
+  }
+  /** the cards of the list from top to bottom */
+  let cards: Shown[] = [];
+  const slabsOf = (from: readonly Sample[]): Slab[] =>
+    withAssumedPositions(
+      from.flatMap((s) =>
+        s.stains.map((slab) => {
+          const p = positions[s.sub]?.[s.sample];
+          return {
+            id: `${s.key}/${slab.stain}`,
+            path: `${s.key}/${slab.stain}`,
+            props: {
+              subject: s.sub,
+              ...(s.region ? { region: s.region } : {}),
+              ...(s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}),
+            },
+            facts: { section: s.sample, contrast: slab.stain, ...(p ? { position: p[0], from: p[1] } : {}) },
+            s,
+            slab,
+          };
+        }),
+      ),
+    );
+  const COMPARE = { subject: subjectOrder, contrast: stainOrder };
+  function rows(): Node[] {
+    const all = slabsOf(samples);
+    // a gap is one in the tissue, not in what the filters leave: it shows where the section before it stands before it
+    const sections = sectionsOf(all, COMPARE);
+    const gaps = arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>();
+    const before = new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key]));
+    const keep = new Set(shown);
+    const items = all.filter(
+      (x) => keep.has(x.s) && (!arrangement.group.includes('contrast') || !filters.stain || x.slab.stain === filters.stain),
+    );
+    const leaf = (g: Group<Slab>, stain?: string): Node[] => {
+      const seen = new Set<Sample>();
+      let last = '';
+      return g.items.flatMap((x) => {
+        if (seen.has(x.s)) return [];
+        seen.add(x.s);
+        const key = sectionKey(x);
+        const c: Shown = {
+          s: x.s,
+          primary: stain ? x.slab : openStain(x.s, filters.stain),
+          gap: last && before.get(key) === last ? gaps.get(key) : undefined,
+        };
+        last = key;
+        cards.push(c);
+        return [card(c)];
+      });
+    };
+    const walk = (g: Group<Slab>, depth: number, stain?: string): Node[] => {
+      const st = g.key === 'contrast' ? g.value : stain;
+      const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
+      if (!g.key) return inner;
+      const n = new Set(g.items.map((x) => x.s)).size;
+      const name =
+        g.value === undefined ? NO_REGION : g.key === 'contrast' && STAIN_NOTES[g.value] ? `${g.value} (${STAIN_NOTES[g.value]})` : g.value;
+      return [
+        h(
+          'li',
+          { className: 'hw-ex-group', dataset: { depth: String(depth) } },
+          h('b', {}, name),
+          h('span', { className: 'note' }, ` ${n} sample${n === 1 ? '' : 's'}`),
+        ),
+        ...inner,
+      ];
+    };
+    return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
+  }
+  // ------------------------------------------------------------ next and previous
+  // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
+  // move on at once and open only where they end. The stain stays the one the person chose, also past samples without it.
+  interface Place {
+    sub: string;
+    sample: string;
+    stain: string;
+  }
+  const PRESSES = 250; // ms from the last press until the sample opens
+  let asked: Place | null = null;
+  let chosen = '';
+  let serial = 0;
+  let stepping = 0; // the step that has not opened yet, or 0
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let early = 0; // presses before the list is there
+  const said = h('div', { id: 'hw-ex-said', role: 'status', hidden: true });
+  document.body.append(said);
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
+  function tell(text: string) {
+    clearTimeout(saidTimer);
+    said.textContent = text;
+    said.hidden = !text;
+    if (text) saidTimer = setTimeout(() => (said.hidden = true), 6000);
+  }
+  function go(by: number) {
+    if (!samples.length) {
+      // a page opened from a link has no list yet
+      if (!early) {
+        tell('Loading the list of samples…');
+        void listed.then(() => {
+          const n = early;
+          early = 0;
+          tell('');
+          if (n) go(n);
+        });
+      }
+      early += by;
+      load();
+      return;
+    }
+    const now = d.onScreen() ?? null;
+    if (now && !stepping) {
+      if (asked && (now.sub !== asked.sub || now.sample !== asked.sample)) chosen = ''; // opened in another way
+      asked = { sub: now.sub, sample: now.sample, stain: now.stain };
+    }
+    const from = asked;
+    if (!from?.sample) return tell('The image on screen is not one of the samples of the list.');
+    chosen ||= from.stain;
+    const byStain = arrangement.group.includes('contrast');
+    const is = (c: Shown) => c.s.sub === from.sub && c.s.sample === from.sample && (!byStain || c.primary.stain === from.stain);
+    const to = stepIn(cards, is, by);
+    if (!to)
+      return tell(
+        `${from.sub} sample ${from.sample} is not in the list${Object.keys(filters).length ? ': the filters leave it out' : ''}.`,
+      );
+    if (is(to)) return tell(`This is the ${by > 0 ? 'last' : 'first'} sample of the list.`);
+    const primary = byStain ? to.primary : openStain(to.s, chosen);
+    const other = to.s.sub !== from.sub ? `Now subject ${to.s.sub}. ` : '';
+    const lacks = !byStain && primary.stain !== chosen ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain} is shown.` : '';
+    tell((other + lacks).trim());
+    asked = { sub: to.s.sub, sample: to.s.sample, stain: primary.stain };
+    const mine = (stepping = ++serial);
+    clearTimeout(timer);
+    timer = setTimeout(
+      () =>
+        void openNow(to.s, primary, false).finally(() => {
+          if (stepping === mine) stepping = 0;
+        }),
+      PRESSES,
+    );
   }
 
   function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
@@ -553,13 +801,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ open
   let openings = 0;
-  async function openNow(s: Sample, primary: CatalogSlab) {
+  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list */
+  async function openNow(s: Sample, primary: CatalogSlab, choice = true) {
+    if (choice) {
+      clearTimeout(timer);
+      stepping = 0;
+      tell('');
+    }
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const chans = channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
       opened = s;
+      asked = { sub: s.sub, sample: s.sample, stain: primary.stain };
+      if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
       renderOpened(primary, []);
       show('view');
@@ -647,6 +903,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ load
   let settle!: () => void;
+  let list_!: () => void;
+  const listed = new Promise<void>((r) => (list_ = r)); // samples are there: the snapshot, or the live listing
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
@@ -673,16 +931,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
           : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
     renderList();
+    list_();
   }
   function load() {
     if (loading) return;
     loading = true;
     void (async () => {
       try {
-        const [catJson, assetJson] = await Promise.all([
+        const [catJson, assetJson, placeJson] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
           fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
+          fetch(new URL('positions.json', d.catalogUrl).href)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null), // the order is then that of the numbers
         ]);
+        positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
         const snapshot = parseCatalog(catJson);
         const keptLive = kept.get<unknown>('catalog:live');
@@ -736,6 +999,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       return opened;
     },
     ready,
+    go,
     tick,
     setWidth,
     setActive,

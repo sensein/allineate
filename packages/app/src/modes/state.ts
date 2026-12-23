@@ -2,6 +2,7 @@
 // per-mode state, section 9), what a mode switch does to the Neuroglancer layout and chrome (section 6), the Compare
 // layout (two linked layer groups, section 8), the Annotate palette keys and the blind rule. No DOM, no viewer: unit
 // tested in node (packages/app/test/modes.test.ts); the DOM side is ui.ts.
+import type { Arrangement } from '../arrange.js';
 import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
 export const MODES = ['explore', 'annotate', 'compare', 'review', 'workbench'] as const;
@@ -62,6 +63,12 @@ export interface ReviewLinkState {
   i: number;
 }
 
+/** what Explore's list can be grouped and ordered by (#272); the first order is where it starts */
+export const EXPLORE_GROUPS = ['subject', 'contrast', 'region', 'month'] as const;
+/** where the browser keeps the person's groups and order */
+export const ARRANGE_KEY = 'hw-explore-arrange';
+export const EXPLORE_ORDERS = ['position', 'section', 'date'] as const;
+
 export interface ModeSession {
   mode: ModeName;
   /** the person's last layout in each mode (a mode remembers it when left) */
@@ -69,13 +76,21 @@ export interface ModeSession {
   annotate: AnnotateState;
   compare: CompareState;
   review: ReviewLinkState | null;
+  explore: Arrangement;
 }
 
 export const DEFAULT_ANNOTATE: AnnotateState = { task: 'regions', cls: 5, stroke: 'add', blind: false };
 export const DEFAULT_COMPARE: CompareState = { a: [], b: [], link: [...LINK_KEYS] };
 
 export function newSession(mode: ModeName = 'explore'): ModeSession {
-  return { mode, layouts: {}, annotate: { ...DEFAULT_ANNOTATE }, compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] }, review: null };
+  return {
+    mode,
+    layouts: {},
+    annotate: { ...DEFAULT_ANNOTATE },
+    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
+    review: null,
+    explore: { group: [], order: EXPLORE_ORDERS[0] },
+  };
 }
 
 // ---------------------------------------------------------------- links
@@ -121,6 +136,9 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+  const ex = obj(u.explore);
+  session.explore.group = [...new Set(strings(ex.group))].filter((k) => (EXPLORE_GROUPS as readonly string[]).includes(k)).slice(0, 2);
+  session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
   return { session, notice };
 }
 
@@ -129,6 +147,8 @@ export function encodeModes(s: ModeSession): Record<string, unknown> {
   const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
   if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
+  if (s.explore.group.length || s.explore.order !== EXPLORE_ORDERS[0])
+    out.explore = { group: [...s.explore.group], order: s.explore.order };
   return out;
 }
 
