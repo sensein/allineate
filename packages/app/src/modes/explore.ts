@@ -45,9 +45,9 @@ import { h } from './dom.js';
 import {
   arrange,
   gapsOf,
-  neighbor,
   sectionKey,
   sectionsOf,
+  stepIn,
   withAssumedPositions,
   type Arrangement,
   type Gap,
@@ -113,7 +113,7 @@ export interface ExploreApi {
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
   /** open the next (1) or the previous (-1) sample of the list */
-  go(by: 1 | -1): void;
+  go(by: number): void;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
   /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
@@ -317,6 +317,7 @@ const ORDER_TEXT: Record<(typeof EXPLORE_ORDERS)[number], string> = {
   section: 'sample number',
   date: 'date of imaging',
 };
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const gapText = (g: Gap): string =>
   g.by === 'position'
     ? `Gap: about ${g.missing} section${g.missing === 1 ? '' : 's'} missing`
@@ -346,6 +347,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     oninput: () => setFilter('text', fText.value),
   });
   const option = ([value, text]: readonly [string, string]) => h('option', { value }, text);
+  const orderNote = h('p', { className: 'note', id: 'hw-ex-order-note' });
   const group1 = select('hw-ex-group', 'Group by', () => rearrange());
   const group2 = select('hw-ex-group2', 'Then by', () => rearrange());
   const order = select('hw-ex-order', 'Order', () => rearrange());
@@ -397,6 +399,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       group2.wrap,
       order.wrap,
     ),
+    orderNote,
     h('div', { className: 'hw-ex-bar' }, count, clear, allControls),
     none,
     list,
@@ -596,7 +599,23 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     return li;
   }
 
+  /** which places along the brain are measured, from the data at hand */
+  function sayOrder() {
+    const subs = [...new Set(samples.map((s) => s.sub))];
+    const measured = subs.filter((x) => positions[x]);
+    const without = measured
+      .map((x) => [x, samples.filter((s) => s.sub === x && !positions[x]![s.sample]).length] as const)
+      .filter(([, n]) => n);
+    const but = without.map(([x, n]) => `${NUMBERS[n] ?? n} sample${n === 1 ? '' : 's'} of ${x}`).join(' and ');
+    const rest = [measured.length < subs.length ? 'other subjects' : '', but].filter(Boolean);
+    const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : (rest[0] ?? '');
+    orderNote.hidden = arrangement.order !== 'position' || !samples.length;
+    orderNote.textContent = !measured.length
+      ? 'The place along the brain is not measured: samples stand by their number.'
+      : `Measured for ${measured.join(', ')}.${tail ? ` ${tail[0]!.toUpperCase()}${tail.slice(1)} stand by their number.` : ''}`;
+  }
   function renderList() {
+    sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
@@ -704,21 +723,76 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     };
     return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
   }
-  /** the next or previous card of the one on screen; it opens with the stain on screen where it has it */
-  function go(by: 1 | -1) {
-    const at = d.onScreen();
-    if (!at) return;
-    const byStain = arrangement.group.includes('contrast');
-    const to = neighbor(cards, (c) => c.s.sub === at.sub && c.s.sample === at.sample && (!byStain || c.primary.stain === at.stain), by);
-    if (!to) {
-      const listed = cards.some((c) => c.s.sub === at.sub && c.s.sample === at.sample);
-      return d.log(
-        listed
-          ? `This is the ${by > 0 ? 'last' : 'first'} sample of the list.`
-          : 'The sample on screen is not in the list: the filters leave it out.',
-      );
+  // ------------------------------------------------------------ next and previous
+  // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
+  // move on at once and open only where they end. The stain stays the one the person chose, also past samples without it.
+  interface Place {
+    sub: string;
+    sample: string;
+    stain: string;
+  }
+  const PRESSES = 250; // ms from the last press until the sample opens
+  let asked: Place | null = null;
+  let chosen = '';
+  let serial = 0;
+  let stepping = 0; // the step that has not opened yet, or 0
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let early = 0; // presses before the list is there
+  const said = h('div', { id: 'hw-ex-said', role: 'status', hidden: true });
+  document.body.append(said);
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
+  function tell(text: string) {
+    clearTimeout(saidTimer);
+    said.textContent = text;
+    said.hidden = !text;
+    if (text) saidTimer = setTimeout(() => (said.hidden = true), 6000);
+  }
+  function go(by: number) {
+    if (!samples.length) {
+      // a page opened from a link has no list yet
+      if (!early) {
+        tell('Loading the list of samples…');
+        void listed.then(() => {
+          const n = early;
+          early = 0;
+          tell('');
+          if (n) go(n);
+        });
+      }
+      early += by;
+      load();
+      return;
     }
-    void openNow(to.s, byStain ? to.primary : openStain(to.s, at.stain));
+    const now = d.onScreen() ?? null;
+    if (now && !stepping) {
+      if (asked && (now.sub !== asked.sub || now.sample !== asked.sample)) chosen = ''; // opened in another way
+      asked = { sub: now.sub, sample: now.sample, stain: now.stain };
+    }
+    const from = asked;
+    if (!from?.sample) return tell('The image on screen is not one of the samples of the list.');
+    chosen ||= from.stain;
+    const byStain = arrangement.group.includes('contrast');
+    const is = (c: Shown) => c.s.sub === from.sub && c.s.sample === from.sample && (!byStain || c.primary.stain === from.stain);
+    const to = stepIn(cards, is, by);
+    if (!to)
+      return tell(
+        `${from.sub} sample ${from.sample} is not in the list${Object.keys(filters).length ? ': the filters leave it out' : ''}.`,
+      );
+    if (is(to)) return tell(`This is the ${by > 0 ? 'last' : 'first'} sample of the list.`);
+    const primary = byStain ? to.primary : openStain(to.s, chosen);
+    const other = to.s.sub !== from.sub ? `Now subject ${to.s.sub}. ` : '';
+    const lacks = !byStain && primary.stain !== chosen ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain} is shown.` : '';
+    tell((other + lacks).trim());
+    asked = { sub: to.s.sub, sample: to.s.sample, stain: primary.stain };
+    const mine = (stepping = ++serial);
+    clearTimeout(timer);
+    timer = setTimeout(
+      () =>
+        void openNow(to.s, primary, false).finally(() => {
+          if (stepping === mine) stepping = 0;
+        }),
+      PRESSES,
+    );
   }
 
   function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
@@ -727,13 +801,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ open
   let openings = 0;
-  async function openNow(s: Sample, primary: CatalogSlab) {
+  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list */
+  async function openNow(s: Sample, primary: CatalogSlab, choice = true) {
+    if (choice) {
+      clearTimeout(timer);
+      stepping = 0;
+      tell('');
+    }
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const chans = channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
       opened = s;
+      asked = { sub: s.sub, sample: s.sample, stain: primary.stain };
+      if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
       renderOpened(primary, []);
       show('view');
@@ -821,6 +903,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ load
   let settle!: () => void;
+  let list_!: () => void;
+  const listed = new Promise<void>((r) => (list_ = r)); // samples are there: the snapshot, or the live listing
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
@@ -847,6 +931,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
           : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
     renderList();
+    list_();
   }
   function load() {
     if (loading) return;

@@ -1,7 +1,7 @@
 // Grouping, order, sections, gaps and neighbors (issue #272).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { arrange, gapsOf, inContrast, inOrder, neighbor, sectionsOf, withAssumedPositions, type Placed } from '../src/arrange.js';
+import { arrange, gapsOf, inContrast, inOrder, stepIn, sectionsOf, withAssumedPositions, type Placed } from '../src/arrange.js';
 
 const item = (section: string | undefined, contrast: string, position?: number, props: Record<string, string> = {}): Placed => ({
   id: `${props.subject ?? ''}${section}${contrast}`,
@@ -70,12 +70,31 @@ describe('sections', () => {
     // a number that is left out where the next section follows directly is no gap
     expect(gapsOf(sectionsOf([item('1', 'a', 0), item('2', 'a', 100), item('6', 'a', 200)])).size).toBe(0);
   });
-  it('the next and the previous one, and none past the ends', () => {
-    expect([neighbor([1, 2, 3], (x) => x === 2, 1), neighbor([1, 2, 3], (x) => x === 1, -1), neighbor([1, 2], (x) => x === 9, 1)]).toEqual([
-      3,
-      undefined,
-      undefined,
-    ]);
+  it('steps along a list, at most to its end; undefined from an item that is not in it', () => {
+    const l_ = [1, 2, 3, 4];
+    expect([2, 3, 1, -9].map((k) => stepIn(l_, (x) => x === 2, k))).toEqual([4, 4, 3, 1]);
+    expect(stepIn(l_, (x) => x === 9, 1)).toBeUndefined();
+  });
+  it('images of one section at slightly different places make no gap', () => {
+    const l_ = [item('1', 'a', 0), item('2', 'a', 100), item('2', 'b', 350), item('3', 'a', 200)];
+    expect(gapsOf(sectionsOf(l_)).size).toBe(0);
+  });
+  it('the usual distance is the middle one, not the smallest, and sections at one place do not count', () => {
+    const close = [0, 100, 110, 210, 310].map((p, i) => item(String(i + 1), 'a', p));
+    expect(gapsOf(sectionsOf(close)).size).toBe(0);
+    const same = [0, 0, 0, 0, 100, 200, 500].map((p, i) => item(String(i + 1), 'a', p));
+    expect([...gapsOf(sectionsOf(same))]).toEqual([['/7', { missing: 2, by: 'position' }]]);
+  });
+  it('reads positions given as text, and numbers in names only where the name is a number', () => {
+    const text = (section: string, position?: string): Placed => ({
+      id: section,
+      path: section,
+      props: position ? { position } : {},
+      facts: { section },
+    });
+    expect(withAssumedPositions([text('10', '100'), text('slab 12', '300'), text('11')])[2]!.facts.position).toBe(200);
+    expect(gapsOf(sectionsOf([text('slab 1'), text('slab 4')])).get('/slab 4')).toEqual({ missing: 2, by: 'number' });
+    expect(gapsOf(sectionsOf([text('ADO6R2'), text('112O6R2')])).size).toBe(0); // names of donors and rounds
   });
 });
 

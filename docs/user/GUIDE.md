@@ -66,7 +66,8 @@ API does not answer, the app uses a stored copy of the list and says so.
 
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
 the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
-list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, with the same stain where the sample has it.
+list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
+and the page says so. The browser remembers the groups and the order.
 
 **Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample

@@ -30,13 +30,15 @@ const FACTS = ['section', 'contrast', 'position'] as const;
 /** a fact that a person or a name gave, else the property of that name */
 export function valueOf(t: Placed, key: string): string | number | undefined {
   const f = (FACTS as readonly string[]).includes(key) ? t.facts[key as (typeof FACTS)[number]] : undefined;
-  return f ?? t.props[key];
+  const v = f ?? t.props[key];
+  if (key !== 'position' || typeof v !== 'string') return v;
+  return v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined; // a position given as text
 }
 /** positions count along one block of tissue; those of two subjects have nothing to do with each other */
 export const blockOf = (t: Placed): string => String(t.props.subject ?? '');
-/** the number a section's name starts with: 150 for "150" and "150R2" */
+/** The number that a section's name stands for: 150 for "150", "150R2" and "slab 150". A name such as "112O6R2" is no number. */
 const numberOf = (section: string | number | undefined): number | undefined => {
-  const m = /^\D{0,3}(\d+)/.exec(String(section ?? ''));
+  const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section ?? '').trim());
   return m ? Number(m[1]) : undefined;
 };
 const by = <T>(items: readonly T[], key: (t: T) => string): Map<string, T[]> => {
@@ -178,10 +180,10 @@ export function gapsOf<T>(sections: readonly Section<T>[]): Map<string, Gap> {
   return out;
 }
 
-/** The neighbor in a list that the person sees, or undefined at its end. */
-export const neighbor = <T>(list: readonly T[], is: (t: T) => boolean, by_: 1 | -1): T | undefined => {
+/** `by` steps from an item of a list, at most to its end; undefined when the item is not in it. */
+export const stepIn = <T>(list: readonly T[], is: (t: T) => boolean, by_: number): T | undefined => {
   const i = list.findIndex(is);
-  return i < 0 ? undefined : list[i + by_];
+  return i < 0 ? undefined : list[Math.max(0, Math.min(list.length - 1, i + by_))];
 };
 /** The image of a section in this contrast, else undefined: the section was not imaged so. */
 export const inContrast = <T extends Placed>(s: Section<T>, contrast: string): T | undefined =>

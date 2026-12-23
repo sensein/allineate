@@ -392,11 +392,13 @@ function inStackOrder(items, key) {
 var FACTS = ["section", "contrast", "position"];
 function valueOf(t, key) {
   const f = FACTS.includes(key) ? t.facts[key] : void 0;
-  return f ?? t.props[key];
+  const v = f ?? t.props[key];
+  if (key !== "position" || typeof v !== "string") return v;
+  return v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : void 0;
 }
 var blockOf = (t) => String(t.props.subject ?? "");
 var numberOf = (section2) => {
-  const m = /^\D{0,3}(\d+)/.exec(String(section2 ?? ""));
+  const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section2 ?? "").trim());
   return m ? Number(m[1]) : void 0;
 };
 var by = (items, key) => {
@@ -501,9 +503,9 @@ function gapsOf(sections) {
   }
   return out;
 }
-var neighbor = (list, is, by_) => {
+var stepIn = (list, is, by_) => {
   const i = list.findIndex(is);
-  return i < 0 ? void 0 : list[i + by_];
+  return i < 0 ? void 0 : list[Math.max(0, Math.min(list.length - 1, i + by_))];
 };
 
 // packages/app/src/modes/state.ts
@@ -533,6 +535,7 @@ var MODE_SPECS = {
 };
 var LINK_KEYS = ["position", "zoom", "plane"];
 var EXPLORE_GROUPS = ["subject", "contrast", "region", "month"];
+var ARRANGE_KEY = "hw-explore-arrange";
 var EXPLORE_ORDERS = ["position", "section", "date"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
 var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
@@ -858,6 +861,7 @@ var ORDER_TEXT = {
   section: "sample number",
   date: "date of imaging"
 };
+var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
   let samples = [];
@@ -881,6 +885,7 @@ function buildExplore(d) {
     oninput: () => setFilter("text", fText.value)
   });
   const option = ([value, text]) => h("option", { value }, text);
+  const orderNote = h("p", { className: "note", id: "hw-ex-order-note" });
   const group1 = select("hw-ex-group", "Group by", () => rearrange());
   const group2 = select("hw-ex-group2", "Then by", () => rearrange());
   const order = select("hw-ex-order", "Order", () => rearrange());
@@ -932,6 +937,7 @@ function buildExplore(d) {
       group2.wrap,
       order.wrap
     ),
+    orderNote,
     h("div", { className: "hw-ex-bar" }, count, clear, allControls),
     none,
     list
@@ -1116,7 +1122,18 @@ function buildExplore(d) {
     else li.hwLoad();
     return li;
   }
+  function sayOrder() {
+    const subs = [...new Set(samples.map((s) => s.sub))];
+    const measured = subs.filter((x) => positions[x]);
+    const without = measured.map((x) => [x, samples.filter((s) => s.sub === x && !positions[x][s.sample]).length]).filter(([, n]) => n);
+    const but = without.map(([x, n]) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"} of ${x}`).join(" and ");
+    const rest = [measured.length < subs.length ? "other subjects" : "", but].filter(Boolean);
+    const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
+    orderNote.hidden = arrangement.order !== "position" || !samples.length;
+    orderNote.textContent = !measured.length ? "The place along the brain is not measured: samples stand by their number." : `Measured for ${measured.join(", ")}.${tail ? ` ${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.` : ""}`;
+  }
   function renderList() {
+    sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
@@ -1207,30 +1224,85 @@ function buildExplore(d) {
     };
     return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
   }
+  const PRESSES = 250;
+  let asked = null;
+  let chosen = "";
+  let serial = 0;
+  let stepping = 0;
+  let timer;
+  let early = 0;
+  const said = h("div", { id: "hw-ex-said", role: "status", hidden: true });
+  document.body.append(said);
+  let saidTimer;
+  function tell(text) {
+    clearTimeout(saidTimer);
+    said.textContent = text;
+    said.hidden = !text;
+    if (text) saidTimer = setTimeout(() => said.hidden = true, 6e3);
+  }
   function go(by2) {
-    const at = d.onScreen();
-    if (!at) return;
-    const byStain = arrangement.group.includes("contrast");
-    const to = neighbor(cards, (c) => c.s.sub === at.sub && c.s.sample === at.sample && (!byStain || c.primary.stain === at.stain), by2);
-    if (!to) {
-      const listed = cards.some((c) => c.s.sub === at.sub && c.s.sample === at.sample);
-      return d.log(
-        listed ? `This is the ${by2 > 0 ? "last" : "first"} sample of the list.` : "The sample on screen is not in the list: the filters leave it out."
-      );
+    if (!samples.length) {
+      if (!early) {
+        tell("Loading the list of samples…");
+        void listed.then(() => {
+          const n = early;
+          early = 0;
+          tell("");
+          if (n) go(n);
+        });
+      }
+      early += by2;
+      load();
+      return;
     }
-    void openNow(to.s, byStain ? to.primary : openStain(to.s, at.stain));
+    const now = d.onScreen() ?? null;
+    if (now && !stepping) {
+      if (asked && (now.sub !== asked.sub || now.sample !== asked.sample)) chosen = "";
+      asked = { sub: now.sub, sample: now.sample, stain: now.stain };
+    }
+    const from = asked;
+    if (!from?.sample) return tell("The image on screen is not one of the samples of the list.");
+    chosen ||= from.stain;
+    const byStain = arrangement.group.includes("contrast");
+    const is = (c) => c.s.sub === from.sub && c.s.sample === from.sample && (!byStain || c.primary.stain === from.stain);
+    const to = stepIn(cards, is, by2);
+    if (!to)
+      return tell(
+        `${from.sub} sample ${from.sample} is not in the list${Object.keys(filters).length ? ": the filters leave it out" : ""}.`
+      );
+    if (is(to)) return tell(`This is the ${by2 > 0 ? "last" : "first"} sample of the list.`);
+    const primary = byStain ? to.primary : openStain(to.s, chosen);
+    const other = to.s.sub !== from.sub ? `Now subject ${to.s.sub}. ` : "";
+    const lacks = !byStain && primary.stain !== chosen ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain} is shown.` : "";
+    tell((other + lacks).trim());
+    asked = { sub: to.s.sub, sample: to.s.sample, stain: primary.stain };
+    const mine = stepping = ++serial;
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => void openNow(to.s, primary, false).finally(() => {
+        if (stepping === mine) stepping = 0;
+      }),
+      PRESSES
+    );
   }
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary) {
+  async function openNow(s, primary, choice = true) {
+    if (choice) {
+      clearTimeout(timer);
+      stepping = 0;
+      tell("");
+    }
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const chans2 = channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const opening = () => {
       n = ++openings;
       opened = s;
+      asked = { sub: s.sub, sample: s.sample, stain: primary.stain };
+      if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
       renderOpened(primary, []);
       show("view");
@@ -1315,6 +1387,8 @@ function buildExplore(d) {
     if (JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
   let settle;
+  let list_;
+  const listed = new Promise((r) => list_ = r);
   const ready = new Promise((r) => settle = r);
   let loading = false;
   function showCatalog(cat, snapshot, why) {
@@ -1332,6 +1406,7 @@ function buildExplore(d) {
     }
     intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
     renderList();
+    list_();
   }
   function load() {
     if (loading) return;
@@ -1356,7 +1431,7 @@ function buildExplore(d) {
         showCatalog(snapshot, snapshot, "");
         let why = "";
         const stop = new AbortController();
-        const timer = setTimeout(() => stop.abort(new Error("timed out after 30 s")), 3e4);
+        const timer2 = setTimeout(() => stop.abort(new Error("timed out after 30 s")), 3e4);
         try {
           const one = (glob) => listAll(glob, stop.signal).catch((e) => {
             stop.abort(e);
@@ -1371,7 +1446,7 @@ function buildExplore(d) {
           const r = stop.signal.aborted && stop.signal.reason instanceof Error ? stop.signal.reason : e;
           why = (r instanceof Error ? r.message : String(r)) || "unknown error";
         } finally {
-          clearTimeout(timer);
+          clearTimeout(timer2);
         }
         showCatalog(snapshot, snapshot, why);
       } catch (e) {
@@ -1624,6 +1699,12 @@ var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
+  if (!/(^|[#&])s=/.test(location.hash)) {
+    try {
+      session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
+    } catch {
+    }
+  }
   let review = emptyReview();
   let reviewReturn = null;
   let exportedRecords = review.records;
@@ -1743,6 +1824,10 @@ async function installModes(o) {
     arrangement: session.explore,
     onArrange: (a) => {
       session.explore = a;
+      try {
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a));
+      } catch {
+      }
     },
     catalogUrl: new URL("catalog.json", o.css).href,
     setLayersVisible: (names, on) => {
@@ -2942,6 +3027,7 @@ async function installModes(o) {
   return api;
 }
 export {
+  ARRANGE_KEY,
   COMPARE_EMPTY,
   COMPARE_EXPLAINER,
   DECISIONS,

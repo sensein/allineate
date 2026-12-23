@@ -65,6 +65,8 @@ export interface ReviewLinkState {
 
 /** what Explore's list can be grouped and ordered by (#272); the first order is where it starts */
 export const EXPLORE_GROUPS = ['subject', 'contrast', 'region', 'month'] as const;
+/** where the browser keeps the person's groups and order */
+export const ARRANGE_KEY = 'hw-explore-arrange';
 export const EXPLORE_ORDERS = ['position', 'section', 'date'] as const;
 
 export interface ModeSession {
