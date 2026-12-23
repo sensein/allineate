@@ -7,7 +7,7 @@ import pytest
 
 from hwseg.labels import VolumeRef, validate
 from hwseg.merge import MergeError, common_grid
-from hwseg.places import StripPlaces
+from hwseg.places import StripPlaces, slab_scale
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((ROOT / "packages/core/test/fixtures/strip-places.json").read_text())["slabs"]
@@ -86,3 +86,28 @@ def test_labels_at_different_places_are_not_merged(a, b):
 def test_labels_at_the_same_places_are_merged():
     assert common_grid([ref(places="corrected 3.3"), ref(places="corrected 3.3")]).places == "corrected 3.3"
     assert common_grid([ref(), ref(places="stated")]).places in (None, "stated")
+
+
+SIZE = (2.5633, 3.625, 2.5633)
+
+
+@pytest.mark.parametrize("key, stain", [("MITU01/20210910h16m27s07/110", "LEC"), ("MITU01/20210910h16m27s07/110", "YO"),
+                                        ("MITU01/20210911h19m39s42/112", "NN"), ("MITU01/20210911h19m39s42/112", "YO"),
+                                        ("MITU01/20210709h05m43s00/154", "NN"), ("MITU01/20210704h12m16s34/160", "NN")])
+def test_strip_1_states_a_voxel_of_1_um(key, stain):
+    """The six images of the archive where this is so: the places are those of the size that the other strips state."""
+    rows = TABLE["slabs"][key]["stains"][stain]["strips"]
+    def make(first):
+        return StripPlaces(TABLE, key, stain, {r[0]: (r[1:4], first if r[0] == 1 else SIZE, (2048, 2048, 30000)) for r in sorted(rows)})
+    wrong, right = make((1.0, 1.0, 1.0)), make(SIZE)
+    assert wrong.sp == pytest.approx(SIZE) and wrong.cuts == right.cuts
+    for y in range(0, 14000, 997):
+        assert wrong.voxel_at((900, y, 9000)) == right.voxel_at((900, y, 9000))
+
+
+def test_the_size_is_not_guessed():
+    one, other = (1.0, 1.0, 1.0), (2.444, 3.456, 2.444)
+    assert tuple(slab_scale([one, SIZE, tuple(1.0004 * v for v in SIZE)])) == SIZE   # rounding in the archive
+    assert tuple(slab_scale([one, SIZE, other])) == one   # the others differ
+    assert tuple(slab_scale([other, SIZE, SIZE])) == other   # another size, but not 1 um
+    assert tuple(slab_scale([one])) == one

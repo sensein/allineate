@@ -21,6 +21,14 @@ SPREAD = 0.5       # as in join.ts: the part of the way between two strip middle
 EVEN_FROM = 0.01   # from this change of size along y on, it is spread evenly
 
 
+def slab_scale(scales) -> np.ndarray:
+    """Voxel size of a slab: that of its first strip. Six images state 1 um for strip 1 only; there the size on which all others agree."""
+    first, *rest = (np.asarray(v, float) for v in scales)
+    if rest and np.all(first == 1) and not np.all(rest[0] == 1) and all(np.allclose(v, rest[0], rtol=1e-3, atol=0) for v in rest):
+        return rest[0]
+    return first
+
+
 class StripPlaces:
     """The strips of one stain of one slab at corrected places. Voxels are z, y, x at level 0, from the slab's first voxel."""
 
@@ -35,7 +43,7 @@ class StripPlaces:
             raise KeyError(f"no measured places for {slab} {stain}: its strips are shown where the archive states them") from None
         self.knots, self.h = np.array(entry["knots"], float), float(own["h"])
         self.strips = {int(c): (np.array(t, float), np.array(s, float), tuple(n)) for c, (t, s, n) in strips.items()}
-        self.sp = next(iter(self.strips.values()))[1]
+        self.sp = slab_scale([v[1] for v in self.strips.values()])
         self.origin = np.min([s[0] for s in self.strips.values()], axis=0)
         self.place = {int(r[0]): np.array(r[1:4], float) for r in own["strips"] if int(r[0]) in self.strips}
         self.height = {int(r[0]): float(r[4]) if len(r) > 4 else self.h for r in own["strips"]}
