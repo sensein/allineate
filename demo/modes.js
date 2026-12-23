@@ -2705,14 +2705,12 @@ async function installModes(o) {
     setUiVisibility(v, plan.ui);
     shell.modeViews?.(session.mode);
   }
-  const ngButtons = ["explore", "compare", "workbench"].map((m) => {
+  const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
-    return [m, b];
+    at.append(b);
+    return b;
   });
-  explore.view.append(ngButtons[0][1]);
-  byId("hw-swap")?.after(ngButtons[1][1]);
-  displaySec.append(ngButtons[2][1]);
   function toggleNgPanel() {
     const l = viewer()?.selectedLayer;
     if (l) l.visible = !l.visible;
@@ -2720,7 +2718,7 @@ async function installModes(o) {
   }
   function renderNgPanel() {
     const on = !!viewer()?.selectedLayer?.visible;
-    for (const [, b] of ngButtons) b.setAttribute("aria-pressed", String(on));
+    for (const b of ngButtons) b.setAttribute("aria-pressed", String(on));
   }
   function setMode(to) {
     const from = session.mode;
