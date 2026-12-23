@@ -558,6 +558,45 @@ var stepIn = (list2, is, by_) => {
   return i < 0 ? void 0 : list2[Math.max(0, Math.min(list2.length - 1, i + by_))];
 };
 
+// packages/app/src/modes/places.ts
+function rowsOf(samples, positions) {
+  const row = (s, slab) => {
+    const p = slab.entry ? void 0 : positions[s.sub]?.[s.sample];
+    const e = slab.entry?.facts;
+    return {
+      id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
+      path: slab.entry?.path || `${s.key}/${slab.stain}`,
+      props: {
+        dataset: s.dataset,
+        subject: s.sub,
+        ...s.region ? { region: s.region } : {},
+        ...s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}
+      },
+      facts: {
+        section: e?.section ?? s.sample,
+        contrast: slab.stain || void 0,
+        ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {}
+      },
+      s,
+      slab
+    };
+  };
+  const slabs = withAssumedPositions(samples.flatMap((s) => (stainsOf(s).length ? stainsOf(s) : s.stains).map((x) => row(s, x))));
+  const first = /* @__PURE__ */ new Map();
+  for (const x of slabs) if (!first.has(x.s)) first.set(x.s, x);
+  const photos = [];
+  const photoSections = samples.flatMap((s) => {
+    const own = s.stains.filter((x) => x.stain === PHOTO).map((x) => row(s, x));
+    const at = first.get(s);
+    const placed = own.map(
+      (x) => x.facts.position === void 0 && at?.facts.position !== void 0 ? { ...x, facts: { ...x.facts, position: at.facts.position, from: at.facts.from } } : x
+    );
+    photos.push(...placed);
+    return placed.length ? placed : at ? [at] : [];
+  });
+  return { slabs, photos, photoSections };
+}
+
 // packages/app/src/entries.ts
 var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
@@ -1414,43 +1453,24 @@ function buildExplore(d) {
     }
   }
   let cards = [];
-  const slabsOf = (from) => withAssumedPositions(
-    from.flatMap(
-      (s) => s.stains.map((slab) => {
-        const p = slab.entry ? void 0 : positions[s.sub]?.[s.sample];
-        const e = slab.entry?.facts;
-        return {
-          id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
-          path: slab.entry?.path || `${s.key}/${slab.stain}`,
-          props: {
-            dataset: s.dataset,
-            subject: s.sub,
-            ...s.region ? { region: s.region } : {},
-            ...s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}
-          },
-          facts: {
-            section: e?.section ?? s.sample,
-            contrast: slab.stain || void 0,
-            ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {}
-          },
-          s,
-          slab
-        };
-      })
-    )
-  );
   const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
   function rows() {
-    const all = slabsOf(samples);
-    const sections = sectionsOf(all, COMPARE);
-    const gaps = arrangement.order === "position" ? gapsOf(sections) : /* @__PURE__ */ new Map();
-    const before = new Map(sections.slice(1).map((x, i) => [x.key, sections[i].key]));
+    const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
+    const along = (l) => {
+      const sections = sectionsOf(l, COMPARE);
+      return {
+        gaps: arrangement.order === "position" ? gapsOf(sections) : /* @__PURE__ */ new Map(),
+        before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i].key]))
+      };
+    };
+    const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
+    const byStain = arrangement.group.includes("contrast");
+    const all = byStain ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))] : filters.stain === PHOTO ? photos : ofSlabs;
     const keep = new Set(shown);
-    const items = all.filter(
-      (x) => keep.has(x.s) && (!arrangement.group.includes("contrast") || !filters.stain || x.slab.stain === filters.stain)
-    );
+    const items = all.filter((x) => keep.has(x.s) && (!byStain || !filters.stain || x.slab.stain === filters.stain));
     const leaf = (g, stain) => {
       const seen = /* @__PURE__ */ new Set();
+      const { gaps, before } = (stain ?? filters.stain) === PHOTO ? photosAlong : slabsAlong;
       let last = "";
       return g.items.flatMap((x) => {
         if (seen.has(x.s)) return [];

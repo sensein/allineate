@@ -1140,6 +1140,8 @@ def validate(d: Any) -> list[str]:
         turn = vol.get("orientation", [])
         if not isinstance(turn, list) or not all(type(o) is int and 1 <= o <= 8 for o in turn):
             e.append("volume.orientation: a list of EXIF orientations (1 to 8) required")
+        elif turn and shape is not None and len(turn) != shape[0]:
+            e.append(f"volume.orientation: one number for each z plane required ({shape[0]}, not {len(turn)})")
         if "origin_um" in vol and not _is_num_list(vol["origin_um"], 3):
             e.append("volume.origin_um: three numbers required")
         if vol.get("axes", "zyx") != "zyx":

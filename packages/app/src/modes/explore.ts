@@ -49,7 +49,8 @@ import {
   type Sample,
 } from './catalog.js';
 import { h } from './dom.js';
-import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, withAssumedPositions, type Gap, type Group, type Placed } from '../arrange.js';
+import { rowsOf, type Row } from './places.js';
+import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
 import { parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
@@ -790,10 +791,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
 
   // ------------------------------------------------------------ groups, order, gaps (arrange.ts)
-  interface Slab extends Placed {
-    s: Sample;
-    slab: CatalogSlab;
-  }
   interface Shown {
     s: Sample;
     /** the stain its picture shows, and it opens with */
@@ -802,45 +799,30 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
   /** the cards of the list from top to bottom */
   let cards: Shown[] = [];
-  const slabsOf = (from: readonly Sample[]): Slab[] =>
-    withAssumedPositions(
-      from.flatMap((s) =>
-        s.stains.map((slab) => {
-          const p = slab.entry ? undefined : positions[s.sub]?.[s.sample];
-          const e = slab.entry?.facts;
-          return {
-            id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
-            path: slab.entry?.path || `${s.key}/${slab.stain}`,
-            props: {
-              dataset: s.dataset,
-              subject: s.sub,
-              ...(s.region ? { region: s.region } : {}),
-              ...(s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}),
-            },
-            facts: {
-              section: e?.section ?? s.sample,
-              contrast: slab.stain || undefined,
-              ...(p ? { position: p[0], from: p[1] } : e?.position !== undefined ? { position: e.position, from: e.from } : {}),
-            },
-            s,
-            slab,
-          };
-        }),
-      ),
-    );
   const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
   function rows(): Node[] {
-    const all = slabsOf(samples);
+    const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
     // a gap is one in the tissue, not in what the filters leave: it shows where the section before it stands before it
-    const sections = sectionsOf(all, COMPARE);
-    const gaps = arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>();
-    const before = new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key]));
+    const along = (l: readonly Row[]) => {
+      const sections = sectionsOf(l, COMPARE);
+      return {
+        gaps: arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>(),
+        before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key])),
+      };
+    };
+    const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
+    // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
+    const byStain = arrangement.group.includes('contrast');
+    const all = byStain
+      ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
+      : filters.stain === PHOTO
+        ? photos
+        : ofSlabs;
     const keep = new Set(shown);
-    const items = all.filter(
-      (x) => keep.has(x.s) && (!arrangement.group.includes('contrast') || !filters.stain || x.slab.stain === filters.stain),
-    );
-    const leaf = (g: Group<Slab>, stain?: string): Node[] => {
+    const items = all.filter((x) => keep.has(x.s) && (!byStain || !filters.stain || x.slab.stain === filters.stain));
+    const leaf = (g: Group<Row>, stain?: string): Node[] => {
       const seen = new Set<Sample>();
+      const { gaps, before } = (stain ?? filters.stain) === PHOTO ? photosAlong : slabsAlong;
       let last = '';
       return g.items.flatMap((x) => {
         if (seen.has(x.s)) return [];
@@ -856,7 +838,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         return [card(c)];
       });
     };
-    const walk = (g: Group<Slab>, depth: number, stain?: string): Node[] => {
+    const walk = (g: Group<Row>, depth: number, stain?: string): Node[] => {
       const st = g.key === 'contrast' ? g.value : stain;
       const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
       if (!g.key) return inner;

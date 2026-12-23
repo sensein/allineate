@@ -36,7 +36,9 @@ const sets = {
   '000001.json': { v: 1, dataset: '000001', version: '0.1.0', entries: [entry(1, '1', 'Nissl', asset(1), 0), entry(5, '1', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 0), entry(2, '2', 'Nissl', asset(9), 100), entry(3, '3', 'Nissl', asset(3), 200), entry(6, '4', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 300)] },
   '000002.json': { v: 1, dataset: '000002', version: '0.1.0', entries: [entry(4, '1', 'Nissl', asset(4), 50)] },
   '000003.json': { v: 7 },
-  '000108.json': { v: 1, dataset: '000108', version: 'draft', entries: [{ id: id(7), path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', props: { subject: 'MITU01', sample: '90' }, facts: { section: '90', contrast: 'photo' }, note: 'A note about slab and photo.', open: asset(7) }] },
+  '000108.json': { v: 1, dataset: '000108', version: 'draft', entries: [{ id: id(7), path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', props: { subject: 'MITU01', sample: '90' }, facts: { section: '90', contrast: 'photo' }, note: 'A note about slab and photo.', open: asset(7) },
+    // slab 151 lies before slab 150, photo 150 before photo 151
+    ...[['150', 137102], ['151', 138054]].map(([s, position]) => ({ id: `made-up-${s}`, path: `sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-${s}_photo.jpg`, props: { subject: 'MITU01', sample: s }, facts: { section: s, contrast: 'photo', position, from: 'assumed' }, open: asset(7) }))] },
 };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 let slow = 0, silent = false;                                                      // ms before an image is answered; the lists never answer
@@ -141,7 +143,13 @@ await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every 
   check('labels drawn on it say how the file is turned: 6, places on the upright image', vol.v.orientation.join() === '6' && vol.v.shape[1] * vol.v.voxel_size_um[1] === 600 * 20 && vol.v.shape[2] * vol.v.voxel_size_um[2] === 400 * 10, JSON.stringify(vol).slice(0, 400)); await h.evaluate(() => window.__shell.hook().trace.clear());
   await h.click('#hw-ex-images .hw-ex-stain[data-stain="NN"]'); check('and back to the slab, by its button', await until(h, () => { const c = window.__shell.current; return !!c && !c.image && c.at.sample === '90' && c.at.stain === 'NN'; }) && await until(h, () => document.querySelector('#hw-ex-images [aria-pressed="true"]')?.textContent === 'NN', null, 5000)); await h.context().close(); }
 
-// 8. lists that never answer hold up nothing
+// 8. photos do not move the slabs of their samples, and make no gaps (the one before 151 is in the tissue)
+{ const near = (q) => q.evaluate(() => [...document.querySelectorAll('#hw-ex-list > li')].filter((l) => /^15[012]/.test(l.dataset.sample || '')).map((l) => l.dataset.sample + (l.querySelector('.hw-ex-gap') ? ' gap' : '')).join());
+  const photos = (n) => (q) => until(q, (k) => document.querySelectorAll('#hw-ex-list .hw-ex-stain[data-stain="photo"]').length === k, n);
+  const a = await fresh(listLink({ filter: { dataset: '000108', subject: 'MITU01' } })); await photos(3)(a); const s = await near(a); check('slabs stand at their own places', s === '151 gap,150,150R2,152', s); await a.context().close();
+  const b = await fresh(listLink({ filter: { dataset: '000108', contrast: 'photo' } })); await photos(3)(b); const p2 = await near(b); check('... and photos at theirs, when photos are listed', p2 === '150,151', p2); await b.context().close(); }
+
+// 9. lists that never answer hold up nothing
 silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

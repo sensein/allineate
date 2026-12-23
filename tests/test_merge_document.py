@@ -572,6 +572,11 @@ def test_the_orientation_of_a_photo_is_kept():
     a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, orientation=(6,))
     assert L.VolumeRef.from_dict(a.to_dict()) == a
     assert M.common_grid([a, a]).to_dict()["orientation"] == [6]
+    old = L.VolumeRef(shape=(2, 8, 8), voxel_size_um=(1, 1, 1), asset=a.asset)  # exported before the field was there
+    assert M.common_grid([old, a]).to_dict()["orientation"] == [6, 1]
+    three = {**a.to_dict(), "orientation": [6, 6, 6]}
+    assert any("one number for each z plane" in x for x in L.validate({"volume": three}))
+    assert not any("orientation" in x for x in L.validate({"volume": a.to_dict()}))
     assert "orientation" not in L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1)).to_dict()
 
 

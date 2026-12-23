@@ -2,7 +2,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { differsFromName, parseEntries, parseIndex } from '../src/entries.js';
-import { BUILT_IN, canOpen, filterSamples, openStain, PHOTO, samplesOf, slabsOfEntries, STAIN_WORDS } from '../src/modes/catalog.js';
+import { gapsOf, sectionsOf } from '../src/arrange.js';
+import { rowsOf, type Row } from '../src/modes/places.js';
+import {
+  BUILT_IN,
+  canOpen,
+  filterSamples,
+  openStain,
+  parseCatalog,
+  parsePositions,
+  PHOTO,
+  samplesOf,
+  slabsOfEntries,
+  STAIN_WORDS,
+} from '../src/modes/catalog.js';
 
 const A = '11111111-0000-4000-8000-111111111111';
 const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
@@ -158,6 +171,33 @@ describe('the files of the site', () => {
     expect(entries.filter((e) => e.note).map((e) => e.sample)).toEqual(['57', '81', '150', '151', '165', '166']);
     const at = (s: string) => entries.find((e) => e.sample === s)!.facts.position!;
     expect([at('50') < at('57'), at('53') < at('57'), at('57') < at('59'), at('150') < at('151')]).toEqual([true, true, true, true]);
+  });
+  it('photos do not move the slabs: the real lists of the built-in dataset', () => {
+    const at = (f: string): unknown => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8'));
+    const slabs = parseCatalog(at('catalog.json')).slabs;
+    const photos = slabsOfEntries(parseEntries(json(BUILT_IN.entries), BUILT_IN.id).entries);
+    const places = parsePositions(at('positions.json'));
+    const [alone, both] = [rowsOf(samplesOf(slabs), places), rowsOf(samplesOf([...slabs, ...photos]), places)];
+    const order = (l: Row[]) => sectionsOf(l.filter((x) => x.s.sub === 'MITU01')).map((x) => x.section!);
+    const gaps = (l: Row[]) => [...gapsOf(sectionsOf(l))];
+    expect(order(both.slabs)).toEqual(order(alone.slabs));
+    expect(gaps(both.slabs)).toEqual(gaps(alone.slabs));
+    const part = (l: string[], ...of: string[]) => l.filter((x) => of.includes(x));
+    expect(part(order(both.slabs), '150', '150R2', '151', '152')).toEqual(['151', '150', '150R2', '152']);
+    expect(part(order(both.slabs), '165', '166', '167')).toEqual(['166', '165', '167']);
+    expect(both.photos.length).toBe(107);
+    expect(part(order(both.photos), '53', '57', '59', '150', '151', '152', '165', '166', '167')).toEqual([
+      '53',
+      '57',
+      '59',
+      '150',
+      '151',
+      '152',
+      '165',
+      '166',
+      '167',
+    ]);
+    expect(gaps(both.photoSections).filter(([k]) => /\/(152|167)$/.test(k))).toEqual([]);
   });
   it('every dataset has a license and a citation, and every entry checks out, with its picture', () => {
     for (const d of parseIndex(json('index.json')).filter((x) => x.entries)) {
