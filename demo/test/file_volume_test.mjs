@@ -44,9 +44,10 @@ const show = (voxel) => p.evaluate(async ([b64, vox]) => {
 const frame = () => p.frames().find((f) => /\/ng\/index/.test(f.url()));
 /** the color on screen at a pixel of the image (x, y on plane z), at `scale` image pixels per screen pixel */
 async function seen(x, y, z, scale, wait = 2500) {
-  await p.evaluate(([a, s]) => { const h_ = window.__shell.hook(), v = h_.core.viewer; v.position.restoreState(h_.core.dimensionNames().map((k) => a[k])); v.crossSectionScale.restoreState(s); v.showAxisLines.restoreState(false); v.showDefaultAnnotations.restoreState(false); }, [{ x, y, z: z + 0.5 }, scale]); await sleep(wait);
-  const r = await frame().evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox();
-  const png = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 1, height: 1 } });
+  const middle = async () => { const r = await frame().evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox(); return [o.x + r[0], o.y + r[1]]; };
+  const m = await middle(), at = m.map((v) => Math.round(v) - 1), off = m.map((v, k) => (at[k] + 0.5 - v) * scale);   // the screen pixel that is read is not the middle of the panel: the view is moved by the rest
+  await p.evaluate(([a, s]) => { const h_ = window.__shell.hook(), v = h_.core.viewer; v.position.restoreState(h_.core.dimensionNames().map((k) => a[k])); v.crossSectionScale.restoreState(s); v.showAxisLines.restoreState(false); v.showDefaultAnnotations.restoreState(false); }, [{ x: x - off[0], y: y - off[1], z: z + 0.5 }, scale]); await sleep(wait);
+  const png = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: at[0], y: at[1], width: 1, height: 1 } });
   return [...jpeg.decode(png, { useTArray: true }).data.slice(0, 3)];
 }
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);

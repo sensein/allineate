@@ -16,13 +16,14 @@ body.hw-modes aside { display:none; }
 #hw-status #bn-bar { position:absolute; left:0; right:0; bottom:-6px; }
 #hw-status #bn-detail { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
 /* too narrow for one row: the controls wrap, and the status line comes last and takes what is left */
-@media (max-width:1360px) {
+@media (max-width:1520px) {
   #hw-top { flex-wrap:wrap; row-gap:4px; } #hw-status { order:1; flex:1 1 220px; min-height:28px; } #hw-top #copy, #hw-project { white-space:nowrap; }
 }
 @media (max-width:820px) { #hw-dataline { max-width:100%; } #hw-top #evenctl { position:static; } #evenpop { left:12px; right:12px; width:auto; top:100%; } }
 @media (max-width:480px) { #hw-modeswitch button { padding:5px 7px; font-size:12px; } }
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
+#hw-top #hw-save-project { white-space:nowrap; } #hw-unsaved { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:9px; background:#b8640a; color:#fff; font-size:11px; font-weight:600; text-align:center; } #hw-unsaved[hidden] { display:none; }
 #hw-project[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
 /* the project file's controls (#22), under the top bar's Project button */
 #hw-projpop { position:fixed; top:48px; right:12px; z-index:50; width:min(380px, 94vw); max-height:calc(100vh - 60px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.25); padding:10px 12px; }
@@ -214,7 +215,6 @@ body.hw-dragging { user-select:none; } body.hw-dragging iframe { pointer-events:
 
 /* Annotate: shape editing (#147) and the regions list (#149), moved from the sidebar; their own styles are in index.html */
 .hw-panel #trace-edit button, .hw-panel #trace-edit select { width:auto; }
-.hw-panel #regions-list { max-height:40vh; }
 
 /* Explore (#150): the DANDI 000108 browser, and the opened sample */
 body[data-hw-explore="view"]:not([data-hw-list="thumbs"]) .hw-panel[data-explore="browse"], body[data-hw-explore="browse"] .hw-panel[data-explore="view"],

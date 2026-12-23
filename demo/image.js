@@ -28,6 +28,9 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -90,9 +93,6 @@ function zarrIdsOf(source) {
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
 // packages/core/src/ng-state.ts
 var um2 = (v) => v * 1e-6;

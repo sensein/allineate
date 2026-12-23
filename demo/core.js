@@ -560,6 +560,366 @@ function wholeChunk(info, s, box, data) {
   return out;
 }
 
+// packages/core/src/protocol.ts
+var PROTOCOL_VERSION = 1;
+var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
+function isClaimReply(x) {
+  const r = x;
+  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
+}
+function pickOwner(cands, requesterId) {
+  let best = null;
+  const score = (c) => [
+    c.blocked ? 0 : 1,
+    c.rank,
+    c.clientId === requesterId ? 1 : 0,
+    c.visible ? 1 : 0,
+    c.focused ? 1 : 0,
+    -c.order
+  ];
+  for (const c of cands) {
+    if (c.rank <= 0) continue;
+    if (!best) {
+      best = c;
+      continue;
+    }
+    const a = score(c);
+    const b = score(best);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      if (a[i] > b[i]) best = c;
+      break;
+    }
+  }
+  return best;
+}
+
+// packages/core/src/host.ts
+var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
+var TRANSIENT_NOTE_MS = 1e4;
+var VolumeError = class extends Error {
+  constructor(status, message, quiet = false) {
+    super(message);
+    this.status = status;
+    this.quiet = quiet;
+    this.name = "VolumeError";
+  }
+  status;
+  quiet;
+};
+var VolumeHost = class {
+  constructor(backend, options = {}) {
+    this.backend = backend;
+    this.options = options;
+  }
+  backend;
+  options;
+  stats = /* @__PURE__ */ new Map();
+  infos = new Lru(64);
+  lastTransientNote = -Infinity;
+  stat(req) {
+    const k = `${req.which}:${req.id}`;
+    let s = this.stats.get(k);
+    if (!s) this.stats.set(k, s = { requests: 0, errors: 0 });
+    return s;
+  }
+  /** Whether a volume URL's token is this page's (a page without a token of its own takes any). */
+  isMine(token) {
+    return this.options.token === void 0 || token === this.options.token;
+  }
+  claimReply(which, id, token) {
+    const visible = this.options.visible?.() ?? true;
+    const focused = this.options.focused?.() ?? false;
+    if (!this.isMine(token)) return { kind: "hw-claim-reply", v: PROTOCOL_VERSION, rank: CLAIM.none, visible, focused, mine: false };
+    let c;
+    try {
+      const r = this.backend.claim(which, id);
+      c = typeof r === "number" ? { rank: r } : r;
+    } catch {
+      c = { rank: CLAIM.none };
+    }
+    return {
+      kind: "hw-claim-reply",
+      v: PROTOCOL_VERSION,
+      rank: c.rank,
+      visible,
+      focused,
+      ...c.blocked ? { blocked: true } : {},
+      ...this.options.token !== void 0 ? { mine: true } : {}
+    };
+  }
+  /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
+  forgetInfo(which, idPrefix) {
+    for (const k of this.infos.keys()) if (!which || k.startsWith(`${which}:${idPrefix ?? ""}`)) this.infos.delete(k);
+  }
+  info(req, p) {
+    const k = `${req.which}:${req.id}`;
+    let i = this.infos.get(k);
+    if (!i) {
+      i = p.info();
+      this.infos.set(k, i);
+      i.catch(() => this.infos.delete(k));
+    }
+    return i;
+  }
+  /** wait for the page to finish starting; a request that waits longer than `readyTimeoutMs` answers 503 */
+  async started() {
+    const ready = this.options.ready;
+    if (!ready) return;
+    const ms = this.options.readyTimeoutMs ?? 12e4;
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new VolumeError(503, `this page did not finish starting within ${Math.round(ms / 1e3)} s`)), ms);
+    });
+    const failed = (e) => {
+      throw new VolumeError(503, `this page failed to start: ${String(e?.message ?? e)}`);
+    };
+    try {
+      await Promise.race([ready.then(() => void 0, failed), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
+   * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
+   */
+  async serve(req, minRank, signal) {
+    const st = this.stat(req);
+    st.requests++;
+    let r;
+    let expected = null;
+    let transient = false;
+    try {
+      if (!this.isMine(req.token)) throw new VolumeError(421, `${req.which} volume ${req.id.slice(0, 40)} belongs to another page`);
+      await this.started();
+      if (minRank !== void 0 && this.claimReply(req.which, req.id, req.token).rank < minRank)
+        throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
+      const p = this.backend.provider(req.which, req.id);
+      if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
+      const info = await this.info(req, p);
+      const z = req.which === "slab" ? null : parseZarrPath(req.path, info.num_channels);
+      if (req.path === "info") r = jsonReply(info);
+      else if (z?.kind === "attrs") r = jsonReply(zarrAttrs(info));
+      else if (z) {
+        const scale = info.scales.find((s) => s.key === z.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
+        if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
+        else {
+          const box = zarrChunkBox(scale, z.at);
+          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          expected = zarrChunkBytes(info, scale);
+          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info, signal)));
+        }
+      } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
+        return errorReply(404, `no ${req.path}`);
+      } else {
+        const ch = parseChunkPath(req.path);
+        if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
+        const scale = info.scales.find((s) => s.key === ch.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
+        const box = clipToScale(ch.box, scale);
+        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+        expected = expectedBytes(box, info);
+        r = chunkReply(await p.chunk(scale, box, info, signal));
+      }
+      r = checkReply(r, req, expected);
+    } catch (e) {
+      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
+      transient = e?.transient === true;
+      const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
+      r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
+    }
+    if (r.status >= 400) {
+      st.errors++;
+      st.lastError = new TextDecoder().decode(r.body);
+      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      if (transient && !quiet) this.lastTransientNote = Date.now();
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+    }
+    return r;
+  }
+  /**
+   * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored. With a
+   * token, the page registers it with its worker (only one whose script is `workerUrl`) and tells it again when the worker
+   * asks (hw-who: a restarted worker has forgotten it).
+   */
+  listen(container, onNotice) {
+    const handler = async (ev) => {
+      if (this.options.workerUrl !== void 0 && ev.source?.scriptURL !== this.options.workerUrl)
+        return;
+      const m = ev.data;
+      if (!m || typeof m !== "object") return;
+      const port = ev.ports[0];
+      const token2 = typeof m.token === "string" ? m.token : null;
+      const own = this.options.token;
+      if (m.kind === "hw-who" && port && own !== void 0)
+        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own });
+      else if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string")
+        port.postMessage(this.claimReply(m.which, m.id, token2));
+      else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
+        const gone = new AbortController();
+        port.onmessage = (q) => {
+          if (q.data?.kind === "hw-cancel") gone.abort();
+        };
+        const r = await this.serve(
+          { which: m.which, id: m.ids, path: m.path, token: token2 },
+          isClaimRank(m.rank) ? m.rank : void 0,
+          gone.signal
+        );
+        port.onmessage = null;
+        port.postMessage(r, [r.body]);
+      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
+    };
+    container.addEventListener("message", handler);
+    container.startMessages?.();
+    const token = this.options.token;
+    if (token !== void 0)
+      container.ready?.then((reg) => {
+        const w = reg.active;
+        if (w && (this.options.workerUrl === void 0 || w.scriptURL === this.options.workerUrl))
+          w.postMessage({ kind: "hw-register", v: PROTOCOL_VERSION, token });
+      }).catch(() => {
+      });
+    return () => container.removeEventListener("message", handler);
+  }
+};
+function claimRank(which, id, o) {
+  if (o.holds) return CLAIM.holds;
+  if (sourceUrlsHave(o.urls, which, id)) return CLAIM.inLayers;
+  return o.canCompute ? CLAIM.canCompute : CLAIM.none;
+}
+function slabProvider(open) {
+  return {
+    info: async () => slabInfo((await open()).levels),
+    async chunk(scale, box, _info, signal) {
+      const z = await open();
+      const [x0, x1, y0, y1, z0, z1] = box;
+      const l = Number(scale.key);
+      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1, signal) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, void 0, signal));
+    }
+  };
+}
+function activated(reg) {
+  const r = reg ?? {};
+  const w = r.installing ?? r.waiting;
+  if (r.active || !w) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const check = () => {
+      if (w.state === "activated") res();
+      else if (w.state === "redundant") rej(new Error("the service worker did not install"));
+    };
+    w.addEventListener("statechange", check);
+    check();
+  });
+}
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
+async function registerVolumeWorker(container, swUrl, o) {
+  const controlledAtLoad = container.controller?.scriptURL === swUrl;
+  try {
+    await activated(await container.register(swUrl));
+    if (!controlledAtLoad && o.shouldReload()) o.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// packages/core/src/wanted.ts
+var FINER = 4;
+function pixelSize(viewer) {
+  let least = null;
+  const panels = [...viewer?.display.panels ?? []];
+  const layers = [
+    ...viewer?.layerManager?.managedLayers ?? []
+  ];
+  if (panels.some((p) => p.sliceViews) && layers.some((m) => m.layer?.volumeRenderingMode?.value)) return null;
+  for (const slice of panels.flatMap((p) => [...p.sliceView ? [p.sliceView] : [], ...[...p.sliceViews ?? []].map(([s]) => s)])) {
+    const p = slice.projectionParameters?.value;
+    const scale = p?.displayDimensionRenderInfo?.displayDimensionScales;
+    if (!p || !scale) return null;
+    const um3 = Math.hypot(...[0, 1, 2].map((i) => (p.invViewMatrix[i] ?? 0) * (scale[i] ?? 0))) * 1e6;
+    if (!(um3 > 0) || !Number.isFinite(um3)) return null;
+    least = least === null ? um3 : Math.min(least, um3);
+  }
+  return least;
+}
+var Wanted = class {
+  /**
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
+   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   */
+  constructor(pixel, holdMs = 24e4, everyMs = 150) {
+    this.pixel = pixel;
+    this.holdMs = holdMs;
+    this.everyMs = everyMs;
+  }
+  pixel;
+  holdMs;
+  everyMs;
+  looks = /* @__PURE__ */ new Set();
+  timer;
+  needs(voxel) {
+    const px = this.pixel();
+    return px === null || voxel * FINER > px;
+  }
+  /** calls `look` again and again until the returned function is called */
+  watch(look) {
+    this.looks.add(look);
+    this.timer ??= setInterval(() => [...this.looks].forEach((f) => f()), this.everyMs);
+    return () => {
+      this.looks.delete(look);
+      if (this.looks.size) return;
+      clearInterval(this.timer);
+      this.timer = void 0;
+    };
+  }
+  /**
+   * `run` reads a chunk whose voxels are `voxel` um wide; its signal fires when the chunk is put aside or given up. Only a chunk that a view
+   * needed since it was asked for is put aside: one that no view needed was asked for by somebody else, and is read.
+   */
+  async read(voxel, run, signal) {
+    let needed = this.needs(voxel);
+    for (; ; ) {
+      if (needed) await this.back(voxel, signal);
+      const stop = new AbortController();
+      const off = this.watch(() => {
+        const now = this.needs(voxel);
+        if (signal?.aborted || needed && !now) stop.abort();
+        needed ||= now;
+      });
+      try {
+        return await run(stop.signal);
+      } catch (e) {
+        if (signal?.aborted || !stop.signal.aborted) throw e;
+      } finally {
+        off();
+      }
+    }
+  }
+  back(voxel, signal) {
+    if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
+    const since = Date.now();
+    return new Promise((go, no) => {
+      const off = this.watch(() => {
+        const late = Date.now() - since > this.holdMs;
+        if (signal?.aborted || late) {
+          off();
+          no(new VolumeError(503, "no view needs this level now", true));
+        } else if (this.needs(voxel)) {
+          off();
+          go();
+        }
+      });
+    });
+  }
+};
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -794,263 +1154,6 @@ async function planeOf(l, axes, part, channels) {
     )
   );
   return { data, w, h, channels, factor };
-}
-
-// packages/core/src/protocol.ts
-var PROTOCOL_VERSION = 1;
-var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
-var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
-function isClaimReply(x) {
-  const r = x;
-  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
-}
-function pickOwner(cands, requesterId) {
-  let best = null;
-  const score = (c) => [
-    c.blocked ? 0 : 1,
-    c.rank,
-    c.clientId === requesterId ? 1 : 0,
-    c.visible ? 1 : 0,
-    c.focused ? 1 : 0,
-    -c.order
-  ];
-  for (const c of cands) {
-    if (c.rank <= 0) continue;
-    if (!best) {
-      best = c;
-      continue;
-    }
-    const a = score(c);
-    const b = score(best);
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] === b[i]) continue;
-      if (a[i] > b[i]) best = c;
-      break;
-    }
-  }
-  return best;
-}
-
-// packages/core/src/host.ts
-var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
-var TRANSIENT_NOTE_MS = 1e4;
-var VolumeError = class extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-    this.name = "VolumeError";
-  }
-  status;
-};
-var VolumeHost = class {
-  constructor(backend, options = {}) {
-    this.backend = backend;
-    this.options = options;
-  }
-  backend;
-  options;
-  stats = /* @__PURE__ */ new Map();
-  infos = new Lru(64);
-  lastTransientNote = -Infinity;
-  stat(req) {
-    const k = `${req.which}:${req.id}`;
-    let s = this.stats.get(k);
-    if (!s) this.stats.set(k, s = { requests: 0, errors: 0 });
-    return s;
-  }
-  /** Whether a volume URL's token is this page's (a page without a token of its own takes any). */
-  isMine(token) {
-    return this.options.token === void 0 || token === this.options.token;
-  }
-  claimReply(which, id, token) {
-    const visible = this.options.visible?.() ?? true;
-    const focused = this.options.focused?.() ?? false;
-    if (!this.isMine(token)) return { kind: "hw-claim-reply", v: PROTOCOL_VERSION, rank: CLAIM.none, visible, focused, mine: false };
-    let c;
-    try {
-      const r = this.backend.claim(which, id);
-      c = typeof r === "number" ? { rank: r } : r;
-    } catch {
-      c = { rank: CLAIM.none };
-    }
-    return {
-      kind: "hw-claim-reply",
-      v: PROTOCOL_VERSION,
-      rank: c.rank,
-      visible,
-      focused,
-      ...c.blocked ? { blocked: true } : {},
-      ...this.options.token !== void 0 ? { mine: true } : {}
-    };
-  }
-  /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
-  forgetInfo(which, idPrefix) {
-    for (const k of this.infos.keys()) if (!which || k.startsWith(`${which}:${idPrefix ?? ""}`)) this.infos.delete(k);
-  }
-  info(req, p) {
-    const k = `${req.which}:${req.id}`;
-    let i = this.infos.get(k);
-    if (!i) {
-      i = p.info();
-      this.infos.set(k, i);
-      i.catch(() => this.infos.delete(k));
-    }
-    return i;
-  }
-  /** wait for the page to finish starting; a request that waits longer than `readyTimeoutMs` answers 503 */
-  async started() {
-    const ready = this.options.ready;
-    if (!ready) return;
-    const ms = this.options.readyTimeoutMs ?? 12e4;
-    let timer;
-    const late = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new VolumeError(503, `this page did not finish starting within ${Math.round(ms / 1e3)} s`)), ms);
-    });
-    const failed = (e) => {
-      throw new VolumeError(503, `this page failed to start: ${String(e?.message ?? e)}`);
-    };
-    try {
-      await Promise.race([ready.then(() => void 0, failed), late]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  /**
-   * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
-   * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
-   */
-  async serve(req, minRank) {
-    const st = this.stat(req);
-    st.requests++;
-    let r;
-    let expected = null;
-    let transient = false;
-    try {
-      if (!this.isMine(req.token)) throw new VolumeError(421, `${req.which} volume ${req.id.slice(0, 40)} belongs to another page`);
-      await this.started();
-      if (minRank !== void 0 && this.claimReply(req.which, req.id, req.token).rank < minRank)
-        throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
-      const p = this.backend.provider(req.which, req.id);
-      if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
-      const info = await this.info(req, p);
-      const z = req.which === "slab" ? null : parseZarrPath(req.path, info.num_channels);
-      if (req.path === "info") r = jsonReply(info);
-      else if (z?.kind === "attrs") r = jsonReply(zarrAttrs(info));
-      else if (z) {
-        const scale = info.scales.find((s) => s.key === z.scale);
-        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
-        if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
-        else {
-          const box = zarrChunkBox(scale, z.at);
-          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
-          expected = zarrChunkBytes(info, scale);
-          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info)));
-        }
-      } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
-        return errorReply(404, `no ${req.path}`);
-      } else {
-        const ch = parseChunkPath(req.path);
-        if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
-        const scale = info.scales.find((s) => s.key === ch.scale);
-        if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
-        const box = clipToScale(ch.box, scale);
-        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
-        expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info));
-      }
-      r = checkReply(r, req, expected);
-    } catch (e) {
-      transient = e?.transient === true;
-      const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
-      r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
-    }
-    if (r.status >= 400) {
-      st.errors++;
-      st.lastError = new TextDecoder().decode(r.body);
-      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
-      if (transient && !quiet) this.lastTransientNote = Date.now();
-      if (r.status !== 421 && r.status !== 403 && !quiet)
-        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
-    }
-    return r;
-  }
-  /**
-   * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
-   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored. With a
-   * token, the page registers it with its worker (only one whose script is `workerUrl`) and tells it again when the worker
-   * asks (hw-who: a restarted worker has forgotten it).
-   */
-  listen(container, onNotice) {
-    const handler = async (ev) => {
-      if (this.options.workerUrl !== void 0 && ev.source?.scriptURL !== this.options.workerUrl)
-        return;
-      const m = ev.data;
-      if (!m || typeof m !== "object") return;
-      const port = ev.ports[0];
-      const token2 = typeof m.token === "string" ? m.token : null;
-      const own = this.options.token;
-      if (m.kind === "hw-who" && port && own !== void 0)
-        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own });
-      else if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string")
-        port.postMessage(this.claimReply(m.which, m.id, token2));
-      else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, isClaimRank(m.rank) ? m.rank : void 0);
-        port.postMessage(r, [r.body]);
-      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
-    };
-    container.addEventListener("message", handler);
-    container.startMessages?.();
-    const token = this.options.token;
-    if (token !== void 0)
-      container.ready?.then((reg) => {
-        const w = reg.active;
-        if (w && (this.options.workerUrl === void 0 || w.scriptURL === this.options.workerUrl))
-          w.postMessage({ kind: "hw-register", v: PROTOCOL_VERSION, token });
-      }).catch(() => {
-      });
-    return () => container.removeEventListener("message", handler);
-  }
-};
-function claimRank(which, id, o) {
-  if (o.holds) return CLAIM.holds;
-  if (sourceUrlsHave(o.urls, which, id)) return CLAIM.inLayers;
-  return o.canCompute ? CLAIM.canCompute : CLAIM.none;
-}
-function slabProvider(open) {
-  return {
-    info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box) {
-      const z = await open();
-      const [x0, x1, y0, y1, z0, z1] = box;
-      const l = Number(scale.key);
-      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
-    }
-  };
-}
-function activated(reg) {
-  const r = reg ?? {};
-  const w = r.installing ?? r.waiting;
-  if (r.active || !w) return Promise.resolve();
-  return new Promise((res, rej) => {
-    const check = () => {
-      if (w.state === "activated") res();
-      else if (w.state === "redundant") rej(new Error("the service worker did not install"));
-    };
-    w.addEventListener("statechange", check);
-    check();
-  });
-}
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
-async function registerVolumeWorker(container, swUrl, o) {
-  const controlledAtLoad = container.controller?.scriptURL === swUrl;
-  try {
-    await activated(await container.register(swUrl));
-    if (!controlledAtLoad && o.shouldReload()) o.reload();
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // packages/core/src/segstore.ts
@@ -2692,6 +2795,7 @@ export {
   VolumeError,
   VolumeHost,
   WORKER,
+  Wanted,
   ZARR_BASE,
   ZARR_URL2 as ZARR_URL,
   apartName,
@@ -2767,6 +2871,7 @@ export {
   permuteSpace,
   pickOwner,
   pickValues,
+  pixelSize,
   planeLevels,
   planeOf,
   precisionsOf,

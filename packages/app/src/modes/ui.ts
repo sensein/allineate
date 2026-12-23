@@ -138,6 +138,8 @@ export interface ShellLike extends ExploreShell {
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
   askShape?(): Promise<boolean | null>;
+  /** changes that a project file would hold and none does yet */
+  readonly unsavedCount?: number;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
@@ -168,6 +170,8 @@ export interface ModesApi {
   readonly review: ReviewState;
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
+  /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
+  lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
   /** a message for the status line from reading the link ('' if none) */
@@ -342,7 +346,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     copy.textContent = 'Copy link';
     top.append(copy);
   }
-  top.append(project);
+  // Save stands in the top bar in every mode, with the number of changes that no file holds yet
+  const unsavedN = h('span', { id: 'hw-unsaved', hidden: true });
+  const save = h(
+    'button',
+    { type: 'button', id: 'hw-save-project', disabled: !projPanel, onclick: () => byId<HTMLButtonElement>('proj-save')?.click() },
+    'Save ',
+    unsavedN,
+  );
+  function renderSave() {
+    const n = shell.unsavedCount ?? 0;
+    const text = String(n);
+    if (unsavedN.textContent === text && save.title) return;
+    unsavedN.textContent = text;
+    unsavedN.hidden = !n;
+    const what = n === 0 ? 'Nothing new to save.' : `${n} change${n === 1 ? ' is' : 's are'} not saved.`;
+    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S). Options are under Project.`;
+    save.setAttribute('aria-label', n ? `Save, ${n} not saved` : 'Save');
+  }
+  renderSave();
+  top.append(save, project);
   document.body.prepend(top);
   document.body.append(projPop);
 
@@ -571,28 +594,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-load']);
   const annSec = section('Annotator', true);
   adopt(annSec, ['trace-annotator']);
-  annSec.append(
-    h(
-      'div',
-      { className: 'hw-row' },
-      h(
-        'button',
-        {
-          type: 'button',
-          id: 'hw-save-project',
-          disabled: !projPanel,
-          title: 'Save a project file now: this view, its model runs and every traced label and shape (options under Project)',
-          onclick: () => byId<HTMLButtonElement>('proj-save')?.click(),
-        },
-        'Save to project',
-      ),
-    ),
-  );
   adopt(annSec, ['trace-export']);
   panel(
     'annotate',
     'right',
     backToReview,
+    regions,
     labelSec,
     classSec,
     pickSec,
@@ -601,7 +608,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     refSec,
     chanSlot('annotate'),
     planeSec,
-    regions,
     advSec,
     annSec,
   );
@@ -1811,6 +1817,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const image = cur?.at?.mode === 'image' ? cur.at.name : undefined;
     dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
     syncReview();
+    renderSave();
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
@@ -1880,6 +1887,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     get unsavedReview() {
       return unsavedReview();
+    },
+    lookAlong: (axis) => {
+      const now = viewer() && getLayout(viewer()!);
+      const to = Object.keys(PLANE_AXIS).find((p) => PLANE_AXIS[p] === axis);
+      if (session.mode !== 'annotate' || shell.ownsLayout || !to || typeof now !== 'string' || !PLANE_AXIS[now] || now === to) return;
+      planeSel.value = to;
+      setPlane(to);
     },
     dropReview,
     notice: decoded.notice,
