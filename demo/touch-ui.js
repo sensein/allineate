@@ -6,7 +6,7 @@
 //   drag        a press where the finger came down, moves, a release. With `taps()` (points are being placed) a drag only shows where the point will be
 //   two fingers Neuroglancer's own gesture (or, with `own` false, wheel events), until all fingers are off
 //   a pen       draws. While it is in use fingers do not: the hand that rests is left out, and after it a finger moves the image
-const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 600, PEN_MS = 60000, PEN_LOST_MS = 5000, TURN = 0.35;
+const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 600, PEN_MS = 60000, PEN_LOST_MS = 5000, PEN_HELD_MS = 30000, TURN = 0.35;
 
 /**
  * on(target): what a finger does there: null (Neuroglancer's own touch), or { pan, taps, own }: pan: it moves the image, taps: each tap is a
@@ -31,7 +31,8 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
     const does = on(ev.target); if (!does) return;
     ev.preventDefault();                                                         // no mouse events of the browser's own after it
     const p = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, target: ev.target, down: { x: ev.clientX, y: ev.clientY }, sent: false, does };
-    if (pen !== null && performance.now() - penAt > PEN_LOST_MS) { lost(); pen = null; }   // a pen on the glass is never silent for so long
+    // a pen on the glass is not silent for long; within a stroke it may be held still while one looks
+    if (pen !== null && performance.now() - penAt > (first && first.id === pen && first.sent ? PEN_HELD_MS : PEN_LOST_MS)) { lost(); pen = null; }
     if (ev.pointerType === 'touch' && ev.isPrimary) { fingers.clear(); if (pen === null) lost(); }   // the only finger: no lift of an earlier one can come
     if (ev.pointerType === 'pen') {
       if (first && first.sent) giveUp(); if (gesture) gesture = null; for (const f of fingers.values()) f.palm = true;
