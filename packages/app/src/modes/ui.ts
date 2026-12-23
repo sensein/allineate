@@ -17,7 +17,7 @@ import {
   type Layout,
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
-import { adopt, byId, download, h, isTextField, isTyping, section, setControl } from './dom.js';
+import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
 import {
   PANE_KEY,
@@ -75,6 +75,8 @@ import {
   unpark,
   paletteKeys,
   planSwitch,
+  KEY_LIST,
+  TOOLS,
   type LinkKey,
   type ModeName,
   type ModeSession,
@@ -105,6 +107,9 @@ interface TraceLike {
   info?(): { drawing?: boolean };
   /** true while a shape is drawn: the plane stays, and the person is told why */
   hold?(): boolean;
+  /** Space is held: a drag moves the image */
+  hand?(on: boolean): void;
+  draftPress?(key: string): boolean;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike;
@@ -213,14 +218,6 @@ const CLASS_COLORS: Record<number, string> = {
   254: '#c8c8c8',
   255: '#ff3c3c',
 };
-/** the rail's drawing tools and the tracing module's tool each one picks (demo/index.html #trace-tool; #145, #147) */
-const SHAPE_TOOLS: [string, string, string][] = [
-  ['Freehand', 'freehand', 'Freehand region: drag on the panel'],
-  ['Polygon', 'polygon', 'Polygon: click vertices; double-click or Enter finishes, Backspace removes the last, Esc cancels'],
-  ['Line', 'line', 'Open line: drag, or click vertices'],
-  ['Edit', 'edit', 'Edit shapes: select one on its plane, drag vertices, insert on an edge, delete'],
-];
-const PLANNED_TOOLS = ['Brush', 'Erase', 'Fill', 'Point'];
 const PLANE_AXIS: Record<string, string> = { xy: 'z', xz: 'y', yz: 'x' };
 /** Neuroglancer's name for the three planes and 3-D together */
 const ALL_PLANES = '4panel';
@@ -498,18 +495,36 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // ------------------------------------------------------------ Annotate
   const toolButtons = new Map<string, HTMLButtonElement>();
   const rail = h('div', { id: 'hw-rail', className: 'hw-panel', dataset: { for: 'annotate', area: 'rail' } });
-  const tool = (name: string, key: string, on: boolean, hint = '') => {
-    const b = h('button', { type: 'button', textContent: name, title: hint, dataset: { tool: key }, onclick: () => setTool(key) });
-    if (!on) {
-      b.disabled = true;
-      b.title = `${name}: planned (#21)`;
-    }
-    toolButtons.set(key, b);
+  for (const { name, id, key, how } of TOOLS) {
+    const b = h(
+      'button',
+      { type: 'button', title: `${name} (${key.toUpperCase()}): ${how}`, dataset: { tool: id }, onclick: () => setTool(id) },
+      name,
+    );
+    b.setAttribute('aria-keyshortcuts', key.toUpperCase());
+    toolButtons.set(id, b);
     rail.append(b);
+  }
+  const keyList = h(
+    'dialog',
+    { id: 'hw-keys', 'aria-labelledby': 'hw-keys-title' },
+    h(
+      'header',
+      {},
+      h('h2', { id: 'hw-keys-title' }, 'Keys in Annotate'),
+      h('button', { type: 'button', id: 'hw-keys-close', onclick: () => keyList.close() }, 'Close'),
+    ),
+    ...KEY_LIST.map(({ title, keys }) =>
+      h('section', {}, h('h3', {}, title), h('dl', {}, ...keys.flatMap(([k, what]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, what)]))),
+    ),
+  );
+  keyList.addEventListener('keydown', (e) => {
+    if (e.key === '?') keyList.close();
+  });
+  document.body.append(keyList);
+  const showKeys = () => {
+    if (!keyList.open) keyList.showModal();
   };
-  tool('Pan', 'pan', true, 'Pan and zoom: no drawing');
-  for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
-  for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
   const planeSel = h('select', {
     id: 'hw-plane',
     title: 'Panel: the plane to draw on; all: the three planes and 3-D',
@@ -518,7 +533,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
   planeSel.add(new Option('all', ALL_PLANES));
   planeSel.lastElementChild!.setAttribute('title', 'All three planes, and 3-D');
-  rail.append(h('span', { className: 'hw-grow' }), planeSel);
+  const keysBtn = h(
+    'button',
+    { type: 'button', id: 'hw-keys-open', title: 'The keys in Annotate (?)', onclick: showKeys },
+    'Keys ',
+    h('kbd', {}, '?'),
+  );
+  rail.append(h('span', { className: 'hw-grow' }), keysBtn, planeSel);
   app.append(rail);
   let currentTool = 'freehand';
 
@@ -527,27 +548,40 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     { type: 'button', id: 'hw-back-review', hidden: true, onclick: () => returnToReview() },
     'Back to Review',
   );
-  const labelSec = section('Label set', true);
-  adopt(labelSec, ['trace-task']);
+  // what new shapes are: the label set with its classes, and a label of one's own from a list, an ontology or free text (#148)
   const palette = h('div', { id: 'hw-palette', role: 'listbox', 'aria-label': 'Class' });
-  const classSec = section('Class', true, palette);
+  const labelSec = section('Label for new shapes', true);
+  adopt(labelSec, ['trace-task']);
+  labelSec.append(palette);
+  // what the search finds opens over the panel, not in it: nothing moves away under a click when it closes
+  const found = h('div', { id: 'hw-pick-found' });
+  adopt(found, ['trace-label-results', 'trace-label-ont', 'trace-label-status']);
+  const searchBox = h('div', { id: 'hw-pick-label' });
+  adopt(searchBox, ['trace-label-q']);
+  searchBox.append(found);
+  const pick = h('div', {}, searchBox);
+  adopt(pick, ['trace-label-current', 'trace-label-reset']);
+  labelSec.append(pick);
+  labelSec.querySelector('label[for="trace-task"]')!.textContent = 'Set';
+  const search = pick.querySelector<HTMLInputElement>('#trace-label-q');
+  if (search) {
+    search.placeholder = 'Find a label, or type your own';
+    search.title = 'Searches your recent labels, the classes and the ontologies. Enter takes the first line.';
+  }
+  const ont = pick.querySelector<HTMLElement>('#trace-label-ont');
+  if (ont)
+    ont.title =
+      'Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.';
   const addBtn = h('button', { type: 'button', id: 'hw-add', onclick: () => setStroke('add') }, 'Add ', h('kbd', {}, 'A'));
   const subBtn = h('button', { type: 'button', id: 'hw-sub', onclick: () => setStroke('subtract') }, 'Subtract ', h('kbd', {}, 'S'));
-  const strokeSec = section('Stroke', true, h('div', { className: 'hw-row' }, addBtn, subBtn));
-  const undoRow = h('div', { className: 'hw-row' });
-  adopt(undoRow, ['trace-undo', 'trace-redo']);
-  strokeSec.append(undoRow);
+  const strokeSec = section('Stroke', true);
+  const strokeRow = h('div', { className: 'hw-row', id: 'hw-stroke' }, addBtn, subBtn);
+  adopt(strokeRow, ['trace-undo', 'trace-redo']);
+  strokeSec.append(strokeRow);
   adopt(strokeSec, ['trace-fill']);
-  // labels from a list, an ontology or free text (#148): the shell's picker, moved here with its handlers
-  const pickSec = section('Label', true);
-  adopt(pickSec, ['trace-label-q', 'trace-label-ont', 'trace-label-results', 'trace-label-current']);
-  const pickRow = h('div', { className: 'hw-row' });
-  adopt(pickRow, ['trace-label-reset', 'trace-relabel']);
-  pickSec.append(pickRow);
-  adopt(pickSec, ['trace-label-status']);
   // shape editing (#147): the shell shows this block while the tool is Edit
   const editSec = section('Edit shape', true);
-  adopt(editSec, ['trace-edit']);
+  adopt(editSec, ['trace-edit', 'trace-relabel']);
   editSec.hidden = true;
   // the regions list (#149) moves out of the sidebar into this panel; the shell refreshes it while it is open
   const regions = byId<HTMLDetailsElement>('regionspanel');
@@ -562,36 +596,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     'Reference overlay',
     true,
     refList,
-    h('label', { className: 'check' }, blind, h('span', {}, h('b', {}, 'Blind'), ' (gold set: hides model, Python and other labels)')),
     h(
-      'p',
-      { className: 'note', id: 'hw-blind-note' },
-      'Recording "blind" in the label provenance needs a change in the tracing module (#21).',
+      'label',
+      {
+        className: 'check',
+        title: 'For a gold set: hides model results, Python layers and other labels. The label file does not say that you labeled blind.',
+      },
+      blind,
+      'Label blind',
     ),
   );
-  const planeSec = section('On this plane', true);
-  adopt(planeSec, ['trace-status']);
   const advSec = section('Advanced', false);
-  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-load']);
+  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-load', 'trace-status']);
   const annSec = section('Annotator', true);
   adopt(annSec, ['trace-annotator']);
+  const annLabel = annSec.querySelector('label[for="trace-annotator"]');
+  if (annLabel) annLabel.textContent = 'Your name or initials, for the files you save';
+  const annName = annSec.querySelector<HTMLElement>('#trace-annotator');
+  if (annName) annName.title = 'Kept for this browser tab only, and not checked';
   adopt(annSec, ['trace-export']);
-  panel(
-    'annotate',
-    'right',
-    backToReview,
-    regions,
-    labelSec,
-    classSec,
-    pickSec,
-    strokeSec,
-    editSec,
-    refSec,
-    chanSlot('annotate'),
-    planeSec,
-    advSec,
-    annSec,
-  );
+  panel('annotate', 'right', backToReview, regions, labelSec, strokeSec, editSec, refSec, chanSlot('annotate'), advSec, annSec);
 
   const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
   const planeRange = h('span', { className: 'note' });
@@ -649,32 +673,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     emptyState,
     h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
     h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
-    h(
-      'div',
-      { className: 'hw-cmp-actions' },
-      links,
-      h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B'),
-      h(
-        'button',
-        { type: 'button', disabled: true, title: 'TODO(#19): run the selected model in each group on the same field of view' },
-        'Run both',
-      ),
-      h(
-        'button',
-        { type: 'button', disabled: true, title: 'TODO(#19, #16): agree / only A / only B layer from the evaluation harness code' },
-        'Disagreement',
-      ),
-    ),
-  );
-  panel(
-    'compare',
-    'below',
-    h(
-      'p',
-      { className: 'note' },
-      'Each group lists its own layers; position, zoom and plane follow the links. Planned (#19, #16): "run both" and a ',
-      'disagreement overlay with counts and Dice for the view, computed by the evaluation harness code.',
-    ),
+    h('div', { className: 'hw-cmp-actions' }, links, h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B')),
   );
 
   // ------------------------------------------------------------ Review
@@ -1019,6 +1018,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
     setUiVisibility(v, plan.ui);
     shell.modeViews?.(session.mode);
+  }
+
+  // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
+  const ngButtons = (['explore', 'compare', 'workbench'] as const).map((m) => {
+    const b = h('button', { type: 'button', className: 'hw-ng-panel', onclick: () => toggleNgPanel() }, 'Neuroglancer panel');
+    b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
+    return [m, b] as const;
+  });
+  explore.view.append(ngButtons[0]![1]);
+  byId('hw-swap')?.after(ngButtons[1]![1]);
+  displaySec.append(ngButtons[2]![1]);
+  function toggleNgPanel() {
+    const l = viewer()?.selectedLayer;
+    if (l) l.visible = !l.visible;
+    renderNgPanel();
+  }
+  function renderNgPanel() {
+    const on = !!viewer()?.selectedLayer?.visible;
+    for (const [, b] of ngButtons) b.setAttribute('aria-pressed', String(on));
   }
 
   // ------------------------------------------------------------ switching
@@ -1714,9 +1732,34 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     } else if (undo) t!.undo?.();
     else t!.redo?.();
   }
+  const inFrame = (e: Event) => (e.target as Node | null)?.ownerDocument !== document;
+  const overImage = () => !!byId('ng')?.matches(':hover') && !shell.hook()?.views?.info?.().align;
+  // a control reached by the keyboard keeps Space and Enter; after a click with the mouse the image has them
+  // (:focus-visible does not tell the two apart here: a key makes it true for a control that was clicked)
+  let clicked = false;
+  document.addEventListener('pointerdown', () => (clicked = true), true);
+  document.addEventListener('keydown', (e) => e.key === 'Tab' && (clicked = false), true);
+  const onControl = (e: Event) => !clicked && !inFrame(e) && !!(e.target as HTMLElement).matches?.('button, a, input, summary');
+  let handHeld = false;
+  // the key may come up in another window; a click into the viewer's frame also blurs this one, but the page keeps the focus
+  window.addEventListener('blur', () =>
+    setTimeout(() => {
+      if (handHeld && !document.hasFocus()) shell.hook()?.trace?.hand?.((handHeld = false));
+    }),
+  );
+  document.addEventListener(
+    'keyup',
+    (e) => {
+      if (e.key !== ' ' || !handHeld) return;
+      shell.hook()?.trace?.hand?.((handHeld = false));
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
   function onKey(e: KeyboardEvent) {
     onCommand(e);
-    const typing = isTyping(e.target) && (e.target as HTMLElement).id !== 'even'; // the switch keeps the focus after a click
+    const typing = isTextField(e.target) || (e.target as HTMLElement).tagName === 'SELECT'; // a box or a color keeps the focus after a click
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
@@ -1731,8 +1774,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === 'annotate') {
       const cls = classForKey(e.key, classes());
+      const tool = TOOLS.find((t) => t.key === k && !e.shiftKey);
+      const t = shell.hook()?.trace;
+      const draft = !inFrame(e) && !(e.key === 'Enter' && onControl(e)) && !(e.target as HTMLElement).closest?.('[role="dialog"]');
       used = true;
-      if (cls !== null) setClass(cls);
+      if (draft && t?.draftPress?.(e.key)) {
+        // the shape that is being drawn has Enter, Backspace and Esc, also after a click in the panel
+      } else if (k === ' ' && (inFrame(e) || overImage()) && !onControl(e))
+        t?.hand?.((handHeld = true)); // Neuroglancer would change its panels, and a button in focus would be pressed
+      else if (e.key === '?' || (k === 'h' && !e.shiftKey)) showKeys();
+      else if (tool) {
+        if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id); // another tool would end a shape that is being drawn
+      } else if (cls !== null) setClass(cls);
       else if (k === 'a' || k === 's') setStroke(k === 'a' ? 'add' : 'subtract');
       else if (k === 'm') flashReference();
       else used = false;
@@ -1806,11 +1859,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
+      const help = viewer()?.helpPanelState?.location;
+      if (help?.visible) {
+        help.visible = false; // Neuroglancer's list names keys that do other things here
+        showKeys();
+      }
     }
     if (session.mode === 'compare' && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();
       renderPresets();
     }
+    renderNgPanel();
     if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;

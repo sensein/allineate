@@ -43,7 +43,7 @@ await page.waitForFunction(() => { const o = window.__shell.hook().trace.options
 await polygon([[cx - 60, cy], [cx + 80, cy + 60], await corner()]); await page.waitForTimeout(400);
 check('a point on the corner button is a point of the shape, and the view keeps one panel', (await shapes()).length === 1 && (await shapes())[0].vertices.length === 3 && await layout() === 'xy', JSON.stringify([await layout(), (await shapes()).length]));
 await page.keyboard.press('Space'); await page.waitForTimeout(400);
-check('Space while drawing keeps one panel and says why', await layout() === 'xy' && /Space does not change/.test(await page.evaluate(() => window.__shell.hook().trace.status)), String(await layout()));
+check('Space while drawing keeps one panel', await layout() === 'xy', String(await layout()));
 const square = [[cx - 120, cy - 80], [cx + 40, cy - 80], [cx + 40, cy + 70], [cx - 120, cy + 70]], want = []; for (const [x, y] of square) want.push(await under(x, y));
 await polygon(square);
 const s2 = (await shapes())[1], f = s2 && 2 ** s2.level, px = Math.abs((await under(cx + 1, cy))[0] - (await under(cx, cy))[0]);
