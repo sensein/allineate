@@ -73,7 +73,7 @@ try {
   check('the saved view knows nothing of it', JSON.parse(await own()).every((l) => !/view: |no stain/.test(l[0])) && (await own()).startsWith(before.slice(0, -1)));
   const nextName = n.match(/\| (\d+)/)[1];
   // values at known places
-  const got = []; await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value = 1; });
+  const got = [], size = (w, h) => page.setViewportSize({ width: w, height: h }).then(() => page.waitForTimeout(600)); await size(1300, 520); await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value = 1; });
   const m = [here.shape[2] / 2, here.shape[1] / 2, here.shape[0] / 2];
   for (const [dx, dy, dz] of [[0, 0, 0], [900, -500, 40], [-1500, 700, -60]]) { await page.evaluate((p) => window.__shell.hook().core.moveTo({ x: p[0], y: p[1], z: p[2] }), [m[0] + dx, m[1] + dy, m[2] + dz]); got.push(await under(page, 1)); }
   await page.screenshot({ path: path.join(OUT, 'view_beside_cells.png') });
@@ -87,6 +87,7 @@ try {
   let right = 0; const wrong = [];
   for (const g of got) { const p = at(g.at); if (p.some((q, i) => q < 0 || q > there.shape[2 - i])) { wrong.push('outside'); continue; } if (p.some((q) => Math.abs(q - Math.round(q)) < 0.02)) continue; const a = await under(page, 0, p); if (a.value === g.value && a.value > 0) right++; else wrong.push([g.value, a.value, a.at.map((q, i) => +(q - p[i]).toFixed(3))]); }
   check('known places: every value is that of the voxel which the two fits name', right >= 2 && !wrong.length, `${right} right, wrong ${JSON.stringify(wrong)}`);
+  await size(1440, 900);
 
   // the end of the list: the last slab of a list that a filter made short
   await list(page); await page.fill('#hw-ex-text', 'MITU01 60'); await page.waitForTimeout(600); await go(page, '60'); await page.click('#set-samples'); await page.waitForFunction(() => /sample/.test(document.getElementById('set-note').textContent), null, { timeout: 30000 });
