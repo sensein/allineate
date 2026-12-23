@@ -32,6 +32,9 @@ export interface NgLayoutViewerLike {
   position?: Restorable;
   crossSectionScale?: Restorable;
   mouseState?: { setActive(v: boolean): void };
+  /** the panel at the side with one layer's controls */
+  selectedLayer?: { visible: boolean; layer?: unknown };
+  helpPanelState?: { location: { visible: boolean } };
   layerManager?: { managedLayers: readonly { name: string; visible: boolean; setVisible(v: boolean): void }[] };
 }
 

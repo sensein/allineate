@@ -406,7 +406,7 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fill_wait_test.mjs
-      - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
+      - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, list, keys, moving the image, messages; about two minutes)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_test.mjs
