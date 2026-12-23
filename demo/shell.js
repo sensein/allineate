@@ -188,6 +188,16 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
   return made.filter(Boolean);
 }
 
+// The plane a slab opens on: inside the tissue, and the same for all stains of the acquisition, when their correction
+// files say where that is (issue #273), else the middle of the grid. The files are small (about 30 KB); a slow answer is not waited for.
+async function openingPlane(src) {
+  const L = src.levels[0], mid = L.shape[0] / 2; if (!src.ids) return mid;
+  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), me = assets.find((a) => a.zarr === src.ids[0]) || {}, others = new Map();
+  for (const a of assets) if (a.sub === me.sub && a.session === me.session && a.sample === me.sample && a.stain !== me.stain && !others.has(a.stain)) others.set(a.stain, a.zarr);
+  const find = evenFiles.openingDepth(strips, [...others.values()]).catch(() => null);
+  const um = await Promise.race([find, sleep(1500)]);
+  return um == null ? mid : Math.floor(um / L.sp[0]) + 0.5;
+}
 /**
  * Open what the pickers name; resolves to the slab on screen, or null when it could not be opened or a newer choice replaced it.
  * stains: other stains as hidden channels (Explore); skip: zarr ids to leave out
@@ -199,11 +209,12 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
-    if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else if (slabValues()) evenFiles.prefetch(rows[0].zarr);   // so that the correction is there with the first chunks
+    if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
+    const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
-    const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
+    const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
@@ -276,7 +287,7 @@ function awaitImage(h) {
   if (!done) { $('openwait').textContent = c.drawn && many ? `Loading plane ${z + 1}…` : 'Loading the image…'; $('openfail').hidden = true; return; } c.drawn = true;
   if (s.error) $('openfail').textContent = `${many ? `Plane ${z + 1}` : 'The image'} cannot be read: ${s.error}.`; $('openfail').hidden = !s.error;
 }
-const goPlane = (z) => { const h = hook(), im = current && current.image; if (h && h.ready && im) { h.core.moveTo({ z: Math.max(0, Math.min(im.size[0] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
+const goPlane = (z) => { const h = hook(), im = current && current.image; if (h && h.trace && h.trace.hold()) { planeKey = ''; return; } if (h && h.ready && im) { h.core.moveTo({ z: Math.max(0, Math.min(im.size[0] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
 const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf('z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
 $('plane-prev').onclick = () => goPlane(planeNow() - 1); $('plane-next').onclick = () => goPlane(planeNow() + 1); $('plane-at').oninput = () => goPlane(+$('plane-at').value);
 const planeKeys = (e) => { if (!(current && current.image) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || document.querySelector('dialog[open]')) return; e.preventDefault(); goPlane(planeNow() + (e.key === 'PageDown' ? 1 : -1)); };
@@ -324,14 +335,15 @@ async function updateLacking(on) {
       .map((q) => new Zarr(q.zarr).init().then(() => looked.add(q.zarr), () => {})));
     await Promise.all(s.ids.filter((id) => !looked.has(id) && !lacking.has(id)).map(async (id) => {
       let z = current && current.members.find((m) => m.base.endsWith(id));
-      try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) lacking.set(id, 'image'); else looked.add(id); } catch (e) { /* not known: said nowhere */ }
+      try { if (!z) { z = new Zarr(id); await z.init(); } const has = await z.held(); if (has === 'none') lacking.set(id, 'image'); else if (has === 'part') lacking.set(id, 'part'); else if (has) looked.add(id); } catch (e) { /* not known: said nowhere */ }
     }));
     for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
-    const none = rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === 'image').map((q) => q.chunk).sort((x, y) => x - y);
+    const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
+    if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
   }
   return lines.join(' ');
 }

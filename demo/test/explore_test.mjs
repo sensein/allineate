@@ -38,7 +38,7 @@ await ctx.route((u) => u.hostname !== 'localhost' && u.hostname !== '127.0.0.1',
 const assetRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
 const stripOf = new Map(assetRows.map((a) => [a.zarr, a.chunk]));
 const SP = [2.564, 3.625, 2.564], L0 = [32, 64, 128];   // z, y, x
-const zarrHits = { meta: 0, chunks: 0 };
+const zarrHits = { meta: 0, chunks: 0 }, gone = new Set();   // gone: strips the archive does not hold (any more)
 const CORS = { 'access-control-allow-origin': '*' };
 const blosc = (u16) => { const raw = Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength), h = Buffer.alloc(16);
   h[0] = 2; h[1] = 1; h[2] = 0x02; h[3] = 2; h.writeUInt32LE(raw.length, 4); h.writeUInt32LE(raw.length, 8); h.writeUInt32LE(raw.length + 16, 12); return Buffer.concat([h, raw]); };   // memcpyed
@@ -51,7 +51,7 @@ const chunkFor = (lvl, k) => { const f = 2 ** lvl, [nz, ny, nx] = L0.map((n) => 
 await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
   const m = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(route.request().url()).pathname), k = m && stripOf.get(m[1]);
   const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
-  if (!m || !k) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
+  if (!m || !k || gone.has(m[1])) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
   const rest = m[2], ty = (k - 1) * 0.9 * L0[1] * SP[1];
   if (rest === '.zattrs') { zarrHits.meta++; return json({ multiscales: [{ version: '0.4', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, ...['z', 'y', 'x'].map((n) => ({ name: n, type: 'space', unit: 'micrometer' }))],
     datasets: [0, 1].map((l) => ({ path: String(l), coordinateTransformations: [{ type: 'scale', scale: [1, 1, ...SP.map((v) => v * 2 ** l)] }, { type: 'translation', translation: [0, 0, 0, ty, 0] }] })) }] }); }
@@ -61,6 +61,11 @@ await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
   const ch = /^([01])\/0\/0\/0\/0\/0$/.exec(rest);
   if (ch) { zarrHits.chunks++; return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: chunkFor(+ch[1], k) }); }
   return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });   // e.g. a zarr v3 probe (zarr.json)
+});
+// the bucket's listing of a strip (is it whole?): both levels, one chunk each
+await ctx.route((u) => u.hostname === 'dandiarchive.s3.amazonaws.com' && u.pathname === '/', (route) => {
+  const pre = new URL(route.request().url()).searchParams.get('prefix'), keys = ['0/0/0/0/0/0', '1/.zarray', '1/0/0/0/0/0'].map((k) => pre + k);
+  return route.fulfill({ status: 200, contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` });
 });
 // the DANDI API listing (paged as the API pages it)
 const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
@@ -156,6 +161,20 @@ const maxHits = Math.max(0, ...blobHits.values());
 check('each sidecar is requested at most once (cached for the session)', blobHits.size > 0 && maxHits === 1
   && await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('hw-explore-v1:sidecar:'))), `${blobHits.size} sidecars, max ${maxHits} requests each`);
 
+// groups, order and gaps (issue #272)
+const list_ = () => page.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.classList.contains('hw-ex-group') ? `# ${e.textContent}` : `${e.dataset.sub}/${e.dataset.sample}/${e.dataset.stain}`)));
+await pick('#hw-ex-sub', 'MITU01'); let ls_ = await list_(); const at_ = (s) => ls_.findIndex((x) => x.startsWith(`MITU01/${s}/`));
+check('along the brain: the measured order, not that of the numbers', at_('57') < at_('53') && at_('50') < at_('57') && at_('153') < at_('155') && at_('155') < at_('159') && at_('159') < at_('158'), `${ls_.slice(at_('50'), at_('50') + 4)}`);
+check('a gap in the tissue is said where it is', /^Gap: about \d+ sections missing$/.test(await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap')) && !(await page.$('#hw-ex-list li[data-sample="11"] .hw-ex-gap')), await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap'));
+check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
+await pick('#hw-ex-order', 'section'); ls_ = await list_(); check('by number, without gaps', at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')));
+await pick('#hw-ex-order', 'position'); await page.click('#hw-ex-clear'); check('the second group waits for the first', await page.isDisabled('#hw-ex-group2'));
+await pick('#hw-ex-group', 'contrast'); await pick('#hw-ex-group2', 'subject'); ls_ = await list_(); const heads = ls_.filter((x) => x[0] === '#');
+const nYO = expect((s) => s.stains.includes('YO')), nLEC = expect((s) => s.stains.includes('LEC'));
+check('grouped by stain, then subject: a sample stands under each of its stains', heads[0] === `# YO (nuclei) ${nYO} samples` && heads[1].startsWith('# MITU01 ') && heads.includes(`# LEC (vessels) ${nLEC} samples`) && ['YO', 'NN', 'LEC'].every((s) => ls_.includes(`MITU01/90/${s}`)), heads.slice(0, 5).join(' | ')); await shot('groups');
+check('the arrangement is part of the link', JSON.stringify(await page.evaluate(() => window.__modes.linkState().explore)) === '{"group":["contrast","subject"],"order":"position"}');
+await pick('#hw-ex-group', '');
+
 // 4. open MITU01 sample 90 with YO: the viewer loads it with NN and LEC as channels, and Explore shows the viewing layout
 await pick('#hw-ex-sub', 'MITU01');
 await pick('#hw-ex-stain', 'YO');
@@ -176,6 +195,27 @@ await page.check('#hw-ex-channels input[data-stain="NN"]');
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
+// next and previous along the list
+const now_ = () => page.evaluate(() => { const c = window.__shell.current; return c && `${c.at.sample} ${c.at.stain}`; }), stepTo = async (f, want) => { await f(); return until((w) => { const c = window.__shell.current, h = window.__shell.hook(); return !!c && `${c.at.sample} ${c.at.stain}` === w && !!(h && h.ready && h.core); }, want, 60000); };
+check('Next opens the next sample of the list, with the same stain', await stepTo(() => page.click('#hw-ex-next'), '91 YO'), await now_()); await page.evaluate(() => document.activeElement.blur());
+check('... and the key K goes back', await stepTo(() => page.keyboard.press('k'), '90 YO'), await now_());
+// quick presses move on at once and open where they end
+const opens_ = () => page.evaluate(() => window.__steps); await page.evaluate(() => { const s = window.__shell, f = s.openSample; window.__steps = 0; s.openSample = (o) => { window.__steps++; return f(o); }; });
+check('four quick presses of J move four samples, and open one', await stepTo(async () => { for (let i = 0; i < 4; i++) await page.keyboard.press('j'); }, '97 YO') && (await opens_()) === 1, `${await now_()}, ${await opens_()} opened`);
+await page.keyboard.press('j'); await until(() => !window.__shell.current, null, 5000); for (let i = 0; i < 2; i++) await page.keyboard.press('j'); check('... also while a sample opens', await stepTo(async () => {}, '100 YO'), await now_());
+// the stain the person chose stays, past samples without it: 150R2 has no NN
+await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '147', stain: 'NN' })); await until(() => { const c = window.__shell.current, h = window.__shell.hook(); return !!c && c.at.sample === '147' && !!(h && h.ready && h.core); }, null, 60000); await page.waitForTimeout(1000);
+const order_ = await page.evaluate(() => [...document.querySelectorAll('#hw-ex-list > li')].map((l) => l.dataset.sample)), i147 = order_.indexOf('147'), iR2 = order_.indexOf('150R2');
+for (let i = i147; i < iR2; i++) await page.keyboard.press('j'); const atR2 = await stepTo(async () => {}, '150R2 YO'); const lacksNote = await page.textContent('#hw-ex-said'); await shot('step'); await page.keyboard.press('j');
+check('a sample without the chosen stain shows another and says so; the next one has the chosen stain again', atR2 && /150R2 has no NN: YO is shown/.test(lacksNote) && await stepTo(async () => {}, `${order_[iR2 + 1]} NN`), `${lacksNote} then ${await now_()}`);
+await page.keyboard.press('k'); await stepTo(async () => {}, '150R2 YO'); await page.keyboard.press('k'); check('... and on the way back', await stepTo(async () => {}, `${order_[iR2 - 1]} NN`), await now_());
+// a sample that cannot be shown does not end the walk
+const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
+await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);
+{ const lk = await page.evaluate(() => window.__shell.shareUrl()), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
+  const ok = await p.waitForFunction((w) => { const c = window.__shell.current; return !!c && c.at.sample === w; }, order_[order_.indexOf(from) + 1], { timeout: 60000 }).then(() => true, () => false); check('on a page opened from a link, Next loads the list and goes on', ok, `${from} -> ${await p.evaluate(() => window.__shell.current && window.__shell.current.at.sample)}; ${await p.textContent('#hw-ex-said')}`); await p.close(); }
+await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['NN', 'LEC'] })); await stepTo(async () => {}, '90 YO'); await page.waitForTimeout(800);
+await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3, null, 10000);
 // the left panel: full, thumbnails only, closed (issue #272)
 const wide = () => page.evaluate(() => ({ w: document.body.dataset.hwList, main: Math.round(document.querySelector('main').getBoundingClientRect().width), ng: Math.round(document.getElementById('ng').contentWindow.innerWidth) }));
 const full = await wide(); await page.focus('#hw-list-less'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); const slim = await wide();
@@ -217,9 +257,11 @@ check('"Show all controls" opens Workbench with the data pickers and the models'
 
 // 6. the listing is kept for the session: a reload asks the API nothing
 const hits0 = api.hits;
+await page.evaluate(() => localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'));
 await page.reload();
 await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
 it0 = await intro();
+check('the order is as the person left it', (await page.evaluate(() => document.getElementById('hw-ex-order').value)) === 'date');
 check('a reload lists from the session copy (no API request)', it0.source === 'live' && api.hits === hits0, `${api.hits - hits0} requests`);
 
 // 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so

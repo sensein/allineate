@@ -21,6 +21,11 @@ async function open(url, answer) {
     const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
     return status ? r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '<?xml version="1.0"?><Error/>' }) : r.continue();
   });
+  await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, async (r) => {           // a listing: as in the archive, without the chunks the test says are missing
+    const text = await r.fetch().then((q) => q.text()).catch(() => null); if (text === null) return;   // the page was closed meanwhile
+    const keys = [...text.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).filter((k) => { const [, id, file] = k.match(/^zarr\/([0-9a-f-]{36})\/(.*)$/); return !answer(id, file); });
+    return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
+  });
   await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
   return page;
 }
@@ -45,6 +50,17 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
+
+p = await open(link(SLAB), (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && /^[1-9]\/0\//.test(f)) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'incomplete');
+check('strips with parts missing (a few pieces of one level, or all but the finest level): one sentence names them', t.trim() === `Strips ${NN[1].chunk} and ${NN[2].chunk} of this slab (NN) are incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`, t); await p.context().close();
+
+// a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
+p = await open(link({ sub: 'MITU01', stain: 'YO', sample: '128', mode: 'slab' }), () => undefined); await viewer(p);
+await p.waitForFunction(() => /This plane is/.test(document.getElementById('slabdepth').textContent), null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#slabdepth');
+check('a slab opens on a plane inside the tissue', /from the middle of the slab here/.test(t) && !/outside/.test(t), t); await p.screenshot({ path: path.join(SHOTS, 'opens_inside.png') }); await p.context().close();
+// ... and all stains of an acquisition on the same one: the best planes of these two, each alone, are 2 mm apart
+const planes = []; for (const stain of ['YO', 'NN']) { p = await open(link({ sub: 'MITU01h3', stain, sample: '12', session: '20220219h16m37s36', mode: 'slab' }), () => undefined); await viewer(p); planes.push(await p.evaluate(() => { const h = window.__shell.hook(), c = window.__shell.current; return h.core.position()[h.core.dimensionNames().indexOf('z')] * c.sp[0] + c.off[0]; })); await p.context().close(); }
+check('two stains of an acquisition open on the same plane', Math.abs(planes[0] - planes[1]) < 5, planes.map((v) => v.toFixed(0)).join(' and ') + ' um');
 
 // Explore opens the other stains as hidden layers: each at its own place, also when its outermost strip is missing
 const LEC = assets.filter((q) => q.sub === 'MITU01h3' && q.sample === '4' && q.stain === 'LEC' && q.session === SLAB.session).map((q) => q.zarr);

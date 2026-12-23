@@ -28,7 +28,7 @@ await A.screenshot({ path: `${OUT}/link_A.png` });
 const ctx2 = await browser.newContext({ viewport: { width: 1500, height: 900 } }); const B = await ctx2.newPage(); B.on('pageerror', (e) => console.log('[B pageerror]', e.message.slice(0, 200)));
 await B.goto(inWorkbench(url.replace(/^https?:\/\/[^/]+/, `http://localhost:${PORT}`)));
 await ready(B);
-const probe = (p) => p.evaluate(async () => {
+const probe = (p) => p.waitForFunction(() => { const d = document.getElementById('ng').contentWindow.viewer.state.toJSON().dimensions; return !!(d && d.x); }, null, { timeout: 60000 }).then(() => p.evaluate(async () => {
   const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), seg = j.layers.find((l) => l.type === 'segmentation'), img = j.layers.find((l) => l.type === 'image'); if (!seg) return { layers: j.layers.map((l) => l.name) };
   const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), info = await (await fetch(u + '/info')).json(), sc = info.scales[0], px = j.position;
   const ratio = sc.resolution[0] / (j.dimensions.x[0] * 1e9), [x, y] = [Math.floor(px[0] / ratio / 64) * 64, Math.floor(px[1] / ratio / 64) * 64];
@@ -36,7 +36,7 @@ const probe = (p) => p.evaluate(async () => {
     if (!res.ok) { refused = res.status; continue; }   // errors are responses, never labels
     const b = new Uint32Array(await res.arrayBuffer()); for (const v2 of b) if (v2) n++; }
   return { alpha: seg.selectedAlpha, layers: j.layers.map((l) => l.name), shader: img && img.shaderControls, selected: j.selectedLayer, nonzero: n, ...(refused ? { refused } : {}), size: sc.size, model: document.getElementById('model').value, stain: document.getElementById('stain').value };
-});
+}));
 t0 = Date.now(); let r = await probe(B); console.log('B (from link, before regeneration finishes):', JSON.stringify(r), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 await B.waitForTimeout(5000); await B.screenshot({ path: `${OUT}/link_B.png` });
 await press(B, '#regen'); await B.waitForTimeout(60000); r = await probe(B); console.log('B after Regenerate:', JSON.stringify(r)); await B.screenshot({ path: `${OUT}/link_B_regen.png` });

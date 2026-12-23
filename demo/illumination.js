@@ -87,6 +87,13 @@ var EvenField = class {
     }
     return null;
   }
+  /** The two faces wherever the slab has tissue, on the grid of the field: z in um as the archive states it. For the slab of a strip; of any, without one. */
+  spans(id) {
+    const layer = id === void 0 ? [...this.where.values()].find((w) => !w.layer.d.error)?.layer : this.where.get(id)?.layer;
+    if (!layer || layer.d.error) return [];
+    const o = at(layer.origin, 0);
+    return Array.from(layer.top, (top, i) => [o + top, o + top + at(layer.thickness, i)]).filter(([a, b]) => b > a);
+  }
   /** p and q at every row of a strip at a level with rows of `h` um (fine rows are averaged where the level is coarser) */
   rowsAt(layer, h) {
     const key = h.toFixed(4);
@@ -194,6 +201,25 @@ var EvenField = class {
     return out;
   }
 };
+function commonPlane(slabs, step = 20) {
+  if (!slabs.length || slabs.some((s) => !s.length)) return null;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const s of slabs)
+    for (const [a, b] of s) {
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, b);
+    }
+  let share = 0;
+  let best = [];
+  for (let z = lo + step / 2; z < hi; z += step) {
+    const n = Math.min(...slabs.map((s) => s.reduce((k, [a, b]) => k + (z > a && z < b ? 1 : 0), 0) / s.length));
+    if (n > share) [share, best] = [n, []];
+    if (n && n === share) best.push(z);
+  }
+  return best.length ? { z: best[best.length >> 1], share } : null;
+}
+var COMMON_SHARE = 0.25;
 var EvenFields = class _EvenFields {
   constructor(base, assets) {
     this.base = base;
@@ -249,6 +275,27 @@ var EvenFields = class _EvenFields {
       return { ...no(`the correction could not be read (${e.message})`), retry: true };
     }
   }
+  /**
+   * Where a slab opens: um from its origin, inside the tissue. The same place for all stains of an acquisition (`others`: a strip of
+   * each other stain), so that they can be compared one after the other; its own best plane when they have none in common. Null
+   * without a correction.
+   */
+  async openingDepth(strips, others = []) {
+    const own = await this.of(strips);
+    if (!own.field) return null;
+    const mine = own.field.spans(strips[0].id);
+    const rest = await Promise.all(
+      others.map(async (id) => {
+        const f = await this.read(id).catch(() => "");
+        if (typeof f === "string") return [];
+        const s = f.spans(id);
+        return s.length ? s : f.spans();
+      })
+    );
+    const all = commonPlane([mine, ...rest.filter((s) => s.length)]);
+    const use = all && all.share >= COMMON_SHARE ? all : commonPlane([mine]);
+    return use && use.z - Math.min(...strips.map((s) => at(s.levels[0].tr, 0)));
+  }
   /** Fetch the files of the slab with this strip into the browser's cache, before its viewer asks for them. */
   prefetch(id) {
     this.read(id).catch(() => {
@@ -274,6 +321,7 @@ function evenState(slabs) {
 export {
   EvenField,
   EvenFields,
+  commonPlane,
   evenState,
   imageRecord,
   shownValues
