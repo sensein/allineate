@@ -20,6 +20,7 @@ import {
 } from './folder.js';
 import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
 import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
+import { listedFacts } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
@@ -1002,7 +1003,16 @@ export function installOpenData(o: OpenDataOptions) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
-    const n = renamedPlanes(s, files);
+    let n = renamedPlanes(s, files);
+    if (n && !local)
+      n = renamedPlanes(
+        s,
+        files,
+        await listedFacts(
+          new URL('collections/', import.meta.url).href,
+          files.map((f) => f.dandi?.asset ?? ''),
+        ),
+      );
     const one = n === 1;
     const other = n
       ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`
@@ -1025,6 +1035,7 @@ export function installOpenData(o: OpenDataOptions) {
   }
   /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
   function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+    stop(); // an image on its way gives way to the question
     const want = localFiles(s)!;
     const name = s.folder ?? 'folder';
     return new Promise((res) => {
@@ -1117,6 +1128,43 @@ export function installOpenData(o: OpenDataOptions) {
       }
       return shownFrom(s, await filesOfSpec({ files: s.files as SpecAsset[] }, get));
     },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so. The dialog appears only to ask about an image that
+     * costs much. What is opened in the meantime stays: an image that comes late is dropped. Throws when it cannot be opened.
+     */
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+      const newest = o.turn?.() ?? (() => true);
+      stop();
+      const mine = (busy = new AbortController());
+      const late = () => mine.signal.aborted || !newest();
+      const may = async (cost: string | undefined, go?: string) => {
+        if (!cost || (await agreed(cost, go))) return true;
+        dlg.close();
+        return false;
+      };
+      try {
+        const { dandiset, version } = assets[0]!;
+        const own = (await Promise.all(assets.map((a) => assetOf(a.asset, get)))).map((g) => g.item);
+        const set = dandiset ? await dandisetInfo(dandiset, version || undefined, get) : null;
+        const r = set
+          ? await new DandiCollection(set, '', get).resolve(own)
+          : { files: await filesOfSpec({ files: assets }, get), planes: [], voxel: [null, null, null] as VolumeInfo['voxel'] };
+        if (late()) return;
+        refuseTooLarge(r.files);
+        if (!(await may(costText(r.files))) || late()) return;
+        const im = await openFiles(r.files);
+        if (late()) return im.close();
+        if (!(await may(im.cost, 'Open anyway')) || late()) return;
+        handle?.close();
+        handle = im;
+        const { voxel: v } = im.info;
+        const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
+        await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files, undefined, late);
+      } catch (e) {
+        if (!late()) throw e;
+      }
+    },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,
     /** takes corrections made on the image on screen into the list it was opened from; false: that list is gone */
@@ -1143,30 +1191,6 @@ export function installOpenData(o: OpenDataOptions) {
         const p = info.planes?.[from.ids.length === info.size[0] ? z : 0];
         if (f.section === p?.section && f.contrast === p?.contrast && f.position === p?.position) unkept.delete(id);
       });
-    },
-    /**
-     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about each.
-     * The dialog appears only when something is missing or fails. When something else is opened before the images are there, that stays.
-     */
-    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
-      const a = assets[0];
-      const newest = o.turn?.() ?? (() => true);
-      if (!a || !(await mayReplace())) return;
-      const mine = begin();
-      const late = () => mine.signal.aborted || !newest();
-      try {
-        const own = await Promise.all(assets.map(async (x) => (await assetOf(x.asset, get)).item));
-        const one = a.dandiset && assets.every((x) => x.dandiset === a.dandiset && x.version === a.version);
-        if (one) collection = new DandiCollection(await dandisetInfo(a.dandiset, a.version || undefined, get), '', get, thumbnail);
-        if (late()) return;
-        own.forEach((i, k) => facts[k] && said.set(i.id, facts[k]));
-        await examine(own, newest);
-      } catch (e) {
-        if (late()) return;
-        tell(String((e as Error).message ?? e), true);
-      }
-      if (!newest()) return;
-      if (say.className === 'od-bad' || !about.hidden) if (!dlg.open) dlg.showModal();
     },
     /** for tests: the readers' answers without the dialog */
     examine,

@@ -132,6 +132,8 @@ export interface ShellLike extends ExploreShell {
     at?: SlabName;
     /** the panels of the link or project file that this view came with */
     layout?: Layout;
+    /** an opened image (#269) */
+    image?: { files: readonly { dandi?: { asset: string } }[] };
   } | null;
 }
 export interface ModesApi {
@@ -208,7 +210,7 @@ export interface InstallOptions {
 export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(location.hash)) {
+  if (!/(^|[#&])s=/.test(location.hash) && !new URLSearchParams(o.search).has('explore')) {
     // no link says how Explore's list stands: as the person left it (checked like a link)
     try {
       session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? 'null') as unknown }, '').session.explore;
@@ -351,7 +353,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     onArrange: (a) => {
       session.explore = a;
       try {
-        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a));
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ group: a.group, order: a.order })); // filters are not kept
       } catch {
         /* private mode */
       }
@@ -363,7 +365,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
-    onScreen: () => shell.current?.at ?? null,
+    onScreen: () => {
+      const cur = shell.current;
+      if (!cur?.at) return null;
+      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? '').join() } : cur.at;
+    },
     onState: () => render(),
     goMode: (m) => chooseMode(m),
     log: (msg, kind = 'info') => {
@@ -1630,6 +1636,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }, 400);
 
   // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
+  // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.
+  const viewLink = /(^|[#&])s=/.test(location.hash);
+  if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has('explore'))
+    listWidth = viewLink ? 'thumbs' : 'list';
   applyListWidth();
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
   render();

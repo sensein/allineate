@@ -91,9 +91,9 @@ function section(title, open = true, ...kids) {
   const d = h("details", { className: "hw-sec", open }, h("summary", {}, title), ...kids);
   return d;
 }
-function download(name, text, type) {
+function download(name, text2, type) {
   const a = h("a", { download: name });
-  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.href = URL.createObjectURL(new Blob([text2], { type }));
   document.body.append(a);
   a.click();
   a.remove();
@@ -109,8 +109,27 @@ var isTyping = (t) => {
 import { Slab } from "./zarr.js";
 
 // packages/app/src/modes/catalog.ts
+var BUILT_IN = {
+  id: "000108",
+  name: "Light sheet imaging of the human brain",
+  entries: "",
+  license: "CC-BY-4.0",
+  citations: [
+    "Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+  ]
+};
 var PRIMARY_STAINS = ["YO", "NN", "LEC"];
-var STAIN_NOTES = { YO: "nuclei", NN: "NeuN", LEC: "vessels" };
+var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
+var STAIN_WORDS = {
+  YO: ["nuclei", "YOYO-1"],
+  NN: ["neurons", "NeuN"],
+  LEC: ["vessels", "blood vessels", "lectin"]
+};
+var stainOf = (e) => {
+  const said = e.facts.contrast ?? "";
+  const file = /_stain-([A-Za-z0-9]+)/.exec(e.path)?.[1] ?? "";
+  return STAIN_WORDS[file]?.includes(said) ? file : said;
+};
 var NO_REGION = "(not stated)";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -156,6 +175,7 @@ function parseCatalog(json) {
   };
 }
 var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+var datasetOrder = (a, b) => Number(b === BUILT_IN.id) - Number(a === BUILT_IN.id) || a.localeCompare(b);
 var subjectOrder = (a, b) => {
   const rank = (s) => s === "MITU01" ? "" : s;
   return rank(a).localeCompare(rank(b));
@@ -164,42 +184,58 @@ function parsePositions(json) {
   const out = {};
   const subjects = json?.subjects;
   if (!subjects || typeof subjects !== "object") return out;
-  for (const [sub, list] of Object.entries(subjects)) {
-    if (!ID.test(sub) || !list || typeof list !== "object") continue;
-    const rows = Object.entries(list).filter(
+  for (const [sub, list2] of Object.entries(subjects)) {
+    if (!ID.test(sub) || !list2 || typeof list2 !== "object") continue;
+    const rows = Object.entries(list2).filter(
       (r) => ID.test(r[0]) && Array.isArray(r[1]) && finite(r[1][0]) && (r[1][1] === "measured" || r[1][1] === "assumed")
     );
     out[sub] = Object.fromEntries(rows);
   }
   return out;
 }
+var slabsOfEntries = (entries) => entries.map((entry) => ({
+  sub: entry.subject,
+  sample: entry.sample,
+  stain: stainOf(entry),
+  sessions: [],
+  strips: 0,
+  bytes: 0,
+  sidecar: null,
+  voxel: null,
+  region: entry.region,
+  broken: [],
+  entry
+}));
+var canOpen = (s) => !s.entry || "assets" in s.entry.open;
+var tissueOf = (sample, stain) => stain && sample.length > stain.length + 1 && sample.toLowerCase().endsWith(`_${stain.toLowerCase()}`) ? sample.slice(0, -stain.length - 1) : sample;
 function samplesOf(slabs) {
   const by2 = /* @__PURE__ */ new Map();
   for (const s of slabs) {
-    const k = `${s.sub}/${s.sample}`;
-    const list = by2.get(k);
-    if (list) list.push(s);
+    const k = `${s.entry ? `${s.entry.dataset}:` : ""}${s.sub}/${tissueOf(s.sample, s.stain)}`;
+    const list2 = by2.get(k);
+    if (list2) list2.push(s);
     else by2.set(k, [s]);
   }
   const out = [];
-  for (const [key, list] of by2) {
-    list.sort((a, b) => stainOrder(a.stain, b.stain));
-    const first = list[0];
-    const dates = list.flatMap((s) => s.sessions.map(sessionDate)).filter(Boolean).sort();
+  for (const [key, list2] of by2) {
+    list2.sort((a, b) => stainOrder(a.stain, b.stain));
+    const first = list2[0];
+    const dates = list2.flatMap((s) => s.entry ? [s.entry.date] : s.sessions.map(sessionDate)).filter(Boolean).sort();
     out.push({
       key,
+      dataset: first.entry?.dataset ?? BUILT_IN.id,
       sub: first.sub,
-      sample: first.sample,
-      stains: list,
-      region: list.find((s) => s.region)?.region ?? null,
-      bytes: list.reduce((a, s) => a + s.bytes, 0),
-      strips: Math.max(...list.map((s) => s.strips)),
-      voxel: list.find((s) => s.voxel)?.voxel ?? null,
+      sample: tissueOf(first.sample, first.stain),
+      stains: list2,
+      region: list2.find((s) => s.region)?.region ?? null,
+      bytes: list2.reduce((a, s) => a + s.bytes, 0),
+      strips: Math.max(...list2.map((s) => s.strips)),
+      voxel: list2.find((s) => s.voxel)?.voxel ?? null,
       date: dates[0] ?? ""
     });
   }
   return out.sort((a, b) => {
-    const s = subjectOrder(a.sub, b.sub);
+    const s = datasetOrder(a.dataset, b.dataset) || subjectOrder(a.sub, b.sub);
     if (s) return s;
     const na = Number(a.sample);
     const nb = Number(b.sample);
@@ -208,24 +244,26 @@ function samplesOf(slabs) {
 }
 function filterOptions(samples) {
   const subs = [...new Set(samples.map((s) => s.sub))];
-  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].sort(stainOrder);
+  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].filter(Boolean).sort(stainOrder);
   const regions = [...new Set(samples.map((s) => s.region ?? NO_REGION))].sort(
     (a, b) => a === NO_REGION ? 1 : b === NO_REGION ? -1 : a.localeCompare(b)
   );
   return { subs, stains, regions };
 }
 function filterSamples(samples, f) {
-  const text = (f.text ?? "").trim().toLowerCase();
+  const text2 = (f.text ?? "").trim().toLowerCase();
   return samples.filter(
-    (s) => (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text || `${s.sub} ${s.sample}`.toLowerCase().includes(text))
+    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? x.sample)].join(" ").toLowerCase().includes(text2))
   );
 }
 function openStain(s, wanted) {
-  return s.stains.find((x) => x.stain === wanted) ?? s.stains[0];
+  const can = s.stains.filter(canOpen);
+  const of = can.length ? can : s.stains;
+  return of.find((x) => x.stain === wanted) ?? of[0];
 }
 function channelsWith(s, primary) {
   const ses = primary.sessions[0];
-  return s.stains.filter((x) => x !== primary && ses !== void 0 && x.sessions.includes(ses));
+  return s.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== void 0 && x.sessions.includes(ses));
 }
 function formatBytes(n) {
   if (!(n > 0)) return "";
@@ -264,12 +302,12 @@ function sidecarRows(json) {
   const rows = [];
   for (const [k, label] of SIDECAR_FIELDS) {
     const v = o[k];
-    let text = "";
-    if (typeof v === "string") text = v.slice(0, 120);
-    else if (finite(v)) text = k === "SliceThickness" ? `${v} ${unit}` : String(v);
+    let text2 = "";
+    if (typeof v === "string") text2 = v.slice(0, 120);
+    else if (finite(v)) text2 = k === "SliceThickness" ? `${v} ${unit}` : String(v);
     else if (Array.isArray(v) && v.length <= 4 && v.every(finite))
-      text = `${v.map((x) => +(+x).toFixed(3)).join(" x ")}${k === "PixelSize" || k === "FieldOfView" ? " " + unit : ""}`;
-    if (text) rows.push([label, text]);
+      text2 = `${v.map((x) => +(+x).toFixed(3)).join(" x ")}${k === "PixelSize" || k === "FieldOfView" ? " " + unit : ""}`;
+    if (text2) rows.push([label, text2]);
   }
   return rows;
 }
@@ -323,8 +361,8 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
       continue;
     }
     const k = `${t.sub}/${t.sample}/${t.stain}`;
-    const list = groups.get(k);
-    if (list) list.push({ a, t });
+    const list2 = groups.get(k);
+    if (list2) list2.push({ a, t });
     else groups.set(k, [{ a, t }]);
   }
   const slabs = [];
@@ -396,7 +434,8 @@ function valueOf(t, key) {
   if (key !== "position" || typeof v !== "string") return v;
   return v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : void 0;
 }
-var blockOf = (t) => String(t.props.subject ?? "");
+var blockOf = (t) => `${t.props.dataset === void 0 ? "" : `${t.props.dataset}:`}${t.props.subject ?? ""}`;
+var blockOrder = (a, b, compare) => (compare.dataset ?? byName)(String(a.props.dataset ?? ""), String(b.props.dataset ?? "")) || (compare.subject ?? byName)(String(a.props.subject ?? ""), String(b.props.subject ?? ""));
 var numberOf = (section2) => {
   const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section2 ?? "").trim());
   return m ? Number(m[1]) : void 0;
@@ -413,9 +452,9 @@ var by = (items, key) => {
 };
 function withAssumedPositions(items) {
   const known = /* @__PURE__ */ new Map();
-  for (const [block, list] of by(items, blockOf)) {
+  for (const [block, list2] of by(items, blockOf)) {
     const at = /* @__PURE__ */ new Map();
-    for (const t of list) {
+    for (const t of list2) {
       const n = numberOf(valueOf(t, "section"));
       const p = valueOf(t, "position");
       if (n !== void 0 && typeof p === "number") at.set(n, p);
@@ -436,9 +475,9 @@ function withAssumedPositions(items) {
   });
 }
 function inOrder(items, key, compare = {}) {
-  const blocks = [...by(items, blockOf)].sort(([a], [b]) => (compare.subject ?? byName)(a, b));
-  return blocks.flatMap(([, list]) => {
-    const full = list.map((t) => ({
+  const blocks = [...by(items, blockOf)].sort(([, a], [, b]) => blockOrder(a[0], b[0], compare));
+  return blocks.flatMap(([, list2]) => {
+    const full = list2.map((t) => ({
       t,
       path: t.path,
       facts: Object.fromEntries(FACTS.map((k) => [k, k === "position" ? valueOf(t, k) : valueOf(t, k)?.toString()]))
@@ -453,12 +492,13 @@ function inOrder(items, key, compare = {}) {
   });
 }
 function arrange(items, a, compare = {}) {
-  const split = (list, keys2) => {
+  const split = (list2, keys2) => {
     const [key, ...rest] = keys2;
     if (key === void 0) return [];
-    const has = list.filter((t) => valueOf(t, key) !== void 0);
-    const not = list.filter((t) => valueOf(t, key) === void 0);
-    const groups = [...by(has, (t) => String(valueOf(t, key)))].sort(([x], [y]) => (compare[key] ?? byName)(x, y)).map(([value, l]) => ({ key, value, items: l, groups: split(l, rest) }));
+    const has = list2.filter((t) => valueOf(t, key) !== void 0);
+    const not = list2.filter((t) => valueOf(t, key) === void 0);
+    const value = (t) => String(valueOf(t, key));
+    const groups = [...by(has, key === "subject" ? blockOf : value).values()].sort((x, y) => key === "subject" ? blockOrder(x[0], y[0], compare) : (compare[key] ?? byName)(value(x[0]), value(y[0]))).map((l) => ({ key, value: value(l[0]), items: l, groups: split(l, rest) }));
     if (not.length) groups.push({ key, value: void 0, items: not, groups: split(not, rest) });
     return groups;
   };
@@ -471,22 +511,22 @@ var sectionKey = (t) => {
   return s === void 0 ? `?${t.id}` : `${blockOf(t)}/${s}`;
 };
 function sectionsOf(items, compare = {}) {
-  return [...by(inOrder(items, "position", compare), sectionKey)].map(([key, list]) => {
-    const at = list.find((t) => valueOf(t, "position") !== void 0);
+  return [...by(inOrder(items, "position", compare), sectionKey)].map(([key, list2]) => {
+    const at = list2.find((t) => valueOf(t, "position") !== void 0);
     return {
       key,
-      block: blockOf(list[0]),
-      section: valueOf(list[0], "section")?.toString(),
+      block: blockOf(list2[0]),
+      section: valueOf(list2[0], "section")?.toString(),
       position: at && valueOf(at, "position"),
       from: at?.facts.from,
-      items: list
+      items: list2
     };
   });
 }
 function gapsOf(sections) {
   const out = /* @__PURE__ */ new Map();
-  for (const [, list] of by(sections, (s) => s.block)) {
-    const pairs = list.slice(1).map((s, i) => [list[i], s]);
+  for (const [, list2] of by(sections, (s) => s.block)) {
+    const pairs = list2.slice(1).map((s, i) => [list2[i], s]);
     const steps = pairs.map(([a, b]) => a.position !== void 0 && b.position !== void 0 ? b.position - a.position : 0).filter((d) => d > 0).sort((a, b) => a - b);
     const usual = steps[steps.length >> 1];
     for (const [a, b] of pairs) {
@@ -503,10 +543,91 @@ function gapsOf(sections) {
   }
   return out;
 }
-var stepIn = (list, is, by_) => {
-  const i = list.findIndex(is);
-  return i < 0 ? void 0 : list[Math.max(0, Math.min(list.length - 1, i + by_))];
+var stepIn = (list2, is, by_) => {
+  const i = list2.findIndex(is);
+  return i < 0 ? void 0 : list2[Math.max(0, Math.min(list2.length - 1, i + by_))];
 };
+
+// packages/app/src/entries.ts
+var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
+var MAX = 2e4;
+var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var DANDISET = /^\d{6}$/;
+var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
+var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var text = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
+var list = (x) => Array.isArray(x) ? x.slice(0, MAX) : [];
+function parseIndex(json) {
+  const o = obj(json);
+  const seen = /* @__PURE__ */ new Set();
+  return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
+    const id = text(d.id, 40);
+    const entries = d.entries === void 0 ? "" : text(d.entries, 200);
+    const file = FILE.test(entries) && entries.endsWith(".json");
+    if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
+    seen.add(id);
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4e3)).filter(Boolean);
+    return [
+      {
+        id,
+        name: text(d.name, 120) || `DANDI:${id}`,
+        entries,
+        license: text(d.license, 80),
+        citations: [...new Set(citations)].slice(0, 10)
+      }
+    ];
+  });
+}
+function parseOpen(x, dataset, version) {
+  const o = obj(x);
+  if (Array.isArray(o.assets)) {
+    const assets2 = o.assets.map(obj).map((a) => {
+      const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dataset, text(a.version, 40) || version];
+      return UUID2.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+    });
+    return assets2.length && assets2.every((a) => a) ? { assets: assets2 } : null;
+  }
+  try {
+    const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
+    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text(o.why, 200) } : null;
+  } catch {
+    return null;
+  }
+}
+function parseEntries(json, dataset) {
+  const o = obj(json);
+  if (o.v !== 1 || o.dataset !== dataset) throw new Error(`the entries of ${dataset} are not in the form this page reads`);
+  const version = VERSION.test(text(o.version, 40)) ? text(o.version, 40) : "draft";
+  const rows = list(o.entries);
+  const seen = /* @__PURE__ */ new Set();
+  const entries = rows.map(obj).flatMap((e) => {
+    const [p, f] = [obj(e.props), obj(e.facts)];
+    const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1e3), text(e.name, 120)];
+    const [section2, contrast] = [text(f.section, 80), text(f.contrast, 80)];
+    const sample = text(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
+    const open = parseOpen(e.open, dataset, version);
+    if (!id || seen.has(id) || !subject || !sample || !open) return [];
+    seen.add(id);
+    const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
+    const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
+    const facts = {
+      ...section2 ? { section: section2 } : {},
+      ...contrast ? { contrast } : {},
+      ...typeof f.position === "number" && Number.isFinite(f.position) ? { position: f.position } : {},
+      ...from ? { from } : {}
+    };
+    return [
+      {
+        ...{ dataset, id, name, path, subject, sample, facts, open },
+        region: text(p.region, 80) || null,
+        date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
+        thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
+      }
+    ];
+  });
+  return { entries, dropped: rows.length - entries.length };
+}
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "compare", "review", "workbench"];
@@ -534,9 +655,10 @@ var MODE_SPECS = {
   }
 };
 var LINK_KEYS = ["position", "zoom", "plane"];
-var EXPLORE_GROUPS = ["subject", "contrast", "region", "month"];
+var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
 var ARRANGE_KEY = "hw-explore-arrange";
 var EXPLORE_ORDERS = ["position", "section", "date"];
+var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
 var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
 function newSession(mode = "explore") {
@@ -546,15 +668,22 @@ function newSession(mode = "explore") {
     annotate: { ...DEFAULT_ANNOTATE },
     compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
     review: null,
-    explore: { group: [], order: EXPLORE_ORDERS[0] }
+    explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
   };
 }
 var strings = (x) => (Array.isArray(x) ? x : typeof x === "string" ? [x] : []).filter((s) => typeof s === "string").slice(0, 64);
-var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var parsed = (x) => {
+  try {
+    return x ? JSON.parse(x) : void 0;
+  } catch {
+    return void 0;
+  }
+};
 var int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi ? x : null;
 function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
-  const u = obj(ui);
+  const u = obj2(ui);
   const raw = u.app ?? q.get("app") ?? void 0;
   const session = newSession();
   let notice = "";
@@ -562,30 +691,37 @@ function decodeModes(ui, search) {
     if (isMode(raw)) session.mode = raw;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
-  const an = obj(u.annotate);
+  const an = obj2(u.annotate);
   if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
   const cls = int(an.cls, 0, 255);
   if (cls !== null) session.annotate.cls = cls;
   if (an.stroke === "add" || an.stroke === "subtract") session.annotate.stroke = an.stroke;
   if (typeof an.blind === "boolean") session.annotate.blind = an.blind;
-  const cm = obj(u.compare);
+  const cm = obj2(u.compare);
   session.compare.a = strings(cm.a);
   session.compare.b = strings(cm.b);
   if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
-  const rv = obj(u.review);
+  const rv = obj2(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
-  const ex = obj(u.explore);
+  const ex = obj2(u.explore ?? parsed(q.get("explore")));
   session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
   session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+  const wanted = obj2(ex.filter);
+  for (const k of EXPLORE_FILTERS) {
+    const v = wanted[k];
+    if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+  }
   return { session, notice };
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
   if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
-  if (s.explore.group.length || s.explore.order !== EXPLORE_ORDERS[0])
-    out.explore = { group: [...s.explore.group], order: s.explore.order };
+  const { group, order, filter } = s.explore;
+  const filtered = Object.keys(filter).length > 0;
+  if (group.length || order !== EXPLORE_ORDERS[0] || filtered)
+    out.explore = { group: [...group], order, ...filtered ? { filter: { ...filter } } : {} };
   return out;
 }
 var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
@@ -692,7 +828,7 @@ var unpark = (p, parked) => ({
 function pairingOf(layout) {
   if (!layout || typeof layout !== "object" || layout.type !== "row" || !Array.isArray(layout.children) || layout.children.length !== 2)
     return null;
-  const [ga, gb] = layout.children.map((c) => strings(obj(c).layers));
+  const [ga, gb] = layout.children.map((c) => strings(obj2(c).layers));
   return ga && gb ? { a: ga, b: gb } : null;
 }
 var paletteKeys = (classes) => classes.map((cls, i) => ({ cls, key: i < 9 ? String(i + 1) : null }));
@@ -851,6 +987,7 @@ var select = (id, label, onchange) => {
   return { s, wrap: h("label", { className: "hw-ex-filter" }, h("span", {}, label), s) };
 };
 var GROUP_TEXT = {
+  dataset: "dataset",
   subject: "subject",
   contrast: "stain",
   region: "region",
@@ -868,10 +1005,33 @@ function buildExplore(d) {
   let shown = [];
   let opened = null;
   let state = "browse";
-  const filters = {};
+  const { dataset, subject, contrast, region, text: text2 } = d.arrangement.filter;
+  const filters = Object.fromEntries(
+    Object.entries({ dataset, sub: subject, stain: contrast, region, text: text2 }).filter(([, v]) => v !== void 0)
+  );
   let arrangement = d.arrangement;
+  let datasets = [BUILT_IN];
+  let own = [];
+  let others = [];
+  let othersThere = false;
+  const nameOfSet = (id) => datasets.find((x) => x.id === id)?.name ?? id;
+  function keepList() {
+    const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
+    arrangement = { ...arrangement, filter: Object.fromEntries(Object.entries(f).filter(([, v]) => v !== void 0)) };
+    d.onArrange(arrangement);
+  }
   let positions = {};
+  const collectionsUrl = new URL("collections/", d.catalogUrl).href;
   const intro = h("p", { className: "note", id: "hw-ex-intro" }, "Loading the catalog of DANDI 000108…");
+  const title = h("h3", { id: "hw-ex-heading" });
+  const about = h("button", {
+    type: "button",
+    id: "hw-ex-dataset",
+    "aria-expanded": "false",
+    title: "Show all of it",
+    onclick: () => about.setAttribute("aria-expanded", String(about.getAttribute("aria-expanded") !== "true"))
+  });
+  const fSet = select("hw-ex-set", "Dataset", () => setFilter("dataset", fSet.s.value));
   const fSub = select("hw-ex-sub", "Subject", () => setFilter("sub", fSub.s.value));
   const fStain = select("hw-ex-stain", "Stain", () => setFilter("stain", fStain.s.value));
   const fRegion = select("hw-ex-region", "Region", () => setFilter("region", fRegion.s.value));
@@ -884,14 +1044,15 @@ function buildExplore(d) {
     maxLength: 64,
     oninput: () => setFilter("text", fText.value)
   });
-  const option = ([value, text]) => h("option", { value }, text);
+  fText.value = filters.text ?? "";
+  const option = ([value, text3]) => h("option", { value }, text3);
   const orderNote = h("p", { className: "note", id: "hw-ex-order-note" });
   const group1 = select("hw-ex-group", "Group by", () => rearrange());
   const group2 = select("hw-ex-group2", "Then by", () => rearrange());
   const order = select("hw-ex-order", "Order", () => rearrange());
   order.s.append(...EXPLORE_ORDERS.map((k) => option([k, ORDER_TEXT[k]])));
   function rearrange() {
-    arrangement = { group: [group1.s.value, group1.s.value && group2.s.value].filter(Boolean), order: order.s.value };
+    arrangement = { ...arrangement, group: [group1.s.value, group1.s.value && group2.s.value].filter(Boolean), order: order.s.value };
     fillArrange();
     d.onArrange(arrangement);
     renderList();
@@ -909,7 +1070,7 @@ function buildExplore(d) {
   fillArrange();
   const count = h("p", { className: "note", id: "hw-ex-count" });
   const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
-  const list = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
+  const list2 = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
   const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
   const allControls = h(
     "button",
@@ -924,11 +1085,13 @@ function buildExplore(d) {
   const browse = h(
     "div",
     { className: "hw-panel", id: "hw-explore", dataset: { for: "explore", area: "left", explore: "browse" } },
-    h("h3", {}, "DANDI 000108: light-sheet human brain"),
+    title,
+    about,
     intro,
     h(
       "div",
       { className: "hw-ex-filters" },
+      fSet.wrap,
       fSub.wrap,
       fStain.wrap,
       fRegion.wrap,
@@ -940,13 +1103,14 @@ function buildExplore(d) {
     orderNote,
     h("div", { className: "hw-ex-bar" }, count, clear, allControls),
     none,
-    list
+    list2
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
   const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
+  const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
     "div",
@@ -973,7 +1137,7 @@ function buildExplore(d) {
     chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
-    h("h4", {}, "From the sidecar"),
+    sideHead,
     vSide,
     h(
       "div",
@@ -1009,11 +1173,15 @@ function buildExplore(d) {
   function setFilter(k, v) {
     if (v) filters[k] = v;
     else delete filters[k];
+    if (k === "dataset") fillFilters();
+    keepList();
     renderList();
   }
   function clearFilters() {
     for (const k of Object.keys(filters)) delete filters[k];
-    fSub.s.value = fStain.s.value = fRegion.s.value = fText.value = "";
+    fText.value = "";
+    fillFilters();
+    keepList();
     renderList();
   }
   const io = typeof IntersectionObserver === "function" ? new IntersectionObserver(
@@ -1028,14 +1196,22 @@ function buildExplore(d) {
     // clipping still counts where it is one, so only the cards on screen load
     { rootMargin: "200px" }
   ) : null;
+  const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
+  const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
   function card({ s, primary, gap }) {
-    const img = h(
+    const entry = primary.entry;
+    const out = elsewhere(entry, "loading…");
+    if (out) {
+      out.className = "hw-ex-thumb";
+      out.setAttribute("aria-label", `${nameOf(s)} ${primary.stain}: opens in Neuroglancer`);
+    }
+    const img = out ?? h(
       "button",
       {
         type: "button",
         className: "hw-ex-thumb",
-        title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
-        "aria-label": `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+        title: entry ? `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}` : `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+        "aria-label": entry ? `Open ${nameOf(s)} ${primary.stain}`.trim() : `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
         onclick: (e) => {
           if (e.detail) e.currentTarget.blur();
           void openNow(s, primary);
@@ -1046,8 +1222,8 @@ function buildExplore(d) {
     const stains = h(
       "div",
       { className: "hw-ex-stains" },
-      ...s.stains.map(
-        (x) => h(
+      ...s.stains.filter((x) => x.stain).map(
+        (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
           "button",
           {
             type: "button",
@@ -1065,11 +1241,12 @@ function buildExplore(d) {
       "p",
       { className: "hw-ex-meta" },
       [
-        `${s.stains.length} stain${s.stains.length > 1 ? "s" : ""}`,
-        `${s.strips} strips`,
+        datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
+        s.stains.some((x) => x.stain) && `${s.stains.length} stain${s.stains.length > 1 ? "s" : ""}`,
+        !entry && `${s.strips} strips`,
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
-        `region: ${s.region ?? NO_REGION}`,
+        (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
         s.date && `acquired ${s.date}`
       ].filter(Boolean).join(" · ")
     );
@@ -1082,26 +1259,41 @@ function buildExplore(d) {
     ) : null;
     const li = h(
       "li",
-      { className: "hw-ex-card", dataset: { sub: s.sub, sample: s.sample, stain: primary.stain } },
+      { className: "hw-ex-card", dataset: { key: s.key, set: s.dataset, sub: s.sub, sample: s.sample, stain: primary.stain } },
       gap && h("div", { className: "hw-ex-gap note" }, gapText(gap)),
       img,
-      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, `${s.sub} · ${s.sample}`),
+      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, entry?.name || `${s.sub} · ${s.sample}`),
       h(
         "div",
         { className: "hw-ex-body" },
-        h("b", { className: "hw-ex-name" }, `${s.sub} · sample ${s.sample}`),
+        h("b", { className: "hw-ex-name" }, nameOf(s)),
         stains,
         meta,
         side,
         warn,
-        h(
+        canOpen(primary) ? h(
           "button",
           { type: "button", className: "hw-ex-open primary", onclick: () => void openNow(s, primary) },
-          `Open (${primary.stain})`
+          primary.stain ? `Open (${primary.stain})` : "Open"
+        ) : h(
+          "p",
+          { className: "hw-ex-out" },
+          elsewhere(entry, "Opens in Neuroglancer ↗"),
+          entry && "neuroglancer" in entry.open && entry.open.why ? ` ${entry.open.why}` : ""
         )
       )
     );
     li.hwLoad = () => {
+      if (entry) {
+        const nothing = () => {
+          img.textContent = "no preview";
+          li.dataset.thumb = "none";
+        };
+        if (!entry.thumb) return nothing();
+        li.dataset.thumb = "yes";
+        img.replaceChildren(h("img", { src: new URL(entry.thumb, collectionsUrl).href, alt: "", onerror: nothing }));
+        return;
+      }
       void sidecar(primary.sidecar).then((j) => {
         const rows2 = sidecarRows(j).filter(([k]) => ["Fixation", "Embedding", "Microscope", "Pathology"].includes(k));
         side.textContent = rows2.map(([k, v]) => `${k}: ${v}`).join(" · ");
@@ -1123,16 +1315,39 @@ function buildExplore(d) {
     return li;
   }
   function sayOrder() {
-    const subs = [...new Set(samples.map((s) => s.sub))];
-    const measured = subs.filter((x) => positions[x]);
-    const without = measured.map((x) => [x, samples.filter((s) => s.sub === x && !positions[x][s.sample]).length]).filter(([, n]) => n);
-    const but = without.map(([x, n]) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"} of ${x}`).join(" and ");
-    const rest = [measured.length < subs.length ? "other subjects" : "", but].filter(Boolean);
+    const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
+    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+    const subs = /* @__PURE__ */ new Map();
+    for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
+    const all = [...subs.values()];
+    const measured = all.filter((l) => l.some((s) => placed(s) === "measured"));
+    const stated = all.filter((l) => !measured.includes(l) && l.some((s) => placed(s) === "stated"));
+    const counted = (n) => `${NUMBERS[n] ?? n} sample${n === 1 ? "" : "s"}`;
+    const names = (l) => l.length > 4 ? `${l.length} subjects` : l.map((x) => x[0].sub).join(", ");
+    const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s) => !placed(s)).length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x}`).join(" and ");
+    const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
+    const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? s.stains[0].entry.facts.section ?? "" : s.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
-    orderNote.hidden = arrangement.order !== "position" || !samples.length;
-    orderNote.textContent = !measured.length ? "The place along the brain is not measured: samples stand by their number." : `Measured for ${measured.join(", ")}.${tail ? ` ${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.` : ""}`;
+    const beside = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
+    const known = [
+      measured.length ? `Measured for ${names(measured)}.` : "",
+      beside && `${beside[0].toUpperCase()}${beside.slice(1)}`,
+      stated.length ? `As the data state it for ${names(stated)}.` : "",
+      tail && `${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.`
+    ];
+    orderNote.hidden = arrangement.order !== "position" || !of.length;
+    orderNote.textContent = measured.length || stated.length ? known.filter(Boolean).join(" ") : `The place along the brain is not known: samples stand by their ${numbered ? "number" : "name"}.`;
+  }
+  function sayDataset() {
+    const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : "")));
+    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : "Samples of all datasets";
+    const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : "";
+    about.hidden = !about.textContent;
+    intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
   function renderList() {
+    sayDataset();
     sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
@@ -1140,20 +1355,31 @@ function buildExplore(d) {
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     cards = [];
-    list.replaceChildren(...rows());
+    list2.replaceChildren(...rows());
     marked = "";
     mark();
   }
+  function here() {
+    const at = d.onScreen();
+    if (!at) return null;
+    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
+    const of = (e) => e && "assets" in e.open ? e.open.assets.map((a) => a.asset).join() : "";
+    for (const x of samples) {
+      const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
+      if (slab) return { key: x.key, stain: slab.stain };
+    }
+    return { key: "", stain: "" };
+  }
   let marked = "";
   function mark(reveal = false) {
-    const at = d.onScreen();
-    const key = at ? `${at.sub}/${at.sample}/${at.stain}` : "";
+    const at = here();
+    const key = at ? `${at.key}/${at.stain}` : "";
     const byStain = arrangement.group.includes("contrast");
     if (key === marked && !reveal) return;
     const changed = key !== marked;
     marked = key;
-    for (const li of list.children) {
-      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample && (!byStain || li.dataset.stain === at.stain);
+    for (const li of list2.children) {
+      const on = !!at && li.dataset.key === at.key && (!byStain || li.dataset.stain === at.stain);
       if (on) li.setAttribute("aria-current", "true");
       else li.removeAttribute("aria-current");
       if (on && width === "thumbs" && (reveal || changed)) li.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1163,23 +1389,29 @@ function buildExplore(d) {
   const slabsOf = (from) => withAssumedPositions(
     from.flatMap(
       (s) => s.stains.map((slab) => {
-        const p = positions[s.sub]?.[s.sample];
+        const p = slab.entry ? void 0 : positions[s.sub]?.[s.sample];
+        const e = slab.entry?.facts;
         return {
-          id: `${s.key}/${slab.stain}`,
-          path: `${s.key}/${slab.stain}`,
+          id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
+          path: slab.entry?.path || `${s.key}/${slab.stain}`,
           props: {
+            dataset: s.dataset,
             subject: s.sub,
             ...s.region ? { region: s.region } : {},
             ...s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}
           },
-          facts: { section: s.sample, contrast: slab.stain, ...p ? { position: p[0], from: p[1] } : {} },
+          facts: {
+            section: e?.section ?? s.sample,
+            contrast: slab.stain || void 0,
+            ...p ? { position: p[0], from: p[1] } : e?.position !== void 0 ? { position: e.position, from: e.from } : {}
+          },
           s,
           slab
         };
       })
     )
   );
-  const COMPARE = { subject: subjectOrder, contrast: stainOrder };
+  const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
   function rows() {
     const all = slabsOf(samples);
     const sections = sectionsOf(all, COMPARE);
@@ -1211,7 +1443,8 @@ function buildExplore(d) {
       const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
       if (!g.key) return inner;
       const n = new Set(g.items.map((x) => x.s)).size;
-      const name = g.value === void 0 ? NO_REGION : g.key === "contrast" && STAIN_NOTES[g.value] ? `${g.value} (${STAIN_NOTES[g.value]})` : g.value;
+      const twice = g.key === "subject" && new Set(samples.filter((x) => x.sub === g.value).map((x) => x.dataset)).size > 1;
+      const name = twice ? `${g.value} (${nameOfSet(g.items[0].s.dataset)})` : g.key === "dataset" && g.value !== void 0 ? nameOfSet(g.value) : g.value === void 0 ? NO_REGION : g.key === "contrast" && STAIN_NOTES[g.value] ? `${g.value} (${STAIN_NOTES[g.value]})` : g.value;
       return [
         h(
           "li",
@@ -1224,9 +1457,11 @@ function buildExplore(d) {
     };
     return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
   }
+  const LIST_LIMIT_MS = 1e4;
   const PRESSES = 250;
   let asked = null;
   let chosen = "";
+  let failedAt = "";
   let serial = 0;
   let stepping = 0;
   let timer;
@@ -1234,14 +1469,14 @@ function buildExplore(d) {
   const said = h("div", { id: "hw-ex-said", role: "status", hidden: true });
   document.body.append(said);
   let saidTimer;
-  function tell(text) {
+  function tell(text3, stays = false) {
     clearTimeout(saidTimer);
-    said.textContent = text;
-    said.hidden = !text;
-    if (text) saidTimer = setTimeout(() => said.hidden = true, 6e3);
+    said.textContent = text3;
+    said.hidden = !text3;
+    if (text3 && !stays) saidTimer = setTimeout(() => said.hidden = true, 6e3);
   }
   function go(by2) {
-    if (!samples.length) {
+    if (!own.length || !othersThere) {
       if (!early) {
         tell("Loading the list of samples…");
         void listed.then(() => {
@@ -1255,27 +1490,34 @@ function buildExplore(d) {
       load();
       return;
     }
-    const now = d.onScreen() ?? null;
-    if (now && !stepping) {
-      if (asked && (now.sub !== asked.sub || now.sample !== asked.sample)) chosen = "";
-      asked = { sub: now.sub, sample: now.sample, stain: now.stain };
+    const now = here();
+    if (now && !stepping && !(failedAt && failedAt === now.key)) {
+      if (asked && (now.key !== asked.key || now.stain !== asked.stain)) chosen = "";
+      asked = now;
     }
     const from = asked;
-    if (!from?.sample) return tell("The image on screen is not one of the samples of the list.");
+    if (!from?.key) return tell("The image on screen is not one of the samples of the list.");
     chosen ||= from.stain;
     const byStain = arrangement.group.includes("contrast");
-    const is = (c) => c.s.sub === from.sub && c.s.sample === from.sample && (!byStain || c.primary.stain === from.stain);
-    const to = stepIn(cards, is, by2);
+    const is = (c) => c.s.key === from.key && (!byStain || c.primary.stain === from.stain);
+    const to = stepIn(
+      cards.filter((c) => canOpen(c.primary) || is(c)),
+      is,
+      by2
+    );
+    const was = samples.find((x) => x.key === from.key);
     if (!to)
       return tell(
-        `${from.sub} sample ${from.sample} is not in the list${Object.keys(filters).length ? ": the filters leave it out" : ""}.`
+        `${was ? nameOf(was) : "The sample on screen"} is not in the list${Object.keys(filters).length ? ": the filters leave it out" : ""}.`
       );
     if (is(to)) return tell(`This is the ${by2 > 0 ? "last" : "first"} sample of the list.`);
     const primary = byStain ? to.primary : openStain(to.s, chosen);
-    const other = to.s.sub !== from.sub ? `Now subject ${to.s.sub}. ` : "";
-    const lacks = !byStain && primary.stain !== chosen ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain} is shown.` : "";
+    const newSet = was && to.s.dataset !== was.dataset ? `Now dataset ${nameOfSet(to.s.dataset)}. ` : "";
+    const newSub = !newSet && was && to.s.sub !== was.sub ? `Now subject ${to.s.sub}. ` : "";
+    const other = newSet || newSub;
+    const lacks = !byStain && chosen && primary.stain !== chosen ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain || "its image"} is shown.` : "";
     tell((other + lacks).trim());
-    asked = { sub: to.s.sub, sample: to.s.sample, stain: primary.stain };
+    asked = { key: to.s.key, stain: primary.stain };
     const mine = stepping = ++serial;
     clearTimeout(timer);
     timer = setTimeout(
@@ -1284,6 +1526,46 @@ function buildExplore(d) {
       }),
       PRESSES
     );
+  }
+  function fillFilters() {
+    const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
+    const put = (sel, k, all, values, note = () => "") => {
+      const v = filters[k];
+      const gone = v && !values.includes(v) ? [v] : [];
+      fill(sel, all, [...gone, ...values], (x) => gone.includes(x) ? othersThere ? " (not in this list)" : " (loading…)" : note(x));
+      sel.value = v ?? "";
+    };
+    const sets = datasets.map((x) => x.id);
+    put(fSet.s, "dataset", "all datasets", sets, (v) => `: ${nameOfSet(v)}`);
+    fSet.wrap.hidden = sets.length < 2 && !filters.dataset;
+    put(fSub.s, "sub", "all subjects", o.subs);
+    put(fStain.s, "stain", "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
+    put(fRegion.s, "region", "all regions", o.regions);
+  }
+  async function loadCollections() {
+    const get = async (file) => {
+      const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    };
+    const index = parseIndex(await get("index.json").catch(() => null));
+    const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
+    const got = await Promise.all(
+      more.map(
+        (x) => get(x.entries).then((j) => parseEntries(j, x.id)).catch((e) => {
+          tell(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`);
+          return null;
+        })
+      )
+    );
+    const line = index.find((x) => x.id === BUILT_IN.id);
+    datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
+    datasets.push(...more.filter((_, i) => got[i]));
+    others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    othersThere = true;
+    samples = [...own, ...samplesOf(others)];
+    fillFilters();
+    renderList();
   }
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
@@ -1296,21 +1578,32 @@ function buildExplore(d) {
       tell("");
     }
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
-    const chans2 = channelsWith(s, primary).map((x) => x.stain);
+    const e = primary.entry;
+    if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
+    const chans2 = e ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const opening = () => {
       n = ++openings;
+      failedAt = "";
+      if (e) tell("");
       opened = s;
-      asked = { sub: s.sub, sample: s.sample, stain: primary.stain };
+      asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
       renderOpened(primary, []);
       show("view");
     };
     try {
+      if (e && "assets" in e.open) {
+        tell(`Opening ${nameOf(s)}…`, true);
+        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening });
+        if (n && n === openings) renderOpened(primary, []);
+        else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
+        return;
+      }
       const cur = await d.shell.openSample({
         sub: s.sub,
-        sample: s.sample,
+        sample: primary.sample,
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans2,
@@ -1318,8 +1611,13 @@ function buildExplore(d) {
         opening
       });
       if (n === openings) renderOpened(primary, cur?.channels ?? []);
-    } catch (e) {
-      d.log(`Could not open ${s.sub} sample ${s.sample}: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } catch (err) {
+      const why = `Could not open ${nameOf(s)}: ${err instanceof Error ? err.message : String(err)}`;
+      d.log(why, "error");
+      if (e) {
+        failedAt = here()?.key ?? "";
+        tell(why);
+      }
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
@@ -1329,19 +1627,23 @@ function buildExplore(d) {
     const s = opened;
     if (!s) return;
     channels = ch;
-    vTitle.textContent = `${s.sub} · sample ${s.sample}`;
+    vTitle.textContent = nameOf(s);
     const rows2 = [
+      ["Dataset", datasets.length > 1 ? nameOfSet(s.dataset) : ""],
       ["Subject", s.sub],
       ["Sample", s.sample],
       ["Main stain", primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : "")],
       ["All stains", s.stains.map((x) => x.stain).join(", ")],
-      ["Acquired", primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
-      ["Strips", String(primary.strips)],
+      ["Acquired", primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
+      ["Strips", primary.entry ? "" : String(primary.strips)],
       ["Voxel", formatVoxel(primary.voxel)],
       ["Size (this stain)", formatBytes(primary.bytes)],
-      ["Region", primary.region ?? NO_REGION]
+      ["Region", primary.region ?? (primary.entry ? "" : NO_REGION)],
+      ["File", primary.entry?.path ?? ""]
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+    sideHead.hidden = vSide.hidden = !!primary.entry;
+    if (primary.entry) return renderChannels();
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
       if (opened !== s) return;
@@ -1355,11 +1657,11 @@ function buildExplore(d) {
   let chanSig = "";
   function renderChannels() {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list2 = channels.length ? channels : d.currentChannels();
+    const list3 = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = "The view you opened";
-    chanSig = JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
+    chanSig = JSON.stringify(list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
     chans.replaceChildren(
-      ...list2.map((c) => {
+      ...list3.map((c) => {
         const cb = h("input", {
           type: "checkbox",
           checked: vis.get(c.layer) ?? false,
@@ -1369,13 +1671,13 @@ function buildExplore(d) {
         return h("label", { className: "check", title: c.layer }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ""));
       })
     );
-    if (!list2.length) chans.append(h("p", { className: "note" }, "Opening…"));
+    if (!list3.length) chans.append(h("p", { className: "note" }, "Opening…"));
   }
   function tick() {
     mark();
     if (state !== "view") return;
-    const at = d.onScreen();
-    if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
+    const at = here();
+    if (opened && at && at.key !== opened.key) {
       opened = null;
       channels = [];
       vMeta.replaceChildren();
@@ -1383,34 +1685,29 @@ function buildExplore(d) {
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
-    const list2 = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    const list3 = channels.length ? channels : d.currentChannels();
+    if (JSON.stringify(list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
   let settle;
   let list_;
-  const listed = new Promise((r) => list_ = r);
+  let othersDone;
+  const listed = Promise.all([new Promise((r) => list_ = r), new Promise((r) => othersDone = r)]);
   const ready = new Promise((r) => settle = r);
   let loading = false;
   function showCatalog(cat, snapshot, why) {
     intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
-    samples = samplesOf(cat.slabs);
-    const o = filterOptions(samples);
-    const sels = { sub: fSub.s, stain: fStain.s, region: fRegion.s };
-    const keep = { sub: fSub.s.value, stain: fStain.s.value, region: fRegion.s.value };
-    fill(fSub.s, "all subjects", o.subs);
-    fill(fStain.s, "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
-    fill(fRegion.s, "all regions", o.regions);
-    for (const k of ["sub", "stain", "region"]) {
-      sels[k].value = keep[k];
-      if (!sels[k].value) delete filters[k];
-    }
-    intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
+    own = samplesOf(cat.slabs);
+    samples = [...own, ...samplesOf(others)];
+    const o = filterOptions(own);
+    fillFilters();
+    intro.textContent = `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
     renderList();
     list_();
   }
   function load() {
     if (loading) return;
     loading = true;
+    void loadCollections().finally(othersDone);
     void (async () => {
       try {
         const [catJson, assetJson, placeJson] = await Promise.all([
@@ -1567,15 +1864,15 @@ function readSlab(x) {
     strips
   };
 }
-function readQueue(text, dims) {
-  if (text.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
-  const j = JSON.parse(text);
-  const list = Array.isArray(j) ? j : j && typeof j === "object" ? j.items : void 0;
-  if (!Array.isArray(list) || !list.length) throw new Error('no items (expected {"items": [...]})');
-  if (list.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
+function readQueue(text2, dims) {
+  if (text2.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
+  const j = JSON.parse(text2);
+  const list2 = Array.isArray(j) ? j : j && typeof j === "object" ? j.items : void 0;
+  if (!Array.isArray(list2) || !list2.length) throw new Error('no items (expected {"items": [...]})');
+  if (list2.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
   const slab = Array.isArray(j) ? null : readSlab(j.slab);
   const seen = /* @__PURE__ */ new Set();
-  const items = list.map((x, k) => {
+  const items = list2.map((x, k) => {
     const o = x && typeof x === "object" ? x : {};
     const pos = o.position;
     if (!Array.isArray(pos) || pos.length !== dims || !pos.every((v) => typeof v === "number" && Number.isFinite(v)))
@@ -1700,7 +1997,7 @@ var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
-  if (!/(^|[#&])s=/.test(location.hash)) {
+  if (!/(^|[#&])s=/.test(location.hash) && !new URLSearchParams(o.search).has("explore")) {
     try {
       session.explore = decodeModes({ explore: JSON.parse(localStorage.getItem(ARRANGE_KEY) ?? "null") }, "").session.explore;
     } catch {
@@ -1826,7 +2123,7 @@ async function installModes(o) {
     onArrange: (a) => {
       session.explore = a;
       try {
-        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a));
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ group: a.group, order: a.order }));
       } catch {
       }
     },
@@ -1837,7 +2134,11 @@ async function installModes(o) {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
-    onScreen: () => shell.current?.at ?? null,
+    onScreen: () => {
+      const cur = shell.current;
+      if (!cur?.at) return null;
+      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? "").join() } : cur.at;
+    },
     onState: () => render2(),
     goMode: (m) => chooseMode(m),
     log: (msg, kind = "info") => {
@@ -3013,6 +3314,9 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
+  const viewLink = /(^|[#&])s=/.test(location.hash);
+  if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has("explore"))
+    listWidth = viewLink ? "thumbs" : "list";
   applyListWidth();
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? "view" : "browse");
   render2();
@@ -3046,6 +3350,7 @@ export {
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
   DEFAULT_COMPARE,
+  EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
   LINK_KEYS,

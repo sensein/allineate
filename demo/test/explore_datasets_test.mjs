@@ -1,0 +1,129 @@
+// Explore with more than the built-in dataset (issues #289, #272): datasets and entries from demo/collections (answered here, so the test
+// does not depend on what the site lists or on the archive), a link that filters the list, the dataset's license and citation, subjects of
+// the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
+// previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { watchCsp } from './csp_watch.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';
+const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 500) : '')); };
+
+// ---- the images: three small colored squares, as PNG
+const crc = (b) => { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+const part = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length); b.write(t, 4, 'latin1'); d.copy(b, 8); b.writeUInt32BE(crc(b.subarray(4, 8 + d.length)), 8 + d.length); return b; };
+function png(w, h, rgb) {
+  const raw = Buffer.alloc(h * (1 + 3 * w)), head = Buffer.alloc(13); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) raw[y * (1 + 3 * w) + 1 + 3 * x + c] = rgb[c];
+  head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2; return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), part('IHDR', head), part('IDAT', zlib.deflateSync(raw)), part('IEND', Buffer.alloc(0))]);
+}
+const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-${String(n).repeat(12)}`;
+const files = [[1, '000001', 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png', [200, 60, 60]], [3, '000001', 'sub-M1/micr/sub-M1_sample-s3_stain-Nissl_BF.png', [60, 200, 60]], [4, '000002', 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png', [60, 60, 200]]]
+  .map(([n, set, p, rgb]) => ({ n, set, row: { asset_id: id(n), blob: id(n), zarr: null, path: p, size: png(300, 200, rgb).length, modified: '2026-01-02T00:00:00Z' }, body: png(300, 200, rgb) }));
+const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
+const entry = (n, section, contrast, open, position) => ({ id: `e${n}`, path: `sub-M1/${n}`, props: { subject: 'M1', region: 'V1' }, facts: { section, contrast, position, from: 'stated' }, open });
+const asset = (n) => ({ assets: [{ asset: id(n) }] });
+const sets = {
+  'index.json': { v: 1, front: {}, datasets: [{ id: '000108', name: 'built in' }, { id: '000001', name: 'Made-up sections', entries: '000001.json', license: 'CC-BY-4.0', citation: 'Nobody (2026). Made-up sections.', front: { cite_also: ['Somebody (2024). The other files.'] } },
+    { id: '000002', name: 'Other sections', entries: '000002.json', license: 'CC0-1.0', citation: 'Nobody (2025).' }, { id: '000003', name: 'Broken list', entries: '000003.json' }] },
+  // section 2 names an asset that the archive does not have; section 1 has a stain that only Neuroglancer opens
+  '000001.json': { v: 1, dataset: '000001', version: '0.1.0', entries: [entry(1, '1', 'Nissl', asset(1), 0), entry(5, '1', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 0), entry(2, '2', 'Nissl', asset(9), 100), entry(3, '3', 'Nissl', asset(3), 200), entry(6, '4', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 300)] },
+  '000002.json': { v: 1, dataset: '000002', version: '0.1.0', entries: [entry(4, '1', 'Nissl', asset(4), 50)] },
+  '000003.json': { v: 7 },
+};
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+let slow = 0, silent = false;                                                      // ms before an image is answered; the lists never answer
+async function archive(ctx) {
+  const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
+  await stubDandiApi(ctx, (r) => {
+    const u = new URL(r.request().url()), p = u.pathname.replace('/api', ''), a = p.match(/^\/assets\/([0-9a-f-]+)\/info\/$/), ds = (p.match(/^\/dandisets\/(\d{6})\//) || [])[1];
+    if (a) { const f = files.find((q) => q.row.asset_id === a[1]); return f ? json(r, { ...f.row, metadata: { digest: { 'dandi:dandi-etag': `${String(f.n).repeat(32)}-1` } } }) : json(r, {}, 404); }
+    if (/^\/dandisets\/\d{6}\/$/.test(p)) return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.0' } });
+    if (/^\/dandisets\/\d{6}\/versions\/[^/]+\/$/.test(p)) return json(r, { name: 'Made-up', license: ['spdx:CC-BY-4.0'] });
+    if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'); return json(r, { count: 0, next: null, results: files.filter((f) => f.set === ds && f.row.path.startsWith(at)).map((f) => ({ path: f.row.path, aggregate_size: f.row.size, asset: { asset_id: f.row.asset_id, url: `https://dandiarchive.s3.amazonaws.com/blobs/${f.row.blob.slice(0, 3)}/${f.row.blob.slice(3, 6)}/${f.row.blob}` } })) }); }
+    return json(r, { count: 0, next: null, results: [] });
+  });
+  await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', async (r) => {
+    if (slow) await new Promise((res) => setTimeout(res, slow));
+    const f = files.find((q) => r.request().url().endsWith(q.row.blob)); if (!f) return r.fulfill({ status: 404, headers: cors });
+    const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || ''); if (!m) return r.fulfill({ status: 200, headers: cors, contentType: 'application/octet-stream', body: f.body });
+    const b = f.body.subarray(+m[1], +m[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${m[1]}-${+m[1] + b.length - 1}/${f.body.length}` }, contentType: 'application/octet-stream', body: b });
+  });
+  await ctx.route('**/collections/**', (r) => { if (silent) return undefined; const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
+}
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
+async function fresh(at) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await archive(ctx); const p = await ctx.newPage();
+  p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p;
+}
+const listLink = (o) => `${URL0}?explore=${encodeURIComponent(JSON.stringify(o))}`;
+/** waits also while the page is still starting: the shell comes first */
+const until = (p, f, a, timeout = 60000) => p.waitForFunction(() => !!window.__shell, null, { timeout: 60000 }).then(() => p.waitForFunction(f, a, { timeout })).then(() => true, () => false);
+const cards = (p) => p.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.classList.contains('hw-ex-group') ? `# ${e.textContent}` : e.dataset.key)));
+const visible = (p, s) => p.evaluate((q) => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0; }, s);
+/** the asset of the image on screen, once it is drawn */
+const shows = (p, n) => until(p, (a) => { const c = window.__shell && window.__shell.current; return !!(c && c.image && c.drawn && c.image.files[0].dandi.asset === a); }, id(n));
+
+// 1. the link of a featured dataset: its list, with what it is and how to cite it
+const p = await fresh(listLink({ group: ['contrast'], filter: { dataset: '000001' } }));
+check('a link with a dataset opens the list of that dataset', await until(p, () => document.querySelectorAll('#hw-ex-list > li').length === 7) && (await cards(p)).filter((k) => k[0] !== '#').every((k) => k.startsWith('000001:')) && await p.inputValue('#hw-ex-set') === '000001' && await visible(p, '#hw-ex-list'), (await cards(p)).join(' | '));
+check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
+check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
+const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw-ex-dataset')).whiteSpace), short = await line(); await p.click('#hw-ex-dataset'); check('a click unfolds it', short === 'nowrap' && (await line()) === 'normal' && (await p.getAttribute('#hw-ex-dataset', 'aria-expanded')) === 'true', `${short} -> ${await line()}`); await p.click('#hw-ex-dataset');
+check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
+check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
+
+// 2. what only Neuroglancer opens
+const ng = await p.$$eval('#hw-ex-list .hw-ex-card[data-stain="DAPI"]', (l) => l.map((e) => ({ thumb: e.querySelector('a.hw-ex-thumb')?.href, link: e.querySelector('.hw-ex-out a')?.href, rel: e.querySelector('.hw-ex-out a')?.rel, text: e.querySelector('.hw-ex-out')?.textContent, open: !!e.querySelector('.hw-ex-open') })));
+check('an image that this page cannot open yet has a link instead of a button, and says why', ng.length === 2 && ng.every((x) => x.thumb === NG && x.link === NG && /noopener/.test(x.rel) && x.text === 'Opens in Neuroglancer ↗ It has 40 channels.' && !x.open), JSON.stringify(ng[0])); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets.png') });
+await p.selectOption('#hw-ex-group', ''); check('ungrouped: one card for the stains of a section, opened with the stain that can be', (await p.$$eval('#hw-ex-list > li', (l) => l.map((e) => `${e.dataset.sample} ${e.dataset.stain}`))).join() === '1 Nissl,2 Nissl,3 Nissl,4 DAPI');
+
+// 3. two datasets with a subject of the same name
+await p.selectOption('#hw-ex-set', ''); await p.selectOption('#hw-ex-group', 'subject'); await p.fill('#hw-ex-text', 'M1 1'); const two = await cards(p);
+check('the same subject name in two datasets: two groups, named by their dataset', two.join() === '# M1 (Made-up sections) 1 sample,000001:M1/1,# M1 (Other sections) 1 sample,000002:M1/1', two.join(' | '));
+await p.selectOption('#hw-ex-group', 'dataset'); await p.fill('#hw-ex-text', ''); check('datasets as groups, the built-in one first', (await cards(p)).filter((k) => k[0] === '#').map((k) => k.replace(/ \d+ samples?$/, '')).join() === '# Light sheet imaging of the human brain,# Made-up sections,# Other sections');
+await p.selectOption('#hw-ex-group', ''); await p.selectOption('#hw-ex-set', '000001');
+
+// 4. open one, and step on
+await p.click('#hw-ex-list .hw-ex-card[data-sample="1"] .hw-ex-open');
+check('Open shows the image, and Explore stays', await shows(p, 1) && await p.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'view'), await p.evaluate(() => JSON.stringify([window.__shell.current?.image?.name, document.body.dataset.hwMode, document.body.dataset.hwExplore])));
+check('what the entry says goes with the image, and the panel names it', await p.evaluate(() => { const q = window.__shell.current.image.planes[0]; return q.section === '1' && q.contrast === 'Nissl'; }) && /M1 · sample 1/.test(await p.textContent('#hw-ex-title')) && /Made-up sections/.test(await p.textContent('#hw-ex-meta')) && !(await visible(p, '#hw-ex-sidecar')));
+check('the card on screen is marked', await until(p, () => document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/1', null, 5000)); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets_view.png') });
+await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('j');
+check('an image that the archive does not have: the page says so, and the view stays', await until(p, () => /Could not open M1 · sample 2/.test(document.getElementById('hw-ex-said').textContent), null, 20000) && await shows(p, 1), await p.textContent('#hw-ex-said'));
+await p.keyboard.press('j'); check('J goes on from there', await shows(p, 3)); await p.waitForTimeout(1000);
+await p.keyboard.press('j'); check('what only Neuroglancer opens is passed over: this is the last one', await until(p, () => /last sample/.test(document.getElementById('hw-ex-said').textContent), null, 10000), await p.textContent('#hw-ex-said'));
+
+// an image on its way gives way to whatever is opened after it, a slab too
+slow = 5000; await p.click('#hw-list-less').catch(() => {}); await p.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }); }); await p.waitForTimeout(1000);
+await p.evaluate(() => { window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO' }); }); await until(p, () => { const c = window.__shell.current; return !!c && !c.image; }); await p.evaluate(() => window.__late.catch(() => {})); await p.waitForTimeout(1500); slow = 0;
+check('an image that arrives after a slab was opened does not replace it', await p.evaluate(() => { const c = window.__shell.current; return !!c && !c.image && c.at.sample === '90'; }), await p.evaluate(() => JSON.stringify(window.__shell.current && window.__shell.current.at)));
+slow = 1500; await p.evaluate(() => { if (document.body.dataset.hwList !== 'list') document.getElementById('hw-list-more').click(); }); await p.click('#hw-ex-back'); await p.click('#hw-ex-list .hw-ex-card[data-sample="3"] .hw-ex-open'); check('while an image is on its way, the page says so', await until(p, () => /^Opening M1 · sample 3…$/.test(document.getElementById('hw-ex-said').textContent), null, 1400)); slow = 0;
+check('... and stops when it is there', await shows(p, 3) && await until(p, () => document.getElementById('hw-ex-said').hidden, null, 5000));
+
+// ... and to a folder on the computer, while the page asks about the image chosen from it
+{ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'made-up-')); fs.writeFileSync(path.join(dir, 'own.png'), png(300, 200, [90, 90, 90]));
+  const f = await fresh(`${URL0}?app=explore`); await f.evaluate(() => { window.showDirectoryPicker = undefined; }); await until(f, () => { const h = window.__shell.hook(); return !!(h && h.ready); });
+  slow = 5000; await f.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }).catch(() => {}); }); await f.waitForTimeout(500);
+  await f.click('#open-data'); const [c] = await Promise.all([f.waitForEvent('filechooser'), f.click('#od-pick')]); await c.setFiles(dir); await until(f, () => document.querySelectorAll('#od-rows .od-name').length === 1, null, 20000); await f.click('#od-all'); await f.click('#od-open'); await f.waitForSelector('#od-ok', { timeout: 20000 });
+  await f.evaluate(() => window.__late); await f.waitForTimeout(6000); slow = 0;
+  const still = await f.evaluate(() => ({ asks: !!document.querySelector('dialog[open] #od-ok'), image: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name })); check('a late image does not close the question about an image from a folder', still.asks && !still.image, JSON.stringify(still));
+  if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
+
+// 5. a link to this view carries the filter: the list stands beside it as thumbnails
+const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.parse(new URLSearchParams(new URL(link).hash.slice(1)).get('s')).ui.explore;
+check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
+const q = await fresh(link);
+check('... and opens the image with the thumbnails of that dataset beside it, the current one marked', await shows(q, 3) && await q.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwList === 'thumbs') && await until(q, () => document.querySelectorAll('#hw-ex-list > li').length === 4 && document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/3', null, 30000), await q.evaluate(() => JSON.stringify([document.body.dataset.hwMode, document.body.dataset.hwList, document.querySelectorAll('#hw-ex-list > li').length])));
+check('what the list says about the image is not taken for a change by the link', !(await visible(q, '#imagenote')));
+check('the width that the person chose is not changed by it', await q.evaluate(() => localStorage.getItem('hw-explore-panel')) === null); await q.screenshot({ path: path.join(SHOTS, 'explore_datasets_link.png') }); await q.context().close();
+
+// 6. a filter that the list does not have
+const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
+check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
+await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
+// 7. lists that never answer hold up nothing
+silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
