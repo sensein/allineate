@@ -110,6 +110,13 @@ function savePoint(h, all = true) {
   const c = all && current, im = c && c.image;
   return () => { if (t) t.saved(m); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = c.aligned = false; if (im && dataNow) dataNow.projectSaved(im); };
 }
+/** Before the labels go into a file or a link: every shape drawn so far is in them. It says that it waits, and throws when one is missing. */
+async function shapesDone(h, say, what) {
+  const t = h && h.trace; if (!t || !t.busy) return;
+  say('finishing the last shape …'); const slow = setTimeout(() => say(`still finishing the last shape. The first one loads Python. The ${what} is made when it is done`), 8000);
+  try { await t.settled(); } finally { clearTimeout(slow); }
+  if (hook() !== h) throw new Error('another image was opened meanwhile');
+}
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
 let seen = null;                                                                 // the slab on screen, or the last one that was
 const sameView = (at) => !!seen && ['sub', 'stain', 'sample', 'session', 'mode', 'imageId'].every((k) => at[k] === seen.at[k]) && (at.mode !== 'strip' || at.strip === seen.at.strip) && String(at.skip || []) === String(seen.skip);
@@ -579,7 +586,9 @@ $('copy').onclick = async () => {
     const r = await askChoice({ doc: document, id: 'share-dialog', title: 'No link for this image', intro: NO_LINK, lines: [], checks: [], buttons: [{ id: 'save', label: 'Save project', primary: true }, { id: 'close', label: 'Close' }], focus: 'save', note: '' });
     if (r.button === 'save') $('proj-save').click(); return;
   }
+  let waited = false;
   try {
+    waited = !!(traceApi() && traceApi().busy); await shapesDone(hook(), (m) => banner.log('copy link: ' + m), 'link');
     const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
     if (hasPython(c)) {                                                          // the link would carry Python code or points: say which, offer to leave them out
       const unapproved = c.code.filter((k) => !k.approved);
@@ -590,7 +599,7 @@ $('copy').onclick = async () => {
       if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
     }
-    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u); lastCopied = u;
+    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u;
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -682,6 +691,7 @@ $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all 
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
+  await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   let text = await t.exportJson(), omitted = text;
   const named = who !== 'anonymous';
@@ -812,6 +822,7 @@ function regionRow(r) {
     tools.replaceChildren(inp); inp.focus();
   }, 'Rename it (a free-text label)');
   const del = btn('Delete', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }));
+  if (r.filling) { li.dataset.filling = '1'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane} · being filled … · ${r.author || 'anonymous'}`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
   if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: cannot be edited yet'; }
   tools.append(lab, color, relabel, rename, del); li.append(go, tools);
   return li;
@@ -957,7 +968,7 @@ async function openEntry({ assets: files, facts, opening }) {
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 window.__shell = { toggleEven, get ownsLayout() { return !!(current && current.image && isStack(current.image)); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.

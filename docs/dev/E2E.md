@@ -116,7 +116,7 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg, review_panel, draw_plane, annotate, open_zarr | ~340 s, plus review_panel (~70 s) and open_zarr (~5 min) |
 | 4 | csp, jpegxl, shape_edit, regions_list, fresh_link, py_demos, link_contents, compare_images, align_points | ~270 s, plus link_contents, compare_images and align_points (~2 min each) and jpegxl (~90 s) |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |
-| 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~780 s |
+| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), fill_wait | ~780 s, plus fill_wait (~3 min) |
 
 With setup, a pull request's CI takes about 16 minutes (build, then the project shard), against 25 to 30 for one run after
 another; without the project test it would be about 8.
