@@ -461,6 +461,7 @@ var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var list = (x) => Array.isArray(x) ? x : [];
 var text = (x, n = 80) => typeof x === "string" ? x.slice(0, n) : "";
 var numbers = (x, n) => Array.isArray(x) && x.length === n && x.every((v) => typeof v === "number" && Number.isFinite(v)) ? x : null;
+var SPACE = /* @__PURE__ */ new Set(["x", "y", "z"]);
 var ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500 };
 var VERSIONS = { 2: ["0.4", "0.5-dev"], 3: ["0.4", "0.5-dev", "0.5", "0.6.dev1", "0.6.dev3", "0.6"] };
 var PREFIX = [
@@ -689,40 +690,55 @@ async function readOmeZarr(ref, get) {
   const nameOf = (x2) => typeof x2 === "string" ? x2 : text(obj(x2).name);
   let then = ms.coordinateTransformations;
   let axesJson = ms.axes;
+  let ownJson = null;
   if (systems.length) {
-    const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
-    const next = list(then).map(obj).find((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
+    const own2 = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
+    const next = list(then).map(obj).find((t) => nameOf(t.input) === own2 && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
     then = next ? [next] : [];
-    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad("its coordinate system is not described")).axes;
+    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own2)) ?? bad("its coordinate system is not described")).axes;
+    if (next) ownJson = systems.find((s) => s.name === own2)?.axes ?? null;
   }
   const stated = readAxes(axesJson, bad);
   const n = stated.length;
   const last = transforms(then, n, bad);
+  const inOwn = ownJson ? readAxes(ownJson, bad) : stated;
+  if (inOwn.length !== n) return bad("its coordinate systems do not have the same number of axes");
+  const measured = ownJson !== null && inOwn.every((a) => !SPACE.has(a.kind) || a.um !== null);
+  const ruler = measured ? inOwn : stated;
   const arrays = await Promise.all(
     sets.map(async (d) => {
       const path = text(d.path, 200);
       if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split("/").some((p) => /^\.+$/.test(p)))
         return bad("the path of a level is not clear");
       const a = await get(`${url}${path}/${v === 3 ? "zarr.json" : ".zarray"}`) ?? bad(`its level ${path} is missing`);
-      return { ...readArray(a, v, name), m: after(last, transforms(d.coordinateTransformations, n, bad)) };
+      const own2 = transforms(d.coordinateTransformations, n, bad);
+      return { ...readArray(a, v, name), m: measured ? own2 : after(last, own2), out: after(last, own2) };
     })
   );
   const top = arrays[0];
   if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
   if (arrays.some((a) => a.dtype !== top.dtype)) return bad("its levels do not have the same type of values");
   const col = (m, j) => m.map((r) => r[j]);
-  const along = Array.from({ length: n }, (_, j) => {
-    const c2 = col(top.m, j).map(Math.abs);
+  const nearest = (m) => Array.from({ length: n }, (_, j) => {
+    const c2 = col(m, j).map(Math.abs);
     return c2.indexOf(Math.max(...c2));
   });
+  const flat = !stated.some((a, i) => a.kind === "z" && top.shape[nearest(top.out).indexOf(i)] > 1);
+  const own = flat && measured;
+  const along = nearest(own ? top.m : top.out);
   if (new Set(along).size !== n) return bad("its axes are turned so that none of them can be told apart");
   const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
   if (size0.some((s) => !(s > 0))) return bad("the size of its pixels is not clear");
-  const straight = along.every((i, j) => i === j && col(top.m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * size0[j]));
+  const isStraight = (m) => nearest(m).every((i, j) => i === j && col(m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * Math.abs(m[j][j])));
+  const straight = isStraight(top.m);
   if (old && !straight) return bad("it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow");
-  if (!straight || along.some((i, j) => top.m[i][j] < 0))
-    notes.push("The file also states how the image is turned in space. It is shown along its own rows and columns.");
-  const axes = along.map((i) => stated[i]);
+  const placed = nearest(top.out);
+  if (!isStraight(top.out) || placed.some((i, j) => top.out[i][j] < 0))
+    notes.push(
+      own || measured && placed.every((i, j) => i === j && top.out[i][j] > 0) ? "The file also states where the image lies in another space. It is shown in its own pixels." : "The file also states how the image is turned in space. It is shown along its own rows and columns."
+    );
+  const from = nearest(top.m);
+  const axes = along.map((i, j) => ({ ...(own ? inOwn : stated)[i], um: ruler[from[j]].um }));
   const levels = arrays.map((a) => {
     const factor = Array.from({ length: n }, (_, j) => {
       const [p, q] = [col(a.m, j), col(top.m, j)];
