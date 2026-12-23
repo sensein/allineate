@@ -27,6 +27,7 @@ const text = (x: unknown, n = 80): string => (typeof x === 'string' ? x.slice(0,
 const numbers = (x: unknown, n: number): number[] | null =>
   Array.isArray(x) && x.length === n && x.every((v) => typeof v === 'number' && Number.isFinite(v)) ? (x as number[]) : null;
 
+const SPACE: ReadonlySet<ZarrAxis> = new Set(['x', 'y', 'z']);
 export const ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500 } as const;
 const VERSIONS = { 2: ['0.4', '0.5-dev'], 3: ['0.4', '0.5-dev', '0.5', '0.6.dev1', '0.6.dev3', '0.6'] } as const;
 
@@ -312,6 +313,8 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   const nameOf = (x: unknown): string => (typeof x === 'string' ? x : text(obj(x).name));
   let then: unknown = ms.coordinateTransformations;
   let axesJson: unknown = ms.axes;
+  // the image's own system: its pixels are measured there. A transform into a further one says where the image lies in another space
+  let ownJson: unknown = null;
   if (systems.length) {
     const own = nameOf(obj(list(sets[0]!.coordinateTransformations)[0]).output);
     const next = list(then)
@@ -319,17 +322,24 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
       .find((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes('labels'));
     then = next ? [next] : [];
     axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad('its coordinate system is not described')).axes;
+    if (next) ownJson = systems.find((s) => s.name === own)?.axes ?? null;
   }
   const stated = readAxes(axesJson, bad);
   const n = stated.length;
   const last = transforms(then, n, bad);
+  const inOwn = ownJson ? readAxes(ownJson, bad) : stated;
+  if (inOwn.length !== n) return bad('its coordinate systems do not have the same number of axes');
+  // without a unit in its own system, the further one has to say how large a pixel is
+  const measured = ownJson !== null && inOwn.every((a) => !SPACE.has(a.kind) || a.um !== null);
+  const ruler = measured ? inOwn : stated;
   const arrays = await Promise.all(
     sets.map(async (d) => {
       const path = text(d.path, 200);
       if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split('/').some((p) => /^\.+$/.test(p)))
         return bad('the path of a level is not clear');
       const a = (await get(`${url}${path}/${v === 3 ? 'zarr.json' : '.zarray'}`)) ?? bad(`its level ${path} is missing`);
-      return { ...readArray(a, v, name), m: after(last, transforms(d.coordinateTransformations, n, bad)) };
+      const own = transforms(d.coordinateTransformations, n, bad);
+      return { ...readArray(a, v, name), m: measured ? own : after(last, own), out: after(last, own) };
     }),
   );
   const top = arrays[0]!;
@@ -338,18 +348,31 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
 
   // which axis of space each dimension of the array runs along (a file can turn or reorder them)
   const col = (m: Matrix, j: number) => m.map((r) => r[j]!);
-  const along = Array.from({ length: n }, (_, j) => {
-    const c = col(top.m, j).map(Math.abs);
-    return c.indexOf(Math.max(...c));
-  });
+  const nearest = (m: Matrix) =>
+    Array.from({ length: n }, (_, j) => {
+      const c = col(m, j).map(Math.abs);
+      return c.indexOf(Math.max(...c));
+    });
+  // a volume is shown along the axes of the space it is put into; a slide always as it is stored: turned by 90 degrees it would look mirrored
+  const flat = !stated.some((a, i) => a.kind === 'z' && top.shape[nearest(top.out).indexOf(i)]! > 1);
+  const own = flat && measured;
+  const along = nearest(own ? top.m : top.out);
   if (new Set(along).size !== n) return bad('its axes are turned so that none of them can be told apart');
   const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
   if (size0.some((s) => !(s > 0))) return bad('the size of its pixels is not clear');
-  const straight = along.every((i, j) => i === j && col(top.m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * size0[j]!));
+  const isStraight = (m: Matrix) =>
+    nearest(m).every((i, j) => i === j && col(m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * Math.abs(m[j]![j]!)));
+  const straight = isStraight(top.m);
   if (old && !straight) return bad('it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow');
-  if (!straight || along.some((i, j) => top.m[i]![j]! < 0))
-    notes.push('The file also states how the image is turned in space. It is shown along its own rows and columns.');
-  const axes = along.map((i) => stated[i]!);
+  const placed = nearest(top.out);
+  if (!isStraight(top.out) || placed.some((i, j) => top.out[i]![j]! < 0))
+    notes.push(
+      own || (measured && placed.every((i, j) => i === j && top.out[i]![j]! > 0))
+        ? 'The file also states where the image lies in another space. It is shown in its own pixels.'
+        : 'The file also states how the image is turned in space. It is shown along its own rows and columns.',
+    );
+  const from = nearest(top.m);
+  const axes = along.map((i, j) => ({ ...(own ? inOwn : stated)[i]!, um: ruler[from[j]!]!.um }));
 
   // each level on the pixels of the finest one: place = factor * (i + 0.5) + off, in its pixels
   const levels = arrays.map((a) => {
