@@ -39,6 +39,8 @@ const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                          
 //   - on a panel that looks along that axis, while the view's position is inside [plane - half, plane + half), as the label voxel
 //     itself (inSlab): the planes where its fill shows;
 //   - in the 3-D view.
+// An axis that is not displayed (z of sections shown one at a time) has no direction on screen, its column of uSubspaceMatrix is zero, and
+// the one panel looks along it: only the plane decides there (#280).
 // It is hidden on every other panel: the two orthogonal ones (which would show it edge-on, as a line) and oblique ones (the rule
 // for oblique panels: hide). The layer's dimensions keep their order when the global dimension order changes (its source maps
 // them by name), and the layer is rebuilt in its own order (outlineDims), so the axis index stays right. uModelClipBounds (the
@@ -58,7 +60,7 @@ const LINE_SHADER = `void main() {
   if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
     vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
     float na = dot(n, uSubspaceMatrix[a]);
-    if (na * na < 0.98 * dot(n, n)) discard;
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
     float d = uModelClipBounds[a] - prop_trace_plane();
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
@@ -218,7 +220,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const dx = (cx - (r.left + el.clientLeft + el.clientWidth / 2)) * sx, dy = (cy - (r.top + el.clientTop + el.clientHeight / 2)) * sy;
-    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), core.position(), core.displayDimensionIndices());
+    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), panel.position(), core.displayDimensionIndices());
   }
   const DRAG_PX = 4, CLICK_PX = 10, CLOSE_PX = 6, DUP_PX = 2;                                   // a press that moves less is a click; a click this close to a polygon's first vertex closes it; one this close to the last vertex adds none
   function overlay(panel, kind) {
@@ -232,10 +234,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
   // A shape belongs to the plane it began on. While one is drawn, or dragged in Edit, the page does not go to another plane (the wheel and
   // the keys here, the page's own buttons through api.hold), and a point is taken only while that plane is shown.
-  const planeIn = (axis) => Math.floor(core.position()[dimIdx()[axis]] ?? NaN);
+  const planeIn = (panel, axis) => Math.floor(panel.position()[dimIdx()[axis]] ?? NaN);   // with images side by side each panel has its own
   const HOLD = 'finish the shape first (Enter), or cancel it (Esc)';
-  const hold = () => { if (!drawing && !drag) return false; note(`trace: the plane stays while you draw: ${HOLD}`); return true; };
-  const offPlane = () => { if (planeIn(drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
+  const hold = (what = 'plane') => { if (!drawing && !drag) return false; note(`trace: the ${what} stays while you draw: ${HOLD}`); return true; };
+  const offPlane = () => { if (planeIn(drawing.panel, drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
   window.addEventListener('wheel', (ev) => { if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
   function addPoint(ev) {
     if (offPlane()) return;
@@ -245,16 +247,21 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render();
   }
   const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
+  // Neuroglancer's buttons on a panel (its corner changes the layout) keep their own clicks while no shape is being placed (#285)
+  const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
+  let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
   function finish() {
     const d = endDrawing();
     filling++; addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e))).finally(() => { filling--; });
   }
+  window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
   window.addEventListener('mousedown', (ev) => {
-    if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
+    pressed = false;
+    if (!opt.on || onButton(ev) || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
     if (drawing && drawing.clicks) {                                             // placing vertices by clicks
-      if (!panel) return; stop(ev);
+      if (!panel) return; stop(ev); pressed = true;
       if (panel.element !== drawing.panel.element) { note('trace: place the vertices on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
       if (offPlane()) return;
       if (drawing.kind === 'polygon' && drawing.pts.length >= 3 && Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y) <= CLOSE_PX) { finish(); return; }
@@ -263,10 +270,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!panel) return;
     if (opt.tool === 'edit') { editDown(ev, panel); return; }
     const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
-    stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
+    stop(ev); pressed = true; if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     { const why = unreadable(axis); if (why) { note('trace: ' + NOTHING_THERE(why)); return; } }
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
-    drawing = { panel, axis, kind, plane: planeIn(axis), clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
+    drawing = { panel, axis, kind, plane: planeIn(panel, axis), clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
       spec: { task: opt.task, cls: opt.cls, mode: opt.mode } };
     addPoint(ev); if (drawing.clicks) placing(kind);
     if (document.hasFocus && !document.hasFocus()) window.focus();             // Enter / Backspace / Esc must reach this frame (the press itself is cancelled)
@@ -291,6 +298,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
   const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
   window.addEventListener('keydown', (ev) => {
+    if (opt.on && ev.key === ' ' && !typing(ev) && !onButton(ev)) {              // in Neuroglancer, Space changes one panel to four: the next shape would land elsewhere (#285)
+      stop(ev); note('trace: Space does not change the panels while you draw; use the button in the corner of the view'); return;
+    }
     if ((drawing || drag) && (ev.key === 'PageUp' || ev.key === 'PageDown') && !typing(ev)) { stop(ev); hold(); return; }
     if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
@@ -323,13 +333,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
   function showsPlane(panel, s) {
     if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
-    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
+    return inSlab(panel.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
   }
   function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const cx = r.left + el.clientLeft + el.clientWidth / 2, cy = r.top + el.clientTop + el.clientHeight / 2;
-    return shapeGlobal({ axis: s.axis, vertices }, core.position(), dimIdx(), grid.off, grid.f).map((g) => {
+    return shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f).map((g) => {
       const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [cx + dx / sx, cy + dy / sy];
     });
   }
@@ -631,6 +641,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     refreshLayers(used); if (!n) note('trace: no polylines to fill (draw one with the polyline tool in the "trace outlines" layer)'); return n;
   }
 
+  let outlined = { list: [] };
   const api = {
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
@@ -679,6 +690,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const e = store.shapeEdit(id); if (!e || !grid) throw new Error(`no shape ${id} in this view`); if (hold()) return null;
       const c = shapeCentre(e.shape, grid.off, grid.f); if (!core.moveTo(c)) throw new Error('the view cannot move there yet');
       return c;
+    },
+    /** the shapes of whole planes in pixels of the image (level 0), for drawing them over other images (#280); the same list until something changes */
+    outlines() {
+      const key = `${store.rev}|${hideRev}|${grid && grid.level}`; if (outlined.store === store && outlined.key === key) return outlined.list;
+      const list = !grid ? [] : store.edits.filter((e) => e.shape && e.shape.axis === 'z' && !hidden.has(e.shape.id)).map(({ shape: s }) => ({ id: s.id, plane: s.index, closed: s.closed, color: s.color || OUTLINE_COLOR,
+        points: s.vertices.map(([y, x]) => [(x + 0.5) * factorAt(grid.f, 'x') + grid.off[2], (y + 0.5) * factorAt(grid.f, 'y') + grid.off[1]]) }));
+      outlined = { store, key, list }; return list;
     },
     // the shape's vertices in client coordinates of this frame, as shown on the panel under client point `at`; null when that
     // panel does not show the shape's plane

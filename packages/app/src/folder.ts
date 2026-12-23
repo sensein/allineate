@@ -4,7 +4,7 @@
 import type { Collection, CollectionItem, FileRef, PlaneInfo, ResolvedItems } from '@hwseg/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
 import { guessFacts } from './facts.js';
-import { baseName, folderOf, inParts, SideFiles, together } from './side-files.js';
+import { baseName, folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
 export interface FolderFile {
   /** inside the folder, `/` between parts */
@@ -226,6 +226,7 @@ export class FolderCollection implements Collection {
         name: i.name,
         ...(section !== undefined ? { section: String(section), from: i.props.sample !== undefined ? 'stated' : 'assumed' } : {}),
         ...(contrast !== undefined ? { contrast: String(contrast) } : {}),
+        ...ownPixel(side[k]),
       };
     });
     return { files, local, planes, ...together(side) };

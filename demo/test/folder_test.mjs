@@ -122,9 +122,10 @@ const PF = path.join(SHOTS, 'pair.allineate.zip'), loses = () => C.evaluate(() =
 check('leaving the page asks while they are not saved', await loses()); { const [d] = await Promise.all([C.waitForEvent('download', { timeout: 120000 }), C.evaluate(() => { window.__project.save(); })]); await d.saveAs(PF); await sleep(500); } check('and not once a project file has them', !(await loses()));
 await correct(last, '34'); check('and again after the next correction', await loses());
 
-const lost = await planeOf('B/sec_1_DF.tif'), away = path.join(PAIR, 'B/sec_1_DF.tif'), kept = fs.readFileSync(away); await C.reload(); await ready(C); check('the browser asked', C.leaving === 1, C.leaving);
+// not one of the section on screen: those are loaded ahead (#280)
+const lost = await planeOf('B/sec_3_DF.tif'), away = path.join(PAIR, 'B/sec_3_DF.tif'), kept = fs.readFileSync(away); await C.reload(); await ready(C); check('the browser asked', C.leaving === 1, C.leaving);
 await C.click('#open-data'); await pickIn(PAIR); await found(C, 4); await C.selectOption('#od-sort', ''); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C); await go(0); fs.rmSync(away); await go(lost); await sleep(1500); let t = await C.textContent('#openfail');
-check('a file that went away is said on its plane, by its name', await C.isVisible('#openfail') && t.startsWith(`Plane ${lost + 1} cannot be read: sec_1_DF.tif was changed, moved or deleted`), t); await shot(C, 'gone');
+check('a file that went away is said on its plane, by its name', await C.isVisible('#openfail') && t.startsWith(`Plane ${lost + 1} cannot be read: sec_3_DF.tif was changed, moved or deleted`), t); await shot(C, 'gone');
 const draw = (z) => C.evaluate(async (k) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), q = (x, y) => n.map((d) => ({ x, y, z: k + 0.5 })[d]); await h.trace.trace([q(100, 100), q(260, 100), q(260, 220)], 'z', {}, { kind: 'polygon', fill: true }); return h.trace.shapes().length; }, z);
 check('nothing can be drawn there', (await draw(lost)) === 0); await go(0); check('the next plane is fine: no message, and it takes a shape', !(await C.isVisible('#openfail')) && (await draw(0)) === 1);
 

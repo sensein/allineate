@@ -12,6 +12,7 @@ import {
   type LayerPatch,
   type LayerSpec,
 } from './layers.js';
+import { refillGroups } from './panels.js';
 import { cloneState, viewKey, type ViewState } from './view.js';
 
 /** Neuroglancer's NullarySignal: add() returns a function that removes the handler. */
@@ -61,13 +62,19 @@ export interface SliceProjectionLike {
 export interface PanelLike {
   element?: PanelElementLike | null;
   /** 2-D cross-section panels only */
-  sliceView?: { projectionParameters: { value: SliceProjectionLike } };
+  sliceView?: {
+    projectionParameters: { value: SliceProjectionLike };
+    /** in a layout of several groups each view has its own place */
+    navigationState?: { position: { value: ArrayLike<number> } };
+  };
 }
 /** A 2-D cross-section panel and its current projection. */
 export interface SlicePanel {
   readonly element: PanelElementLike;
   /** read at call time: the projection changes with every pan, zoom and resize */
   projection(): { logicalWidth: number; logicalHeight: number; invViewMatrix: ArrayLike<number>; viewportNormal: ArrayLike<number> };
+  /** the global position this panel shows: with several views, not always that of the viewer */
+  position(): number[];
 }
 /** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
 export interface NgViewerLike {
@@ -76,6 +83,8 @@ export interface NgViewerLike {
     restoreState(layers: unknown): void;
     /** merges the layers' spaces into the global one; retained, it keeps the dimensions it has (src/coordinate_transform.ts) */
     coordinateSpaceCombiner?: { retain(): () => void };
+    /** the layer groups of the layout, when it has several */
+    subsets?: Iterable<unknown>;
   };
   layerManager: { managedLayers: readonly ManagedLayerLike[]; layersChanged?: SignalLike };
   mouseState: { active?: boolean; setActive(v: boolean): void; position: ArrayLike<number> };
@@ -155,6 +164,8 @@ export interface SettledHandle {
 
 export interface ViewerCore {
   readonly viewer: NgViewerLike;
+  /** every layer group of the layout holds all layers, also after the layer list was built again (side by side views, panels.ts) */
+  allLayersInGroups: boolean;
   /** the view state as Neuroglancer serializes it */
   state(): ViewState;
   /** a copy of the layer list */
@@ -262,6 +273,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
     try {
       viewer.layerSpecification.restoreState(JSON.parse(text));
+      if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
     } finally {
       release?.();
     }
@@ -436,8 +448,10 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     return 'live';
   }
 
-  return {
+  const position = () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []);
+  const api: ViewerCore = {
     viewer,
+    allLayersInGroups: false,
     state,
     layers,
     layerSourceUrls,
@@ -467,7 +481,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     },
     getFov,
     onViewSettled,
-    position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    position,
     moveTo(coords: Record<string, number>): boolean {
       const pos = viewer.navigationState?.position;
       const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
@@ -495,6 +509,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
             const { logicalWidth, logicalHeight, invViewMatrix } = pp;
             return { logicalWidth, logicalHeight, invViewMatrix, viewportNormal: pp.viewportNormalInGlobalCoordinates };
           },
+          position: () => (sv.navigationState ? Array.from(sv.navigationState.position.value) : position()),
         };
       }
       return null;
@@ -504,6 +519,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       for (const d of disposers.splice(0)) d();
     },
   };
+  return api;
 }
 
 /** Wait until Neuroglancer has created `window.viewer`. */

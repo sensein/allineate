@@ -494,6 +494,9 @@ describe('sanitizeState: shaders', () => {
     expect(isPresetShader('image', NG_SHADER.replace(/\n/g, '\n   '))).toBe(true);
     expect(isPresetShader('annotation', LINE_SHADER)).toBe(true);
     expect(isPresetShader('annotation', TRACE_OUTLINE_SHADER)).toBe(true);
+    const before = TRACE_OUTLINE_SHADER.replace(/dot\(uSubspaceMatrix\[a\], uSubspaceMatrix\[a\]\) > 0\.0 && /, '');
+    expect(before).not.toBe(TRACE_OUTLINE_SHADER);
+    expect(isPresetShader('annotation', before)).toBe(true); // links from before #280
     expect(isPresetShader('image', TRACE_OUTLINE_SHADER)).toBe(false);
     expect(isPresetShader('image', LINE_SHADER)).toBe(false);
     const r = sanitizeState(state(image(slabUrl, { shaderControls: { lo: 4, hi: 'x', gamma: { range: [0, 1] }, 'bad key': 1 } })), ctx);
