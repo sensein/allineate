@@ -17,7 +17,7 @@ import {
   type Layout,
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
-import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
+import { adopt, byId, download, h, isTextField, isTyping, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
 import {
   PANE_KEY,
@@ -68,6 +68,7 @@ import {
   decodeModes,
   encodeModes,
   isResultLayer,
+  opensOnStains,
   pairingFor,
   pairingOf,
   parkedLayers,
@@ -79,10 +80,28 @@ import {
   type ModeSession,
 } from './state.js';
 
+interface Thickness {
+  planes: number;
+  /** so many that shapes on planes nearby fall together */
+  coarse: boolean;
+  um: number | null;
+  /** the first shape has fixed it */
+  fixed: boolean;
+  shapes: number;
+  /** undo could still bring shapes back */
+  history: boolean;
+  /** the zoom at which a first shape gets thin planes */
+  scale: number;
+}
 interface TraceLike {
   set(o: Record<string, unknown>): unknown;
   readonly status: string;
   readonly canUndo?: boolean;
+  undo?(): boolean;
+  redo?(): boolean;
+  clear?(): void;
+  /** how many image planes one label plane takes in (demo/trace-ui.js) */
+  thickness?(axis: string): Promise<Thickness>;
   info?(): { drawing?: boolean };
   /** true while a shape is drawn: the plane stays, and the person is told why */
   hold?(): boolean;
@@ -97,6 +116,8 @@ interface HookLike {
   ready?: boolean;
   core?: CoreLike;
   trace?: TraceLike;
+  /** images of a stack side by side (#280); while two are aligned, undo is theirs */
+  views?: { on: boolean; info(): { align?: unknown } };
 }
 /** The slab on screen (demo/shell.js sets it together with the layers) */
 export interface SlabName {
@@ -490,13 +511,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     regions.querySelector(':scope > summary')?.removeAttribute('style');
     regions.classList.add('hw-sec');
   }
-  const refSel = h('select', { id: 'hw-ref', onchange: () => setReference(refSel.value) });
+  const refList = h('div', { id: 'hw-ref', role: 'group', 'aria-label': 'Reference overlay' });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
   const refSec = section(
     'Reference overlay',
     true,
-    refSel,
-    h('p', { className: 'note' }, 'A model result to correct; ', h('kbd', {}, 'M'), ' flashes it.'),
+    refList,
     h('label', { className: 'check' }, blind, h('span', {}, h('b', {}, 'Blind'), ' (gold set: hides model, Python and other labels)')),
     h(
       'p',
@@ -568,6 +588,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     nav('»', 10, 'Forward 10 planes'),
   );
   app.append(below);
+  const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
+  document.querySelector('main')?.append(coarseBox);
 
   // ------------------------------------------------------------ Compare
   const pickA = h('div', { className: 'hw-pick', id: 'hw-pick-a' });
@@ -921,6 +943,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // layers no group lists, kept hidden in A (Neuroglancer would drop them); the ones this page hid are shown again later
   let parked: string[] = [];
   const parkedHidden = new Set<string>();
+  let sidesChosen = session.compare.a.length > 0 || session.compare.b.length > 0; // by the person, or by the link
+  /** what Compare opens with while nobody has chosen: two stains when there are two, never the same image twice then */
+  function openCompare() {
+    if (sidesChosen) return;
+    const layers = core()?.layers() ?? [];
+    const channels = shell.current?.channels ?? [];
+    session.compare = { ...session.compare, a: [], b: [] };
+    if (!opensOnStains(layers, channels)) return;
+    presetOn = 'two-stains';
+    fillSides(comparePresets(layers, channels).find((p) => p.id === presetOn)!);
+  }
   const compareNow = (): Layout => {
     const c = core();
     const layers = c ? c.layers() : [];
@@ -964,6 +997,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setMode(to: ModeName) {
     const from = session.mode;
     const v = viewer();
+    if (to === 'compare' && from !== to && !shell.ownsLayout) openCompare();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
     if (from === 'compare' && to !== 'compare') unparkAll();
     const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
@@ -1076,41 +1110,52 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const c = core();
     return c ? c.layers().filter((l) => isResultLayer(l)) : [];
   }
+  /** every result in the view with a box that says whether it is on the image; blind labeling names none of them */
+  let refKey = '';
   function renderRef() {
-    const names = refLayers().map((l) => l.name);
-    const want = ['', ...names];
-    const have = [...refSel.options].map((x) => x.value);
-    if (JSON.stringify(want) === JSON.stringify(have)) return;
-    const cur = refSel.value;
-    refSel.replaceChildren(new Option('none', ''), ...names.map((n) => new Option(n, n)));
-    refSel.value = names.includes(cur) ? cur : '';
+    const blindNow = session.annotate.blind;
+    const items = blindNow ? [] : refLayers().map((l) => ({ name: l.name, on: l.visible !== false }));
+    const key = JSON.stringify([blindNow, items]);
+    if (key === refKey) return;
+    refKey = key;
+    const focused = refList.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.layer : undefined;
+    refList.replaceChildren(
+      ...items.map(({ name, on }) => {
+        const cb = h('input', { type: 'checkbox', checked: on, dataset: { layer: name }, onchange: () => setReference(name, cb.checked) });
+        return h('label', { className: 'check', title: name }, cb, h('span', {}, name));
+      }),
+    );
+    refList.append(
+      items.length
+        ? h('p', { className: 'note' }, h('kbd', {}, 'M'), ' hides and shows them.')
+        : h('p', { className: 'note' }, blindNow ? 'Hidden while you label blind.' : 'No model result in this view.'),
+    );
+    if (focused !== undefined) [...refList.querySelectorAll('input')].find((x) => x.dataset.layer === focused)?.focus();
   }
-  function setReference(name: string) {
+  function setReference(name: string, on: boolean) {
     const v = viewer();
     if (!v || session.annotate.blind) return;
-    const all = refLayers().map((l) => l.name);
-    setLayersVisible(
-      v,
-      all.filter((n) => n !== name),
-      false,
-    );
-    if (name) setLayersVisible(v, [name], true);
+    setLayersVisible(v, [name], on);
+    renderRef();
   }
+  let flashed: string[] = []; // the results that M took off the image
   function flashReference() {
     const v = viewer();
-    const name = refSel.value;
-    if (!v || !name || session.annotate.blind) return;
-    const l = core()
-      ?.layers()
-      .find((x) => x.name === name);
-    setLayersVisible(v, [name], l ? l.visible === false : true);
+    if (!v || session.annotate.blind) return;
+    const all = refLayers();
+    const on = all.filter((l) => l.visible !== false).map((l) => l.name);
+    if (on.length) flashed = setLayersVisible(v, on, false);
+    else {
+      const back = all.map((l) => l.name).filter((n) => flashed.includes(n));
+      setLayersVisible(v, back.length ? back : all.map((l) => l.name), true);
+    }
+    renderRef();
   }
   function setBlind(on: boolean) {
     session.annotate.blind = on;
     blind.checked = on;
-    refSel.disabled = on;
     const v = viewer();
-    if (!v) return;
+    if (!v) return renderRef();
     if (on) {
       const c = core();
       blindHidden = [...new Set([...blindHidden, ...setLayersVisible(v, blindHides(c ? c.layers() : []), false)])];
@@ -1118,6 +1163,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setLayersVisible(v, blindHidden, true);
       blindHidden = [];
     }
+    renderRef();
   }
   function enterAnnotate() {
     const a = session.annotate;
@@ -1140,6 +1186,73 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (v) setLayersVisible(v, blindHidden, true);
       blindHidden = [];
     }
+  }
+
+  // The first shape fixes how thick the label planes are, from the zoom (demo/trace-ui.js). Zoomed out, one of them takes in many
+  // planes of the image, and shapes on planes nearby fall together: said on the image before the first shape, and while it is so.
+  let coarseOk = 0; // the thickness the person has accepted, for this tab
+  try {
+    coarseOk = Number(sessionStorage.getItem('hw-thick-planes')) || 0;
+  } catch {
+    /* private mode */
+  }
+  async function checkThickness() {
+    const t = shell.hook()?.trace;
+    const drawing = currentTool !== 'pan' && currentTool !== 'edit' && !t?.info?.().drawing;
+    const now = drawing && t?.thickness ? await t.thickness(planeInfo()?.axis ?? 'z').catch(() => null) : null;
+    if (session.mode !== 'annotate' || !now || !now.coarse || now.planes <= coarseOk) {
+      coarseBox.hidden = true;
+      return;
+    }
+    const depth = `${now.planes} planes of the image${now.um === null ? '' : ` (${+(now.um / 1000).toPrecision(2)} mm)`}`;
+    const [head, text] = !now.fixed
+      ? [
+          'Zoom in before you draw.',
+          `At this zoom each shape fills ${depth}. The first shape decides this for all later ones, so shapes on planes nearby would lie on top of each other.`,
+        ]
+      : [
+          `Each of your shapes fills ${depth}.`,
+          'Shapes on planes nearby lie on top of each other. ' +
+            (now.shapes
+              ? 'To draw plane by plane: save your work, clear the labels, zoom in, and draw again.'
+              : 'To draw plane by plane, start again from a closer zoom.'),
+        ];
+    const key = `${head}${text}`;
+    if (coarseBox.dataset.key !== key) {
+      coarseBox.dataset.key = key;
+      const button = (id: string, label: string, onclick: () => void) => h('button', { type: 'button', id, onclick }, label);
+      const zoom = () => {
+        const v = viewer();
+        if (v) setCamera(v, undefined, now.scale);
+      };
+      coarseBox.replaceChildren(
+        h('p', {}, h('b', {}, head), ' ', text),
+        !now.fixed
+          ? button('hw-coarse-zoom', 'Zoom in', zoom)
+          : now.shapes
+            ? button('hw-coarse-clear', 'Clear labels…', () => byId('trace-clear')?.click())
+            : button('hw-coarse-again', 'Start again', () => {
+                if (
+                  now.history &&
+                  !window.confirm('Start again with finer planes? Undo cannot bring back the shapes that you deleted then.')
+                )
+                  return;
+                t?.clear?.();
+                zoom();
+              }),
+        button('hw-coarse-ok', 'Keep thick planes', () => {
+          coarseOk = now.planes;
+          try {
+            sessionStorage.setItem('hw-thick-planes', String(coarseOk));
+          } catch {
+            /* private mode */
+          }
+          coarseBox.hidden = true;
+          byId('ng')?.focus();
+        }),
+      );
+    }
+    coarseBox.hidden = false;
   }
 
   // plane navigator: the axis normal to the panel, its range from the open volume
@@ -1216,22 +1329,29 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     );
     emptyState.hidden = presets.some((p) => p.enabled);
   }
+  function fillSides(p: Preset) {
+    const v = viewer();
+    if (v) for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
+    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+  }
   /** one click fills both sides: the preset's layers, shown, in A and B */
   function applyPreset(id: string) {
     const p = presets.find((x) => x.id === id);
     const v = viewer();
     if (!p || !p.enabled || !v) return;
-    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
     presetOn = p.id;
-    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+    sidesChosen = true;
+    fillSides(p);
     relayoutCompare();
     renderPresets(true);
   }
   let pickerKey = '';
   function renderPickers(force = false) {
     const c = core();
-    const names = c ? c.layers().map((l) => l.name) : [];
-    const key = JSON.stringify([names, session.compare.a, session.compare.b]);
+    const layers = c ? c.layers() : [];
+    const names = layers.map((l) => l.name);
+    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.name)); // a tick says that the layer is on screen
+    const key = JSON.stringify([names, [...hidden], session.compare.a, session.compare.b]);
     if (key === pickerKey && !force) return;
     pickerKey = key;
     for (const [box, side] of [
@@ -1242,7 +1362,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       for (const n of names) {
         const cb = h('input', {
           type: 'checkbox',
-          checked: session.compare[side].includes(n),
+          checked: session.compare[side].includes(n) && !hidden.has(n),
           onchange: () => toggleGroupLayer(side, n, cb.checked),
         });
         box.append(h('label', { className: 'check', title: n }, cb, n));
@@ -1257,6 +1377,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
     presetOn = '';
+    sidesChosen = true;
+    const v = viewer();
+    if (on && v && !parkedHidden.has(name)) for (const n of setLayersVisible(v, [name], true)) presetShown.add(n);
     const cur = session.compare[side].filter((n) => n !== name);
     session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
     relayoutCompare();
@@ -1267,6 +1390,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     relayoutCompare();
   }
   function swap() {
+    sidesChosen = true;
     session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
     relayoutCompare();
   }
@@ -1289,6 +1413,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
       session.compare = { ...session.compare, ...p };
       presetOn = ''; // the person edited a group in Neuroglancer: no longer the preset
+      sidesChosen = true;
     }
     renderPickers();
   }
@@ -1528,7 +1653,25 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
+  /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
+  function onCommand(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
+    const k = e.key.toLowerCase();
+    const x = shell.hook();
+    const t = x?.views?.on && x.views.info().align ? null : x?.trace;
+    const save = k === 's' && !e.shiftKey && !!projPanel;
+    const undo = k === 'z' && !e.shiftKey;
+    const redo = (k === 'y' && !e.shiftKey) || (k === 'z' && e.shiftKey);
+    if (!save && !((undo || redo) && session.mode === 'annotate' && t && !isTextField(e.target))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (save) {
+      if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
+    } else if (undo) t!.undo?.();
+    else t!.redo?.();
+  }
   function onKey(e: KeyboardEvent) {
+    onCommand(e);
     const typing = isTyping(e.target) && (e.target as HTMLElement).id !== 'even'; // the switch keeps the focus after a click
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
@@ -1594,6 +1737,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       parkedHidden.clear(); // the old frame's layers
       presetShown.clear();
       parked = [];
+      const names = new Set(c.layers().map((l) => l.name));
+      if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
+      if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
@@ -1610,7 +1756,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'annotate') {
       updatePlane();
       syncTool();
-      if (tick % 4 === 0) renderRef();
+      if (tick % 2 === 0) renderRef();
+      void checkThickness();
     }
     if (session.mode === 'compare' && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();

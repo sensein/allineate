@@ -221,10 +221,14 @@ export const isTraceLayer = (l: LayerLike): boolean => l.name.startsWith('trace:
 /** model and Python result layers (Compare's B side, Annotate's reference overlay, hidden in blind mode) */
 export const isResultLayer = (l: LayerLike): boolean => (l.type === 'segmentation' && !isTraceLayer(l)) || MODEL_LAYER.test(l.name);
 
-/** The default pairing: A = everything but the model results, B = the image layers and the model results. */
+/**
+ * The default pairing: A = everything but the model results, B = the image layers and the model results. Layers that are
+ * hidden are on neither side. Two stains without a result go one to each side instead (`opensOnStains`).
+ */
 export function defaultPairing(layers: readonly LayerLike[]): { a: string[]; b: string[] } {
-  const a = layers.filter((l) => !isResultLayer(l)).map((l) => l.name);
-  const b = layers.filter((l) => l.type === 'image' || isResultLayer(l)).map((l) => l.name);
+  const shown = layers.filter((l) => l.visible !== false);
+  const a = shown.filter((l) => !isResultLayer(l)).map((l) => l.name);
+  const b = shown.filter((l) => l.type === 'image' || isResultLayer(l)).map((l) => l.name);
   return { a, b };
 }
 
@@ -323,6 +327,10 @@ export function comparePresets(layers: readonly LayerLike[], channels: readonly 
     },
   ];
 }
+
+/** Compare opens on two stains side by side when there are two, unless a result is there to be compared. */
+export const opensOnStains = (layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): boolean =>
+  !layers.some(isResultLayer) && comparePresets(layers, channels).some((p) => p.id === 'two-stains' && p.enabled);
 
 /** Nothing to compare yet: no model result, no labels, and a single stain. */
 export const compareIsEmpty = (layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): boolean =>
