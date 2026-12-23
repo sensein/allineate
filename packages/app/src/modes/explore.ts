@@ -78,7 +78,7 @@ export interface ExploreShell {
     opening?: () => void;
   }): Promise<OpenedSample | null>;
   /** an image of another dataset (entries.ts), by its assets */
-  openEntry?(o: { assets: readonly SpecAsset[]; facts: readonly Facts[]; opening?: () => void }): Promise<void>;
+  openEntry?(o: { assets: readonly SpecAsset[]; facts: readonly Facts[]; opening?: () => void; same?: boolean }): Promise<void>;
 }
 export interface ExploreDeps {
   shell: ExploreShell;
@@ -1013,6 +1013,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (e && (!('assets' in e.open) || !d.shell.openEntry)) return d.log('this page cannot open this image yet', 'error');
     const chans = e ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
+    // an image of the same subject in the same dataset: the place stays, when both have the same voxels
+    const at = here();
+    const now = samples.find((x) => x.key === at?.key);
+    const same = !!e && now?.sub === s.sub && now.stains[0]?.entry?.dataset === e.dataset;
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
       failedAt = '';
@@ -1027,7 +1031,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     try {
       if (e && 'assets' in e.open) {
         tell(`Opening ${nameOf(s)}…`, true);
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening });
+        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return;

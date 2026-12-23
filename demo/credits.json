@@ -29,6 +29,28 @@
    "used_for": "The images the page streams (OME-Zarr from the DANDI S3 bucket), the snapshot bank and the training and evaluation data"
   },
   {
+   "id": "dandi-001278",
+   "name": "DANDI:001278, NIH BRAIN CONNECTS - LINC UM1 - Human Data",
+   "version": "draft",
+   "licence": "CC-BY-4.0",
+   "url": "https://dandiarchive.org/dandiset/001278",
+   "doi": null,
+   "doi_note": "No published version (DANDI API, checked 2026-12-22). Cite the draft by its URL.",
+   "citation": "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Chourrout, Matthieu; Balbastre, Yaël; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Gunalan, Kabilar; Ghosh, Satrajit; Neudorfer, Clemens; Dey, Mihir; Augustinack, Jean C; Huang, Susie Y; Richardson, Robert M; Schalek, Richard; Keenlyside, Andrew; Karlupia, Neha; Gonzales, Ricardo A.; Huszár, István N.; Wanjau, Eric; Brunet, Joseph; Urban, Theresa; Dejea, Hector; Glickman, Bess; Gaibor, Edward J.; Scherick, James; Bintsi, Kyriaki-Margarita; Mauri, Chiara; Analoro, Cole; Bellier, Alexandre; Fischl, Bruce R.; Tafforeau, Paul; Lee, Peter D.; Lichtman, Jeff W.; Walsh, Claire L.; Haber, Suzanne N; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Human Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001278/draft",
+   "used_for": "A featured dataset of the front page, and its picture"
+  },
+  {
+   "id": "dandi-000026",
+   "name": "DANDI:000026, Human brain cell census for BA 44/45",
+   "version": "draft",
+   "licence": "CC-BY-4.0",
+   "url": "https://dandiarchive.org/dandiset/000026",
+   "doi": null,
+   "doi_note": "No published version (DANDI API, checked 2026-12-22). Cite the draft by its URL.",
+   "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
+   "used_for": "The MRI of MITU01 (there sub-KC001): a featured dataset of the front page and its picture, and the space of the slab stack"
+  },
+  {
    "id": "dandi-archive",
    "name": "DANDI Archive",
    "version": null,
