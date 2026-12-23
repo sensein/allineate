@@ -99,6 +99,11 @@ export interface VolumeInfo {
   range: [number, number] | null;
   files: FileRef[];
   options: ReadOptions;
+  /**
+   * an OME-Zarr: 16 hex digits that change with any of its files, also when only its description changed. The id does not. So saved work
+   * still opens, and the page can say that the file is another one than it was
+   */
+  content?: string;
   /** one per plane, in the order shown; left out when nothing is known */
   planes?: PlaneInfo[];
   /** plain sentences for the person: what was assumed or left out */
@@ -138,9 +143,19 @@ export function sampleRanges(size: number): [number, number][] {
   });
 }
 
-/** What the id is the hash of: the files' contents in reading order (not their names) and the options that move pixels. */
-export const identityText = (files: readonly FileRef[], options: ReadOptions): string =>
-  JSON.stringify(['allineate.image/1', files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+/**
+ * What the id is the hash of: the files' contents in reading order (not their names) and the options that move pixels. An OME-Zarr stays
+ * the same image when its description is changed in the archive (issue #320): it counts by its Zarr id, and by the axes and sizes of its
+ * levels, which say where each pixel is.
+ */
+export const identityText = (files: readonly FileRef[], options: ReadOptions, zarr?: readonly ZarrPart[]): string =>
+  JSON.stringify([
+    'allineate.image/2',
+    files.map((f, i) => (zarr?.[i] ? ['zarr', zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest])),
+    [!!options.reverse, options.series ?? 0, options.time ?? 0],
+  ]);
+/** What `content` is the start of the hash of. */
+export const contentText = (files: readonly FileRef[]): string => JSON.stringify(files.map((f) => f.digest));
 
 /** Levels made by averaging 2 x 2 pixels in the plane until the plane is at most `target` pixels wide and high; planes are never mixed. */
 export function planeLevels(

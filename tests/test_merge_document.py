@@ -580,6 +580,16 @@ def test_the_orientation_of_a_photo_is_kept():
     assert "orientation" not in L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1)).to_dict()
 
 
+def test_what_an_image_held_is_kept():
+    """``content`` says which state of an OME-Zarr the labels were made on (issue #320); labels of two states go together without it."""
+    a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, content="0123456789abcdef")
+    b = L.VolumeRef.from_dict({**a.to_dict(), "content": "f" * 16})
+    assert M.common_grid([a, a]).content == a.content
+    assert "content" not in M.common_grid([a, b]).to_dict()
+    assert not any("content" in x for x in L.validate({"volume": a.to_dict()}))
+    assert any("content" in x for x in L.validate({"volume": {**a.to_dict(), "content": "x"}}))
+
+
 def test_pixels_and_micrometres_are_not_mixed():
     """An image without a known pixel size (issue #269): its numbers count pixels on the axes ``pixel_axes`` names."""
     a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, pixel_axes=("z", "y", "x"))

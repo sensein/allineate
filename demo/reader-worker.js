@@ -11,7 +11,11 @@ function sampleRanges(size2) {
     return [at, at + b];
   });
 }
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
+  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+]);
 function planeLevels(size2, voxel, target = 1024) {
   const [nz, ny, nx] = size2;
   const out = [];

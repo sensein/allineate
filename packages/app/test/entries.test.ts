@@ -1,7 +1,7 @@
 // The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { differsFromName, factsIn, parseEntries, parseIndex } from '../src/entries.js';
+import { differsFromName, factsIn, isOpen, parseEntries, parseIndex } from '../src/entries.js';
 import { gapsOf, sectionsOf } from '../src/arrange.js';
 import { rowsOf, type Row } from '../src/modes/places.js';
 import {
@@ -96,9 +96,36 @@ describe('entries', () => {
     expect(entries[0]).toMatchObject({
       sample: '12',
       facts: { section: '12', contrast: 'Nissl', position: 4800, from: 'measured' },
-      open: { assets: [{ asset: A, dandiset: '001278', version: '0.1.2' }] },
+      open: { assets: [{ asset: A, dandiset: '001278', version: '0.1.2', path: 'sub-M1/a.ome.zarr' }] },
     });
-    expect(entries[1]!.open).toEqual({ assets: [{ asset: A, dandiset: '000108', version: 'draft' }] });
+    expect(entries[1]!.open).toEqual({ assets: [{ asset: A, dandiset: '000108', version: 'draft', path: 'sub-M1/a.ome.zarr' }] });
+  });
+  it('is the open image by the asset or the path, plane by plane', () => {
+    const B = A.replace(/1/g, '2');
+    const e = read(
+      entry(),
+      entry({
+        id: 's',
+        open: {
+          assets: [
+            { asset: A, path: 'a' },
+            { asset: B, path: '../b' },
+          ],
+        },
+      }),
+    ).entries;
+    const at = (asset: string, path: string) => ({ asset, path });
+    expect([isOpen(e[0], [at(A, 'moved')]), isOpen(e[0], [at(B, 'sub-M1/a.ome.zarr')]), isOpen(e[0], [at(B, 'x')])]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect([isOpen(e[1], [at(B, 'a'), at(B, 'b')]), isOpen(e[1], [at(B, 'b'), at(A, 'a')]), isOpen(e[1], [at(A, 'a')])]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(isOpen(undefined, [])).toBe(false);
   });
   it('drops what does not check out, and counts it', () => {
     const bad = [

@@ -47,6 +47,8 @@ const S = [
   ['dark_DF.ome.zarr', { axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: dim }],
   // 0.6 files that also put a slide into the space of another image: nearly as it is, and turned by 90 degrees
   ...[['linked_BF', [[1, 0, 0, 0], [0, 1.02, -0.05, 90], [0, 0.05, 0.99, -40]]], ['quarter_BF', [[1, 0, 0, 0], [0, 0.01, -1, 300], [0, 1, 0.01, 20]]]].map(([n, affine]) => [`${n}.ome.zarr`, { version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: slide(1), into: { name: 'other', affine } }]),
+  // one shard for each level, 1200 parts and more than its level needs, that is 1.8 GB by its index, which stands first
+  ['whole_BF.ome.zarr', { version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 16, 16], shard: [1, 30, 40], scale: [1, 0.5, 0.5], levels: 3, value: slide(2), gap: 1.8e9 }],
   ['bad_plain.zarr', new Map([['zarr.json', Buffer.from('{"zarr_format":3,"node_type":"array","shape":[4,4]}')]])],
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
@@ -108,7 +110,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /24 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /25 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -157,7 +159,7 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 24 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 25 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };
@@ -191,6 +193,21 @@ for (const n of ['linked_BF', 'quarter_BF']) {
 await openOne(A, 'two_SPIM'); U = await up(A, 'two_SPIM'); I = await info(A); const two = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls)); check('two channels, each with its brightness', U.wait && !U.fail && !I.rgb && two.length === 2 && two[0].value.range[1] < 200 && two[1].value.range[0] > 900, JSON.stringify([U, two]));
 // 16-bit stains in red, green and blue are no color photo
 await openOne(A, 'stains_FLUO'); U = await up(A, 'stains_FLUO'); const lit = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls.value.range)); check('three 16-bit stains have a brightness each', U.wait && !U.fail && lit.length === 3 && lit.every((r, c) => r[0] >= 100 + 200 * c && r[1] <= 164 + 200 * c), JSON.stringify([U, lit])); { const c = await seen(A, 60, 30); check('   and are on screen, not black', c.every((v) => v > 180), c.join()); }
+// one very large shard for each level: only the index and the parts in view are asked for
+await openOne(A, 'whole_BF'); U = await up(A, 'whole_BF'); I = await info(A); check('a slide with one shard for each level opens', U.wait && !U.fail && I.size.join() === '1,480,640', JSON.stringify([U, I]));
+for (const l of [2, 1, 0]) { const pts = [[100, 100], [600, 440]], got = await held(A, pts.map((q) => [...q, 0]), 2 ** l * 1.05, l), want = pts.map(([x, y]) => at(slide(2), x, y)); check(`   level ${l}: its colors`, got.every((g, i) => g && near(g, want[i], 1)), JSON.stringify([got, want])); }
+// a slide whose metadata were changed in the archive (issue #320): the same Zarr id and pixels, another asset id, size and checksum. A link, a
+// project file and exported labels made before still open and lie where they were, and the page says that the image has changed
+{ await openOne(A, 's1_stain-Nissl'); await up(A, 's1_stain-Nissl'); await seen(A, 200, 160, 0, 0.5); await draw(A, 60); const was = await shapes(A), one = await info(A), link5 = await A.evaluate(() => window.__shell.shareUrl()), labels = await A.evaluate(() => window.__shell.hook().trace.exportJson());
+  const [d5] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), F5 = path.join(SHOTS, 'open_zarr_05.allineate.zip'); await d5.saveAs(F5);
+  const note = async (p) => { await sleep(500); return (await p.isHidden('#imagenote')) ? '' : p.textContent('#imagenote span'); }, drawn = (p) => p.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 180000 }).catch(() => {}), CHANGED = /has changed on DANDI since the view was saved/;
+  { const B = await fresh(link5); await up(B, 's1_stain-Nissl'); check('nothing is said about an image that is as it was', !CHANGED.test(await note(B)), await note(B)); await B.context().close(); }
+  const f = find('s1_stain-Nissl'), before = { ...f }; Object.assign(f, { asset_id: 'ee000000-0000-4000-8000-0000000000ee', size: f.size + 500, store: makeZarr({ version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], shard: [1, 4, 5], scale: [1, 0.5, 0.5], levels: 3, value: slide(0), into: { name: 'other', affine: [[1, 0, 0, 0], [0, 1.02, -0.05, 90], [0, 0.05, 0.99, -40]] } }) }); stores.set(f.zarr, f.store);
+  const same = async (p, what, kept) => { const u = await up(p, 's1_stain-Nissl'); await drawn(p); const E = await shapes(p), i = await info(p); check(`${what} opens the slide after its metadata changed from 0.5 to 0.6`, u.wait && !u.fail && /0\.6/.test(i.format) && /0\.5/.test(one.format) && i.id === one.id, JSON.stringify([u, i.format])); check('   its outline lies where it was', E.at[0]?.join() === was.at[0].join() && E.vol.asset === was.vol.asset && (E.vol.content === was.vol.content) === !!kept, JSON.stringify([was, E])); check('   the page says that the image has changed', CHANGED.test(await note(p)), await note(p)); check('   its color', ...(await color(p, 40, 40, 0, at(slide(0), 40, 40)))); };
+  { const B = await fresh(link5); await same(B, 'a link'); await shot(B, 'changed'); const again = await B.evaluate(() => window.__shell.shareUrl()); await B.context().close(); const C2 = await fresh(again); await up(C2, 's1_stain-Nissl'); check('a new link from there says nothing more', !CHANGED.test(await note(C2)), await note(C2)); await C2.evaluate(() => window.__shell.hook().trace.clear()); const r = await C2.evaluate((t) => window.__shell.hook().trace.loadJson(t), labels); check('labels exported before load on it, with a word about the change', r.changed && r.outlines + r.blocks > 0, JSON.stringify(r)); await C2.context().close(); }
+  { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes && document.getElementById('proj-load'), null, { timeout: 120000 }); await B.setInputFiles('#proj-load', F5); await same(B, 'a project file', true);   // its labels still say what they were made on
+    await B.context().close(); }
+  Object.assign(f, before); stores.set(f.zarr, f.store); await A.evaluate(() => window.__shell.hook().trace.clear()); }
 // JPEG XL
 await openOne(A, 'j1_BF', 'j2_BF'); await size(A); U = await up(A, 'j1_'); check('slides in JPEG XL', U.wait && !U.fail, JSON.stringify(U)); for (const [x, y, z] of [[20, 40, 0], [120, 70, 1]]) { await go(A, z); check(`   their color at ${x}, ${y}`, ...(await color(A, x, y, z, [(3 * x + y) & 255, (5 * y) & 255, x ^ y]))); }
 
