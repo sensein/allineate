@@ -1,20 +1,36 @@
-// "Open data" (issue #269): a person names a public dandiset, an asset or a link, or picks from the images of a dandiset, puts several in
-// an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
+// "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
+// images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
-import type { CollectionItem, FileRef, VolumeInfo } from '@hwseg/core';
-import { Reader, type ImageHandle, type OpenedInfo } from '@hwseg/readers';
+import type { Collection, CollectionItem, FileRef, PlaneInfo, VolumeInfo } from '@hwseg/core';
+import { Reader, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
 import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
-import { describe, filesOfSpec, readSpec, renamedPlanes } from './image-spec.js';
+import { inStackOrder, withFacts, type Facts } from './facts.js';
+import { factsEditor } from './facts-ui.js';
+import {
+  FolderCollection,
+  findAgain,
+  folderOfFiles,
+  folderOfHandle,
+  goneText,
+  renamedText,
+  sameFiles,
+  type DirHandle,
+  type Folder,
+} from './folder.js';
+import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
+import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
-export { describe, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
+export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 
 export interface ShownImage {
   info: VolumeInfo;
   files: FileRef[];
   windows: [number, number][];
+  /** the files themselves, when they are on the computer */
+  local?: readonly File[];
   /** what the person should know about a link or project file that names the image */
   say?: string;
 }
@@ -23,6 +39,8 @@ export interface OpenDataOptions {
   /** put the image on screen; resolves once it is there, null when the person stayed with the view before */
   show(image: ShownImage): Promise<unknown>;
   log(message: string, kind?: 'info' | 'error'): void;
+  /** asks before what the person typed is dropped; true: go on */
+  ask?(why: string, what: string[]): Promise<boolean | null>;
   worker?: () => Worker;
   get?: Get;
   /** facts beside the archive (demo/open-data.json); by default read from the site */
@@ -36,12 +54,15 @@ const mb = (n: number) =>
       ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`
       : `${Math.max(1, Math.round(n / 1e3))} KB`;
 const inputOf = (f: FileRef) => ({ name: f.name, size: f.size, url: f.url! });
-const THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6 };
+/** largest files that get a small picture: from the archive (they are loaded for it), and from the computer */
+const THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 200e6 };
+type Item = CollectionItem & { size?: number };
 
 /** The answers of the panel about an image. */
 export interface Said {
   voxel: VolumeInfo['voxel'];
   shape: VolumeInfo['shape'];
+  planes?: PlaneInfo[];
 }
 
 export function installOpenData(o: OpenDataOptions) {
@@ -50,6 +71,7 @@ export function installOpenData(o: OpenDataOptions) {
   const start = o.worker ?? (() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' }));
   const reader = new Reader(start);
   const thumbs = new Reader(start); // its own worker: a large image being opened does not hold up the list
+  const checker = new Reader(start);
   let handle: ImageHandle | null = null;
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
@@ -87,28 +109,40 @@ export function installOpenData(o: OpenDataOptions) {
     g.putImageData(img, 0, 0);
     return small(c, nx, ny, px);
   }
-  const thumbnail = async (i: DandiItem, px: number, signal?: AbortSignal): Promise<Blob | null> => {
-    const jpeg = i.props.format === 'JPEG';
-    if (i.size > (jpeg || i.props.format === 'PNG' ? THUMB.bytes : THUMB.tiffBytes)) return null;
+  /** the small picture of a file; `key`: what stands for its digest, which the list does not need */
+  async function picture(f: Input, format: unknown, key: string, px: number, signal?: AbortSignal): Promise<Blob | null> {
+    const remote = 'url' in f;
+    const jpeg = format === 'JPEG';
+    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === 'PNG' ? THUMB.bytes : THUMB.tiffBytes)) return null;
     if (jpeg) {
       // the browser's own decoder: exact values do not matter here, and it is many times faster. It turns photos as the camera noted
-      const r = await fetch(i.url, signal ? { signal } : {});
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const m = await createImageBitmap(await r.blob());
+      let b: Blob;
+      if (remote) {
+        const r = await fetch(f.url, signal ? { signal } : {});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        b = await r.blob();
+      } else b = f;
+      const m = await createImageBitmap(b);
       try {
         return await small(m, m.width, m.height, px);
       } finally {
         m.close();
       }
     }
-    const im = await thumbs.open([{ name: i.name, size: i.size, url: i.url }], {
-      known: [{ name: i.name, size: i.size, digest: `list:${i.id}` }],
-    });
+    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
     try {
       return await drawn(im, px);
     } finally {
       im.close();
     }
+  }
+  const thumbnail = (i: DandiItem, px: number, signal?: AbortSignal) =>
+    picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  let checking: (text: string) => void = () => {};
+  const tools = {
+    fingerprint: (f: File) => checker.fingerprint(f),
+    thumbnail: (f: File, format: unknown, px: number, signal?: AbortSignal) => picture(f, format, f.name, px, signal),
+    progress: (n: number, of: number) => checking(`Checking the files: ${n} of ${of}…`),
   };
 
   // ------------------------------------------------------------ the dialog
@@ -135,13 +169,34 @@ export function installOpenData(o: OpenDataOptions) {
       examples.append(i ? ' · ' : '', b);
     });
   });
+  const kept = h('span', { id: 'od-kept' });
+  const canKeep = typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+  const folderBox = h(
+    'section',
+    { id: 'od-folder' },
+    h(
+      'div',
+      { className: 'od-row' },
+      h('span', {}, 'Or images on this computer: '),
+      h('button', { type: 'button', id: 'od-pick', onclick: () => void pickFolder(readFolder) }, 'Choose a folder…'),
+      kept,
+    ),
+    h(
+      'p',
+      { className: 'od-note' },
+      'The files stay on this computer. Nothing is uploaded.' +
+        (canKeep
+          ? ''
+          : ' Your browser may call it an upload: that only lets this page read the files, and you choose the folder again next time.'),
+    ),
+  );
   const listBox = h('section', { id: 'od-list', hidden: true });
   const about = h('section', { id: 'od-about', hidden: true });
   const close = h('button', { type: 'button', id: 'od-close', 'aria-label': 'Close' }, 'Close');
   const dlg = h('dialog', { id: 'opendata', 'aria-labelledby': 'od-title' });
   dlg.append(
     h('header', {}, h('h2', { id: 'od-title' }, 'Open data'), close),
-    h('div', { className: 'od-body' }, form, examples, say, listBox, about),
+    h('div', { className: 'od-body' }, form, examples, folderBox, say, listBox, about),
   );
   doc.body.append(dlg);
   close.onclick = () => dlg.close();
@@ -152,66 +207,265 @@ export function installOpenData(o: OpenDataOptions) {
   };
   dlg.addEventListener('close', () => {
     stop();
+    closed?.();
     if (!about.hidden) leaveAbout();
   });
   form.onsubmit = (e) => {
     e.preventDefault();
     void look();
   };
+  /** a project waits for its folder: called when the person closes the dialog */
+  let closed: (() => void) | null = null;
   const tell = (text: string, bad = false) => {
     say.textContent = text;
     say.className = bad ? 'od-bad' : '';
   };
 
   // ------------------------------------------------------------ the list of a dandiset's images
-  let collection: DandiCollection | null = null;
-  let items: DandiItem[] = [];
-  let picked: DandiItem[] = [];
+  let collection: DandiCollection | FolderCollection | null = null;
+  let items: Item[] = [];
+  let picked: Item[] = [];
+  /** what the person said about an image, by its id; the rest comes from its name */
+  let said = new Map<string, Facts>();
+  /** the images for which it is held in the list only: not in a remembered folder or a project file */
+  let unkept = new Set<string>();
+  /** stands for the list: another folder or dandiset is another one, the same folder chosen again is the same */
+  let listKey = {};
+  /** which images of which list an opened image was made of, by its id */
+  const madeOf = new Map<string, { list: object; ids: string[] }>();
+  /** names that several images of the list have: these are shown with their folder */
+  let twice = new Set<string>();
+  const label = (i: Item) => (twice.has(i.name) ? i.path : i.name);
+  let keptKey: number | null = null;
+  let dir: DirHandle | null = null;
   let sort: string | null = null;
   let reverse = false;
   let filter = '';
   const SHOW = 200;
+  const PICK = 500;
   let more = SHOW;
 
-  async function look() {
-    const t = parseTarget(input.value);
-    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
+  const factsOf = (i: Item): Facts => {
+    const { section, sample, contrast, position } = i.props;
+    const s = section ?? sample;
+    return {
+      ...(s !== undefined ? { section: String(s) } : {}),
+      ...(contrast !== undefined ? { contrast: String(contrast) } : {}),
+      ...(typeof position === 'number' ? { position } : {}),
+      ...said.get(i.id),
+    };
+  };
+  /** what would be lost with the list, in words */
+  const lost = (): string[] =>
+    unkept.size
+      ? [
+          `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ` +
+            `${dir ? '"Remember this folder", or ' : ''}"Save project" once the images are open)`,
+        ]
+      : [];
+  /** another list replaces this one: asks first when the person would lose what they typed */
+  const mayReplace = async () => !unkept.size || !o.ask || !!(await o.ask('Another list replaces this one. Not saved:', lost()));
+  function begin(): AbortController {
     stop();
-    const mine = (busy = new AbortController());
+    busy = new AbortController();
     listBox.hidden = about.hidden = true;
     search.value = filter = '';
     items = [];
     picked = [];
+    said = new Map();
+    unkept = new Set();
+    listKey = {};
+    collection = dir = keptKey = null;
     forgetRows();
     more = SHOW;
+    return busy;
+  }
+  /** the images of the collection as they are found; false when something else was asked for meanwhile */
+  async function list(c: Collection, mine: AbortController): Promise<boolean> {
+    listBox.hidden = false;
+    renderList();
+    for await (const part of c.items(mine.signal)) {
+      if (mine.signal.aborted) return false;
+      items.push(...part.items);
+      const { total } = part;
+      if (part.items.length) renderList();
+      tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ''} images…`);
+    }
+    return !mine.signal.aborted;
+  }
+  const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
+
+  async function look() {
+    const t = parseTarget(input.value);
+    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
+    if (!(await mayReplace())) return;
+    const mine = begin();
+    keepBox.hidden = furtherButton.hidden = true;
     tell('Asking the archive…');
     try {
       const r = await openTarget(t, get, thumbnail);
       if (mine.signal.aborted) return;
-      collection = r.collection;
+      const c = r.collection;
+      collection = c;
       if (r.item) return void (await examine([r.item]));
-      if (!collection) return;
-      listBox.hidden = false;
-      let total: number | undefined;
-      for await (const part of collection.items(mine.signal)) {
-        if (mine.signal.aborted) return;
-        items.push(...part.items);
-        total = part.total;
-        if (part.items.length) renderList();
-        tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ''} images…`);
-      }
-      const { info } = collection;
+      if (!c || !(await list(c, mine))) return;
+      const { info } = c;
       tell(
-        `${items.length} image${items.length === 1 ? '' : 's'} in dandiset ${info.id} (${info.version}), ${info.title}` +
+        `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
           (info.license ? `. License: ${info.license}` : ''),
       );
       if (!items.length)
-        tell(
-          `Dandiset ${info.id} has no TIFF, PNG or JPEG images${collection.under ? ` in ${collection.under}` : ''}. OME-Zarr and NIfTI come later.`,
-          true,
-        );
+        tell(`Dandiset ${info.id} has no TIFF, PNG or JPEG images${c.under ? ` in ${c.under}` : ''}. OME-Zarr and NIfTI come later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
+    }
+  }
+
+  // ------------------------------------------------------------ a folder on the computer
+  type Chosen = (folder: Folder, handle: DirHandle | null, before?: KeptFolder) => Promise<void>;
+  const filesInput = h('input', { type: 'file', id: 'od-files', hidden: true, multiple: true });
+  filesInput.webkitdirectory = true;
+  dlg.append(filesInput);
+  /** the browser's own dialog; every call comes from a click, as the browser asks */
+  async function pickFolder(then: Chosen) {
+    if (!canKeep) {
+      filesInput.value = '';
+      filesInput.onchange = () => {
+        const f = [...(filesInput.files ?? [])];
+        if (f.length) void then(folderOfFiles(f), null);
+        else tell('The folder has no files.', true);
+      };
+      return filesInput.click();
+    }
+    const pick = (window as unknown as { showDirectoryPicker(o: object): Promise<DirHandle> }).showDirectoryPicker;
+    try {
+      const d = await pick.call(window, { id: 'images', mode: 'read' });
+      await then(folderOfHandle(d), d);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') tell(`The folder cannot be opened: ${(e as Error).message}`, true);
+    }
+  }
+  async function openKept(k: KeptFolder, then: Chosen) {
+    try {
+      const ok = (await k.handle.queryPermission?.({ mode: 'read' })) ?? 'granted';
+      if (ok !== 'granted' && (await k.handle.requestPermission?.({ mode: 'read' })) !== 'granted')
+        return tell(`The browser does not let this page read "${k.name}".`, true);
+      await then(folderOfHandle(k.handle), k.handle, k);
+    } catch (e) {
+      tell(goneText(e, k.name) ?? `"${k.name}" cannot be opened: ${(e as Error).message}`, true);
+    }
+  }
+  /** buttons for the folders of earlier visits; `only`: those with this name */
+  async function showKept(into: HTMLElement, then: Chosen, only?: string) {
+    const l = canKeep ? (await keptFolders()).filter((k) => only === undefined || k.name === only) : [];
+    into.replaceChildren(
+      ...l.flatMap((k) => [
+        h('button', { type: 'button', className: 'od-again', onclick: () => void openKept(k, then) }, `Open "${k.name}" again`),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'od-link',
+            'aria-label': `Forget the folder ${k.name}`,
+            onclick: () => {
+              if (k.key === keptKey) {
+                keptKey = null;
+                keepTick.checked = false;
+                unkept = new Set(said.keys());
+              }
+              void forgetFolder(k.key).then(() => showKept(into, then, only));
+            },
+          },
+          'forget',
+        ),
+      ]),
+    );
+  }
+  /** the folder of the list chosen again (a folder input gives no handle to compare: then most of its files have to be the same) */
+  async function isSame(folder: Folder, handle_: DirHandle | null): Promise<boolean> {
+    if (!(collection instanceof FolderCollection)) return false;
+    if (handle_ && dir) return (await dir.isSameEntry?.(handle_).catch(() => false)) ?? false;
+    return !handle_ && !dir && sameFiles(collection.folder, folder, items);
+  }
+  const readFolder: Chosen = async (folder, handle_, given) => {
+    const before = given ?? (handle_ ? await keptAs(handle_) : undefined);
+    const again = await isSame(folder, handle_);
+    if (!again && !(await mayReplace())) return;
+    const held = again ? { said, unkept, listKey } : null; // what was said stays, by path
+    const mine = begin();
+    const c = new FolderCollection(folder, tools);
+    collection = c;
+    dir = handle_;
+    keptKey = before?.key ?? null;
+    said = new Map([...(before?.facts ?? []), ...(held?.said ?? [])]);
+    if (held) ({ unkept, listKey } = held);
+    keepTick.checked = !!before;
+    keepBox.hidden = !handle_;
+    if (before && held) void keep();
+    await readOn(c, mine);
+  };
+  void showKept(kept, readFolder);
+  async function readOn(c: FolderCollection, mine: AbortController) {
+    furtherButton.hidden = true;
+    tell(`Reading the names in "${c.title}"…`);
+    try {
+      if (!(await list(c, mine))) return;
+      furtherButton.hidden = !c.more;
+      const others = c.othersText();
+      const rest = others ? ` ${others}` : '';
+      const looked = c.more ? ` The first ${c.seen} files were looked at.` : '';
+      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
+      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
+    } catch (e) {
+      if (!mine.signal.aborted) tell(goneText(e, c.title) ?? `The folder cannot be read: ${(e as Error).message}`, true);
+    }
+  }
+  const furtherButton = h(
+    'button',
+    {
+      type: 'button',
+      id: 'od-further',
+      hidden: true,
+      onclick: () => {
+        stop();
+        if (collection instanceof FolderCollection) void readOn(collection, (busy = new AbortController()));
+      },
+    },
+    'Look at more files',
+  );
+  const keepTick: HTMLInputElement = h('input', { type: 'checkbox', id: 'od-keep', onchange: () => void keep(true) });
+  const keepBox = h(
+    'div',
+    { id: 'od-keepbox', hidden: true },
+    h('label', { className: 'od-check' }, keepTick, 'Remember this folder and its sections in this browser'),
+    h(
+      'p',
+      { className: 'od-note' },
+      'Other pages on sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data.',
+    ),
+  );
+  /** keeps the folder with what was said about its images, when the person asked for it */
+  async function keep(changed = false) {
+    try {
+      if (keepTick.checked && dir) {
+        const list = listKey;
+        const d = dir;
+        const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
+        if (list !== listKey) return; // another list meanwhile
+        keptKey = key;
+        const now = [...said];
+        await keepFolder({ key, name: d.name, handle: d, facts: now });
+        if (list === listKey) for (const [k, f] of now) if (said.get(k) === f) unkept.delete(k);
+      } else if (changed && keptKey !== null) {
+        const k = keptKey;
+        keptKey = null;
+        unkept = new Set(said.keys());
+        await forgetFolder(k);
+      }
+      if (changed) await showKept(kept, readFolder);
+    } catch (e) {
+      keepTick.checked = false;
+      tell(`This browser cannot remember the folder (${(e as Error).message}).`, true);
     }
   }
 
@@ -226,7 +480,17 @@ export function installOpenData(o: OpenDataOptions) {
   const back = h('input', { type: 'checkbox', id: 'od-reverse', onchange: () => ((reverse = back.checked), renderRows()) });
   const all = h(
     'button',
-    { type: 'button', id: 'od-all', onclick: () => ((picked = picked.length ? [] : shownItems().slice(0, 500)), renderRows()) },
+    {
+      type: 'button',
+      id: 'od-all',
+      onclick: () => {
+        const list = shownItems();
+        const none = picked.length > 0;
+        picked = none ? [] : list.slice(0, PICK);
+        renderRows();
+        if (!none && list.length > PICK) tell(`The first ${PICK} of ${list.length} images are picked: "Pick all shown" stops there.`);
+      },
+    },
     'Pick all shown',
   );
   const openButton = h(
@@ -234,6 +498,24 @@ export function installOpenData(o: OpenDataOptions) {
     { type: 'button', id: 'od-open', className: 'od-primary', onclick: () => void examine(inListOrder(picked)) },
     'Open',
   );
+  const facts = factsEditor({
+    id: 'od',
+    rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
+    get: (k) => {
+      const i = items.find((x) => x.id === k);
+      return i ? factsOf(i) : {};
+    },
+    set(changes) {
+      for (const [k, f] of changes) {
+        said.set(k, f);
+        unkept.add(k);
+      }
+      // a stack is put together by section or position once these are known
+      if (!sort) sort = [...changes.values()].every((f) => f.position !== undefined) ? 'position' : changes.size > 1 ? 'section' : null;
+      renderList();
+      void keep();
+    },
+  });
   const rows = h('ol', { id: 'od-rows' });
   const moreButton = h(
     'button',
@@ -243,34 +525,49 @@ export function installOpenData(o: OpenDataOptions) {
   listBox.append(
     h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
     h('p', { className: 'od-note' }, 'Pick one image, or several to open them as one stack in the order of the list.'),
+    facts.element,
     rows,
-    moreButton,
+    h('div', { className: 'od-row' }, moreButton, furtherButton),
+    keepBox,
   );
 
-  const shownItems = () => {
-    const l = ordered(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items, sort);
-    return reverse ? l.reverse() : l;
+  const inOrder = (l: readonly Item[]): Item[] => {
+    const o =
+      sort === 'section' || sort === 'position' || sort === 'contrast'
+        ? inStackOrder(
+            l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
+            sort,
+          ).map((x) => x.i)
+        : ordered(l, sort);
+    return reverse ? o.reverse() : o;
   };
-  const inListOrder = (p: readonly DandiItem[]) => {
-    const l = ordered(p, sort);
-    return reverse ? l.reverse() : l;
-  };
+  const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
+  const inListOrder = inOrder;
   function renderList() {
-    const have = (collection?.properties ?? []).filter((p) => new Set(items.map((i) => i.props[p.key])).size > 1);
-    const was = sorting.value;
+    const names = new Set<string>();
+    twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
+    const f = items.map(factsOf);
+    const value = (n: number, key: string) =>
+      key === 'section' || key === 'position' || key === 'contrast' ? f[n]![key] : items[n]!.props[key];
+    // sections that are only the samples under another name are offered once
+    const own = items.some((i) => i.props.section !== undefined || said.has(i.id));
+    const have = (collection?.properties ?? []).filter(
+      (p) => (p.key !== 'section' || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1,
+    );
     sorting.replaceChildren(
       h('option', { value: '' }, 'order: name'),
       ...have.map((p) => h('option', { value: p.key }, `order: ${p.label.toLowerCase()}`)),
     );
-    sorting.value = have.some((p) => p.key === was) ? was : '';
+    if (!have.some((p) => p.key === sort)) sort = null;
+    sorting.value = sort ?? '';
     renderRows();
   }
   /** the row of each image, made once: a list that arrives in parts, or is put in another order, keeps the rows and their pictures */
   const made = new Map<string, HTMLLIElement>();
   const box = (li: Element) => li.querySelector('input')!;
   // the rows on screen without a picture, in the order they came into view; one picture is made at a time
-  const wanted = new Map<Element, DandiItem>();
-  const waiting = new Map<Element, DandiItem>();
+  const wanted = new Map<Element, Item>();
+  const waiting = new Map<Element, Item>();
   const watch = new IntersectionObserver(
     (seen) => {
       for (const { target, isIntersecting } of seen) {
@@ -287,7 +584,7 @@ export function installOpenData(o: OpenDataOptions) {
     if (drawing) return;
     drawing = true;
     for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
-      const [c, i] = e as [HTMLCanvasElement, DandiItem];
+      const [c, i] = e as [HTMLCanvasElement, Item];
       wanted.delete(c);
       waiting.delete(c);
       watch.unobserve(c);
@@ -295,25 +592,29 @@ export function installOpenData(o: OpenDataOptions) {
     }
     drawing = false;
   }
-  function rowOf(i: DandiItem): HTMLLIElement {
-    const c = h('canvas', { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, 'aria-hidden': 'true' });
-    waiting.set(c, i);
-    watch.observe(c);
-    const facts = [
-      i.props.contrast,
-      i.props.sample !== undefined ? `sample ${i.props.sample}` : '',
+  const factText = (i: Item) => {
+    const f = factsOf(i);
+    return [
+      f.section !== undefined ? `section ${f.section}` : '',
+      f.contrast,
+      f.position !== undefined ? `at ${f.position} µm` : '',
       i.props.acquisition,
       i.props.format,
-      mb(i.size),
+      i.size !== undefined ? mb(i.size) : '',
     ]
       .filter(Boolean)
       .join(' · ');
+  };
+  function rowOf(i: Item): HTMLLIElement {
+    const c = h('canvas', { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, 'aria-hidden': 'true' });
+    waiting.set(c, i);
+    watch.observe(c);
     const tick: HTMLInputElement = h('input', {
       type: 'checkbox',
       'aria-label': `Pick ${i.name}`,
       onchange: () => pick(i, tick.checked),
     });
-    return h('li', {}, h('label', {}, tick, c, h('span', { className: 'od-name', title: i.path }, i.name, h('small', {}, facts))));
+    return h('li', {}, h('label', {}, tick, c, h('span', { className: 'od-name', title: i.path }, i.name, h('small', {}))));
   }
   function forgetRows() {
     watch.disconnect();
@@ -329,14 +630,17 @@ export function installOpenData(o: OpenDataOptions) {
         if (!li) made.set(i.id, (li = rowOf(i)));
         box(li).checked = on.has(i);
         li.className = on.has(i) ? 'on' : '';
+        li.querySelector('small')!.textContent = factText(i);
+        li.querySelector('.od-name')!.firstChild!.nodeValue = label(i);
         return li;
       }),
     );
     moreButton.hidden = list.length <= more;
     moreButton.textContent = `Show more (${list.length - more} left)`;
+    facts.refresh();
     count();
   }
-  async function paint(c: HTMLCanvasElement, i: DandiItem) {
+  async function paint(c: HTMLCanvasElement, i: Item) {
     const g = c.getContext('2d')!;
     let why = 'the file is too large for a small picture';
     try {
@@ -356,10 +660,11 @@ export function installOpenData(o: OpenDataOptions) {
     g.textAlign = 'center';
     g.fillText('no preview', THUMB.px / 2, THUMB.px / 2 + 4);
   }
-  function pick(i: DandiItem, on: boolean) {
+  function pick(i: Item, on: boolean) {
     picked = on ? [...picked, i] : picked.filter((x) => x !== i);
     const li = made.get(i.id);
     if (li) li.className = on ? 'on' : '';
+    facts.refresh();
     count();
   }
   function count() {
@@ -374,6 +679,7 @@ export function installOpenData(o: OpenDataOptions) {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
+    checking = (t) => !mine.signal.aborted && tell(t);
     tell(list.length > 1 ? `Reading the headers of ${list.length} files…` : `Reading ${list[0]!.name}…`);
     try {
       const c = collection;
@@ -385,7 +691,8 @@ export function installOpenData(o: OpenDataOptions) {
             voxel: [null, null, null] as VolumeInfo['voxel'],
           };
       if (mine.signal.aborted) return;
-      const im = await reader.open(r.files.map(inputOf), { known: r.files });
+      const local = 'local' in r ? r.local : undefined;
+      const im = await reader.open(local ? [...local] : r.files.map(inputOf), { known: r.files });
       if (mine.signal.aborted) return im.close();
       const { voxel: v } = im.info;
       // the file itself first, then its side file
@@ -400,7 +707,11 @@ export function installOpenData(o: OpenDataOptions) {
         [voxel[1], voxel[2]] = k.um;
         from = `Not in the file: ${k.how}.`;
       } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
-      const info = describe(im.info, { voxel, planes: r.planes });
+      const planes = withFacts(
+        r.planes,
+        list.map((i) => said.get(i.id)),
+      );
+      const info = describe(im.info, { voxel, planes });
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = 'thickness' in r ? r.thickness : undefined;
       const complete =
@@ -411,26 +722,29 @@ export function installOpenData(o: OpenDataOptions) {
         !im.opened.times;
       handle?.close();
       handle = im;
-      if (complete) return void (await put(info, r.files));
+      if (c) madeOf.set(info.id, { list: listKey, ids: list.map((i) => i.id) });
+      if (complete) return void (await put(info, r.files, local));
       tell('');
-      ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (said) => {
-        await put(describe(info, said), r.files);
+      ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
+        await put(describe(info, answer), r.files, local);
       });
     } catch (e) {
-      if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
+      const c = collection;
+      if (!mine.signal.aborted) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[]) {
+  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[]) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     dlg.close();
-    await o.show({ info, files, windows });
+    await o.show({ info, files, windows, ...(local ? { local } : {}) });
   }
 
   let answered: ((s: Said | null) => void) | null = null;
   function leaveAbout() {
     about.hidden = true;
-    form.hidden = examples.hidden = false;
+    form.hidden = examples.hidden = folderBox.hidden = false;
+    if (items.length) listBox.hidden = false;
     dlg.classList.remove('od-asking');
     const a = answered;
     answered = null;
@@ -513,6 +827,27 @@ export function installOpenData(o: OpenDataOptions) {
           h('label', { className: 'od-check' }, aligned, 'one aligned volume: it can also be cut across'),
         ),
       );
+    // sections and contrasts can be corrected on the image on screen too; the order of the planes is part of the image and stays
+    let planes: PlaneInfo[] | null = null;
+    if (stack && known.again) {
+      const now = Array.from({ length: info.size[0] }, (_, z): PlaneInfo => ({ ...info.planes?.[z] }));
+      const same = new Set(now.map((p) => p.name)).size < now.length;
+      const list = now.map((p, z) => {
+        const path = planePath(info, z) ?? p.name ?? '';
+        return { key: String(z), name: `${z + 1}. ${(same && path) || p.name || 'plane'}`, path };
+      });
+      const editor = factsEditor({
+        id: 'od-this',
+        rows: () => list,
+        get: (k) => now[Number(k)]!,
+        set(changes) {
+          for (const [k, v] of changes) now[Number(k)] = { ...now[Number(k)], ...v } as PlaneInfo;
+          planes = now;
+          editor.refresh();
+        },
+      });
+      f.append(editor.element);
+    }
     if (info.notes.length) f.append(h('ul', { className: 'od-note' }, ...info.notes.map((n) => h('li', {}, n))));
     f.append(
       h(
@@ -543,21 +878,105 @@ export function installOpenData(o: OpenDataOptions) {
       const y = uneven ? (positive(py.value) ?? x) : x;
       open.disabled = true;
       answered = null;
-      void then({ voxel: [stack ? d : z0, y, x], shape: !stack ? 'plane' : aligned.checked ? 'volume' : 'sections' }).catch(
-        (err: Error) => {
-          open.disabled = false;
-          tell(err.message, true);
-        },
-      );
+      void then({
+        voxel: [stack ? d : z0, y, x],
+        shape: !stack ? 'plane' : aligned.checked ? 'volume' : 'sections',
+        ...(planes ? { planes } : {}),
+      }).catch((err: Error) => {
+        open.disabled = false;
+        tell(err.message, true);
+      });
     };
     label();
     listBox.hidden = true;
-    form.hidden = examples.hidden = true;
+    form.hidden = examples.hidden = folderBox.hidden = true;
     dlg.classList.add('od-asking');
     about.replaceChildren(f);
     about.hidden = false;
     px.focus();
     px.select();
+  }
+
+  async function shownFrom(s: ImageSpec, files: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
+    const im = await reader.open(local ? [...local] : files.map(inputOf), { ...s.options, known: files });
+    if (im.info.id !== s.id) {
+      im.close();
+      throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
+    }
+    handle?.close();
+    handle = im;
+    const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
+    const n = renamedPlanes(s, files);
+    const one = n === 1;
+    const other = n
+      ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`
+      : '';
+    const text = [note, other].filter(Boolean).join(' ');
+    const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    return {
+      info,
+      files,
+      windows,
+      ...(local ? { local } : {}),
+      ...(text ? { say: text } : {}),
+    };
+  }
+  /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
+  function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+    const want = localFiles(s)!;
+    const name = s.folder ?? 'folder';
+    return new Promise((res) => {
+      const end = (im: ShownImage | null) => {
+        closed = null;
+        res(im);
+        if (dlg.open) dlg.close(); // its close event puts the dialog back
+      };
+      closed = () => end(null);
+      const then: Chosen = async (folder) => {
+        checking = (t) => closed && tell(t);
+        tell('Looking for the files…');
+        try {
+          const found = await findAgain(want, folder, tools);
+          const local = found.files;
+          const files = want.map((w, i): FileRef => ({
+            name: local[i]!.name,
+            size: w.size,
+            digest: w.digest,
+            local: { folder: folder.name, path: found.paths[i]! },
+          }));
+          const im = await shownFrom(s, files, local, renamedText(found.renamed));
+          if (closed) end(im);
+        } catch (e) {
+          tell(goneText(e, folder.name) ?? `${(e as Error).message}. Choose another folder, or close this.`, true);
+        }
+      };
+      const again = h('span', {});
+      void showKept(again, then, name);
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h('h3', {}, `Where is the folder "${name}"?`),
+        h(
+          'p',
+          {},
+          `The project shows ${imagesText(want.length)} from a folder on a computer, such as ${want[0]!.path}. The images are not in the project file. ` +
+            'Choose the folder, and the page checks that they are the same files.',
+        ),
+        h(
+          'div',
+          { className: 'od-row' },
+          again,
+          h(
+            'button',
+            { type: 'button', id: 'od-pick-again', className: 'od-primary', onclick: () => void pickFolder(then) },
+            'Choose the folder…',
+          ),
+        ),
+      );
+      dlg.classList.add('od-asking');
+      about.hidden = false;
+      tell('');
+      if (!dlg.open) dlg.showModal();
+    });
   }
 
   return {
@@ -584,28 +1003,44 @@ export function installOpenData(o: OpenDataOptions) {
         answered = res;
       });
     },
-    /** an image as a link or a project file names it: its files from the archive again, read, and the same image */
-    async fromSpec(x: unknown): Promise<ShownImage> {
+    /**
+     * An image as a link or a project file names it, the same files again: from the archive, or (only for a project file) from the folder on
+     * the computer, which the person is asked for. Null when they close the dialog instead.
+     */
+    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link'): Promise<ShownImage | null> {
       const s = readSpec(x);
-      const files = await filesOfSpec(s, get);
-      const im = await reader.open(files.map(inputOf), { ...s.options, known: files });
-      if (im.info.id !== s.id) {
-        im.close();
-        throw new Error('the archive now holds other files than those the view was made with');
+      if (localFiles(s)) {
+        if (from === 'link') throw new Error('it is on the computer of the person who made the link, and a link cannot carry it');
+        return askFolder(s);
       }
-      handle?.close();
-      handle = im;
-      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
-      const n = renamedPlanes(s, files);
-      const say = n
-        ? `The link or file gives ${n} plane${n === 1 ? '' : 's'} another section or contrast than the file name${n === 1 ? '' : 's'}.`
-        : '';
-      return {
-        ...(say ? { say } : {}),
-        info,
-        files,
-        windows: info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0),
-      };
+      return shownFrom(s, await filesOfSpec({ files: s.files as SpecAsset[] }, get));
+    },
+    /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
+    lost,
+    /** takes corrections made on the image on screen into the list it was opened from; false: that list is gone */
+    take(was: VolumeInfo, now: VolumeInfo): boolean {
+      const from = madeOf.get(now.id);
+      if (!from || from.list !== listKey || from.ids.length !== now.size[0]) return false;
+      from.ids.forEach((id, z) => {
+        const [a, b] = [was.planes?.[z], now.planes?.[z]];
+        if ((['section', 'contrast', 'position', 'from'] as const).every((k) => a?.[k] === b?.[k])) return;
+        said.set(id, { section: b?.section, contrast: b?.contrast, position: b?.position, from: b?.from });
+        unkept.add(id);
+      });
+      renderList();
+      void keep();
+      return true;
+    },
+    /** a project file holds this image now, with what was said about its planes */
+    projectSaved(info: VolumeInfo): void {
+      const from = madeOf.get(info.id);
+      if (from?.list !== listKey) return;
+      from.ids.forEach((id, z) => {
+        const i = items.find((x) => x.id === id);
+        const f = i ? factsOf(i) : {};
+        const p = info.planes?.[from.ids.length === info.size[0] ? z : 0];
+        if (f.section === p?.section && f.contrast === p?.contrast && f.position === p?.position) unkept.delete(id);
+      });
     },
     /** for tests: the readers' answers without the dialog */
     examine,

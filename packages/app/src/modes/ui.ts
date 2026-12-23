@@ -102,8 +102,10 @@ export interface SlabName {
   sample: string;
   session: string;
   mode: string;
-  /** an image opened from another dandiset (mode 'image'): its name */
+  /** an opened image (mode 'image'): its name, its id, and whether it is a file on the person's computer */
   name?: string;
+  imageId?: string;
+  local?: boolean;
 }
 export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
@@ -1256,8 +1258,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const slabNow = (): ReviewSlab | null => {
     const cur = shell.current;
     if (!cur) return null;
-    const { sub = '', stain = '', sample = '', session: ses = '', mode = cur.ids.length > 1 ? 'slab' : 'strip', name } = cur.at ?? {};
-    if (mode === 'image') return { sub: name ?? '', stain, sample, session: ses, mode, strips: [...cur.ids] };
+    const {
+      sub = '',
+      stain = '',
+      sample = '',
+      session: ses = '',
+      mode = cur.ids.length > 1 ? 'slab' : 'strip',
+      name,
+      local,
+    } = cur.at ?? {};
+    // a review file does not name the files of a person's computer
+    const image = local ? `image on a computer (${cur.ids[0]?.slice(1, 9)})` : (name ?? '');
+    if (mode === 'image') return { sub: image, stain, sample, session: ses, mode, strips: [...cur.ids] };
     return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
   };
   /** The queue and its decisions belong to one slab (#249): they end when another one is on screen, and so does a link's queue. */

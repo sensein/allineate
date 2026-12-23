@@ -52,7 +52,7 @@ describe('levels of a stack', () => {
   });
   it('samples of a large file cover its start and end', () => {
     const r = sampleRanges(3e9);
-    expect([r.length, r[0], r[63]![1]]).toEqual([64, [0, 1 << 20], 3e9]);
+    expect([r.length, r[0], r[31]![1]]).toEqual([32, [0, 1 << 20], 3e9]);
   });
 });
 
