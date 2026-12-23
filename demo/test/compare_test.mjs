@@ -48,7 +48,7 @@ const sides = async (want) => { const g = await groups(want); if (!g) return nul
   return JSON.stringify(s.a) === JSON.stringify(a) && JSON.stringify(s.b) === JSON.stringify(g[1]) ? [a, g[1]] : null; };
 const preset = async (id) => { await page.click(`#hw-presets button[data-preset="${id}"]`); await page.waitForTimeout(800); };
 
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(`http://localhost:${PORT}/?app=explore`);
 if (!(await ready())) { check('the page and the viewer start', false); await done(); }
 
 // 1. a first visit: what Compare is for, presets, and the empty state

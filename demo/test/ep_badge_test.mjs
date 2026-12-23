@@ -19,7 +19,7 @@ const page = await (await browser.newContext({ viewport: { width: 1440, height: 
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 page.on('pageerror', (e) => console.log('pageerror: ' + e.message.slice(0, 200)));
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(`http://localhost:${PORT}/?app=explore`);
 const up = await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready); }, null, { timeout: 150000 }).then(() => true, (e) => { console.log(String(e).slice(0, 300)); return false; });
 check('hook ready', up);
 if (!up) { await browser.close(); srv.close(); process.exit(1); }
