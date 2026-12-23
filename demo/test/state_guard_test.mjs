@@ -116,7 +116,7 @@ const probe = (f, name, ms = 4000) => f.evaluate(async ([name, ms]) => {
 const until = async (fn, ms, every = 500) => { const t0 = Date.now(); let v; while (!(v = await fn()) && Date.now() - t0 < ms) await sleep(every); return v; };
 
 // ---------------------------------------------------------------- A: the app's own state, and one traced outline
-const A = await fresh('A', `${SITE_URL}index.html`);
+const A = await fresh('A', `${SITE_URL}index.html?app=explore`);
 const fA = await hookOf(A);
 await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));

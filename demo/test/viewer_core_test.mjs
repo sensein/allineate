@@ -33,7 +33,7 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const HOVER = /generation|localPositionValid|selectionState/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html`) {
+async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html?app=explore`) {
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`[${tag}] pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(`[${tag}] console: ${m.text()}`); });

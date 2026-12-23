@@ -567,6 +567,19 @@ def test_a_chose_decision_cites_only_the_records_behind_the_voxels_it_takes():
     assert [p.derived_from for p in doc.provenance.values() if p.params.get("method") == "chose"] == [[bob[""]]]
 
 
+def test_the_orientation_of_a_photo_is_kept():
+    """The places are those of the turned image: a merged file has to say so too (issue #272)."""
+    a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, orientation=(6,))
+    assert L.VolumeRef.from_dict(a.to_dict()) == a
+    assert M.common_grid([a, a]).to_dict()["orientation"] == [6]
+    old = L.VolumeRef(shape=(2, 8, 8), voxel_size_um=(1, 1, 1), asset=a.asset)  # exported before the field was there
+    assert M.common_grid([old, a]).to_dict()["orientation"] == [6, 1]
+    three = {**a.to_dict(), "orientation": [6, 6, 6]}
+    assert any("one number for each z plane" in x for x in L.validate({"volume": three}))
+    assert not any("orientation" in x for x in L.validate({"volume": a.to_dict()}))
+    assert "orientation" not in L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1)).to_dict()
+
+
 def test_pixels_and_micrometres_are_not_mixed():
     """An image without a known pixel size (issue #269): its numbers count pixels on the axes ``pixel_axes`` names."""
     a = L.VolumeRef(shape=(1, 8, 8), voxel_size_um=(1, 1, 1), asset="f" + "0" * 64, pixel_axes=("z", "y", "x"))

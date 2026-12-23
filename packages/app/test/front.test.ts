@@ -1,0 +1,115 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { wantsFront } from '../src/front/address.js';
+import { readFeatured, size } from '../src/front/featured.js';
+import { cover, scaleBar } from '../src/front/scale.js';
+
+const DEMO = new URL('../../../demo/', import.meta.url);
+const file = JSON.parse(fs.readFileSync(new URL('collections/index.json', DEMO), 'utf8')) as {
+  front: unknown;
+  datasets: { id: string; entries?: string; front: Record<string, unknown> }[];
+};
+
+describe('which addresses show the front page', () => {
+  const at = (s: string) => wantsFront(new URL(s, 'https://example.org/allineate/'));
+  it('the bare address does, also with what other sites add', () => {
+    for (const s of ['', 'index.html', '#', '?utm_source=x&utm_medium=y', '?fbclid=1']) expect(at(s), s).toBe(true);
+  });
+  it('an address that names something goes to the app', () => {
+    const links = ['#s=%7B%22v%22%3A1%7D', '?stain=YO&sample=90', '?channels=NN', '?app=annotate', '?data=000108'];
+    for (const s of [...links, '?utm_source=x&app=explore', 'index.html#s=x']) expect(at(s), s).toBe(false);
+  });
+});
+
+describe('the list of featured datasets', () => {
+  const f = readFeatured(file);
+  it('every entry that is not hidden is complete and shown, in order', () => {
+    expect(f.datasets.map((d) => d.id)).toEqual(file.datasets.filter((d) => !d.front.hidden).map((d) => d.id));
+    expect(f.datasets.length).toBeGreaterThan(0);
+    expect(f.zoom?.steps).toHaveLength(4);
+  });
+  it('a hidden entry becomes complete with a view, when it is no longer hidden', () => {
+    const view = { v: 1 };
+    const made = file.datasets.filter((d) => d.front.picture); // one without a picture waits for its card
+    const all = readFeatured({ datasets: made.map((d) => ({ ...d, front: { view, ...d.front, hidden: undefined } })) });
+    expect(all.datasets).toHaveLength(made.length);
+  });
+  it('says for each fact where it was looked up', () => {
+    for (const d of file.datasets.filter((q) => q.front.picture)) {
+      const from = d.front.facts_from as Record<string, string>;
+      for (const k of ['text', 'samples', 'bytes', 'voxel', 'license']) expect(from[k], `${d.id} ${k}`).toBeTruthy();
+    }
+  });
+  it('shows no held-out sample, and opens Zarr only', () => {
+    for (const d of file.datasets.filter((q) => !q.front.hidden)) {
+      const view = JSON.stringify([d.front.view, d.front.picture]);
+      expect(view).not.toMatch(/SChmi53|"sample":"15[567]"|\.tiff?\b|nifti/i);
+    }
+  });
+  it('the entries of a dataset are complete, and their pictures exist', () => {
+    for (const d of file.datasets.filter((q) => q.entries)) {
+      const e = JSON.parse(fs.readFileSync(new URL(`collections/${d.entries}`, DEMO), 'utf8')) as {
+        dataset: string;
+        entries: {
+          id: string;
+          thumb?: string;
+          props: { subject: string; sample: string };
+          open: { assets?: unknown[] };
+        }[];
+      };
+      expect(e.dataset).toBe(d.id);
+      expect(new Set(e.entries.map((q) => q.id)).size).toBe(e.entries.length);
+      for (const q of e.entries) {
+        expect(q.props.subject && q.props.sample).toBeTruthy();
+        if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`collections/${q.thumb}`, DEMO)).size).toBeLessThan(20_000);
+        expect(q.open.assets).toHaveLength(1);
+      }
+    }
+  });
+  it('has small pictures', () => {
+    const srcs = [...f.datasets.map((d) => d.picture.src), ...f.zoom!.steps.map((s) => s.src)];
+    const bytes = srcs.map((s) => fs.statSync(new URL(s, DEMO)).size);
+    expect(Math.max(...bytes)).toBeLessThan(80_000);
+    expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(400_000);
+  });
+  it('every dataset opens in Explore, with its other images beside the view', () => {
+    for (const d of f.datasets) {
+      const [page, hash] = d.href.split('#s=');
+      expect(page).toBe('index.html');
+      const view = JSON.parse(decodeURIComponent(hash!)) as { ui: { app: string; explore: unknown } };
+      expect(view.ui.app).toBe('explore');
+      expect(view.ui.explore).toEqual({ filter: { dataset: d.id } });
+    }
+  });
+  it('leaves out what is not complete, and does not throw', () => {
+    const d = file.datasets[0]!;
+    const front = [
+      { archive: { name: 'x', url: 'javascript:alert(1)' } },
+      { license_url: '' },
+      { picture: { src: 'https://x.org/a.webp' } },
+      { view: {} },
+      { picture: { ...(d.front.picture as object), um: 0 } },
+    ].map((q) => ({ ...d, front: { ...d.front, ...q } }));
+    const bad = [...front, { ...d, license: '' }, 7];
+    expect(readFeatured({ datasets: bad }).datasets).toEqual([]);
+    expect(readFeatured(null)).toEqual({ datasets: [], zoom: null });
+  });
+  it('gives sizes as the archive does', () => {
+    expect([376778821796357, 6910900278488, 5079934722, 12].map(size)).toEqual(['377 TB', '6.9 TB', '5.1 GB', '12 bytes']);
+  });
+});
+
+describe('scale bars', () => {
+  it('have a round length that fits, true at the size shown', () => {
+    expect(scaleBar(100, 100)).toEqual({ px: 100, text: '1 cm' });
+    expect(scaleBar(100, 99)).toEqual({ px: 50, text: '5 mm' });
+    expect(scaleBar(2.5, 100)).toEqual({ px: 80, text: '200 µm' });
+    expect(scaleBar(1000, 250)).toEqual({ px: 200, text: '20 cm' });
+    expect(scaleBar(0, 100)).toBeNull();
+    expect(scaleBar(NaN, 100)).toBeNull();
+  });
+  it('count the picture as it fills its box', () => {
+    expect(cover(720, 450, { width: 360, height: 225 })).toEqual({ k: 0.5, x: 0, y: 0 });
+    expect(cover(720, 450, { width: 720, height: 200 })).toEqual({ k: 1, x: 0, y: -125 });
+  });
+});

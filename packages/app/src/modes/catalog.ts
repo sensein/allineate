@@ -11,7 +11,7 @@ import type { Dataset, Entry } from '../entries.js';
 export const BUILT_IN: Dataset = {
   id: '000108',
   name: 'Light sheet imaging of the human brain',
-  entries: '',
+  entries: '000108.json', // its photos; the slabs are listed live
   license: 'CC-BY-4.0',
   citations: [
     'Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. ' +
@@ -89,7 +89,11 @@ export const NO_REGION = '(not stated)';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 
+/** a photo of the section, not a stain: it stands last, and opens only when it is asked for */
+export const PHOTO = 'photo';
+export const stainsOf = (s: Sample): CatalogSlab[] => s.stains.filter((x) => x.stain !== PHOTO);
 export const stainOrder = (a: string, b: string): number => {
+  if ((a === PHOTO) !== (b === PHOTO)) return a === PHOTO ? 1 : -1;
   const ia = PRIMARY_STAINS.indexOf(a);
   const ib = PRIMARY_STAINS.indexOf(b);
   return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
@@ -192,7 +196,7 @@ export const tissueOf = (sample: string, stain: string): string =>
 export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
   const by = new Map<string, CatalogSlab[]>();
   for (const s of slabs) {
-    const k = `${s.entry ? `${s.entry.dataset}:` : ''}${s.sub}/${tissueOf(s.sample, s.stain)}`;
+    const k = `${s.entry && s.entry.dataset !== BUILT_IN.id ? `${s.entry.dataset}:` : ''}${s.sub}/${tissueOf(s.sample, s.stain)}`;
     const list = by.get(k);
     if (list) list.push(s);
     else by.set(k, [s]);

@@ -69,7 +69,7 @@ async function run(kind) {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const csp = watchCsp(browser), page = await browser.newPage({ viewport: { width: 1300, height: 850 } }); page.on('pageerror', (e) => check(`${kind}: page error`, false, e.message));
   const said = []; page.on('console', (m) => said.push(m.text()));
-  await page.goto(A + 'index.html'); await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 120000 });
+  await page.goto(A + 'index.html?app=explore'); await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 120000 });
   const has = await page.evaluate(() => ('ImageDecoder' in window ? ImageDecoder.isTypeSupported('image/jxl') : false));
   if (!strip) check('this Chromium has a JPEG XL decoder (without one, the first half tests the same as the second)', has);
   wasm = [];
