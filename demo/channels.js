@@ -438,6 +438,32 @@ function autoWindow(v, o = {}) {
   const r2 = (x) => Math.round(x * 100) / 100;
   return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
 }
+function tissueWindow(v, floor = Math.log(11)) {
+  const BINS = 240;
+  const at = (b) => (b + 0.5) * 12 / BINS;
+  const hist = new Float64Array(BINS);
+  for (let i = 0; i < v.length; i++) if (v[i] >= floor) hist[Math.min(BINS - 1, Math.floor(v[i] / 12 * BINS))]++;
+  const n = hist.reduce((t, k) => t + k, 0);
+  const all = hist.reduce((t, k, b) => t + k * at(b), 0);
+  let [best, cut, below, sum] = [0, 0, 0, 0];
+  for (let b = 0; b < BINS - 1; b++) {
+    below += hist[b];
+    sum += hist[b] * at(b);
+    if (!below || n - below < 1) continue;
+    const apart = below * (n - below) * (sum / below - (all - sum) / (n - below)) ** 2;
+    if (apart > best) [best, cut] = [apart, b + 1];
+  }
+  const tissue = hist.slice(cut).reduce((t, k) => t + k, 0);
+  if (tissue < 100) return null;
+  const part = (p) => {
+    let t = 0;
+    for (let b = cut; b < BINS; b++) if ((t += hist[b]) >= p * tissue) return at(b);
+    return 12;
+  };
+  const lo = part(0.25);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(Math.min(12, Math.max(part(0.997), lo + 0.3))), gamma: 1 };
+}
 function sampleBox(xr, yr, levels, maxVoxels = 512 * 512) {
   const [xa, xb] = [Math.min(...xr), Math.max(...xr)];
   const [ya, yb] = [Math.min(...yr), Math.max(...yr)];
@@ -562,5 +588,6 @@ export {
   setSolo,
   stainFromName,
   statedGap,
+  tissueWindow,
   zarrIdsOf
 };

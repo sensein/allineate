@@ -88,6 +88,8 @@ export interface ExploreDeps {
   layers(): { name: string; visible?: boolean }[];
   /** the channels of what the shell opened last (also a link's view) */
   currentChannels(): Channel[];
+  /** a view set shows the images: the ticks of the channels wait (#306) */
+  viewSetOn(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
@@ -1080,16 +1082,19 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = 'The view you opened';
-    chanSig = JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
+    const waits = d.viewSetOn();
+    chanSig = JSON.stringify([waits, list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
     chans.replaceChildren(
       ...list.map((c) => {
         const cb = h('input', {
           type: 'checkbox',
           checked: vis.get(c.layer) ?? false,
+          disabled: waits,
           dataset: { stain: c.stain },
           onchange: () => d.setLayersVisible([c.layer], cb.checked),
         });
-        return h('label', { className: 'check', title: c.layer }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ''));
+        const title = waits ? 'The row above the image says what the views show. Pick "Channels" there to use these.' : c.layer;
+        return h('label', { className: 'check', title }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ''));
       }),
     );
     if (!list.length) chans.append(h('p', { className: 'note' }, 'Opening…'));
@@ -1108,7 +1113,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify([d.viewSetOn(), list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]) !== chanSig) renderChannels();
   }
 
   // ------------------------------------------------------------ load

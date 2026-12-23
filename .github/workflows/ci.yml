@@ -308,6 +308,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/file_volume_test.mjs
+      - name: Views of a slab's stains (issue #306 - the right image under every name, sets, link, file, modes; about three minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_sets_test.mjs
       - name: Open data (a made-up dandiset - list, stack, panel, pixel size, link, project, photo, PNG; about three minutes)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
