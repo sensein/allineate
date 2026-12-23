@@ -53,7 +53,8 @@ export function installSetBar(o: SetBarOptions) {
       row('row', 'Side by side'),
       row('column', 'One above the other'),
       row('single', 'One at a time', 'F steps'),
-      { text: 'Views move together', on: linked, note: linked ? 'on' : 'off', onclick: () => v.setLinked(!linked) },
+      // in Annotate they always do: tools, models and the plane bar work at one place
+      ...(o.wide() ? [{ text: 'Views move together', on: linked, note: linked ? 'on' : 'off', onclick: () => v.setLinked(!linked) }] : []),
     ]);
   }
   function addMenu(at: HTMLElement, has: Has): void {
