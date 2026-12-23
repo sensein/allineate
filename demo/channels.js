@@ -9,7 +9,7 @@ function parseFileVolumeAddress(text) {
   const voxel = [m[2], m[3], m[4]].map((v) => v === "p" ? null : Number(v));
   return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
 }
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];

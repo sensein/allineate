@@ -312,6 +312,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_data_test.mjs
+      - name: A folder on the computer (list, sections and contrasts, stack, project, the folder input; about two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/folder_test.mjs
       - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }

@@ -104,7 +104,7 @@ export interface ModelRun {
   [k: string]: unknown;
 }
 
-/** A DANDI zarr the view reads. */
+/** A DANDI zarr the view reads, an asset, or a file on the person's computer (`computer`: `asset` is its path in `folder`). */
 export interface SourceRef {
   zarr?: string;
   url?: string;
@@ -898,6 +898,7 @@ export async function buildProject(
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + '\n') });
   const pythonRuns = runs.filter((r) => r.code).length;
   const names = !!manifest.created_by || namedDocs;
+  const own = manifest.sources.filter((s) => s.computer === true).length;
   const contains = [
     'view (position, zoom, layers)',
     ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
@@ -913,6 +914,7 @@ export async function buildProject(
         ? ['no names (file author, annotators, display names)']
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
+    ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];
   return {
@@ -1177,9 +1179,11 @@ export function shownText(s: string, max = 80): string {
 export function describeProject(p: Project): string[] {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer!));
+  const mine = m.sources.filter((s) => s.computer === true).length;
   const lines = [
     `saved ${m.created}${m.created_by ? ` by ${shownText(m.created_by)}` : ''} (as stated in the file, not verified)`,
-    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length} DANDI source${m.sources.length === 1 ? '' : 's'}`,
+    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? '' : 's'}`,
+    ...(mine ? [`${mine} image file${mine === 1 ? '' : 's'} on a computer: the page asks for the folder`] : []),
   ];
   if (m.model_runs.length)
     lines.push(

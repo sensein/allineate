@@ -1,4 +1,4 @@
-// PNG and JPEG images: one file is one plane; several files are a series of planes (the caller has sorted them).
+// PNG and JPEG images: one file is one plane (several files: openSeries in image.ts).
 import type { DataType, Orientation } from '@hwseg/core';
 import { checkPngKind, decodePng } from './png.js';
 import {
@@ -143,49 +143,27 @@ const opener =
     plane: (f: Readable, h: Head) => Promise<Plane>,
   ): OpenFiles =>
   async (files) => {
-    const heads: Head[] = [];
-    for (const f of files) {
-      const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
-      const a = heads[0];
-      if (a && (a.channels !== h.channels || a.dtype !== h.dtype)) throw new ReadError(differ(files[0]!.name, a, f.name, h));
-      heads.push(h);
-    }
-    const h = heads[0]!;
-    const [height, width] = [Math.max(...heads.map((q) => q.height)), Math.max(...heads.map((q) => q.width))];
-    checkSize(width, height, files.length, h.channels, h.dtype);
-    const uneven = heads.some((q) => q.width !== width || q.height !== height);
+    const f = files[0]!;
+    const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
+    checkSize(h.width, h.height, 1, h.channels, h.dtype);
+    const turn = h.orientation > 1;
     return {
       info: {
-        format: files.length > 1 ? `${format} series` : format,
-        shape: files.length > 1 ? 'sections' : 'plane',
-        ...(files.length > 1 ? { shapeUnknown: true } : {}),
+        format,
+        shape: 'plane',
         dtype: h.dtype,
         channels: h.channels === 3 ? ['red', 'green', 'blue'].map((name) => ({ name })) : [{ name: 'image' }],
         rgb: h.channels === 3,
-        size: [files.length, height, width],
+        size: [1, h.height, h.width],
         voxel: [null, null, null],
         notes: [
-          ...new Set(heads.map((q) => q.note).filter((q): q is string => !!q)),
-          ...(uneven ? [UNEVEN] : []),
-          ...(heads.some((q) => q.orientation > 1)
-            ? ['Turned as the camera noted in the file; all coordinates are those of the turned image.']
-            : []),
+          ...(h.note ? [h.note] : []),
+          ...(turn ? ['Turned as the camera noted in the file; all coordinates are those of the turned image.'] : []),
         ],
-        ...(files.length > 1 || h.orientation > 1
-          ? {
-              planes: files.map((f, i) => {
-                const q = heads[i]!;
-                return {
-                  name: f.name,
-                  ...(q.orientation > 1 ? { orientation: q.orientation } : {}),
-                  ...(uneven ? { size: [q.height, q.width] as [number, number] } : {}),
-                };
-              }),
-            }
-          : {}),
+        ...(turn ? { planes: [{ name: f.name, orientation: h.orientation }] } : {}),
         ...(h.hint ? { hint: h.hint } : {}),
       },
-      plane: (z) => plane(files[z]!, heads[z]!),
+      plane: () => plane(f, h),
     };
   };
 export const openPng = opener('PNG', pngHead, 1 << 16, pngPlane);

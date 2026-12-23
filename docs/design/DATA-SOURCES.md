@@ -86,10 +86,20 @@ whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page s
 | Pick a folder | `showDirectoryPicker` | folder input (`webkitdirectory`) |
 | Next visit | the browser can keep the permission if the person agrees | pick it again |
 
-- Only names are read at first, in parts, up to a limit; headers and thumbnails when the list shows an item.
+- Only names are read at first, in parts. After 20,000 files the page stops and offers to go on. Small pictures are made when the
+  list shows an item, headers are read when images are opened.
 - BIDS names and side files are used when they are there. An OME-Zarr folder is one item.
 - A project names each image by its path inside the folder, size and digest. It asks for the folder again and checks the files.
-  The digest is the SHA-256 of the file, above 256 MB of its size and 64 samples of 1 MB.
+  The digest is the SHA-256 of the file, above 32 MB of its size and 32 samples of 1 MB, so that a stack of a hundred large sections
+  is checked in seconds. A change between the samples of a large file is not seen.
+- The browser keeps no permission by itself. When the person ticks "Remember this folder", the page keeps the directory handle in
+  IndexedDB with what was said about the images. On the next visit the browser asks again, and Chrome offers "Allow on every visit".
+
+**Sections and contrasts.** The list has a table of section, contrast and position per image. They come from BIDS names, from words
+that microscopes use (`DF`, `Nissl`, `section 12`), from a pattern such as `*_{section}_{contrast}`, from the number of the section
+times a distance (then called assumed), or typed. The list can stand in their order, and a stack takes the order of the list. On the
+image on screen they can be corrected too, without a change of the order. Gray and color planes of the same bit depth can stand in
+one stack: gray becomes three equal samples.
 
 ## Safety
 

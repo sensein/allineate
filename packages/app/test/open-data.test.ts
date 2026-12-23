@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
-import { API, assetOf, blobUrl, DandiCollection, folderOf, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
+import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { knownPixel, readKnown } from '../src/known.js';
-import { describe as describeImage, filesOfSpec, planeText, readSpec, renamedPlanes, specOf } from '../src/image-spec.js';
+import { describe as describeImage, filesOfSpec, planeText, readSpec, renamedPlanes, specOf, type SpecAsset } from '../src/image-spec.js';
 import { positive, twoWays } from '../src/numbers.js';
+import { folderOf } from '../src/side-files.js';
 import { ownImage } from '../src/own-image.js';
 
 const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -228,7 +229,10 @@ describe('an image in a link or a project', () => {
       shape: 'sections',
       options: {},
     });
-    const f = await filesOfSpec(readSpec({ ...s, files: [{ asset: id('1'), url: 'https://evil.org' }] }), archive().get);
+    const f = await filesOfSpec(
+      { files: readSpec({ ...s, files: [{ asset: id('1'), url: 'https://evil.org' }] }).files as SpecAsset[] },
+      archive().get,
+    );
     expect(f[0]).toMatchObject({ url: blobUrl(id('1')), size: 1000 }); // address, size and digest from the archive
   });
   it('keeps a dandiset only when it holds the file, and says when a link renames a plane', async () => {

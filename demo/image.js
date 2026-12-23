@@ -4,7 +4,7 @@
 var fileVolumeAddress = (id, voxel) => `${id}.${voxel.map((v) => v === null ? "p" : v.toFixed(9).replace(/\.?0+$/, "")).join("_")}`;
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -141,13 +141,28 @@ var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID}$`);
 var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
 
+// packages/app/src/facts.ts
+var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
+var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
+var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
+var OTHERS = new RegExp(
+  "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
+  "gi"
+);
+
 // packages/app/src/image-spec.ts
 function specOf(v) {
   const planes = v.planes?.map(({ section, contrast, position, from, error }) => ({ section, contrast, position, from, error }));
   return {
     v: 1,
     id: v.id,
-    files: v.files.map((f) => ({ asset: f.dandi?.asset ?? "", dandiset: f.dandi?.dandiset ?? "", version: f.dandi?.version ?? "" })),
+    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
+      files: v.files.map((f) => ({
+        asset: f.dandi?.asset ?? "",
+        dandiset: f.dandi?.dandiset ?? "",
+        version: f.dandi?.version ?? ""
+      }))
+    },
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,

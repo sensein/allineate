@@ -3,7 +3,7 @@
 // packages/core/src/source.ts
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
@@ -1006,8 +1006,8 @@ async function buildProject(input) {
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
     if (l.name === TRACE.outlines) {
-      const own = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === "string" && TRACE.annotationId.test(a.id)));
-      if (own.length) layers.push({ ...l, annotations: own });
+      const own2 = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === "string" && TRACE.annotationId.test(a.id)));
+      if (own2.length) layers.push({ ...l, annotations: own2 });
       continue;
     }
     const params = l.type === "segmentation" ? runParamsOf(sourceUrlOf(l)) : null;
@@ -1084,6 +1084,7 @@ async function buildProject(input) {
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + "\n") });
   const pythonRuns = runs.filter((r) => r.code).length;
   const names = !!manifest.created_by || namedDocs;
+  const own = manifest.sources.filter((s) => s.computer === true).length;
   const contains = [
     "view (position, zoom, layers)",
     ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
@@ -1093,6 +1094,7 @@ async function buildProject(input) {
     ] : [],
     ...names ? ["names (file author, annotators, display names)"] : summaries.length ? ["no names (file author, annotators, display names)"] : [],
     ...!names && kept.length ? [`kept as written: ${kept.join(", ")}`] : [],
+    ...own ? [`names of ${own} image file${own === 1 ? "" : "s"} on this computer and of their folder (not the images)`] : [],
     "times"
   ];
   return {
@@ -1310,9 +1312,11 @@ function shownText(s, max = 80) {
 function describeProject(p) {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer));
+  const mine = m.sources.filter((s) => s.computer === true).length;
   const lines = [
     `saved ${m.created}${m.created_by ? ` by ${shownText(m.created_by)}` : ""} (as stated in the file, not verified)`,
-    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length} DANDI source${m.sources.length === 1 ? "" : "s"}`
+    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? "" : "s"}`,
+    ...mine ? [`${mine} image file${mine === 1 ? "" : "s"} on a computer: the page asks for the folder`] : []
   ];
   if (m.model_runs.length)
     lines.push(

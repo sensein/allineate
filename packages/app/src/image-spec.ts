@@ -11,12 +11,27 @@ import {
   type VolumeShape,
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
-import { assetOf, folderFiles, folderOf, getJson, type Get, type Listed } from './dandi.js';
+import { assetOf, folderFiles, getJson, type Get, type Listed } from './dandi.js';
+import { guessFacts } from './facts.js';
+import { folderOf } from './side-files.js';
 
+export interface SpecAsset {
+  asset: string;
+  dandiset: string;
+  version: string;
+}
+export interface SpecLocal {
+  path: string;
+  size: number;
+  digest: string;
+}
 export interface ImageSpec {
   v: 1;
   id: string;
-  files: { asset: string; dandiset: string; version: string }[];
+  /** files of the archive, or of a folder on the computer (then a project file only: a link never holds them) */
+  files: SpecAsset[] | SpecLocal[];
+  /** the name of that folder */
+  folder?: string;
   options: ReadOptions;
   voxel: VolumeInfo['voxel'];
   shape: VolumeShape;
@@ -30,7 +45,15 @@ export function specOf(v: VolumeInfo): ImageSpec {
   return {
     v: 1,
     id: v.id,
-    files: v.files.map((f) => ({ asset: f.dandi?.asset ?? '', dandiset: f.dandi?.dandiset ?? '', version: f.dandi?.version ?? '' })),
+    ...(v.files[0]?.local
+      ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder }
+      : {
+          files: v.files.map((f) => ({
+            asset: f.dandi?.asset ?? '',
+            dandiset: f.dandi?.dandiset ?? '',
+            version: f.dandi?.version ?? '',
+          })),
+        }),
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,
@@ -45,6 +68,21 @@ const size = (x: unknown): number | null => (typeof x === 'number' && Number.isF
 const text = (x: unknown, n: number) => (typeof x === 'string' && x ? x.slice(0, n) : undefined);
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
 
+/** the files on a computer that a spec names, or null when it names files of the archive */
+export const localFiles = (s: ImageSpec): SpecLocal[] | null => ('path' in s.files[0]! ? (s.files as SpecLocal[]) : null);
+function readLocal(f: unknown): SpecLocal | null {
+  const o = isObj(f) ? f : {};
+  const { path, size: bytes, digest } = o;
+  return typeof path === 'string' &&
+    path.length <= 1000 &&
+    path.split('/').every((p) => p && p !== '.' && p !== '..') &&
+    Number.isSafeInteger(bytes) &&
+    (bytes as number) > 0 &&
+    typeof digest === 'string' &&
+    /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest)
+    ? { path, size: bytes as number, digest }
+    : null;
+}
 /** A spec from a link or a file, checked; throws with the reason. */
 export function readSpec(x: unknown): ImageSpec {
   const bad = (why: string): never => {
@@ -53,7 +91,9 @@ export function readSpec(x: unknown): ImageSpec {
   if (!isObj(x) || x.v !== 1) return bad('version');
   if (typeof x.id !== 'string' || !FILE_VOLUME_ID.test(x.id)) return bad('id');
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad('files');
-  const files = x.files.map((f: unknown) => {
+  const local = isObj(x.files[0]) && 'path' in x.files[0];
+  const own = local ? x.files.map((f: unknown) => readLocal(f) ?? bad('a file')) : null;
+  const assets = (own ? [] : x.files).map((f: unknown): SpecAsset => {
     const o = isObj(f) ? f : {};
     if (typeof o.asset !== 'string' || !UUID.test(o.asset)) return bad('an asset id');
     const dandiset = typeof o.dandiset === 'string' && /^\d{6}$/.test(o.dandiset) ? o.dandiset : '';
@@ -78,7 +118,8 @@ export function readSpec(x: unknown): ImageSpec {
   return {
     v: 1,
     id: x.id,
-    files,
+    files: own ?? assets,
+    ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === 'volume' || x.shape === 'plane' ? x.shape : 'sections',
@@ -90,10 +131,10 @@ export function readSpec(x: unknown): ImageSpec {
  * The files of a spec, asked from the archive again. A dandiset and version are kept only when they hold the file: anybody can write a
  * number into a link.
  */
-export async function filesOfSpec(s: Pick<ImageSpec, 'files'>, get: Get = getJson): Promise<FileRef[]> {
+export async function filesOfSpec(s: { files: readonly SpecAsset[] }, get: Get = getJson): Promise<FileRef[]> {
   const out = new Array<FileRef>(s.files.length);
   const folders = new Map<string, Promise<Listed[]>>();
-  const holds = async (f: ImageSpec['files'][number], path: string) => {
+  const holds = async (f: SpecAsset, path: string) => {
     if (!f.dandiset || !f.version) return false;
     const key = `${f.dandiset}/${f.version}/${folderOf(path)}`;
     let p = folders.get(key);
@@ -126,9 +167,11 @@ const SIZE_NOTE = /^Pixel size: /;
 export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[]): number =>
   s.planes?.length === files.length
     ? files.filter((f, i) => {
-        const own = bidsProperties(f.dandi?.path ?? f.name);
+        const path = f.dandi?.path ?? f.local?.path ?? f.name;
+        const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
+        const [section, contrast] = [own.sample ?? guess.section, own.contrast ?? guess.contrast];
         const p = s.planes![i]!;
-        return (own.sample !== undefined && p.section !== own.sample) || (own.contrast !== undefined && p.contrast !== own.contrast);
+        return (section !== undefined && p.section !== section) || (contrast !== undefined && p.contrast !== contrast);
       }).length
     : 0;
 
@@ -163,15 +206,24 @@ export function describe(
     ...(known ? { planes } : {}),
   };
 }
-/** one line about a plane: its number, section, contrast, place, and its file when nothing else names it */
-export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel'>, z: number): string {
+/** the file of a plane with its folders, when the image has one file per plane */
+export function planePath(v: Pick<VolumeInfo, 'size' | 'files' | 'options'>, z: number): string | undefined {
+  const f = v.files.length === v.size[0] ? v.files[v.options.reverse ? v.files.length - 1 - z : z] : undefined;
+  return f && (f.local?.path ?? f.dandi?.path ?? f.name);
+}
+/**
+ * One line about a plane: its number, section, contrast, place, and its file when nothing else names it, or when another plane's file
+ * has the same name (then with its folder).
+ */
+export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel' | 'files' | 'options'>, z: number): string {
   const p = v.planes?.[z];
+  const twice = p?.name !== undefined && v.planes!.some((q, i) => i !== z && q.name === p.name);
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : undefined);
   const what = [
     p?.section ? `section ${p.section}` : '',
     p?.contrast ?? '',
     at !== undefined && v.size[0] > 1 ? `${+(at / 1000).toFixed(3)} mm${p?.from === 'assumed' ? ' (assumed)' : ''}` : '',
-    !p?.section && p?.name ? p.name : '',
+    twice ? (planePath(v, z) ?? p.name) : !p?.section && p?.name ? p.name : '',
   ].filter(Boolean);
   return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(', ')}` : ''}`;
 }

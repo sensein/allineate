@@ -2,7 +2,8 @@
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
 import { type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
-import { bidsProperties, IMAGE_PROPERTIES, inheritedFrom, sideFile } from './bids.js';
+import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { folderOf, inParts, SideFiles, together } from './side-files.js';
 
 export const API = 'https://api.dandiarchive.org/api';
 const BLOBS = 'https://dandiarchive.s3.amazonaws.com/blobs';
@@ -128,20 +129,6 @@ export interface DandiItem extends CollectionItem {
   size: number;
 }
 
-const inParts = async <T, R>(list: readonly T[], n: number, f: (t: T, i: number) => Promise<R>): Promise<R[]> => {
-  const out = new Array<R>(list.length);
-  let k = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, list.length) }, async () => {
-      while (k < list.length) {
-        const i = k++;
-        out[i] = await f(list[i]!, i);
-      }
-    }),
-  );
-  return out;
-};
-
 /** one asset by its id, with its content's digest as the archive states it */
 export async function assetOf(id: string, get: Get = getJson, signal?: AbortSignal): Promise<{ item: DandiItem; digest: string }> {
   if (!IS_UUID.test(id)) throw new DandiError('not an asset id');
@@ -154,8 +141,6 @@ export async function assetOf(id: string, get: Get = getJson, signal?: AbortSign
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
 
-const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
 const ADDRESS = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
 export interface Listed {
   path: string;
@@ -180,15 +165,12 @@ export async function folderFiles(dandiset: string, version: string, folder: str
   return out;
 }
 
-type Side = ReturnType<typeof sideFile> & { pixelFile?: string };
-
 export class DandiCollection implements Collection {
   readonly id: string;
   readonly title: string;
   readonly from: { kind: 'dandi'; dandiset: string; version: string };
   readonly properties = IMAGE_PROPERTIES;
-  private readonly folders = new Map<string, Promise<Listed[]>>();
-  private readonly json = new Map<string, Promise<unknown>>();
+  private readonly side: SideFiles<Listed>;
   constructor(
     readonly info: DandisetInfo,
     /** only what is under this folder, or this file */
@@ -199,6 +181,10 @@ export class DandiCollection implements Collection {
     this.id = `dandi:${info.id}/${info.version}`;
     this.title = info.title;
     this.from = { kind: 'dandi', dandiset: info.id, version: info.version };
+    this.side = new SideFiles(
+      (folder, signal) => folderFiles(info.id, info.version, folder, get, signal),
+      (f, signal) => get(f.url, signal),
+    );
   }
   private url(glob: string, page: number): string {
     const q = new URLSearchParams({
@@ -234,38 +220,13 @@ export class DandiCollection implements Collection {
   thumbnail(i: CollectionItem, px: number, signal?: AbortSignal): Promise<Blob | null> {
     return this.makeThumbnail(i as DandiItem, px, signal);
   }
-  private kept<T>(map: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
-    let p = map.get(key);
-    if (!p) {
-      map.set(key, (p = make()));
-      p.catch(() => map.delete(key));
-    }
-    return p;
-  }
-  /** what the side files say about an image: its own, and those it inherits from (BIDS), the closest one first */
-  private async sideOf(path: string, signal?: AbortSignal): Promise<Side> {
-    const { id, version } = this.info;
-    const found: string[] = [];
-    const urls = new Map<string, string>();
-    for (let at = folderOf(path); ; at = folderOf(at.slice(0, -1))) {
-      const files = await this.kept(this.folders, at, () => folderFiles(id, version, at, this.get, signal));
-      for (const f of files) if (f.size < 1e6) urls.set(f.path, f.url);
-      found.push(
-        ...inheritedFrom(
-          path,
-          files.filter((f) => f.size < 1e6).map((f) => f.path),
-        ),
-      );
-      if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break; // the top of this BIDS dataset
-    }
-    const said = await inParts(found, 4, async (f) => obj(await this.kept(this.json, f, () => this.get(urls.get(f)!, signal))));
-    const k = said.findIndex((j) => j.PixelSize !== undefined);
-    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...(k >= 0 ? { pixelFile: found[k]! } : {}) };
-  }
   async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems> {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
     // without them the panel asks, and says that they could not be read
-    const side = await inParts(got, 6, (g) => this.sideOf(g.item.path, signal).catch(() => null));
+    const side = await this.side.ofAll(
+      got.map((g) => g.item.path),
+      signal,
+    );
     const files: FileRef[] = got.map(({ item: g, digest }) => ({
       name: g.name,
       size: g.size,
@@ -278,22 +239,7 @@ export class DandiCollection implements Collection {
       const section = str(g.props.sample ?? '', 80);
       return { name: g.name, ...(section ? { section, from: 'stated' as const } : {}), ...(contrast ? { contrast } : {}) };
     });
-    const same = (a: number) => {
-      const v = side.map((s) => s?.voxel[a] ?? null);
-      return v.length && v.every((x) => x !== null && Math.abs(x - v[0]!) <= 1e-6 * v[0]!) ? v[0]! : null;
-    };
-    const voxel: ResolvedItems['voxel'] = [items.length > 1 ? null : same(0), same(1), same(2)];
-    const t = side.map((s) => s?.thickness);
-    const thick = t.length && t.every((x) => x !== undefined && x === t[0]) ? t[0] : undefined;
-    const from = [...new Set(side.map((s) => s?.pixelFile ?? ''))];
-    return {
-      files,
-      planes,
-      voxel,
-      ...(voxel[1] !== null ? { voxelFrom: from.length > 1 ? 'the side files of the images' : `the side file ${baseName(from[0]!)}` } : {}),
-      ...(side.includes(null) ? { sideFailed: true } : {}),
-      ...(thick !== undefined ? { thickness: thick } : {}),
-    };
+    return { files, planes, ...together(side) };
   }
 }
 
