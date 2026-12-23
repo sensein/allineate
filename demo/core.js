@@ -1752,6 +1752,10 @@ function createViewerCore(viewer) {
     },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
+    imageLoaded() {
+      const views = [...viewer.display.panels].flatMap((p) => p.sliceView ?? []);
+      return views.length > 0 && views.every((v) => !!v.visibleLayers?.size && !!v.isReady?.());
+    },
     slicePanelAt(target) {
       for (const p of viewer.display.panels) {
         const el = p.element, sv = p.sliceView;

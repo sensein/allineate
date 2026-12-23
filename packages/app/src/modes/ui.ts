@@ -100,6 +100,7 @@ interface TraceLike {
   draftPress?(key: string): boolean;
 }
 interface CoreLike {
+  imageLoaded(): boolean;
   viewer: NgLayoutViewerLike;
   state(): ViewState;
   layers(): LayerSpec[];
@@ -408,6 +409,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    imageLoaded: () => !!shell.current && !!core()?.imageLoaded(),
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;

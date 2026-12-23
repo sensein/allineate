@@ -912,6 +912,17 @@ function setListShown(on) {
   listShown = on;
   pump();
 }
+var imageLoaded = () => true;
+var IMAGE_FIRST = 15e3;
+var waitsSince = 0;
+async function afterImage() {
+  while (!imageLoaded()) {
+    waitsSince ||= Date.now();
+    if (Date.now() - waitsSince > IMAGE_FIRST) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  waitsSince = 0;
+}
 var idle = () => new Promise((r) => typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 2e3 }) : setTimeout(r, 50));
 function inSight(key) {
   const li = cardOf.get(key);
@@ -923,7 +934,7 @@ function inSight(key) {
 function pump() {
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
-    void idle().then(() => {
+    void afterImage().then(idle).then(() => {
       if (!listShown || !queue.length) return void 0;
       return queue.splice(
         Math.max(
@@ -1013,6 +1024,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
+  imageLoaded = () => d.imageLoaded();
   let samples = [];
   let shown = [];
   let opened = null;
@@ -1087,21 +1099,16 @@ function buildExplore(d) {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const orderInWords = () => ORDER_TEXT[arrangement.order] ?? "";
   const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k] ?? k).join(", then ");
   const count = h("p", { className: "note", id: "hw-ex-count" });
-  const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
+  const clear = h(
+    "button",
+    { type: "button", id: "hw-ex-clear", onclick: () => clearFilters(), title: "Show every sample, without groups" },
+    "Clear"
+  );
   const list2 = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
   const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
-  const allControls = h(
-    "button",
-    {
-      type: "button",
-      id: "hw-ex-all",
-      title: "The full control panel (data pickers, models, display) is in Workbench",
-      onclick: () => d.goMode("workbench")
-    },
-    "Show all controls"
-  );
   const chosenText = h("span", { id: "hw-ex-active" });
   const filterButton = h(
     "button",
@@ -1126,7 +1133,7 @@ function buildExplore(d) {
     intro,
     h("div", { className: "hw-ex-top" }, fText, filterButton),
     filterPanel,
-    h("div", { className: "hw-ex-bar" }, count, chosenText, clear, allControls),
+    h("div", { className: "hw-ex-bar" }, count, chosenText, clear),
     none,
     list2
   );
@@ -1201,6 +1208,8 @@ function buildExplore(d) {
   function clearFilters() {
     for (const k of Object.keys(filters)) delete filters[k];
     fText.value = "";
+    arrangement = { ...arrangement, group: [] };
+    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -1260,6 +1269,7 @@ function buildExplore(d) {
       "p",
       { className: "hw-ex-meta" },
       [
+        entry && nameOf(s),
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
         stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? "s" : ""}`,
         stainsOf(s).length < s.stains.length && "photo",
@@ -1267,12 +1277,13 @@ function buildExplore(d) {
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
-        s.date && `acquired ${s.date}`
+        s.date && `acquired ${s.date}`,
+        placeText(s)
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? "are" : "is"} left out.`;
     const parts = h("div", { className: "hw-ex-parts" });
     const sayParts = () => {
       const all = acquisitionsOf(assets ?? [], primary, primary.broken);
@@ -1390,7 +1401,7 @@ function buildExplore(d) {
             {
               type: "button",
               className: "hw-ex-name hw-ex-open",
-              title: primary.stain ? `Open with ${primary.stain}` : "Open",
+              title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}`,
               onclick: () => void openNow(s, primary)
             },
             nameOf(s)
@@ -1429,9 +1440,15 @@ function buildExplore(d) {
     else li.hwLoad();
     return li;
   }
+  const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+  function placeText(s) {
+    const how = placed(s);
+    if (how === "measured") return "place along the brain: measured";
+    if (how === "assumed") return "place along the brain: from the samples beside it, not measured";
+    return `place along the brain: ${how === "stated" ? "as the data state it" : "not known"}`;
+  }
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
     const subs = /* @__PURE__ */ new Map();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
     const all = [...subs.values()];
@@ -1467,9 +1484,8 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`].filter(Boolean).join(" · ");
-    chosenText.title = chosenText.textContent;
-    clear.disabled = !Object.keys(filters).length;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()].filter(Boolean).join(" · ");
+    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     cards = [];
@@ -2312,6 +2328,7 @@ async function installModes(o) {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    imageLoaded: () => !!shell.current && !!core()?.imageLoaded(),
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;

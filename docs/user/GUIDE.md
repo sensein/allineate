@@ -56,10 +56,10 @@ To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.m
 The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
 API does not answer, the app uses a stored copy of the list and says so.
 
-![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
+![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
 
 1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
-   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear filters** shows everything again.
+   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear** shows everything again, without groups.
 2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
@@ -87,8 +87,6 @@ on screen has a frame. The page remembers the width. In a small window the thumb
 **Another acquisition, or one strip.** Some slabs were imaged more than once. The details of a sample (**▾**) then list the
 acquisitions with their dates and strips, the whole ones first; click one to open it. Under **Strips** each number opens that strip
 alone.
-
-**Show all controls** opens Workbench with the older pickers.
 
 ### Open other images
 
