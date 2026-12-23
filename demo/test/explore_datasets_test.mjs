@@ -131,7 +131,8 @@ check('the width that the person chose is not changed by it', await q.evaluate((
 // 6. a filter that the list does not have
 const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
-await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
+await o.click('#hw-ex-clear'); await until(o, () => document.querySelectorAll('#hw-ex-list > li').length > 170);   // the slabs are listed only now
+check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
 // 7. the photo of a slab: an image of the same sample, upright, with its scale, and annotated like any other
 { const h = await fresh(listLink({ filter: { dataset: '000108', text: 'MITU01 90' } })); await until(h, () => !!document.querySelector('#hw-ex-list .hw-ex-stain[data-stain="photo"]'));
   const card = await h.evaluate(() => { const l = document.querySelector('#hw-ex-list .hw-ex-card'); return { n: document.querySelectorAll('#hw-ex-list .hw-ex-card').length, chips: [...l.querySelectorAll('.hw-ex-stain')].map((e) => e.textContent).join(), open: l.querySelector('.hw-ex-open').textContent, text: l.textContent }; });
