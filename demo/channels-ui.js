@@ -8,7 +8,7 @@
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
   isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
-  setBlend, setDisplay, setMuted, setOverlay, setSolo, zarrIdsOf,
+  setBlend, setDisplay, setMuted, setOverlay, setSolo, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -187,11 +187,11 @@ export function installChannels(o) {
   // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
   // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
   // strip directly), then percentiles (channels.js autoWindow)
-  async function samplePlane(layer) {
+  async function samplePlane(layer, whole = false) {
     const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
     if (!vol) throw new Error('not a DANDI image');
     const names = c.dimensionNames(), [ix, iy, iz] = ['x', 'y', 'z'].map((k) => names.indexOf(k)), pos = c.position();
-    let fov = null; try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
+    let fov = null; if (!whole) try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
     const range = (i, o) => (fov ? [fov.tl[i] - o, fov.br[i] - o] : [-Infinity, Infinity]);
     if (vol.kind === 'zarr') {
       const zr = new Zarr(vol.ids[0]); await zr.init();
@@ -333,7 +333,9 @@ export function installChannels(o) {
   }, 700);
 
   return {
-    decorate,
+    decorate, stainOf,
+    /** the range of a stain where the views of a set combine several (issue #306), from the whole plane on screen, or `here`: from its part on screen; null: hardly any tissue in it */
+    rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
     reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },

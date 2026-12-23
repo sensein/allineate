@@ -1,0 +1,776 @@
+// The views of a view set (view-set.ts, issue #306) for images that share one space, as the stains of a slab do: runs in the Neuroglancer
+// page. Each view is a layer group with its own images; Neuroglancer keeps place and zoom of the linked ones together. The images in the
+// views are layers of their own, made from the person's (ViewerCore.viewLayers): a stain alone as it is set but gray, and all stains in
+// colors. So the person's layers, links, exports and what models read stay as they are.
+import {
+  cameraOf,
+  imageReady,
+  lookFrom,
+  slicePanels,
+  type Camera,
+  type LayerSpec,
+  type NavigationLike,
+  type SlicePanelLike,
+  type ViewerCore,
+} from '@hwseg/core';
+import { CHANNEL_SHADER, channelControls, channelFromLayer, paletteColor, type ChannelDisplay } from '../channels.js';
+import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
+import { closeMenu, openMenu, type MenuRow } from './popup.js';
+import {
+  ALL,
+  bestGrid,
+  nextImage,
+  sameImages,
+  stainRole,
+  stainsIn,
+  viewText,
+  type Has,
+  type Role,
+  type SetLayout,
+  type ViewSet,
+} from './view-set.js';
+import { HEAD } from './views.js';
+
+/** a stain of the sample and the person's layer that shows it */
+export interface StainLayer {
+  stain: string;
+  layer: string;
+}
+export interface SetInfo {
+  on: boolean;
+  set: ViewSet | null;
+  /** the views on screen: all of them, or one */
+  seen: number[];
+  /** one view of several is shown: enlarged by hand, or because there is no room for more */
+  single: 'enlarged' | 'room' | null;
+  linked: boolean;
+  /** a view is on its way to another image */
+  loading: boolean;
+}
+/** brightness range of a stain (as the channel shader has it) */
+export type Range = Pick<ChannelDisplay, 'lo' | 'hi' | 'gamma'>;
+export interface SetViewsOptions {
+  core: ViewerCore;
+  /** a shape is drawn or dragged: then no view may show another image; the person is told why */
+  drawing(): boolean;
+}
+
+interface Progress {
+  numVisibleChunksNeeded: number;
+  numVisibleChunksAvailable: number;
+}
+/** a flip keeps the image before on screen until the next one is loaded, for this long at most; it says so after a moment */
+const WAIT = 30_000;
+const SAY = 250;
+/** colors that stay apart where stains lie over each other */
+const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4aa8ff' };
+/** below this width of an image, one view is shown at a time */
+const NARROW = 330;
+const alone = (stain: string) => `view: ${stain}`;
+const inColor = (stain: string) => `view: ${stain} in color`;
+
+export function installSetViews(o: SetViewsOptions) {
+  const { core } = o;
+  const viewer = core.viewer as unknown as {
+    display: { panels: Iterable<unknown> };
+    navigationState: NavigationLike;
+    layout: { restoreState(x: unknown): void; toJSON(): unknown };
+    uiControlVisibilityState?: Record<string, { value: boolean | undefined }>;
+    showScaleBar?: { value: boolean };
+    showAxisLines?: { value: boolean };
+    layerSpecification: { subsets?: Iterable<{ layerManager: unknown }> };
+    state: { changed: { add(cb: () => void): unknown } };
+  };
+  let stains: StainLayer[] = [];
+  let set: ViewSet | null = null;
+  let told: () => void = () => {};
+  /** a view keeps showing the image before until the next one is there */
+  let going: { view: number; from: Role[]; slow: boolean } | null = null;
+  /** what the page had before the views */
+  let was: { layout: unknown; bar: boolean | undefined; scale: boolean | undefined; lines: boolean | undefined } | null = null;
+  /** the colors of the stains where all are combined, in their order */
+  let colors: { stain: string; color: string }[] = [];
+  /** the brightness range of each stain where several are combined; until it is known, that of the person's layer */
+  let ranges = new Map<string, Range>();
+  let match: ((stains: string[]) => void) | null = null;
+  /** the sample (um) */
+  let size = { width: 1, height: 1 };
+  /** Explore: a double-click enlarges a view, and each view may look at a place of its own. Not in Annotate, where one draws */
+  let quick = false;
+  let enlarged: number | null = null;
+  const has = (): Has => ({ stains: stains.map((s) => s.stain) });
+
+  /** there is no room for several views */
+  function tight(): boolean {
+    if (!set || set.views.length < 2) return false;
+    if (set.layout === 'single') return true;
+    return !set.layout && grid().width < NARROW;
+  }
+  /** the part of the page that the views have (the panel of a layer can stand beside them) */
+  let area = { width: innerWidth, height: innerHeight };
+  function measure(): void {
+    const all = slicePanels(viewer).map((p) => p.element.getBoundingClientRect());
+    if (!all.length || all.some((r) => !r.width)) return;
+    const from = (k: 'left' | 'top') => Math.min(...all.map((r) => r[k]));
+    const to = (k: 'right' | 'bottom') => Math.max(...all.map((r) => r[k]));
+    area = { width: to('right') - from('left'), height: to('bottom') - from('top') + (panels.length ? HEAD : 0) };
+  }
+  const grid = () => bestGrid(set!.views.length, area.width, area.height, size.width / size.height, set!.layout ?? 'auto', HEAD);
+  /** the views on screen */
+  function seen(): number[] {
+    if (!set) return [];
+    return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
+  }
+  /** the layers a view draws */
+  function namesOf(show: readonly Role[]): string[] {
+    const of = stainsIn(show, has());
+    return of.length === 1 ? [alone(of[0]!)] : of.map(inColor);
+  }
+
+  // ------------------------------------------------------------ the images in the views
+  /** the color of a stain where all are combined: the one the person gave it, else one of the palette */
+  function color(l: LayerSpec, i: number): string {
+    const c = channelFromLayer(l);
+    return c.kind === 'channel' && c.color !== '#ffffff' ? c.color : (COLORS[stains[i]!.stain] ?? paletteColor(i));
+  }
+  function make(list: readonly LayerSpec[]): LayerSpec[] {
+    const on = new Set([...seen().map((i) => set!.views[i]!.show), ...(going ? [going.from] : [])].flatMap(namesOf));
+    const out: LayerSpec[] = [];
+    const found = stains.flatMap((s, i) => {
+      const l = list.find((x) => x.name === s.layer);
+      return l ? [{ s, i, l }] : [];
+    });
+    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
+    const base = (l: LayerSpec) => ({ type: 'image', source: l.source });
+    const hidden = (name: string) => (on.has(name) ? {} : { visible: false });
+    for (const { s, l } of found) {
+      const c = channelFromLayer(l);
+      const look =
+        c.kind === 'channel'
+          ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: '#ffffff', lut: 'color' }) }
+          : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
+      out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: 'default', ...hidden(alone(s.stain)) } as LayerSpec);
+    }
+    for (const { s, i, l } of found) {
+      const c = { ...channelFromLayer(l), ...ranges.get(s.stain), color: color(l, i), lut: 'color' as const };
+      out.push({
+        ...base(l),
+        name: inColor(s.stain),
+        shader: CHANNEL_SHADER,
+        shaderControls: channelControls(c),
+        opacity: 1,
+        blend: 'additive',
+        ...hidden(inColor(s.stain)),
+      } as LayerSpec);
+    }
+    return out;
+  }
+  function groups(all: readonly LayerSpec[]): string[][] {
+    const names = all.map((l) => l.name);
+    const mine = new Set(stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]));
+    const own = names.filter((n) => !mine.has(n));
+    const images = new Set(all.filter((l) => l.type === 'image').map((l) => l.name));
+    const used = new Set<string>();
+    const out = seen().map((i) => {
+      const next = namesOf(set!.views[i]!.show);
+      const from = going?.view === i ? namesOf(going.from) : [];
+      // one image alone covers what is below it, so the one before lies on top until the next is loaded; where stains are combined one
+      // sees through them, so they lie below
+      const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
+      for (const n of here) used.add(n);
+      return [...here, ...own.filter((n) => !images.has(n))];
+    });
+    // layers that no view shows are hidden, and stand in the first group: Neuroglancer drops a layer without one
+    out[0]?.unshift(...names.filter((n) => (images.has(n) || mine.has(n)) && !used.has(n)));
+    return out;
+  }
+
+  // ------------------------------------------------------------ the layout
+  let panels: { panel: SlicePanelLike; nav: NavigationLike }[] = [];
+  const stale = () => {
+    const now = new Set([...viewer.display.panels]);
+    return panels.length !== seen().length || panels.some((p) => !now.has(p.panel));
+  };
+  /**
+   * The panel of each view, in the order of the views. By its layers, not by where it stands: a new panel has no place on the page yet, and
+   * a name over the wrong image would be worse than none.
+   */
+  function panelsNow(): SlicePanelLike[] {
+    const all = slicePanels(viewer);
+    return [...(viewer.layerSpecification.subsets ?? [])].flatMap((s) => {
+      const p = all.find((q) => (q.sliceView as unknown as { layerManager: unknown }).layerManager === s.layerManager);
+      return p ? [p] : [];
+    });
+  }
+  /** rows and columns on screen: what the layout was made for */
+  let laid = '';
+  const layoutKey = () => {
+    const g = seen().length > 1 ? grid() : { columns: 1, rows: 1 };
+    return JSON.stringify([g.columns, g.rows, seen().length, seen().map((i) => !!set?.views[i]?.own)]);
+  };
+  function layoutOf(): unknown {
+    const list = core.layers();
+    const g = groups([...list, ...make(list)]);
+    const vs = seen().map((i, k) => ({
+      type: 'viewer',
+      layers: g[k],
+      layout: 'xy',
+      ...(set!.views[i]!.own ? { position: { link: 'unlinked' }, crossSectionScale: { link: 'unlinked' } } : {}),
+    }));
+    if (vs.length === 1) return vs[0];
+    const { columns, rows } = grid();
+    const lines = Array.from({ length: rows }, (_, k) => vs.slice(k * columns, (k + 1) * columns));
+    const line = (l: unknown[]) => (l.length === 1 ? l[0] : { type: 'row', children: l });
+    return rows === 1 ? line(lines[0]!) : { type: 'column', children: lines.map(line) };
+  }
+  /** micrometers of one step of x, y and z */
+  function steps(): { x: number; y: number; z: number; least: number } | null {
+    const cs = core.viewer.coordinateSpace?.value;
+    const [x, y, z] = ['x', 'y', 'z'].map((k) => {
+      const i = cs?.names.indexOf(k) ?? -1;
+      return i >= 0 && cs!.units?.[i] === 'm' ? cs!.scales![i]! * 1e6 : NaN;
+    }) as [number, number, number];
+    return x > 0 && y > 0 && z > 0 ? { x, y, z, least: Math.min(x, y, z) } : null; // Neuroglancer's zoom counts its smallest step
+  }
+  function cameraAt(p: Place): Camera | null {
+    const sp = steps();
+    const main = cameraOf(viewer.navigationState);
+    if (!main || !sp) return null;
+    const at: Record<string, number | undefined> = { x: p.x / sp.x, y: p.y / sp.y, z: p.z === undefined ? undefined : p.z / sp.z };
+    return { ...main, position: core.dimensionNames().map((k, i) => at[k] ?? main.position[i]!), zoom: p.um / sp.least };
+  }
+  /** where the view in panel `k` looks */
+  function whereIs(k: number): Place | undefined {
+    const c = panels[k] && cameraOf(panels[k]!.nav);
+    const sp = steps();
+    if (!c || !sp) return undefined;
+    const at = (d: 'x' | 'y' | 'z') => c.position[core.dimensionNames().indexOf(d)]! * sp[d];
+    return { x: at('x'), y: at('y'), um: c.zoom * sp.least, z: at('z') };
+  }
+  let laidAt = 0;
+  /** the whole sample was on screen before the layout changed: then it is after */
+  let fits = false;
+  function whole(): boolean {
+    const e = slicePanels(viewer)[0]?.element;
+    const um = viewer.navigationState.zoomFactor.value * (steps()?.least ?? 0);
+    return !!e && um > 0 && e.clientWidth * um > 0.9 * size.width && e.clientHeight * um > 0.9 * size.height;
+  }
+  function fit(): void {
+    const e = slicePanels(viewer)[0]?.element;
+    const sp = steps();
+    if (!fits || !e || !sp || !e.clientWidth || !e.clientHeight) return;
+    fits = false;
+    viewer.navigationState.zoomFactor.value = (1.05 * Math.max(size.width / e.clientWidth, size.height / e.clientHeight)) / sp.least;
+  }
+  function layout(): void {
+    fits ||= whole();
+    laid = layoutKey();
+    viewer.layout.restoreState(layoutOf());
+    panels = [];
+    laidAt = performance.now();
+    settle();
+  }
+  function settle(): void {
+    if (!set || !stale()) return;
+    const found = panelsNow();
+    if (found.length === seen().length && found.every((p) => p.element.clientWidth > 0)) {
+      panels = found.map((panel) => ({ panel, nav: panel.sliceView.navigationState }));
+      seen().forEach((i, k) => {
+        const own = set!.views[i]!.own;
+        const c = own && cameraAt(own);
+        if (c) lookFrom(panels[k]!.nav, c);
+      });
+      fit();
+      draw();
+    } else if (performance.now() - laidAt < 1000) requestAnimationFrame(settle);
+    else layout(); // someone else changed the layout
+  }
+  function chrome(on: boolean): void {
+    const ui = viewer.uiControlVisibilityState?.showLayerPanel;
+    document.body.classList.toggle('hwv-on', on);
+    document.body.classList.toggle('hwv-many', on);
+    if (ui) ui.value = on ? false : was?.bar;
+    if (viewer.showScaleBar) viewer.showScaleBar.value = on ? false : (was?.scale ?? true); // each view has the bar of this module
+    if (viewer.showAxisLines) viewer.showAxisLines.value = on ? false : (was?.lines ?? true); // they would cover the images
+  }
+
+  // ------------------------------------------------------------ what a person does
+  /** `um`: width and height of the sample */
+  function start(of: readonly StainLayer[], next: ViewSet, um: { width: number; height: number }): void {
+    const first = !set;
+    stains = [...of];
+    ranges = new Map();
+    size = um;
+    panels = [];
+    measure();
+    going = null;
+    enlarged = null;
+    set = structuredClone(next);
+    if (!quick) together(set);
+    if (first)
+      was = {
+        layout: viewer.layout.toJSON(),
+        bar: viewer.uiControlVisibilityState?.showLayerPanel?.value,
+        scale: viewer.showScaleBar?.value,
+        lines: viewer.showAxisLines?.value,
+      };
+    core.viewLayers = { make, groups };
+    core.refreshViews();
+    layout();
+    chrome(true);
+    told();
+  }
+  function stop(): void {
+    if (!set) return;
+    keepPlaces();
+    fits = whole();
+    const old = slicePanels(viewer);
+    const plain = typeof was?.layout === 'string' ? was.layout : 'xy';
+    set = null;
+    going = null;
+    enlarged = null;
+    closeMenu();
+    panels = [];
+    viewer.layout.restoreState(plain); // one group of all layers again, then the ones of the views go
+    core.viewLayers = null;
+    core.refreshViews();
+    chrome(false);
+    const before = new Set<unknown>(old);
+    const late = performance.now() + 1000;
+    const again = () => {
+      if (set || !fits || performance.now() > late) return;
+      const p = slicePanels(viewer)[0];
+      if (p && !before.has(p) && p.element.clientWidth) fit();
+      else requestAnimationFrame(again);
+    };
+    again();
+    was = null;
+    draw();
+    told();
+  }
+  function keepPlaces(): void {
+    if (!set || panels.length !== seen().length || stale()) return;
+    seen().forEach((i, k) => {
+      const v = set!.views[i]!;
+      if (v.own) v.own = whereIs(k) ?? v.own;
+    });
+  }
+  /** the views changed: the layers, the grid, and what is written over them */
+  function changed(): void {
+    measure();
+    core.refreshViews();
+    if (layoutKey() !== laid) layout();
+    draw();
+    told();
+  }
+  function setActive(i: number): void {
+    if (!set || i === set.active || !set.views[i]) return;
+    const one = seen().length === 1 && set.views.length > 1;
+    if (one) keepPlaces();
+    const from = set.views[set.active]!.show;
+    set.active = i;
+    if (enlarged !== null) enlarged = i;
+    if (one) {
+      const own = set.views[i]!.own;
+      const c = own && panels[0] ? cameraAt(own) : null;
+      if (c) lookFrom(panels[0]!.nav, c);
+      return void arrive(i, from);
+    }
+    draw();
+    told();
+  }
+  /** shows other images in view `i`; the ones before stay until these are loaded */
+  async function show(i: number, next: readonly Role[]): Promise<void> {
+    const v = set?.views[i];
+    if (!set || !v || sameImages(v.show, next) || !stainsIn(next, has()).length || o.drawing()) return;
+    const before = v.show;
+    v.show = [...next];
+    if (set.set !== 'flip' || next.length > 1 || next[0] === ALL) set.changed = true;
+    if (seen().includes(i)) await arrive(i, before);
+    else changed();
+  }
+  async function arrive(i: number, before: Role[]): Promise<void> {
+    const mine: NonNullable<typeof going> = (going = { view: i, from: before, slow: false });
+    changed();
+    const from = performance.now();
+    while (going === mine && performance.now() - from < WAIT && !ready(i)) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (!mine.slow && performance.now() - from > SAY) {
+        mine.slow = true;
+        draw();
+      }
+    }
+    if (going !== mine) return; // another step came meanwhile
+    going = null;
+    if (set) changed();
+  }
+  function ready(i: number): boolean {
+    const p = panels[seen().indexOf(i)];
+    if (!p || !set?.views[i]) return false;
+    const names = new Set(namesOf(set.views[i]!.show));
+    const { managedLayers } = core.viewer.layerManager as unknown as {
+      managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
+    };
+    const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
+    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+  }
+  /** the next image: of the view, or, where one view of several is on screen, the next view */
+  async function flip(by: 1 | -1 = 1): Promise<void> {
+    if (!set || o.drawing()) return;
+    const n = set.views.length;
+    if (n > 1 && seen().length === 1) return setActive((set.active + by + n) % n);
+    await show(set.active, nextImage(has(), set.views[set.active]!.show, by));
+  }
+  function add(show_: readonly Role[]): void {
+    if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
+    enlarged = null;
+    set.views.push({ show: [...show_] });
+    set.active = set.views.length - 1;
+    set.changed = true;
+    changed();
+  }
+  function remove(i: number): void {
+    if (!set || set.views.length < 2 || !set.views[i] || o.drawing()) return;
+    keepPlaces();
+    going = null;
+    enlarged = null;
+    set.views.splice(i, 1);
+    if (set.active >= i && set.active > 0) set.active--;
+    set.changed = true;
+    changed();
+  }
+  function enlarge(i: number | null): void {
+    if (!set || set.views.length < 2 || o.drawing()) return;
+    keepPlaces();
+    going = null;
+    if (i !== null && set.views[i]) set.active = i;
+    enlarged = i;
+    changed();
+  }
+  function setLayout(l: SetLayout): void {
+    if (!set || o.drawing()) return;
+    keepPlaces();
+    enlarged = null;
+    if (l === 'auto') delete set.layout;
+    else set.layout = l;
+    changed();
+  }
+  const linked = () => !set?.views.some((v) => v.own);
+  /** the views move together, or each by itself */
+  function setLinked(on: boolean): void {
+    if (!set || on === linked() || o.drawing() || !(on || quick)) return;
+    keepPlaces();
+    if (on) together(set);
+    else {
+      const here = whereIs(0);
+      for (const v of set.views) if (here) v.own = { ...here };
+    }
+    changed();
+  }
+  /** all views where the active one looks: the place of the page, which the tools, the models and the plane bar read, is on screen */
+  function together(s: ViewSet): void {
+    const own = s.views[s.active]?.own ?? s.views.find((v) => v.own)?.own;
+    for (const v of s.views) delete v.own;
+    const c = own && cameraAt(own);
+    if (c) lookFrom(viewer.navigationState, c);
+  }
+
+  // ------------------------------------------------------------ over the views
+  const el = (tag: string, className: string, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
+  interface Over {
+    box: HTMLElement;
+    head: HTMLElement;
+    scale: HTMLElement;
+    say: HTMLElement;
+    cross: HTMLElement;
+    key: string;
+  }
+  let over: Over[] = [];
+  let mouse: { view: number; x: number; y: number } | null = null;
+  let frame = 0;
+  const draw = () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      paint();
+    });
+  };
+  const drop = (h: Over) => (h.box.remove(), h.head.remove());
+  const many = () => seen().length > 1;
+  function makeOver(i: number): Over {
+    const [box, head, scale, say, cross] = ['hwv', 'hwv-head', 'hwv-scale', 'hwv-none', 'hwv-cross'].map((c) => el('div', c)) as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    box.append(cross, scale, say);
+    head.addEventListener('mousedown', () => many() && setActive(seen()[i]!));
+    document.body.append(box, head);
+    return { box, head, scale, say, cross, key: '' };
+  }
+  const button = (text: string, label: string, onclick: (e: MouseEvent) => void) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title: label, onclick });
+    b.setAttribute('aria-label', label);
+    return b;
+  };
+  function larger(b: HTMLButtonElement): HTMLButtonElement {
+    const NS = 'http://www.w3.org/2000/svg';
+    const [svg, path] = [document.createElementNS(NS, 'svg'), document.createElementNS(NS, 'path')];
+    for (const [k, v] of Object.entries({ viewBox: '0 0 14 14', width: 13, height: 13, fill: 'none', stroke: 'currentColor' }))
+      svg.setAttribute(k, String(v));
+    svg.setAttribute('style', 'position:static;width:13px;height:13px;vertical-align:-2px');
+    path.setAttribute('d', 'M8 1h5v5M13 1L8 6M6 13H1V8M1 13l5-5');
+    path.setAttribute('stroke-width', '1.6');
+    svg.append(path);
+    b.append(svg);
+    return b;
+  }
+  const colorOf = (stain: string) => colors.find((c) => c.stain === stain)?.color ?? '#ffffff';
+  /** what a view can show; a box adds a stain in color */
+  function menu(at: HTMLElement, i: number): void {
+    const now = () => stainsIn(set?.views[i]?.show ?? [], has());
+    const roles = (l: string[]) =>
+      has()
+        .stains.filter((s) => l.includes(s))
+        .map(stainRole);
+    const rows: MenuRow[] = has().stains.map((s) => ({
+      text: s,
+      dot: colorOf(s),
+      on: now().join() === s,
+      onclick: () => void show(i, [stainRole(s)]),
+      tick: {
+        label: `Combine ${s}`,
+        checked: now().includes(s),
+        set: (on) => {
+          const next = on ? [...now(), s] : now().filter((q) => q !== s);
+          if (next.length) void show(i, roles(next));
+          else closeMenu();
+        },
+      },
+    }));
+    if (has().stains.length > 1)
+      rows.push({ text: 'All stains combined', on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
+    if (match) rows.push({ text: 'Match brightness to this place', onclick: () => (closeMenu(), match?.(now())) });
+    openMenu(at, 'This view shows', rows, 'A name shows only that image. Boxes combine stains in color.');
+  }
+  function header(i: number, h: Over): void {
+    const v = set!.views[i]!;
+    const of = stainsIn(v.show, has());
+    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: of[0] ?? viewText(v.show), color: '' }];
+    const n = set!.views.length;
+    const one = seen().length === 1;
+    const key = JSON.stringify([i, letters, n, one, enlarged, tight()]);
+    if (key === h.key) return;
+    h.key = key;
+    const pick = button('', 'What this view shows', () => menu(pick, i));
+    pick.className = 'hwv-pick';
+    pick.setAttribute('aria-haspopup', 'true');
+    for (const l of letters) {
+      const b = el('b', '', l.text);
+      if (l.color) b.style.color = l.color;
+      pick.append(b);
+    }
+    pick.append(' ▾');
+    const steps_ = one
+      ? [button('‹', 'Image before (Shift+F)', () => void flip(-1)), button('›', 'Next image (F)', () => void flip(1))]
+      : [];
+    const size =
+      n < 2 || (one && enlarged === null)
+        ? []
+        : [one ? button('All views', 'Back to all views', () => enlarge(null)) : larger(button('', 'Enlarge', () => enlarge(i)))];
+    const gone = one ? [] : [button('×', 'Remove this view', () => remove(i))];
+    h.head.replaceChildren(
+      pick,
+      ...(one && n > 1 ? [el('span', '', `${i + 1} of ${n}`)] : []),
+      el('span', 'hwv-gap'),
+      ...steps_,
+      ...size,
+      ...gone,
+    );
+  }
+  function paint(): void {
+    if (!set || stale()) {
+      for (const h of over) drop(h);
+      over = [];
+      return;
+    }
+    const vis = seen();
+    while (over.length > vis.length) drop(over.pop()!);
+    while (over.length < vis.length) over.push(makeOver(over.length));
+    const sp = steps();
+    const unit = sp?.least ?? 0;
+    over.forEach((h, k) => {
+      const i = vis[k]!;
+      const { panel, nav } = panels[k]!;
+      const r = panel.element.getBoundingClientRect();
+      h.box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      h.box.className = `hwv${many() ? ' many' : ''}${many() && i === set!.active ? ' active' : ''}`;
+      h.head.style.cssText = `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px`;
+      header(i, h);
+      const um = nav.zoomFactor.value * unit;
+      h.scale.style.display = um > 0 ? '' : 'none';
+      if (um > 0) {
+        const b = scaleBar(um, 120);
+        const bar = document.createElement('i');
+        bar.style.width = `${b.px.toFixed(1)}px`;
+        h.scale.replaceChildren(b.text, bar);
+      }
+      const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
+      h.say.style.display = wait ? '' : 'none';
+      h.say.textContent = wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
+      const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
+      h.cross.style.display = at ? '' : 'none';
+      if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
+    });
+  }
+  /** no part of an image has come yet */
+  function empty(show_: readonly Role[]): boolean {
+    const names = new Set(namesOf(show_));
+    const { managedLayers } = core.viewer.layerManager as unknown as {
+      managedLayers: { name: string; layer: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null }[];
+    };
+    const of = managedLayers
+      .filter((m) => names.has(m.name))
+      .flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
+    const wanted = of.filter((q) => q?.numVisibleChunksNeeded);
+    return wanted.length > 0 && wanted.every((q) => !q!.numVisibleChunksAvailable);
+  }
+  /** where the place under the mouse is in another view, in pixels of its panel */
+  function seenAt(m: NonNullable<typeof mouse>, i: number, sp: NonNullable<ReturnType<typeof steps>>): [number, number] | null {
+    const [a, b] = [cameraOf(panels[m.view]!.nav), cameraOf(panels[i]!.nav)];
+    if (!a || !b) return null;
+    const [e, f] = [panels[m.view]!.panel.element, panels[i]!.panel.element];
+    const names = core.dimensionNames();
+    return (['x', 'y'] as const).map((k, d) => {
+      const n = names.indexOf(k);
+      const half = (q: HTMLElement) => (d ? q.clientHeight : q.clientWidth) / 2;
+      const um = a.position[n]! * sp[k] + ((d ? m.y : m.x) - half(e)) * a.zoom * sp.least;
+      return (um - b.position[n]! * sp[k]) / (b.zoom * sp.least) + half(f);
+    }) as [number, number];
+  }
+  const viewAt = (t: EventTarget | null) => panels.findIndex((p) => p.panel.element.contains(t as Node | null));
+  addEventListener(
+    'mousemove',
+    (e) => {
+      if (!set || !many()) return;
+      const i = viewAt(e.target);
+      const r = i < 0 ? null : panels[i]!.panel.element.getBoundingClientRect();
+      if (!r && !mouse) return;
+      mouse = r ? { view: i, x: e.clientX - r.left, y: e.clientY - r.top } : null;
+      draw();
+    },
+    true,
+  );
+  addEventListener(
+    'mousedown',
+    (e) => {
+      const k = set && many() ? viewAt(e.target) : -1;
+      if (k >= 0) setActive(seen()[k]!);
+    },
+    true,
+  );
+  addEventListener(
+    'dblclick',
+    (e) => {
+      const k = set && quick && set.views.length > 1 ? viewAt(e.target) : -1;
+      if (k < 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (enlarged !== null) enlarge(null);
+      else if (many()) enlarge(seen()[k]!);
+    },
+    true,
+  );
+  document.documentElement.addEventListener('mouseleave', () => {
+    mouse = null;
+    if (set) draw();
+  });
+  // the person changed how a stain looks, or moved: the views follow once that has ended
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  viewer.state.changed.add(() => {
+    if (!set) return;
+    draw();
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!set) return;
+      if (stale()) settle();
+      core.refreshViews();
+      draw();
+    }, 120);
+  });
+  let sized: ReturnType<typeof setTimeout> | undefined;
+  addEventListener('resize', () => {
+    if (!set) return;
+    draw();
+    clearTimeout(sized);
+    sized = setTimeout(() => {
+      if (!set || o.drawing()) return; // the look twice a second does it after the shape
+      keepPlaces();
+      changed(); // the grid that draws the images largest can be another one now
+    }, 200);
+  });
+  setInterval(() => {
+    if (!set) return;
+    if (stale()) return settle();
+    measure();
+    if (layoutKey() === laid || o.drawing()) return draw();
+    keepPlaces();
+    changed(); // a panel beside the views was opened or closed
+  }, 500);
+
+  return {
+    get on() {
+      return !!set;
+    },
+    /** the set as a link or a project file keeps it */
+    set(): ViewSet | null {
+      keepPlaces();
+      return structuredClone(set);
+    },
+    info: (): SetInfo => ({
+      on: !!set,
+      set,
+      seen: seen(),
+      single: !set || set.views.length < 2 || many() ? null : enlarged !== null ? 'enlarged' : 'room',
+      linked: linked(),
+      loading: !!going,
+    }),
+    /** the person's layer is on screen through a view of the set */
+    shows(layer: string): boolean {
+      const s = stains.find((q) => q.layer === layer);
+      return !!s && seen().some((i) => stainsIn(set!.views[i]!.show, has()).includes(s.stain));
+    },
+    /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
+    chrome(free: boolean) {
+      quick = free;
+      if (!set) return;
+      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      chrome(true);
+      if (!free) setLinked(true);
+    },
+    onChange(cb: () => void) {
+      told = cb;
+    },
+    start,
+    stop,
+    show,
+    flip,
+    add,
+    remove,
+    enlarge,
+    setActive,
+    setLayout,
+    setLinked,
+    /** what the menu of a view does for its stains: a range for the part of the image on screen (the ranges of a whole slab are too wide at cell level) */
+    onMatch(cb: (stains: string[]) => void) {
+      match = cb;
+    },
+    /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
+    setRanges(next: Record<string, Range | null>) {
+      for (const [k, v] of Object.entries(next)) if (v) ranges.set(k, v);
+      if (set) core.refreshViews();
+    },
+  };
+}
+export type SetViewsApi = ReturnType<typeof installSetViews>;
