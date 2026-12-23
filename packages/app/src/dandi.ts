@@ -3,7 +3,7 @@
 // texts are cut. `get` is injected, so tests need no network.
 import { type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
-import { folderOf, inParts, SideFiles, together } from './side-files.js';
+import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
 export const API = 'https://api.dandiarchive.org/api';
 const BLOBS = 'https://dandiarchive.s3.amazonaws.com/blobs';
@@ -237,7 +237,12 @@ export class DandiCollection implements Collection {
     const planes = got.map(({ item: g }, k): PlaneInfo => {
       const contrast = str(g.props.contrast ?? side[k]?.contrast ?? '', 80);
       const section = str(g.props.sample ?? '', 80);
-      return { name: g.name, ...(section ? { section, from: 'stated' as const } : {}), ...(contrast ? { contrast } : {}) };
+      return {
+        name: g.name,
+        ...(section ? { section, from: 'stated' as const } : {}),
+        ...(contrast ? { contrast } : {}),
+        ...ownPixel(side[k]),
+      };
     });
     return { files, planes, ...together(side) };
   }

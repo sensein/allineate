@@ -71,6 +71,19 @@ var WORKER = {
 };
 
 // packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/readers/src/types.ts
@@ -986,6 +999,11 @@ var openSeries = (kinds) => async (files) => {
   const uneven = heads.some((q) => q.size[1] !== h || q.size[2] !== w);
   const gray = heads.some((q) => q.channels.length < nc);
   const same2 = (k) => heads.every((q) => q.voxel[k] === a.voxel[k]) ? a.voxel[k] : null;
+  const voxel = same2(1) === null || same2(2) === null ? [null, null, null] : [null, same2(1), same2(2)];
+  const pixel = (q) => {
+    const [y, x] = [q.voxel[1], q.voxel[2]];
+    return voxel[2] === null && x !== null && y !== null && Math.abs(x - y) <= 1e-3 * x ? x : null;
+  };
   const formats = [...new Set(heads.map((q) => q.format))];
   return {
     info: {
@@ -994,12 +1012,13 @@ var openSeries = (kinds) => async (files) => {
       shape: "sections",
       shapeUnknown: true,
       size: [files.length, h, w],
-      voxel: same2(1) === null || same2(2) === null ? [null, null, null] : [null, same2(1), same2(2)],
+      voxel,
       notes: [.../* @__PURE__ */ new Set([...heads.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : [], ...gray ? [GRAY] : []])],
       planes: files.map((f, i) => ({
         name: f.name,
         ...heads[i].planes?.[0]?.orientation ? { orientation: heads[i].planes[0].orientation } : {},
-        ...uneven ? { size: [heads[i].size[1], heads[i].size[2]] } : {}
+        ...uneven ? { size: [heads[i].size[1], heads[i].size[2]] } : {},
+        ...pixel(heads[i]) !== null ? { pixel: pixel(heads[i]) } : {}
       }))
     },
     plane: async (z) => {
@@ -1078,8 +1097,8 @@ var OpenedImage = class _OpenedImage {
   atOnce;
   cache = /* @__PURE__ */ new Map();
   bytes = 0;
-  /** the plane on screen, when the page has said it */
-  shown = null;
+  /** the planes on screen, or soon, in the order they matter, when the page has said it */
+  shown = [];
   decoding = 0;
   queue = [];
   levels;
@@ -1128,18 +1147,23 @@ var OpenedImage = class _OpenedImage {
       files.every((f) => f instanceof Blob) ? AT_ONCE.local : AT_ONCE.remote
     );
   }
-  /** the plane on screen: it is decoded before the planes that wait, and stays in memory */
+  /** the planes on screen: they are decoded before the planes that wait; the first stays in memory, the others while there is room */
   look(z) {
     this.shown = z;
     this.next();
   }
-  /** starts what waits: the plane on screen at once, then the ones next to it, a few at a time */
+  /** how late a plane is wanted: the ones on screen in their order, then the ones next to them */
+  far(z) {
+    const at = this.shown.indexOf(z);
+    if (at >= 0) return at;
+    return this.shown.length ? this.shown.length + Math.min(...this.shown.map((s) => Math.abs(z - s))) : 0;
+  }
+  /** starts what waits: the first plane on screen at once, then the others, a few at a time */
   next() {
-    const far = (z) => this.shown === null ? 0 : Math.abs(z - this.shown);
     while (this.queue.length) {
       let best = 0;
-      this.queue.forEach((q, i) => far(q.z) < far(this.queue[best].z) && (best = i));
-      if (this.decoding >= this.atOnce && this.queue[best].z !== this.shown) return;
+      this.queue.forEach((q, i) => this.far(q.z) < this.far(this.queue[best].z) && (best = i));
+      if (this.decoding >= this.atOnce && this.queue[best].z !== this.shown[0]) return;
       this.decoding++;
       this.queue.splice(best, 1)[0].start();
     }
@@ -1163,15 +1187,17 @@ var OpenedImage = class _OpenedImage {
       });
     }
   }
-  /** makes room: never from the plane on screen; the largest levels of the planes farthest from it go first */
+  /** makes room: never from the first plane on screen; the planes that are not on screen go first, their largest levels before the others */
   trim(key) {
     if (this.bytes <= READ_LIMITS.cacheBytes) return;
-    const far = (k) => this.shown === null ? 0 : Math.abs(Number(k.split("/")[1]) - this.shown);
+    const plane = (k) => Number(k.split("/")[1]);
+    const far = (k) => this.far(plane(k));
+    const seen = (k) => +this.shown.includes(plane(k));
     const old = [...this.cache].filter((e) => !(e[1] instanceof Promise) && e[0] !== key);
-    old.sort(([a, p], [b, q]) => q.data.byteLength - p.data.byteLength || far(b) - far(a));
+    old.sort(([a, p], [b, q]) => seen(a) - seen(b) || q.data.byteLength - p.data.byteLength || far(b) - far(a));
     for (const [k, v] of old) {
       if (this.bytes <= READ_LIMITS.cacheBytes) break;
-      if (this.shown !== null && !far(k)) continue;
+      if (plane(k) === this.shown[0]) continue;
       this.cache.delete(k);
       this.bytes -= v.data.byteLength;
     }

@@ -106,6 +106,19 @@ var WORKER = {
 };
 
 // packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/app/src/channels.ts

@@ -1116,6 +1116,101 @@ var SegmentationStore = class _SegmentationStore {
   }
 };
 
+// packages/core/src/panels.ts
+var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
+var sameTurn = (a, b) => near(a, b, 1e-6) || near(
+  a,
+  Array.from(b, (v) => -v),
+  1e-6
+);
+var samePlace = (a, b) => near(a, b, 1e-3, 2e-7);
+function cameraOf(nav) {
+  const p = Array.from(nav.position.value ?? []);
+  const names = nav.position.coordinateSpace.value.names;
+  const zoom = nav.zoomFactor.value;
+  if (!p.length || p.length !== names.length || !p.every(Number.isFinite) || !(zoom > 0)) return null;
+  return { position: p, orientation: Array.from(nav.pose.orientation.orientation), zoom };
+}
+function lookFrom(nav, c) {
+  if (!sameTurn(nav.pose.orientation.orientation, c.orientation)) nav.pose.orientation.restoreState(c.orientation);
+  if (!(Math.abs(nav.zoomFactor.value - c.zoom) <= 1e-7 * c.zoom)) nav.zoomFactor.value = c.zoom;
+  if (!samePlace(nav.position.value, c.position)) nav.position.value = Float32Array.from(c.position);
+}
+function slicePanels(viewer) {
+  const at3 = (p) => p.element.getBoundingClientRect();
+  return [...viewer.display.panels].filter((p) => p.sliceView && p.element).sort((a, b) => {
+    const [r, s] = [at3(a), at3(b)];
+    return Math.abs(r.top - s.top) > 4 ? r.top - s.top : r.left - s.left;
+  });
+}
+function viewsLayout(n, layers, tall = false) {
+  if (n < 2) return "xy";
+  const free = (value) => ({ link: "unlinked", value });
+  const view = () => ({
+    type: "viewer",
+    layers: [...layers],
+    layout: "xy",
+    position: { link: "unlinked" },
+    crossSectionOrientation: free([0, 0, 0, 1]),
+    crossSectionScale: { link: "unlinked" }
+  });
+  const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
+  return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
+}
+function imageReady(slice, isImage) {
+  slice.isReady();
+  const all = slice.visibleLayers;
+  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images.size) return false;
+  slice.visibleLayers = images;
+  try {
+    return slice.isReady();
+  } finally {
+    slice.visibleLayers = all;
+  }
+}
+var AheadView = class {
+  constructor(panel, isImage) {
+    this.panel = panel;
+    this.isImage = isImage;
+    const of = (x) => x.constructor;
+    const s = panel.sliceView;
+    const n = s.navigationState;
+    const dims = n.pose.displayDimensionRenderInfo;
+    const position = new (of(n.position))(n.position.coordinateSpace);
+    const turn = new (of(n.pose.orientation))();
+    const zoom = new (of(n.zoomFactor))(dims.addRef());
+    const pose = new (of(n.pose))(position, dims.addRef(), turn);
+    this.nav = new (of(n))(pose, zoom, n.depthRange.addRef());
+    this.slice = new (of(s))(s.chunkManager, s.layerManager, this.nav, s.wireFrame);
+    this.stop = this.slice.visibility.add({ value: 0, changed: { add: () => () => true, remove: () => true } });
+  }
+  panel;
+  isImage;
+  nav;
+  slice;
+  stop;
+  look(c) {
+    lookFrom(this.nav, c);
+    this.slice.projectionParameters.setViewport(this.panel.renderViewport);
+    this.slice.flushBackendProjectionParameters();
+  }
+  /** the image is there whole, as this view would show it */
+  ready() {
+    return imageReady(this.slice, this.isImage);
+  }
+  dispose() {
+    this.stop();
+    this.slice.dispose();
+  }
+};
+function refillGroups(spec, layers) {
+  for (const s of spec.subsets ?? []) {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== layers.length || has.some((l, i) => l !== layers[i])) s.restoreState(layers.map((l) => l.name));
+  }
+}
+
 // packages/core/src/viewer.ts
 function permuteSpace(cs, newToOld) {
   const rank = cs.names.length;
@@ -1183,6 +1278,7 @@ function createViewerCore(viewer) {
     const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
     try {
       viewer.layerSpecification.restoreState(JSON.parse(text));
+      if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
     } finally {
       release?.();
     }
@@ -1328,8 +1424,10 @@ function createViewerCore(viewer) {
     if (p.visible !== void 0 && ml.visible !== p.visible) ml.setVisible(p.visible);
     return "live";
   }
-  return {
+  const position = () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []);
+  const api = {
     viewer,
+    allLayersInGroups: false,
     state,
     layers,
     layerSourceUrls,
@@ -1359,7 +1457,7 @@ function createViewerCore(viewer) {
     },
     getFov,
     onViewSettled,
-    position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    position,
     moveTo(coords) {
       const pos = viewer.navigationState?.position;
       const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
@@ -1385,7 +1483,8 @@ function createViewerCore(viewer) {
             const pp = sv.projectionParameters.value;
             const { logicalWidth, logicalHeight, invViewMatrix } = pp;
             return { logicalWidth, logicalHeight, invViewMatrix, viewportNormal: pp.viewportNormalInGlobalCoordinates };
-          }
+          },
+          position: () => sv.navigationState ? Array.from(sv.navigationState.position.value) : position()
         };
       }
       return null;
@@ -1395,6 +1494,7 @@ function createViewerCore(viewer) {
       for (const d of disposers.splice(0)) d();
     }
   };
+  return api;
 }
 async function waitForViewer(w = globalThis, intervalMs = 100) {
   while (!w.viewer) await sleep(intervalMs);
@@ -1821,11 +1921,12 @@ var TRACE_OUTLINE_SHADER = `void main() {
   if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
     vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
     float na = dot(n, uSubspaceMatrix[a]);
-    if (na * na < 0.98 * dot(n, n)) discard;
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
     float d = uModelClipBounds[a] - prop_trace_plane();
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
 }`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
@@ -1844,7 +1945,8 @@ void main() {
 var squash = (s) => s.replace(/\s+/g, " ").trim();
 function isPresetShader(type, shader) {
   if (type === "image" && isFileShader(shader)) return true;
-  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
+  const lines = [LINE_SHADER, TRACE_OUTLINE_SHADER, TRACE_OUTLINE_SHADER_BEFORE];
+  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? lines : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
@@ -2426,6 +2528,7 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
 export {
+  AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
   CACHE_POLICY,
@@ -2479,6 +2582,7 @@ export {
   axisIndex,
   boxVoxels,
   bytesPerVoxel,
+  cameraOf,
   checkReply,
   checkRunParams,
   checkSlabId,
@@ -2508,6 +2612,7 @@ export {
   headerPolicy,
   headersFor,
   identityText,
+  imageReady,
   imageSource,
   inViewerSpace,
   isClaimRank,
@@ -2523,6 +2628,7 @@ export {
   jsonReply,
   layerSourceUrl,
   levelFactor,
+  lookFrom,
   metaPolicy,
   metaTags,
   newPageToken,
@@ -2541,6 +2647,7 @@ export {
   pickOwner,
   planeLevels,
   precisionsOf,
+  refillGroups,
   registerVolumeWorker,
   registryMap,
   reloadAddress,
@@ -2551,6 +2658,7 @@ export {
   runSource,
   runWaitText,
   runWeights,
+  samePlace,
   sampleRanges,
   sanitizePeerState,
   sanitizeState,
@@ -2561,11 +2669,13 @@ export {
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slicePanels,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
   upsertLayer,
   viewKey,
+  viewsLayout,
   virtualRequestOf,
   virtualUrl,
   volumeIdOf,

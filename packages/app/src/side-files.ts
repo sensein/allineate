@@ -63,6 +63,11 @@ export class SideFiles<F extends { path: string; size?: number }> {
   }
 }
 
+/** The pixel size an image's side file gives, for a plane that keeps its own (PlaneInfo.pixel): square pixels only. */
+export function ownPixel(s: Side | null | undefined): { pixel?: number } {
+  const [, y, x] = s?.voxel ?? [];
+  return x && y && Math.abs(x - y) <= 1e-3 * x ? { pixel: x } : {};
+}
 /** What the side files say about images that open together: only what is the same for all. */
 export function together(side: readonly (Side | null)[]): Pick<ResolvedItems, 'voxel' | 'voxelFrom' | 'thickness' | 'sideFailed'> {
   const same = (a: number) => {

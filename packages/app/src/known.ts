@@ -32,7 +32,7 @@ export function knownPixel(
   k: Known,
   assets: readonly (string | undefined)[],
   planes: VolumeInfo['planes'],
-): { um: [number, number]; how: string } | { differ: string } | null {
+): { um: [number, number]; how: string } | { differ: string; each: { pixel?: number }[] } | null {
   const all = assets.map((id, i) => {
     const p = id === undefined ? undefined : k.pixels.get(id);
     // a camera's orientation of 5 to 8 swaps the axes: the sizes are those of the stored image
@@ -43,6 +43,10 @@ export function knownPixel(
   const across = all.map((p) => p!.um[1]);
   const [lo, hi] = [Math.min(...across), Math.max(...across)];
   // one size for a stack: as good as the measurements themselves
-  if (hi / lo > 1.005) return { differ: `${+lo.toPrecision(3)} to ${+hi.toPrecision(3)} µm` };
+  if (hi / lo > 1.005)
+    return {
+      differ: `${+lo.toPrecision(3)} to ${+hi.toPrecision(3)} µm`,
+      each: all.map((p) => (Math.abs(p!.um[0] - p!.um[1]) <= 5e-3 * p!.um[1] ? { pixel: p!.um[1] } : {})),
+    };
   return a;
 }

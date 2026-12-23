@@ -253,7 +253,7 @@ describe('a stack with one file per plane', () => {
   it('the plane on screen is decoded before those that wait, then its neighbors', async () => {
     const { im, read, plane } = await stack();
     const all = [0, 1, 2, 3, 4, 5].map(plane);
-    im.look(4);
+    im.look([4]);
     await Promise.all(all);
     expect(read.slice(0, 2).sort()).toEqual(['s1.tif', 's5.tif']); // the first had started
     expect(read.slice(2, 4).sort()).toEqual(['s4.tif', 's6.tif']);
@@ -265,7 +265,7 @@ describe('a stack with one file per plane', () => {
     const was = limits.cacheBytes;
     try {
       limits.cacheBytes = 2 * im.levels[0]!.shape[1] * im.levels[0]!.shape[2] + 1; // room for one plane
-      im.look(2);
+      im.look([2]);
       for (const z of [2, 1, 3, 4]) await plane(z);
       read.length = 0;
       await plane(2);

@@ -274,7 +274,7 @@ describe('facts beside the archive', () => {
   });
   it('one size for a stack only when all agree', () => {
     expect(knownPixel(k, ['a', 'b'], undefined)).toMatchObject({ um: [30, 20] });
-    expect(knownPixel(k, ['a', 'c'], undefined)).toEqual({ differ: '20 to 40 µm' });
+    expect(knownPixel(k, ['a', 'c'], undefined)).toMatchObject({ differ: '20 to 40 µm', each: [{}, { pixel: 40 }] });
     expect(knownPixel(k, ['a', 'z'], undefined)).toBeNull();
     expect(knownPixel(k, [undefined], undefined)).toBeNull();
   });
