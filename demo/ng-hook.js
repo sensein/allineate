@@ -810,7 +810,7 @@ window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = 
 // - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
 const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
 let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
-const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}|${!!v.joined}`;
+const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}`;   // not `joined`: the levels are the same
 const levelsOfKnown = (v) => (lastLevels && srcKey(v) === lastLevels.key ? lastLevels.levels : null);
 async function levelsFor(st) {                                                   // the pyramid of a state's image source, when this site lists it
   let img; try { img = imageSource(st); } catch (e) { return; }
