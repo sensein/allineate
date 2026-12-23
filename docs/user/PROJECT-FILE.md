@@ -31,7 +31,7 @@ What is saved:
 
 | Part | How it is stored |
 | --- | --- |
-| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Compare, Review or Workbench). |
+| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Review or Workbench). |
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |

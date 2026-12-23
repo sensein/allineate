@@ -1,6 +1,7 @@
 // The MRI of the same brain in the space of a slab (issue #306): demo/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
 import type { LayerSpec } from '@hwseg/core';
+import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];
 /** a matrix 3 x 4: um in the MRI (x, y, z) -> um as the files of the slab state them */
@@ -28,7 +29,9 @@ export interface SlabGrid {
 }
 /** A picture that stands beside the stains in a view of its own. */
 export interface Beside {
-  role: 'mri';
+  role: Role;
+  /** what stands over the view; left out: what the role says */
+  name?: string;
   /** without a name: the views give it one */
   layer: LayerSpec;
   /** what it is and how sure its place is */
@@ -63,14 +66,23 @@ export function sourceTransform(
   };
 }
 
+/** the stain whose fit places a slab: its own, or another one, since all stains of an acquisition share the space of their files */
+const fitted = (p: SlabPlaces, at: SlabGrid): string | undefined => {
+  const all = p.slabs[`${at.sample} ${at.session}`]?.stains ?? {};
+  return all[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(all).find((s) => all[s]!.slab_from_mri_um);
+};
+export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
+  const by = fitted(p, at);
+  return by ? p.slabs[`${at.sample} ${at.session}`]!.stains[by]!.slab_from_mri_um! : null;
+}
+
 const list = (n: readonly number[]) => (n.length > 1 ? `Strips ${n.slice(0, -1).join(', ')} and ${n.at(-1)} lie` : `Strip ${n[0]} lies`);
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
   const own = slab.stains[at.stain];
-  // all stains of an acquisition share the space of their files, so another one will do
-  const by = own?.slab_from_mri_um ? at.stain : Object.keys(slab.stains).find((s) => slab.stains[s]!.slab_from_mri_um);
+  const by = fitted(p, at);
   if (!by) {
     const why = own?.no ?? Object.values(slab.stains)[0]?.no ?? 'its place is not known';
     return { no: slab.warn ? `${slab.warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };

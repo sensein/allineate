@@ -18,7 +18,7 @@ import {
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
 import { adopt, byId, download, h, isTextField, isTyping, section, setControl } from './dom.js';
-import { buildExplore, type Channel, type ExploreShell } from './explore.js';
+import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -54,28 +54,16 @@ import {
   type ReviewState,
 } from './review.js';
 import {
-  COMPARE_EMPTY,
-  COMPARE_EXPLAINER,
-  comparePresets,
-  LINK_KEYS,
   MODE_SPECS,
-  type Preset,
   MODES,
   blindHides,
   classForKey,
-  compareLayout,
   ARRANGE_KEY,
   decodeModes,
   encodeModes,
   isResultLayer,
-  opensOnStains,
-  pairingFor,
-  pairingOf,
-  parkedLayers,
-  unpark,
   paletteKeys,
   planSwitch,
-  type LinkKey,
   type ModeName,
   type ModeSession,
 } from './state.js';
@@ -172,6 +160,8 @@ export interface ModesApi {
   readonly unsavedReview: number;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
+  /** the slab that a view of another sample shows (#306) */
+  beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
   /**
@@ -334,7 +324,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // The channel manager (#18, demo/channels-ui.js: <details id="chanpanel">) leaves the sidebar. It is one panel, and it goes
   // where the mode views the image (docs/design/UI-MODES.md, "Controls per mode"): beside the view in Explore (open) and
-  // Annotate (folded), in Workbench's controls (folded); Compare and Review do not show it. Each mode keeps it open or folded
+  // Annotate (folded), in Workbench's controls (folded); Review does not show it. Each mode keeps it open or folded
   // as the person last left it there.
   const chan = byId<HTMLDetailsElement>('chanpanel');
   if (chan) {
@@ -612,64 +602,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   app.append(below);
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   document.querySelector('main')?.append(coarseBox);
-
-  // ------------------------------------------------------------ Compare
-  const pickA = h('div', { className: 'hw-pick', id: 'hw-pick-a' });
-  const pickB = h('div', { className: 'hw-pick', id: 'hw-pick-b' });
-  const linkBoxes = new Map<LinkKey, HTMLInputElement>();
-  const links = h('div', { className: 'hw-links' }, h('span', { className: 'note' }, 'Link'));
-  const LINK_LABEL: Record<LinkKey, string> = { position: 'position', zoom: 'zoom', plane: 'plane orientation' };
-  for (const k of LINK_KEYS) {
-    const c = h('input', { type: 'checkbox', checked: true, onchange: () => setLink(k, c.checked) });
-    linkBoxes.set(k, c);
-    links.append(h('label', { className: 'check' }, c, LINK_LABEL[k]));
-  }
-  // what Compare is for (#151): a one-line explanation, presets that fill both sides, and an empty state
-  const presetRow = h('div', { className: 'hw-presets', id: 'hw-presets', role: 'group', 'aria-label': 'Presets' });
-  const emptyState = h(
-    'div',
-    { id: 'hw-cmp-empty', hidden: true, role: 'status' },
-    h('b', {}, COMPARE_EMPTY),
-    ' ',
-    h('button', { type: 'button', onclick: () => setMode('annotate') }, 'Annotate'),
-    h('button', { type: 'button', onclick: () => setMode('workbench') }, 'Run a model (Workbench)'),
-    h('button', { type: 'button', onclick: () => showData() }, 'Open a sample with several stains (Explore)'),
-  );
-  panel(
-    'compare',
-    'above',
-    h('p', { id: 'hw-cmp-explain' }, COMPARE_EXPLAINER),
-    h('div', { className: 'hw-presets-wrap' }, h('span', { className: 'note' }, 'Presets'), presetRow),
-    emptyState,
-    h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
-    h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
-    h(
-      'div',
-      { className: 'hw-cmp-actions' },
-      links,
-      h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B'),
-      h(
-        'button',
-        { type: 'button', disabled: true, title: 'TODO(#19): run the selected model in each group on the same field of view' },
-        'Run both',
-      ),
-      h(
-        'button',
-        { type: 'button', disabled: true, title: 'TODO(#19, #16): agree / only A / only B layer from the evaluation harness code' },
-        'Disagreement',
-      ),
-    ),
-  );
-  panel(
-    'compare',
-    'below',
-    h(
-      'p',
-      { className: 'note' },
-      'Each group lists its own layers; position, zoom and plane follow the links. Planned (#19, #16): "run both" and a ',
-      'disagreement overlay with counts and Dice for the view, computed by the evaluation harness code.',
-    ),
-  );
 
   // ------------------------------------------------------------ Review
   const qList = h('ol', { id: 'hw-queue' });
@@ -952,60 +884,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   const core = () => hook()?.core ?? null;
   const viewer = () => core()?.viewer ?? null;
-  const camera = () => {
-    const s = core()?.state();
-    return s
-      ? {
-          position: s.position,
-          crossSectionScale: s.crossSectionScale,
-          crossSectionOrientation: s.crossSectionOrientation as number[] | undefined,
-        }
-      : {};
-  };
-  // layers no group lists, kept hidden in A (Neuroglancer would drop them); the ones this page hid are shown again later
-  let parked: string[] = [];
-  const parkedHidden = new Set<string>();
-  let sidesChosen = session.compare.a.length > 0 || session.compare.b.length > 0; // by the person, or by the link
-  /** what Compare opens with while nobody has chosen: two stains when there are two, never the same image twice then */
-  function openCompare() {
-    if (sidesChosen) return;
-    const layers = core()?.layers() ?? [];
-    const channels = shell.current?.channels ?? [];
-    session.compare = { ...session.compare, a: [], b: [] };
-    if (!opensOnStains(layers, channels)) return;
-    presetOn = 'two-stains';
-    fillSides(comparePresets(layers, channels).find((p) => p.id === presetOn)!);
-  }
-  const compareNow = (): Layout => {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const p = pairingFor(session.compare, layers);
-    session.compare = { ...session.compare, a: p.a, b: p.b };
-    parked = parkedLayers(layers, p.a, p.b);
-    const v = viewer();
-    if (v) {
-      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
-      const back = [...parkedHidden].filter((n) => !parked.includes(n));
-      setLayersVisible(v, back, true);
-      for (const n of back) parkedHidden.delete(n);
-    }
-    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
-  };
-  /** leaving Compare: show the parked layers this page hid, and hide again the ones a preset showed (as they were) */
-  function unparkAll() {
-    const v = viewer();
-    if (v) {
-      setLayersVisible(
-        v,
-        [...parkedHidden].filter((n) => !presetShown.has(n)),
-        true,
-      );
-      setLayersVisible(v, [...presetShown], false);
-    }
-    parkedHidden.clear();
-    presetShown.clear();
-    parked = [];
-  }
 
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
@@ -1020,19 +898,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const from = session.mode;
     const v = viewer();
     if (from !== to) shell.beforeMode?.(to);
-    if (to === 'compare' && from !== to && !shell.ownsLayout) openCompare();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
-    if (from === 'compare' && to !== 'compare') unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
+    const plan = planSwitch(session, to, v ? getLayout(v) : undefined);
     session = plan.session;
     applyViewer(plan);
     render();
     if (to === 'annotate') enterAnnotate();
     if (to === 'review') enterReview();
-    if (to === 'compare') {
-      renderPickers();
-      renderPresets(true);
-    }
     if (to === 'workbench') renderWbLayers();
   }
 
@@ -1336,128 +1208,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
-
-  // ------------------------------------------------------------ Compare actions
-  let presets: Preset[] = [];
-  let presetKey = '';
-  let presetOn = '';
-  /** layers a preset made visible (a channel that opened hidden): hidden again on leaving Compare */
-  const presetShown = new Set<string>();
-  function renderPresets(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    presets = comparePresets(layers, shell.current?.channels ?? []);
-    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
-    if (key === presetKey && !force) return;
-    presetKey = key;
-    presetRow.replaceChildren(
-      ...presets.map((p) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'hw-preset',
-            dataset: { preset: p.id },
-            disabled: !p.enabled,
-            title: p.hint,
-            'aria-pressed': String(p.id === presetOn),
-            onclick: () => applyPreset(p.id),
-          },
-          p.label,
-          p.id === 'two-annotators' ? h('span', { className: 'hw-needs' }, ' (needs #25)') : null,
-        ),
-      ),
-    );
-    emptyState.hidden = presets.some((p) => p.enabled);
-  }
-  function fillSides(p: Preset) {
-    const v = viewer();
-    if (v) for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
-    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
-  }
-  /** one click fills both sides: the preset's layers, shown, in A and B */
-  function applyPreset(id: string) {
-    const p = presets.find((x) => x.id === id);
-    const v = viewer();
-    if (!p || !p.enabled || !v) return;
-    presetOn = p.id;
-    sidesChosen = true;
-    fillSides(p);
-    relayoutCompare();
-    renderPresets(true);
-  }
-  let pickerKey = '';
-  function renderPickers(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const names = layers.map((l) => l.name);
-    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.name)); // a tick says that the layer is on screen
-    const key = JSON.stringify([names, [...hidden], session.compare.a, session.compare.b]);
-    if (key === pickerKey && !force) return;
-    pickerKey = key;
-    for (const [box, side] of [
-      [pickA, 'a'],
-      [pickB, 'b'],
-    ] as const) {
-      box.replaceChildren();
-      for (const n of names) {
-        const cb = h('input', {
-          type: 'checkbox',
-          checked: session.compare[side].includes(n) && !hidden.has(n),
-          onchange: () => toggleGroupLayer(side, n, cb.checked),
-        });
-        box.append(h('label', { className: 'check', title: n }, cb, n));
-      }
-    }
-    for (const [k, cb] of linkBoxes) cb.checked = session.compare.link.includes(k);
-  }
-  function relayoutCompare() {
-    const v = viewer();
-    if (v && session.mode === 'compare') setLayout(v, compareNow());
-    renderPickers(true);
-  }
-  function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
-    presetOn = '';
-    sidesChosen = true;
-    const v = viewer();
-    if (on && v && !parkedHidden.has(name)) for (const n of setLayersVisible(v, [name], true)) presetShown.add(n);
-    const cur = session.compare[side].filter((n) => n !== name);
-    session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
-    relayoutCompare();
-  }
-  function setLink(k: LinkKey, on: boolean) {
-    const link = LINK_KEYS.filter((x) => (x === k ? on : session.compare.link.includes(x)));
-    session.compare = { ...session.compare, link };
-    relayoutCompare();
-  }
-  function swap() {
-    sidesChosen = true;
-    session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
-    relayoutCompare();
-  }
-  /** keep the pairing in step with Neuroglancer: adopt the person's edits of a group; restore groups a layer-list rebuild emptied */
-  function watchCompare() {
-    const v = viewer();
-    const c = core();
-    if (!v || !c) return;
-    let raw: ReturnType<typeof pairingOf>;
-    try {
-      raw = pairingOf(getLayout(v));
-    } catch {
-      return; // Neuroglancer is rebuilding the layout: look again on the next tick
-    }
-    if (!raw) return;
-    const p = unpark(raw, parked);
-    const names = new Set(c.layers().map((l) => l.name));
-    const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
-    if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
-      session.compare = { ...session.compare, ...p };
-      presetOn = ''; // the person edited a group in Neuroglancer: no longer the preset
-      sidesChosen = true;
-    }
-    renderPickers();
-  }
 
   // ------------------------------------------------------------ Review actions
   const slabNow = (): ReviewSlab | null => {
@@ -1775,19 +1525,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       blindHidden = [];
-      parkedHidden.clear(); // the old frame's layers
-      presetShown.clear();
-      parked = [];
       // a link or project file brings the panels it was made with
       const own = shell.current?.layout;
       if (own !== undefined && !shell.ownsLayout) session.layouts[session.mode] = own;
-      const names = new Set(c.layers().map((l) => l.name));
-      if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
-      if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
-      applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy'));
+      applyViewer(planSwitch(session, session.mode, undefined));
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
-      if (session.mode === 'compare') renderPickers(true);
     }
     // a view carrying Python code (a link, a project file): it waits in the shell's review panel (#67), whose banner sits under
     // the top bar, and nothing runs until the person allows it there; meanwhile show Workbench with the Python pane open, where
@@ -1802,10 +1545,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
-    }
-    if (session.mode === 'compare' && !shell.ownsLayout && tick % 2 === 0) {
-      watchCompare();
-      renderPresets();
     }
     if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
@@ -1838,6 +1577,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return unsavedReview();
     },
     dropReview,
+    beside: explore.beside,
     notice: decoded.notice,
   };
   return api;

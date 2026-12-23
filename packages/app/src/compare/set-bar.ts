@@ -4,10 +4,23 @@ import { h, isTyping } from '../modes/dom.js';
 import { MAX_VIEWS } from './arrangement.js';
 import { openMenu, type MenuRow } from './popup.js';
 import type { SetViewsApi } from './set-views.js';
-import { ALL, defaultSets, SET_NAMES, stainRole, viewText, type Has, type SetId, type SetLayout, type ViewSet } from './view-set.js';
+import {
+  ALL,
+  defaultSets,
+  SET_NAMES,
+  stainRole,
+  viewText,
+  type Has,
+  type Role,
+  type SetId,
+  type SetLayout,
+  type ViewSet,
+} from './view-set.js';
 
 export { mriFor } from './slab-mri.js';
-export { fitTo, readViewSet } from './view-set.js';
+export { slabBeside } from './slab-near.js';
+export { isResultLayer, isTraceLayer } from '../modes/state.js';
+export { fitTo, isNear, readViewSet } from './view-set.js';
 
 export interface SetBarOptions {
   bar: HTMLElement;
@@ -18,6 +31,8 @@ export interface SetBarOptions {
   wide(): boolean;
   /** a person picked a set; null: one view, with the channels as they are set */
   pick(set: ViewSet | null): void;
+  /** one more view with another sample */
+  near(role: Role): void;
 }
 const CHANNELS = 'Channels';
 const TIPS: Record<SetId | '', string> = {
@@ -25,6 +40,8 @@ const TIPS: Record<SetId | '', string> = {
   flip: 'One view: step through the stains with F',
   stains: 'Each stain in a view, and all of them combined',
   mri: 'The MRI of the same brain, cut in the plane of the slab, beside the stains',
+  samples: 'This sample and the next one of the list',
+  results: 'What each model found, and your labels, side by side over the same image',
 };
 /** below this width the sets stand behind one button */
 const ROOM = 760;
@@ -63,6 +80,7 @@ export function installSetBar(o: SetBarOptions) {
       ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
       ...(has.stains.length > 1 ? [{ text: 'All stains combined', onclick: () => api()?.add([ALL]) }] : []),
       ...(has.others ?? []).map((k) => ({ text: viewText([k]), onclick: () => api()?.add([k]) })),
+      ...(has.near ?? []).map((k) => ({ text: viewText([k]).replace(/^./, (c) => c.toUpperCase()), onclick: () => o.near(k) })),
     ]);
   }
   function refresh(): void {
