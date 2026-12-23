@@ -56,6 +56,12 @@ const newCtx = () => browser.newContext({ viewport: { width: 1440, height: 900 }
 /** the Neuroglancer layers as JSON, from the viewer core */
 const layers = (t) => t.frame().evaluate(() => window.__hwNg.core.layers());
 const images = async (t) => (await layers(t)).filter((l) => l.type === 'image');
+/** every shown image layer has all the chunks that the view needs: asked for is not yet there, they wait in line for the archive */
+const drawn = (t) => t.frame().evaluate(() => window.viewer.layerManager.managedLayers.every((m) => {
+  if (!m.layer || !m.visible || m.layer.constructor.type !== 'image') return true;
+  const parts = [...m.layer.renderLayers].map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
+  return parts.length > 0 && parts.every((q) => q.numVisibleChunksAvailable >= q.numVisibleChunksNeeded);
+}));
 /** wait until the frame's virtual slab volumes stopped getting requests (or `ms` passed); returns their stats */
 async function settle(t, ms = 120000, quiet = 4000) {
   const t0 = Date.now(); let last = '', since = Date.now();
@@ -64,7 +70,7 @@ async function settle(t, ms = 120000, quiet = 4000) {
       .map(([k, v]) => [k, v.requests, v.errors, v.lastError || '']));
     const key = JSON.stringify(s);
     if (key !== last) { last = key; since = Date.now(); }
-    if ((s.length && Date.now() - since > quiet) || Date.now() - t0 > ms) return s;
+    if ((s.length && Date.now() - since > quiet && (await drawn(t))) || Date.now() - t0 > ms) return s;
     await sleep(500);
   }
 }

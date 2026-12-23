@@ -21,7 +21,7 @@ const csp = watchCsp(browser);
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
+  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const k = problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`) - 1; if (r.status() === 503) r.text().then((t) => { problems[k] = /^too many virtual volume requests/.test(t) ? null : `${problems[k]} (${t.slice(0, 200)})`; }, () => {}); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
 watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'shapes.png') }).catch(() => {}); await browser.close(); srv.close();
@@ -327,6 +327,6 @@ check('a link from before shapes (no plane data) still loads: its outlines rebui
 if (K.g) await visibility(K.p, K.fr, K.g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis) === i), K.g.info.grid, 'older link, after the rebuild');
 await K.ctx.close();
 
-const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
+const real = problems.filter((m) => m && !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
 check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
 await done();
