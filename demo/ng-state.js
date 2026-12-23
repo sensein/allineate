@@ -62,7 +62,7 @@ function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "joined" ? "~j" : values === "even" ? "~e" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
 }
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };

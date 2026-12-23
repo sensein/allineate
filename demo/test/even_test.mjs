@@ -2,7 +2,7 @@
 // opens with it on and names the version of the strips' places; a link with the former seam option still opens; a slab without a correction says why and shows its stored
 // values; models and Python read the stored values. Needs the network (DANDI). Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
-import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8437), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -73,7 +73,7 @@ await p2.close();
   made.ui.places = '1.0'; const po = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(made))); t = await note(po, 'version 1.0');
   check('a link made with another version of the places says so', t.includes(`made with version 1.0 of the corrected places, the page now has version ${version}`), t); await po.close(); }
 // without a usable table: the stated places, and the note says why
-for (const [name, body] of [['is missing', null], ['holds a number that is none', '{"v":2,"places":"9.9","slabs":{"a/b/c":{"knots":[[0,0,0,"x"]],"stains":{}}}}']]) {
+for (const [name, body] of [['is missing', null], ['holds a number that is none', fs.readFileSync(path.join(process.env.SITE, 'joins.json'), 'utf8').replaceAll('"knots":[[', '"knots":[["x",')]]) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), po = await ctx.newPage(); await ctx.route(/\/joins\.json/, (r) => r.fulfill(body ? { status: 200, contentType: 'application/json', body } : { status: 404, body: '' }));
   await po.goto(link({ ...SLAB, mode: 'slab', even: true })); t = await note(po, 'could not be used'); await po.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const c = await chunk(po);
   check(`the table of the places ${name}: the picture is there, at the stated places, and the note says so`, c.status === 200 && c.mean > 0 && /where the archive states them/.test(t) && await po.evaluate(() => window.__shell.hook().placesOnScreen()) === 'stated', JSON.stringify(c) + ' ' + t); await ctx.close(); }

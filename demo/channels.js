@@ -19,8 +19,8 @@ var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/vir
 function parseSlabId(id) {
   const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sej])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j";
-  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined || m[2] === "~e", ...joined ? { joined } : {} };
+  const joined = m[2] === "~j" || m[2] === "~e";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
 }
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 function volumeIdOf(url) {
