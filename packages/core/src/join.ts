@@ -54,6 +54,8 @@ export interface StainRow {
   h: number;
   /** the image is turned a little against the other stains: its strips then do not meet exactly */
   turned?: true;
+  /** strips that hold a copy of another stain, and which one: not shown */
+  copies?: [number, string][];
   strips: StripRow[];
   seams: SeamRow[];
 }
@@ -111,11 +113,13 @@ export class StripJoin {
     private readonly sp: Vec3,
     /** version of the places */
     readonly version = '',
+    /** the slab's first voxel as stated (um; z, y, x), where that is not the first of `strips` */
+    org?: Vec3,
   ) {
     this.strips = strips;
     this.half = BLEND_UM / sp[1];
     this.fade = FADE_UM / sp[1];
-    this.org = [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a)))) as Vec3;
+    this.org = org ?? ([0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a)))) as Vec3);
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q) => q[0] === s.chunk);
       return r ? { i, at: [r[1], r[2], r[3]] } : null;
@@ -253,7 +257,15 @@ export class StripJoin {
   /** Seams that could not be measured, as pairs of strip numbers. */
   get unknown(): [number, number][] {
     const n = (i: number) => this.strips[i]!.chunk;
-    return this.seams.flatMap((s, k): [number, number][] => (s.how ? [] : [[n(this.order[k]!), n(this.order[k + 1]!)]]));
+    const gap = (a: number, b: number) => this.copies.some(([c]) => c > Math.min(a, b) && c < Math.max(a, b));
+    return this.seams
+      .map((s, k): [number, number, number] => [s.how, n(this.order[k]!), n(this.order[k + 1]!)])
+      .filter(([how, a, b]) => !how && !gap(a, b))
+      .map(([, a, b]) => [a, b]);
+  }
+  /** Strips that hold a copy of another stain, and which one. They are not shown. */
+  get copies(): readonly [number, string][] {
+    return this.stain.copies ?? [];
   }
   /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
   get left(): number[] {
@@ -338,6 +350,7 @@ function faultOf(knots: unknown, s: StainRow): string | null {
   if (!(s.h > 1 && s.h < 10)) return 'voxel height';
   if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4))) return 'strips';
   if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return 'a strip twice';
+  if (!(s.copies ?? []).every((r) => Array.isArray(r) && isNumbers([r[0]], 1) && /^\w{1,20}$/.test(r[1]))) return 'copies';
   if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return 'seams';
   return null;
 }
@@ -358,13 +371,16 @@ export function joinOf(slab: SlabStrips, table: JoinTable, assets: readonly Join
     return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr] as Vec3, shape: [...L.shape] as Vec3 };
   };
   const known = (s: JoinStrip) => stain.strips.some((r) => r[0] === s.chunk);
-  const shown = slab.members.map((m, i) => strip(slab.ids[i]!, m));
+  const all = slab.members.map((m, i) => strip(slab.ids[i]!, m));
+  const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
+  const own = (s: JoinStrip) => !stain.copies?.some(([c]) => c === s.chunk);
+  const shown = all.filter(own);
   const back = (slab.spare ?? [])
     .map((m, i) => strip(slab.dropped![i]!, m))
-    .filter((s) => known(s) && !shown.some((q) => q.chunk === s.chunk));
+    .filter((s) => known(s) && own(s) && !shown.some((q) => q.chunk === s.chunk));
   const strips = [...shown, ...back];
   if (strips.filter(known).length < 2) return null;
-  return new StripJoin(strips, entry.knots, stain, [...slab.members[0]!.levels[0]!.sp] as Vec3, table.places);
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0]!.levels[0]!.sp] as Vec3, table.places, org);
 }
 
 /** Reads `joins.json` once. A failed read is tried once more, then it stays failed: places must not change while a page is open. */
