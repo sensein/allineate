@@ -12,6 +12,11 @@ The image is a formula, red = 3x + y, green = 5y, blue = x xor y (each modulo 25
   end      as `sharded`, one level, the shard index at the end
   lossy    one array, color last, a smooth image (red = x, green = 2y, blue = 128) at distance 0.5
   gray     one array without a color axis, the red channel
+  axes5    five axes (t, c, z, y, x), one time and one plane, codec `jpegxl` after a transpose
+  crc      one array, color last, with a crc32c checksum after the image; the first chunk was cut in half after that
+  wrong    one array of seven chunks side by side, color last; the images of the first six are not what the array says: 32 x 128
+           pixels, gray, with alpha, 16 bits, two frames, and an image that declares 16,000 x 16,000 pixels; the last is right
+  wronggray  one array without a color axis: an RGB image, then a right one
 Arrays are 96 x 160 pixels in chunks of 64 x 64, so the last chunk of each axis is padded; shards hold 2 x 2 chunks.
 """
 
@@ -93,6 +98,34 @@ def array(path, img, name, *, color_first=False, shard=None, distance=0, configu
             f.write_bytes(data)
 
 
+def by_hand(path, chunks, *, gray=False, crc=False):
+    """One row of 64 x 64 chunks with the given bytes."""
+    color = [] if gray else [3]
+    path.mkdir(parents=True)
+    (path / "zarr.json").write_text(json.dumps({
+        "zarr_format": 3, "node_type": "array", "shape": [C, C * len(chunks), *color], "data_type": "uint8",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [C, C, *color]}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}}, "fill_value": 0,
+        "codecs": [{"name": "jpegxl", "configuration": LOSSLESS}, *([{"name": "crc32c"}] if crc else [])],
+        "dimension_names": ["y", "x", *("c" * len(color))], "attributes": {}, "storage_transformers": []}, indent=1) + "\n")
+    for i, data in enumerate(chunks):
+        f = path.joinpath("c", "0", str(i), *("0" * len(color)))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+
+
+def declared(size):
+    """The start of an image of size x size pixels, 8-bit RGB with every other field at its default, and nothing after it."""
+    fields = [(0, 1), (1, 2), (size - 1, 13), (1, 3), (1, 1)]   # not small, 13 bits + 1, the height, as wide as high, all default
+    if size > 2**13:
+        fields[1:3] = [(2, 2), (size - 1, 18)]
+    value, at = 0, 0
+    for v, n in fields:
+        value |= v << at
+        at += n
+    return b"\xff\x0a" + value.to_bytes(-(-at // 8), "little") + bytes(64)
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     for name, levels in (("sharded", 2), ("end", 1)):
@@ -108,6 +141,33 @@ def main():
     y, x = np.mgrid[:H, :W]
     array(OUT / "lossy", np.stack([x, 2 * y, np.full_like(x, 128)], 2).astype(np.uint8), "jpegxl", distance=0.5,
           configuration=LOSSLESS | {"lossless": False, "distance": 0.5})
+    five = OUT / "axes5"
+    array(five, pattern(H, W), "jpegxl", color_first=True, configuration=LOSSLESS)
+    meta = json.loads((five / "zarr.json").read_text())   # the same chunks with a time and a plane axis of length 1
+    meta["shape"], meta["dimension_names"] = [1, 3, 1, H, W], list("tczyx")
+    meta["chunk_grid"]["configuration"]["chunk_shape"] = [1, 3, 1, C, C]
+    meta["codecs"][0]["configuration"]["order"] = [0, 2, 3, 4, 1]
+    (five / "zarr.json").write_text(json.dumps(meta, indent=1) + "\n")
+    (five / "c" / "0").rename(five / "c" / "yx")
+    (five / "c" / "0" / "0").mkdir(parents=True)
+    (five / "c" / "yx").rename(five / "c" / "0" / "0" / "0")
+    p = pattern(C, 7 * C)
+
+    def part(i):
+        return np.ascontiguousarray(p[:, i * C:(i + 1) * C])
+
+    def seal(data):
+        return data + crc32c(data).to_bytes(4, "little")
+
+    cut = seal(encode(part(0), 0))
+    by_hand(OUT / "crc", [cut[:len(cut) // 2], seal(encode(part(1), 0))], crc=True)
+    lossless = {"lossless": True, "effort": 7, "usecontainer": False}
+    by_hand(OUT / "wrong", [
+        encode(part(0).reshape(C // 2, C * 2, 3), 0), encode(part(1)[..., 0].copy(), 0),
+        bytes(imagecodecs.jpegxl_encode(np.dstack([part(2), part(2)[..., 0]]), **lossless)),
+        bytes(imagecodecs.jpegxl_encode(part(3).astype(np.uint16) * 257, **lossless)),
+        bytes(imagecodecs.jpegxl_encode(np.stack([part(4), part(4)]), **lossless)), declared(16000), encode(part(6), 0)])
+    by_hand(OUT / "wronggray", [encode(part(0), 0), encode(part(1)[..., 0].copy(), 0)], gray=True)
     array(OUT / "gray", pattern(H, W)[..., 0], "jpegxl", configuration=LOSSLESS | {"photometric": "gray"})
 
 

@@ -16,7 +16,8 @@
 #   no-eval.patch, to the source, and numcodecs-no-eval.patch, to node_modules after npm ci (issue #94): the pinned source
 #     and its numcodecs dependency make code from strings (Function), which the site's Content Security Policy refuses.
 #   zarr3-jpegxl.patch, to the source (issue #242): the pinned source reads JPEG XL in precomputed volumes only; with the
-#     patch also in Zarr v3 arrays, decoded by the browser when it can and by Neuroglancer's WebAssembly decoder otherwise.
+#     patch also in Zarr v3 arrays, decoded by the browser when it can and by Neuroglancer's WebAssembly decoder otherwise, and
+#     crc32c checksums are compared.
 # The build also stops if the patched code does not give the same bytes as the unpatched code or makes code from strings
 # when run (scripts/neuroglancer/no_eval_test.mjs), or if a built chunk still uses Function or eval outside the known
 # fallbacks (scripts/check_ng_eval.mjs).
