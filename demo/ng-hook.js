@@ -243,6 +243,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
+{ const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.65); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);

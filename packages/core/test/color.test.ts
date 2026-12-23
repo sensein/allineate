@@ -113,7 +113,13 @@ describe('automatic black and white point', () => {
     expect(r.black).toBeCloseTo(120 / 255, 1);
   });
   it('takes the glass for white, not the white around the scan nor tissue that covers more than the glass', () => {
-    const parts = pixels([20000, [255, 255, 255]], [2000, [208, 207, 209]], [7000, [150, 140, 160]], [1000, [60, 50, 70]]);
+    const parts = pixels(
+      [19000, [255, 255, 255]],
+      [1000, [252, 254, 251]],
+      [2000, [208, 207, 209]],
+      [7000, [150, 140, 160]],
+      [1000, [60, 50, 70]],
+    );
     const r = colorLook(parts, 30000, 255)!;
     expect(r.white).toBeCloseTo(207 / 255, 1);
     expect(r.black).toBeCloseTo(53 / 255, 1);

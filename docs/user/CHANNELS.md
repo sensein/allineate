@@ -21,6 +21,8 @@ zoomed into cortex, with **auto** pressed on both channels.
 - [Presets](#presets)
 - [Solo, mute and blending](#solo-mute-and-blending)
 - [Automatic window](#automatic-window)
+- [Color images](#color-images)
+- [The background](#the-background)
 - [Model results](#model-results)
 - [Models and Python use the first channel](#models-and-python-use-the-first-channel)
 - [Links](#links)
@@ -131,6 +133,38 @@ windowed intensity to 0.4, the same form as the exposure program of the models. 
 then press **auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
 field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
 automatically yet.
+
+## Color images
+
+A color image from **Open data**, such as a slide in bright or dark field, has other controls in the same panel. It opens as
+stored: nothing changes until you move a slider.
+
+| Control | What it does |
+| --- | --- |
+| **View** | in color, or one color as gray: red, green, blue or luminance. In dark field one color can show a tracer best |
+| **Invert** | turns the gray view into its negative |
+| **Auto** | sets the black and the white point from the part of the image in view. In bright field the glass becomes white, in dark field the background black |
+| **Reset** | shows the image as stored |
+| **Black point / White point** | what is shown as black and as white |
+| **Brightness, Contrast, Gamma, Saturation** | as usual |
+
+All of them but saturation act the same on red, green and blue, so the hue stays, up to where a color reaches its maximum.
+
+- **A dark image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
+- **A stack** can hold images of several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
+  other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
+  side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four
+  sets: a fifth contrast shares the last one.
+- **Links and saved views** keep the settings.
+- They change only what you see. Labels, exports and what a model reads keep the stored values.
+- An image whose colors are stored as separate layers does not have these controls. Its brightness is set in the panel of the viewer.
+
+The code is `packages/core/src/color.ts` (the shader and the automatic values) and `demo/color-ui.js` (the panel).
+
+## The background
+
+The color around the image is black. The row **Background** in the panel changes it for all views, also in 3-D: black, gray, white, or
+a color of your choice. Links and saved views keep it.
 
 ## Model results
 

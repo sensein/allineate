@@ -103,7 +103,7 @@ export function installColor(o) {
     noted = null; if (!view) return;
     const { h, im, z } = view, v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
     for (const p of new Set(planes)) {
-      const set = colorSetOf(im, p), id = `${im.id}|${p}`; key = keyOf(im, set); if (left.has(key)) continue;
+      const set = colorSetOf(im, p), id = `${im.id}|${p}`; const key = keyOf(im, set); if (left.has(key)) continue;
       if (!isAsStored(colorDisplay(view.controls, set))) { if (!fixed.has(key)) continue; noted = { im, plane: p, set, here: p === z, bright: true }; return; }
       if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, null); h.colorLook({ plane: p, whole: true }).then((r) => looks.set(id, r), () => {}); }
       if (looks.get(id)?.dark) { noted = { im, plane: p, set, here: p === z }; return; }

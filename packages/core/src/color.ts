@@ -170,10 +170,12 @@ export interface ColorLook {
 }
 /** below this, the brightest color of nearly all pixels, an image is dark */
 const DARK = 0.35;
+/** from here on in all colors: white where nothing was scanned; next to an edge, lossy compression makes it a little darker */
+const BLANK = 0.98;
 /**
  * What suits an image, from its pixels: red, green and blue one after the other in `data` (`n` pixels), parts of `most`. `gray`: only this
  * color counts (ColorDisplay.gray). On a light background (bright field) the glass becomes white and the darkest tissue black; on a dark one
- * the background becomes black and the brightest tissue white. Null when there is nothing to see. Pixels that are exactly black or exactly
+ * the background becomes black and the brightest tissue white. Null when there is nothing to see. Pixels that are exactly black or
  * white around an image are where nothing was scanned: a bright image is looked at without them.
  */
 export function colorLook(data: ArrayLike<number>, n: number, most: number, gray = 0): ColorLook | null {
@@ -186,7 +188,7 @@ export function colorLook(data: ArrayLike<number>, n: number, most: number, gray
     all.add(one ?? l);
     if (r === 0 && g === 0 && b === 0) continue;
     some++;
-    if (r === 1 && g === 1 && b === 1) {
+    if (Math.min(r, g, b) >= BLANK) {
       blank++;
       continue;
     }
