@@ -105,6 +105,9 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
 };
 const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  // the view was fitted to a wide window. Seen this close, the model takes level 5, which needs more than five minutes on a runner without a
+  // graphics card: a little further out it takes level 6
+  await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= 1.5; }); await page.waitForTimeout(1000);
   await ctl(page, '#showexp', true);
   await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
