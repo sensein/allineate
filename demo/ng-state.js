@@ -137,16 +137,8 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
-var FILE_RGB_SHADER = `#uicontrol bool as_stored checkbox(default=false)
-#uicontrol float brightness slider(min=1, max=20, step=0.1, default=1)
-#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
-void main() {
-  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));
-  if (!as_stored) {
-    v = min(v * brightness, vec3(1.0));
-    if (gamma != 1.0) v = pow(v, vec3(gamma));
-  }
-  emitRGB(v);
+var FILE_RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
 }`;
 var FILE_CHANNELS_MAX = 8;
 function fileShader(channels, rgb) {

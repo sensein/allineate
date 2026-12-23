@@ -10,12 +10,13 @@ import { Zarr, Slab, clamp } from './zarr.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
+import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, darkGain, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -71,6 +72,19 @@ function evenAnswer(z) {
   return p;
 }
 const evenSaid = new Set();
+// a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
+const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
+const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
+function slabVolume(open) {
+  const p = slabProvider(open);
+  return { ...p, chunk: (scale, box, info, signal) => { open().then((z) => preview(z, +scale.key, box[4])).catch(() => {}); return wanted.read(Math.max(scale.resolution[0], scale.resolution[1]) / 1000, (s) => p.chunk(scale, box, info, s), signal); } };
+}
+function preview(z, l, plane) {
+  const c = 32, at = Math.floor(Math.min(plane * z.levels[l].sp[0] / z.levels[z.top].sp[0], z.levels[z.top].shape[0] - 1) / c), of = z.members[0];
+  let done = previews.get(of); if (!done) previews.set(of, done = new Set());
+  if (done.has(at)) return; done.add(at);
+  return z.preview(at * c, (at + 1) * c).catch((e) => { done.delete(at); throw e; });
+}
 async function evenSlab(z) {
   const a = await evenAnswer(z); if (a.slab) return a.slab;
   // the file could not be read: this request fails (503, which Neuroglancer tries again), it never gets stored values as corrected ones
@@ -178,7 +192,7 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
@@ -468,7 +482,9 @@ const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!trace
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
-  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
+  const aligning = () => { const v = views.on && views.info(); return !!(v && v.align); };
+  installTouch({ on: (target) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
@@ -789,23 +805,16 @@ async function lookAtSlide(z) {
 async function startZarr() {
   const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window'), dark = o.rgb && o.zarr.length === 1;   // a dark color image is made brighter; a stack of color images is not: it has one brightness for all
+  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
   try {
     const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
     const now = core.layers().find((q) => q.name === l.spec.name);
-    if (o.rgb) { const k = dark && now ? darkGain(w, o.dtype === 'uint16' ? 65535 : 255) : 1; if (auto && k > 1) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, brightness: k } }); }
-    else if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
+    if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
     else if (auto && now) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, ...Object.fromEntries(w.flatMap((r, c) => (r ? [[o.channels.length > 1 ? `value${c}` : 'value', { range: r }]] : []))) } });
   } catch (e) { zarrBad.set(0, zarrWhy(e)); if (o.zarr.length > 1) { zarrBad.clear(); zarrSeen.clear(); } }
   zarrReady = true;
 }
 startZarr();
-/** a color image: how many times brighter it is shown than stored, and whether it is shown as stored now; `stored` changes that. Null for other images */
-window.__hwNg.bright = (stored) => {
-  const l = core.layers().find((q) => q.type === 'image' && /\bas_stored\b/.test(q.shader || '')), c = l && (l.shaderControls || {}); if (!l) return null;
-  if (stored !== undefined) core.patchLayer(l.name, { shaderControls: { ...c, as_stored: stored } });
-  return { times: c.brightness ?? 1, stored: stored ?? !!c.as_stored };
-};
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }

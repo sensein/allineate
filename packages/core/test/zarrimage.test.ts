@@ -10,7 +10,6 @@ import {
   readsImage,
   sanitizeState,
   spreadChunks,
-  darkGain,
   valueWindow,
   xPerPixel,
   zarrIdOf,
@@ -104,15 +103,6 @@ describe('brightness from a few chunks', () => {
     expect(valueWindow([5, 5, 5])).toEqual([0, 5]);
     expect(valueWindow([0, 0])).toEqual([0, 1]);
     expect(valueWindow([NaN])).toBeNull();
-  });
-  it('makes a dark color image brighter, and leaves the others', () => {
-    const rgb = (...hi: number[]) => hi.map((h): [number, number] => [0, h]);
-    expect(darkGain(rgb(40, 51, 77), 255)).toBe(3);
-    expect(darkGain(rgb(84, 98, 130), 255)).toBe(1.8);
-    expect(darkGain(rgb(2, 3, 1), 255)).toBe(20);
-    expect(darkGain(rgb(255, 240, 230), 255)).toBe(1);
-    expect(darkGain(rgb(160, 90, 90), 255)).toBe(1);
-    expect(darkGain([null, null, null], 255)).toBe(1);
   });
 });
 

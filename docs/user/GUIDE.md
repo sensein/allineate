@@ -106,8 +106,6 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
 - The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
-  Color images open as stored. A dark one, such as a dark-field image, opens brighter: the button beside its pixel size says how much,
-  and one click shows the stored values. The panel of the layer has sliders for brightness and gamma.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
@@ -272,6 +270,9 @@ a plane navigator below and the annotation panel on the right.
   them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
   corners of a polygon. The points stay on the tissue.
+- **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
+  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Pan, one finger moves the image.
+  Change the plane with the slider. A pen draws; while it is in use the hand does not, and for a minute after it a finger moves the image.
 
 **Choose the label first.** A shape gets the label that is current when you draw it.
 
