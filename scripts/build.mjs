@@ -38,6 +38,7 @@ const MODULES = {
   'packages/app/src/open-data.ts': 'demo/open-data.js',
   'packages/readers/src/worker.ts': 'demo/reader-worker.js',
   'packages/app/src/compare/index.ts': 'demo/views.js',
+  'packages/app/src/compare/set-bar.ts': 'demo/view-sets.js',
 };
 
 // Third-party code the pages run, bundled from npm (issue #70, docs/security/REVIEW.md M4). `npm ci` checks each package
