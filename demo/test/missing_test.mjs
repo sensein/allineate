@@ -50,8 +50,8 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
 
-p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && /^[34]\/0\//.test(f) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'has no image');
-check('a strip that lacks only its coarse levels: the page names the levels, and says that it shows when zoomed in', new RegExp(`no image at levels 3 and 4 \\(0 is the finest\\) for strip ${NN[1].chunk} of this slab \\(NN\\).*shows when you zoom in`).test(t), t); await p.context().close();
+p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && /^[2-9]\/0\//.test(f) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'resolution level');
+check('a strip with an image at some levels only: the page names those levels', new RegExp(`has strip ${NN[1].chunk} of this slab \\(NN\\) only at resolution levels 0 and 1 \\(0 is the finest\\)`).test(t) && !/no image data/.test(t), t); await p.context().close();
 
 // a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
 p = await open(link({ sub: 'MITU01', stain: 'YO', sample: '128', mode: 'slab' }), () => undefined); await viewer(p);

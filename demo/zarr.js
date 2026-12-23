@@ -82,14 +82,14 @@ export class Zarr {
     for (const c of at) { const r = await fetch(`${this.base}/${L.path}/0/0/${c.join('/')}`, { method: 'HEAD' }).catch(() => null); if (!r || (r.status !== 404 && r.status !== 403)) return false; }
     return true;
   }
-  // For a strip whose coarsest level is empty: the levels (0 = finest) without any image, from one listing each; null when it cannot be told.
-  async levelsWithout() {
+  // For a strip whose coarsest level is empty: the levels (0 = finest) that do hold an image, from one listing each; null when it cannot be told.
+  async levelsWith() {
     const has = await Promise.all(this.levels.map(async (L) => {
       const q = new URLSearchParams({ 'list-type': '2', 'max-keys': '1', prefix: `zarr/${this.base.slice(S3.length)}/${L.path}/0/` });
       const r = await fetch(`${new URL(S3).origin}/?${q}`).catch(() => null), n = r && r.ok && (await r.text().catch(() => '')).match(/<KeyCount>(\d+)<\/KeyCount>/);
       return n ? +n[1] > 0 : null;
     }));
-    return has.includes(null) ? null : has.flatMap((h, l) => (h ? [] : [l]));
+    return has.includes(null) ? null : has.flatMap((h, l) => (h ? [l] : []));
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
   // stops retrying, once no caller is waiting for it any more

@@ -1,7 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
 import { Zarr, Slab, lacking, statedPlace } from './zarr.js';
-import { EvenFields } from './illumination.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
@@ -189,10 +188,9 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
 
 // The plane a slab opens on: inside the tissue, when its correction file says where that is (issue #273), else the middle of the grid. The
 // file is small and the viewer reads it anyway; a slow answer is not waited for.
-const fields = new EvenFields(new URL('./', location.href).href, async () => assets);
 async function openingPlane(src) {
   const L = src.levels[0], mid = L.shape[0] / 2; if (!src.ids) return mid;
-  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), find = fields.of(strips).then((a) => a.field && a.field.bestDepth(strips), () => null);
+  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), find = evenFiles.of(strips).then((a) => a.field && a.field.bestDepth(strips), () => null);
   const um = await Promise.race([find, sleep(1500)]);
   return um == null ? mid : Math.floor(um / L.sp[0]) + 0.5;
 }
@@ -207,7 +205,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
-    if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else if (slabValues()) evenFiles.prefetch(rows[0].zarr);   // so that the correction is there with the first chunks
+    if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
     const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
@@ -320,7 +318,7 @@ function admitView(ng, what, src, ids, base) {
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
-const looked = new Set(), without = new Map();                                    // zarr id -> its levels without an image (null: not known)
+const looked = new Set(), only = new Map();                                       // zarr id -> the levels that hold an image, for a strip whose coarsest has none (null: not known)
 const names = (n) => `strip${n.length > 1 ? 's' : ''} ${n.join(', ').replace(/, (\d+)$/, ' and $1')}`;
 async function updateLacking(on) {
   const lines = [];
@@ -331,18 +329,17 @@ async function updateLacking(on) {
       .map((q) => new Zarr(q.zarr).init().then(() => looked.add(q.zarr), () => {})));
     await Promise.all(s.ids.filter((id) => !looked.has(id) && !lacking.has(id)).map(async (id) => {
       let z = current && current.members.find((m) => m.base.endsWith(id));
-      try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) { without.set(id, await z.levelsWithout()); lacking.set(id, 'image'); } else looked.add(id); } catch (e) { /* not known: said nowhere */ }
+      try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) { only.set(id, await z.levelsWith()); lacking.set(id, 'image'); } else looked.add(id); } catch (e) { /* not known: said nowhere */ }
     }));
     for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
     const bare = rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === 'image').sort((x, y) => x.chunk - y.chunk), groups = new Map();
-    const all = (q) => { const l = without.get(q.zarr), z = current && current.members.find((m) => m.base.endsWith(q.zarr)); return !!(l && z && l.length === z.levels.length); };
-    for (const q of bare) { const l = without.get(q.zarr), k = all(q) ? 'all' : l ? l.join(', ').replace(/, (\d+)$/, ' and $1') : ''; groups.set(k, [...(groups.get(k) || []), q.chunk]); }
-    for (const [k, n] of groups) lines.push(k === 'all' ? `The archive has no image data for ${names(n)} of this slab (${a.stain}): the place stays black where no other strip covers it.`
-      : k ? `The archive has no image at level${/\D/.test(k) ? 's' : ''} ${k} (0 is the finest) for ${names(n)} of this slab (${a.stain}): the place is black when you zoom out, and shows when you zoom in.`
-        : `The archive has no image at the coarsest level for ${names(n)} of this slab (${a.stain}): the place is black when you zoom out.`);
+    for (const q of bare) { const l = only.get(q.zarr), k = l ? l.join(', ').replace(/, (\d+)$/, ' and $1') : '?'; groups.set(k, [...(groups.get(k) || []), q.chunk]); }
+    for (const [k, n] of groups) lines.push(k === '' ? `The archive has no image data for ${names(n)} of this slab (${a.stain}): the place stays black where no other strip covers it.`
+      : k === '?' ? `The archive has no image at the coarsest level for ${names(n)} of this slab (${a.stain}): the place is black when you zoom out.`
+        : `The archive has ${names(n)} of this slab (${a.stain}) only at resolution level${/\D/.test(k) ? 's' : ''} ${k} (0 is the finest): at other zooms the place is black where no other strip covers it.`);
   }
   return lines.join(' ');
 }
