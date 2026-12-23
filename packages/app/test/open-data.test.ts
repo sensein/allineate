@@ -259,6 +259,26 @@ describe('an image in a link or a project', () => {
     expect(renamedPlanes(s, [f[0]!])).toBe(0);
     expect(renamedPlanes({ ...s, planes: [{ section: 's9', contrast: 'N' }] }, [f[0]!])).toBe(1);
   });
+  it('finds a file by its place when the archive gave it another asset id, else by the asset', async () => {
+    const { get } = archive();
+    const s1 = 'sub-A/micr/sub-A_sample-s1_stain-N_BF.tif';
+    const of = (asset: string, path?: string) => ({ asset, dandiset: '000001', version: '0.1.2', ...(path ? { path } : {}) });
+    const f = await filesOfSpec({ files: [of(id('8'), s1), of(id('1'), 'sub-A/micr/gone.tif'), of(id('2'))] }, get);
+    expect(f.map((x) => [x.dandi!.asset, x.dandi!.path, x.dandi!.dandiset])).toEqual([
+      [id('1'), s1, '000001'],
+      [id('1'), s1, '000001'],
+      [id('2'), 'sub-A/micr/sub-A_sample-s2_stain-N_BF.tif', '000001'],
+    ]);
+  });
+  it('keeps the place of a file and what it held, when they are in order', () => {
+    const s = { ...specOf({ ...info, content: '0123456789abcdef' }) };
+    expect(readSpec(JSON.parse(JSON.stringify(s))).content).toBe('0123456789abcdef');
+    expect(readSpec({ ...s, content: 'x' }).content).toBeUndefined();
+    const at = (o: object) => readSpec({ ...s, files: [{ asset: id('1'), dandiset: '000001', version: 'draft', ...o }] }).files[0];
+    expect(at({ path: 'a/b.tif' })).toMatchObject({ path: 'a/b.tif' });
+    for (const o of [{ path: '../b' }, { path: '/b' }, { path: 7 }, { path: 'a/b.tif', dandiset: 'x' }])
+      expect(at(o)).not.toHaveProperty('path');
+  });
   it('a corrected pixel size drops the note about where the old one came from', () => {
     const d = { ...info, notes: ['Pixel size: measured on a ruler.', 'other'] };
     expect(describeImage(d, { voxel: [90, 0.5, 0.5] }).notes).toEqual(d.notes);

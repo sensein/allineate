@@ -641,7 +641,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // ---- export / import (label schema JSON)
   const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...(g.z.file && g.z.file.content ? { content: g.z.file.content } : {}), ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
   }
   /** how the file says that its planes are turned: all places are those of the turned image, as it is shown (docs/labels/SCHEMA.md) */
   const turned = (g) => { const o = ((g.z.file && g.z.file.planes) || []).map((p) => p.orientation || 1); return o.some((v) => v !== 1) ? { orientation: o } : {}; };
@@ -701,8 +701,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
-    note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
-    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
+    const changed = vol.content && grid.z.file && grid.z.file.content && vol.content !== grid.z.file.content ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : '';
+    note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
+    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length, changed: !!changed };
   }
 
   // ---- outlines drawn with Neuroglancer's polyline tool in the "trace outlines" layer

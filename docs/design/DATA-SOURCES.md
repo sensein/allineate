@@ -90,8 +90,10 @@ virtual volume of the whole-file images, would decode every chunk twice and need
 - **The image's own pixels.** `packages/core/src/zarrimage.ts` writes the source of the layer with a transform that takes the stated place
   away: the view counts voxels of level 0, and voxel *i* covers *i* to *i + 1*, as for every opened image. Outlines, label grids and fills
   therefore need no change. Labels use the levels of the file, whose factors need not be whole numbers.
-- **Identity.** The id is made from the archive's checksum of the whole Zarr. A link or project file names the asset. The layer source in
-  it is never used: the page writes its own.
+- **Identity.** The id is made from the Zarr id and the axes and sizes of the levels, so it stays when somebody corrects the description of
+  the image (#320). A link, a project file and a label file also hold a short form of the archive's checksum. When it differs, the page opens
+  the image and says that it has changed. A link or project file names the dandiset, the path and the asset: the page takes what stands at the
+  path, else the asset, because an upload can give a file another asset id. The layer source in it is never used: the page writes its own.
 - **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
   comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
   layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.

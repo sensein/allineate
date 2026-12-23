@@ -160,7 +160,7 @@ export interface ShellLike extends ExploreShell {
     /** the panels of the link or project file that this view came with */
     layout?: Layout;
     /** an opened image (#269) */
-    image?: { files: readonly { dandi?: { asset: string } }[] };
+    image?: { files: readonly { dandi?: { asset: string; path: string } }[] };
   } | null;
 }
 export interface ModesApi {
@@ -424,7 +424,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
-      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? '').join() } : cur.at;
+      return cur.image
+        ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? '', path: f.dandi?.path ?? '' })) }
+        : cur.at;
     },
     onState: () => render(),
     goMode: (m) => chooseMode(m),
