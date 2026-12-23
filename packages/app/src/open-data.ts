@@ -23,9 +23,11 @@ import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, 
 import { listedFacts } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
+import { leftText, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
 import { positive, twoWays } from './numbers.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { rescaled } from './compare/align.js';
+export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
 
 export interface ShownImage {
@@ -46,6 +48,8 @@ export interface OpenDataOptions {
   turn?(): () => boolean;
   /** asks before what the person typed is dropped; true: go on */
   ask?(why: string, what: string[]): Promise<boolean | null>;
+  /** opens the slab of this page's own list that a pasted link names; false when it names none */
+  slabOf?(link: PastedLink): Promise<boolean>;
   worker?: () => Worker;
   get?: Get;
   /** reads the metadata of an OME-Zarr */
@@ -196,7 +200,7 @@ export function installOpenData(o: OpenDataOptions) {
   const input = h('input', {
     id: 'od-input',
     type: 'text',
-    placeholder: 'dandiset number, link or asset id',
+    placeholder: 'dandiset number, link (also of Neuroglancer) or asset id',
     autocomplete: 'off',
     spellcheck: false,
   });
@@ -342,9 +346,19 @@ export function installOpenData(o: OpenDataOptions) {
   const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
 
   async function look() {
-    const t = parseTarget(input.value);
-    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
+    let t = parseTarget(input.value);
+    const link = t ? null : readLink(input.value);
+    if (link?.elsewhere)
+      return tell(
+        'This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.',
+        true,
+      );
+    if (link && !link.zarrs.length)
+      return tell('None of the images in this link is in the DANDI archive, and this page opens images from there.', true);
+    if (link) t = { zarr: link.zarrs[0]! };
+    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
     if (!(await mayReplace())) return;
+    if (link && (await o.slabOf?.(link))) return void dlg.close();
     const mine = begin();
     keepBox.hidden = furtherButton.hidden = true;
     tell('Asking the archive…');
@@ -353,7 +367,12 @@ export function installOpenData(o: OpenDataOptions) {
       if (mine.signal.aborted) return;
       const c = r.collection;
       collection = c;
-      if (r.item) return void (await examine([r.item]));
+      if (r.item) {
+        await examine([r.item]);
+        if (link && say.className !== 'od-bad')
+          o.log([leftText(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(' '));
+        return;
+      }
       if (!c || !(await list(c, mine))) return;
       const { info } = c;
       tell(

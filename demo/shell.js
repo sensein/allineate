@@ -258,7 +258,7 @@ window.__openImages = new Map();
 guard.ctx.fileIds = { has: (id) => window.__openImages.has(id) };
 guard.ctx.openZarrs = { has: (id) => [...window.__openImages.values()].some((im) => (im.info.zarr || []).some((p) => p.zarr === id)) };   // OME-Zarrs the viewer reads itself (#242)
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
-const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
+const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name, ...(isLocal(info) ? { local: true } : {}) });
 // An image that Explore's list asked for (openEntry), known by its assets: the list stays beside it. So it does for a link with a filter.
@@ -710,13 +710,14 @@ $('copy').onclick = async () => {
   } catch (e) { banner.log('could not copy: ' + e.message, 'error'); }
 };
 $('regen').onclick = async () => { const h = hook(); if (!h) return; const n = await h.regenSeg(); banner.log(n ? `regenerating ${n} segmentation layer(s) from their parameters` : 'no segmentation layers to regenerate', n ? 'info' : 'error'); };
-$('nglink').onchange = () => {
-  let txt = $('nglink').value.trim(); try { txt = decodeURIComponent(txt); } catch (e) { /* raw */ }
-  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1]))], hit = ids.map((id) => assets.find((a) => a.zarr === id)).filter(Boolean);
-  if (!hit.length) { banner.log('no known DANDI 000108 zarr sources in that link', 'error'); return; }
-  const a = hit[0], at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session, ...(ids.length > 1 ? { mode: 'slab' } : { mode: 'strip', strip: a.zarr }) };
-  leave(at, () => { setPickers(at); fillModels(); banner.log(`link: ${ids.length} zarr source(s) -> ${a.stain} sample ${a.sample}`); open(); }, () => { $('nglink').value = ''; });
-};
+/** the slab that a pasted link names (packages/app/src/pasted-link.ts), whole or the one strip of the link; false when the list has none of its images. What stays out is said with the view. */
+async function slabOf({ zarrs, others }) {
+  const hit = zarrs.map((id) => assets.find((a) => a.zarr === id)).filter(Boolean), a = hit[0]; if (!a) return false;
+  const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session, ...(zarrs.length > 1 ? { mode: 'slab' } : { mode: 'strip', strip: a.zarr }) };
+  const left = zarrs.length + others - hit.filter((x) => x.sub === a.sub && x.stain === a.stain && x.sample === a.sample && x.session === a.session).length, { leftText, ONLY_IMAGES } = await import('./open-data.js');
+  leave(at, () => { setPickers(at); fillModels(); banner.log(`opened from the link: ${nameOf(at)}. ${ONLY_IMAGES}`); nameNote = leftText(left); open(); });
+  return true;
+}
 
 const PY_EXAMPLE = `import numpy as np
 from scipy import ndimage as ndi              # loaded on first import (a few seconds)
@@ -1074,6 +1075,7 @@ async function openSample(o) {
   if (!assets.some((a) => a.stain === o.stain && a.sub === o.sub && a.sample === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
   const all = [...new Set(assets.filter((a) => a.stain === o.stain && a.sub === o.sub && a.sample === o.sample).map((a) => a.session))].sort(), skip = (o.skip || []).filter((z) => typeof z === 'string');
   const at = { sub: o.sub, stain: o.stain, sample: o.sample, session: all.includes(o.session) ? o.session : all[0], mode: 'slab' };
+  if (o.strip) { const one = assets.find((a) => a.zarr === o.strip && a.sub === o.sub && a.stain === o.stain && a.sample === o.sample); if (!one) throw new Error('no such strip'); Object.assign(at, { session: one.session, mode: 'strip', strip: one.zarr }); }
   return leave({ ...at, skip }, () => {                                          // null when the person stays
     if (o.opening) o.opening();
     setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);

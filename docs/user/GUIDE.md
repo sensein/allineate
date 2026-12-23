@@ -84,10 +84,16 @@ different sections, and the page says so.
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
 on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
 
-**Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
-strip, and a box for a pasted DANDI or Neuroglancer link) still work.
+**Another acquisition, or one strip.** Some slabs were imaged more than once. The details of a sample (**▾**) then list the
+acquisitions with their dates and strips, the whole ones first; click one to open it. Under **Strips** each number opens that strip
+alone.
+
+**Show all controls** opens Workbench with the older pickers.
 
 ### Open other images
+
+**A link of a dashboard or of Neuroglancer** goes into **Open data** too. A slab of this list opens as a slab, any other image as an
+image. Only the images are used, not the colors or the position, and the page says how many images of the link it does not show.
 
 **Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
 
