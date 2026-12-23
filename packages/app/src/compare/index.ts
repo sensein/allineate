@@ -1,0 +1,2 @@
+// Comparing images of a stack (issue #280), the part in the Neuroglancer page; built into demo/views.js.
+export { installViews } from './views.js';

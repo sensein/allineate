@@ -1,0 +1,78 @@
+// Which images are side by side, and where each view looks (issue #280): the part a link or a project file keeps. Pure.
+import { invert, apply, type ImageSize, type Pose } from './align.js';
+import type { PlaneAlign } from '@hwseg/core';
+
+/** A place in the common plane (um) and the zoom (um per screen pixel). */
+export interface Place {
+  x: number;
+  y: number;
+  um: number;
+}
+export interface ViewSpec {
+  /** which image of the stack */
+  plane: number;
+  /** let go: it looks here, whatever the others do */
+  own?: Place;
+}
+export interface Arrangement {
+  views: ViewSpec[];
+  /** where the linked views look; left out: where the viewer is */
+  at?: Place;
+  active: number;
+  /** false: shapes of other images are not drawn */
+  outlines?: boolean;
+}
+export const MAX_VIEWS = 4;
+
+const obj = (x: unknown): Record<string, unknown> =>
+  x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+function readPlace(x: unknown): Place | undefined {
+  const o = obj(x);
+  const ok = [o.x, o.y, o.um].every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e9);
+  return ok && (o.um as number) > 1e-6 ? { x: o.x as number, y: o.y as number, um: o.um as number } : undefined;
+}
+/** an arrangement from a link or a file, for a stack of `planes` images; null when it is not one */
+export function readArrangement(x: unknown, planes: number): Arrangement | null {
+  const o = obj(x);
+  const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v): ViewSpec[] => {
+    const { plane, own } = obj(v);
+    if (!Number.isInteger(plane) || (plane as number) < 0 || (plane as number) >= planes) return [];
+    const p = readPlace(own);
+    return [{ plane: plane as number, ...(p ? { own: p } : {}) }];
+  });
+  if (!views.length) return null;
+  const at = readPlace(o.at);
+  const active = Number.isInteger(o.active) && (o.active as number) >= 0 && (o.active as number) < views.length ? (o.active as number) : 0;
+  return { views, active, ...(at ? { at } : {}), ...(o.outlines === false ? { outlines: false } : {}) };
+}
+
+/** Neuroglancer's view of an image that lies in the common plane as `pose` says: the pixel in the middle, the turn, pixels per screen pixel. */
+export interface PlaneCamera {
+  x: number;
+  y: number;
+  turn: [number, number, number, number];
+  zoom: number;
+}
+type Laid = Pick<PlaneAlign, 'turn' | 'mirror' | 'scale'> | undefined;
+export function cameraFor(im: ImageSize, pose: Pose, laid: Laid, at: Place): PlaneCamera {
+  const [x, y] = apply(invert(pose), [at.x, at.y]);
+  // the view turns against the image; a mirrored image is seen from behind (half a turn about the axis down the screen)
+  const half = (-(laid?.turn ?? 0) * Math.PI) / 360;
+  const [s, c] = [Math.sin(half), Math.cos(half)];
+  return { x, y, turn: laid?.mirror ? [s, c, 0, 0] : [0, 0, s, c], zoom: at.um / unit(im, laid) };
+}
+/** um of the common plane that one of Neuroglancer's steps in the plane stands for: its smaller pixel side */
+const unit = (im: ImageSize, laid: Laid) => (laid?.scale ?? 1) * Math.min(...im.um);
+export function placeOf(im: ImageSize, pose: Pose, laid: Laid, c: Pick<PlaneCamera, 'x' | 'y' | 'zoom'>): Place {
+  const [x, y] = apply(pose, [c.x, c.y]);
+  return { x, y, um: c.zoom * unit(im, laid) };
+}
+
+/** a round length for a scale bar of at most `px` screen pixels, and its text */
+export function scaleBar(um: number, px: number): { px: number; text: string } {
+  const max = um * px;
+  const ten = 10 ** Math.floor(Math.log10(max));
+  const v = [5, 2, 1].map((k) => k * ten).find((k) => k <= max * (1 + 1e-9)) ?? ten;
+  const n = (q: number) => String(+q.toPrecision(3));
+  return { px: v / um, text: v >= 1000 ? `${n(v / 1000)} mm` : v < 1 ? `${n(v * 1000)} nm` : `${n(v)} µm` };
+}

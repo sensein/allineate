@@ -11,6 +11,8 @@ import {
   type VolumeShape,
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
+import { readAlign } from './compare/align.js';
+import type { Placed } from './compare/together.js';
 import { assetOf, folderFiles, getJson, type Get, type Listed } from './dandi.js';
 import { guessFacts } from './facts.js';
 import { folderOf } from './side-files.js';
@@ -36,12 +38,20 @@ export interface ImageSpec {
   voxel: VolumeInfo['voxel'];
   shape: VolumeShape;
   /** what is known per plane, in the order shown (names and sizes come from the files) */
-  planes?: Pick<PlaneInfo, 'section' | 'contrast' | 'position' | 'from' | 'error'>[];
+  planes?: Pick<PlaneInfo, 'section' | 'contrast' | 'position' | 'from' | 'error' | 'pixel' | 'align'>[];
 }
 export const SPEC_FILES = 5000;
 
 export function specOf(v: VolumeInfo): ImageSpec {
-  const planes = v.planes?.map(({ section, contrast, position, from, error }) => ({ section, contrast, position, from, error }));
+  const planes = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
+    section,
+    contrast,
+    position,
+    from,
+    error,
+    pixel,
+    align,
+  }));
   return {
     v: 1,
     id: v.id,
@@ -112,7 +122,15 @@ export function readSpec(x: unknown): ImageSpec {
     ? x.planes.slice(0, 20000).map((q: unknown) => {
         const o = isObj(q) ? q : {};
         const from: PlaneInfo['from'] = o.from === 'measured' || o.from === 'stated' || o.from === 'assumed' ? o.from : undefined;
-        return { section: text(o.section, 80), contrast: text(o.contrast, 80), position: num(o.position), error: num(o.error), from };
+        return {
+          section: text(o.section, 80),
+          contrast: text(o.contrast, 80),
+          position: num(o.position),
+          error: num(o.error),
+          from,
+          pixel: size(o.pixel) ?? undefined,
+          align: readAlign(o.align),
+        };
       })
     : undefined;
   return {
@@ -191,6 +209,9 @@ export function describe(
           : undefined;
     const o = own?.orientation as Orientation | undefined;
     const p: PlaneInfo = { ...own, ...q, name: own?.name ?? q?.name, orientation: o, size: own?.size };
+    // its own pixel size: what the file says before what stands beside it; none when the stack has one
+    const one = (said.voxel ?? read.voxel)[2] !== null || read.size[0] === 1;
+    p.pixel = one ? undefined : (q?.pixel ?? own?.pixel);
     return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PlaneInfo;
   });
   const known = planes.some((p) => Object.keys(p).length);
@@ -205,6 +226,15 @@ export function describe(
     shape: read.size[0] === 1 ? 'plane' : (said.shape ?? read.shape),
     ...(known ? { planes } : {}),
   };
+}
+/** What tells which images of a stack belong together (compare/together.ts): the subject and the folder stand in the path of the file. */
+export function placedOf(v: Pick<VolumeInfo, 'size' | 'files' | 'options' | 'planes'>): Placed[] {
+  return Array.from({ length: v.size[0] }, (_, z) => {
+    const { section, contrast, position, from } = v.planes?.[z] ?? {};
+    const path = planePath(v, z) ?? '';
+    const { subject } = bidsProperties(path);
+    return { section, contrast, position, from, folder: folderOf(path), ...(subject !== undefined ? { subject: String(subject) } : {}) };
+  });
 }
 /** the file of a plane with its folders, when the image has one file per plane */
 export function planePath(v: Pick<VolumeInfo, 'size' | 'files' | 'options'>, z: number): string | undefined {

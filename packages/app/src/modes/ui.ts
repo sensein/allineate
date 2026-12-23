@@ -117,6 +117,10 @@ export interface ShellLike extends ExploreShell {
   askShape?(): Promise<boolean | null>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
+  /** images of a stack are side by side (#280): the page places the views itself, in every mode */
+  readonly ownsLayout?: boolean;
+  /** the mode changed: the views follow it */
+  modeViews?(mode: ModeName): void;
   /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
   readonly imageShown?: string | null;
   readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[]; at?: SlabName } | null;
@@ -938,8 +942,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null) setLayout(v, plan.layout);
+    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
     setUiVisibility(v, plan.ui);
+    shell.modeViews?.(session.mode);
   }
 
   // ------------------------------------------------------------ switching
@@ -948,7 +953,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const v = viewer();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
     if (from === 'compare' && to !== 'compare') unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' ? compareNow() : 'xy');
+    const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
     session = plan.session;
     applyViewer(plan);
     render();
@@ -1576,7 +1581,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       parkedHidden.clear(); // the old frame's layers
       presetShown.clear();
       parked = [];
-      applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
+      applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
@@ -1594,7 +1599,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === 'compare' && tick % 2 === 0) {
+    if (session.mode === 'compare' && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();
       renderPresets();
     }
