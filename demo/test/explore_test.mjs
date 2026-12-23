@@ -23,7 +23,8 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
 // what the list must show, from the same catalog the page reads
 const cat = JSON.parse(fs.readFileSync(path.join(ROOT, 'catalog.json'), 'utf8'));
 const samples = new Map();
-for (const s of cat.slabs) { const k = `${s.sub}/${s.sample}`; if (!samples.has(k)) samples.set(k, { sub: s.sub, sample: s.sample, stains: [], region: null }); const x = samples.get(k); x.stains.push(s.stain); x.region ??= s.region; }
+const tissue = (s) => (s.sample.toLowerCase().endsWith('_' + s.stain.toLowerCase()) ? s.sample.slice(0, -s.stain.length - 1) : s.sample);   // sub-U01hm15x writes the stain into the name
+for (const s of cat.slabs) { const k = `${s.sub}/${tissue(s)}`; if (!samples.has(k)) samples.set(k, { sub: s.sub, sample: tissue(s), stains: [], region: null }); const x = samples.get(k); x.stains.push(s.stain); x.region ??= s.region; }
 const expect = (f) => [...samples.values()].filter(f).length;
 const SIDECAR = { PixelSize: [2.564, 3.625, 2.564], PixelSizeUnits: 'um', FieldOfView: [108639.244, 7424.0, 5251.072], BodyPart: 'BRAIN', BodyPartDetails: 'Entire brain',
   SampleFixation: 'PFA (stubbed sidecar)', SampleEmbedding: 'hydrogel', StationName: 'oSPIM1', Magnification: 2, NumericalAperture: 0.1, SliceThickness: 1000, Pathology: '<b>none</b>' };
@@ -156,6 +157,8 @@ await page.click('#hw-ex-clear');
 await page.fill('#hw-ex-text', '112O');
 cs = await cards();
 check('the text filter matches sample ids', cs.length === expect((s) => `${s.sub} ${s.sample}`.toLowerCase().includes('112o')) && cs.length > 0);
+await page.click('#hw-ex-clear'); await pick('#hw-ex-sub', 'U01hm15x'); cs = await cards();
+check('a slab whose names carry the stain is one sample: 175 slabs in all', samples.size === 175 && cs.length === 15 && cs.every((c) => c.stains.length === 3) && cs[0].sample === tissue({ sample: `${cs[0].sample}_YO`, stain: 'YO' }), `${samples.size}, ${cs.length}, ${JSON.stringify(cs[0] && [cs[0].sample, cs[0].stains])}`);
 await page.click('#hw-ex-clear');
 check('clearing the filters lists every sample again', (await cards()).length === samples.size);
 await page.waitForTimeout(1500);
@@ -215,6 +218,10 @@ await page.keyboard.press('k'); await stepTo(async () => {}, '150R2 YO'); await 
 const here_ = (await now_()).split(' ')[0]; await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'LEC' }), here_); await stepTo(async () => {}, `${here_} LEC`); await page.waitForTimeout(500); await page.keyboard.press('k');
 check('a stain chosen elsewhere for the same sample is kept by the next step', await stepTo(async () => {}, `${order_[order_.indexOf(here_) - 1]} LEC`), await now_());
 await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(500);
+// a slab whose names carry the stain opens by the name of the archive, and is found again in the list
+await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'U01hm15x'); await page.click('#hw-ex-list li[data-sample="mEhm11206x15R2"] .hw-ex-stain[data-stain="IBA1"]');
+check('... and each stain opens', await stepTo(async () => {}, 'mEhm11206x15R2_IBA1 IBA1') && await until(() => document.querySelector('#hw-ex-list [aria-current]')?.dataset.sample === 'mEhm11206x15R2', null, 5000), await now_()); await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'MITU01');
+await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(800);
 // a sample that cannot be shown does not end the walk
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
 await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);

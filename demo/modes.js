@@ -207,10 +207,11 @@ var slabsOfEntries = (entries) => entries.map((entry) => ({
   entry
 }));
 var canOpen = (s) => !s.entry || "assets" in s.entry.open;
+var tissueOf = (sample, stain) => stain && sample.length > stain.length + 1 && sample.toLowerCase().endsWith(`_${stain.toLowerCase()}`) ? sample.slice(0, -stain.length - 1) : sample;
 function samplesOf(slabs) {
   const by2 = /* @__PURE__ */ new Map();
   for (const s of slabs) {
-    const k = `${s.entry ? `${s.entry.dataset}:` : ""}${s.sub}/${s.sample}`;
+    const k = `${s.entry ? `${s.entry.dataset}:` : ""}${s.sub}/${tissueOf(s.sample, s.stain)}`;
     const list2 = by2.get(k);
     if (list2) list2.push(s);
     else by2.set(k, [s]);
@@ -224,7 +225,7 @@ function samplesOf(slabs) {
       key,
       dataset: first.entry?.dataset ?? BUILT_IN.id,
       sub: first.sub,
-      sample: first.sample,
+      sample: tissueOf(first.sample, first.stain),
       stains: list2,
       region: list2.find((s) => s.region)?.region ?? null,
       bytes: list2.reduce((a, s) => a + s.bytes, 0),
@@ -252,7 +253,7 @@ function filterOptions(samples) {
 function filterSamples(samples, f) {
   const text2 = (f.text ?? "").trim().toLowerCase();
   return samples.filter(
-    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? "")].join(" ").toLowerCase().includes(text2))
+    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? x.sample)].join(" ").toLowerCase().includes(text2))
   );
 }
 function openStain(s, wanted) {
@@ -262,7 +263,7 @@ function openStain(s, wanted) {
 }
 function channelsWith(s, primary) {
   const ses = primary.sessions[0];
-  return s.stains.filter((x) => x !== primary && ses !== void 0 && x.sessions.includes(ses));
+  return s.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== void 0 && x.sessions.includes(ses));
 }
 function formatBytes(n) {
   if (!(n > 0)) return "";
@@ -1361,7 +1362,7 @@ function buildExplore(d) {
   function here() {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${at.sample}` : "", stain: at.stain };
+    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
     const of = (e) => e && "assets" in e.open ? e.open.assets.map((a) => a.asset).join() : "";
     for (const x of samples) {
       const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
@@ -1602,7 +1603,7 @@ function buildExplore(d) {
       }
       const cur = await d.shell.openSample({
         sub: s.sub,
-        sample: s.sample,
+        sample: primary.sample,
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans2,

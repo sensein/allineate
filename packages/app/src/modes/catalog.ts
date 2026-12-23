@@ -179,11 +179,20 @@ export const slabsOfEntries = (entries: readonly Entry[]): CatalogSlab[] =>
 /** whether this page can open it */
 export const canOpen = (s: CatalogSlab): boolean => !s.entry || 'assets' in s.entry.open;
 
+/**
+ * The piece of tissue that a sample name stands for. In sub-U01hm15x the archive writes the stain into it ("mEhm11206x15R2_YO"): the
+ * images of one slab then stand together. To open an image, the name as the archive has it (CatalogSlab.sample) is used.
+ */
+export const tissueOf = (sample: string, stain: string): string =>
+  stain && sample.length > stain.length + 1 && sample.toLowerCase().endsWith(`_${stain.toLowerCase()}`)
+    ? sample.slice(0, -stain.length - 1)
+    : sample;
+
 /** Group slabs into samples (subject, sample), primary subjects and stains first, samples in numeric order. */
 export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
   const by = new Map<string, CatalogSlab[]>();
   for (const s of slabs) {
-    const k = `${s.entry ? `${s.entry.dataset}:` : ''}${s.sub}/${s.sample}`;
+    const k = `${s.entry ? `${s.entry.dataset}:` : ''}${s.sub}/${tissueOf(s.sample, s.stain)}`;
     const list = by.get(k);
     if (list) list.push(s);
     else by.set(k, [s]);
@@ -200,7 +209,7 @@ export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
       key,
       dataset: first.entry?.dataset ?? BUILT_IN.id,
       sub: first.sub,
-      sample: first.sample,
+      sample: tissueOf(first.sample, first.stain),
       stains: list,
       region: list.find((s) => s.region)?.region ?? null,
       bytes: list.reduce((a, s) => a + s.bytes, 0),
@@ -236,7 +245,7 @@ export function filterSamples(samples: readonly Sample[], f: Filters): Sample[] 
       (!f.sub || s.sub === f.sub) &&
       (!f.stain || s.stains.some((x) => x.stain === f.stain)) &&
       (!f.region || (s.region ?? NO_REGION) === f.region) &&
-      (!text || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? '')].join(' ').toLowerCase().includes(text)),
+      (!text || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? x.sample)].join(' ').toLowerCase().includes(text)),
   );
 }
 
@@ -250,7 +259,8 @@ export function openStain(s: Sample, wanted?: string): CatalogSlab {
 /** The other stains imaged in the same acquisition (session) as `primary`: they share its strips, so they overlay as channels. */
 export function channelsWith(s: Sample, primary: CatalogSlab): CatalogSlab[] {
   const ses = primary.sessions[0];
-  return s.stains.filter((x) => x !== primary && ses !== undefined && x.sessions.includes(ses));
+  // the viewer finds the others by the same sample name
+  return s.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== undefined && x.sessions.includes(ses));
 }
 
 export function formatBytes(n: number): string {

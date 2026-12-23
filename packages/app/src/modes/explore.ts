@@ -34,6 +34,7 @@ import {
   STAIN_NOTES,
   stainOrder,
   subjectOrder,
+  tissueOf,
   LISTING_MAX_PAGES,
   liveCatalog,
   listingUrl,
@@ -739,7 +740,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function here(): Place | null {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === undefined) return { key: at.sub ? `${at.sub}/${at.sample}` : '', stain: at.stain };
+    if (at.assets === undefined) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : '', stain: at.stain };
     const of = (e?: Entry) => (e && 'assets' in e.open ? e.open.assets.map((a) => a.asset).join() : '');
     for (const x of samples) {
       const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
@@ -1023,7 +1024,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       }
       const cur = await d.shell.openSample({
         sub: s.sub,
-        sample: s.sample,
+        sample: primary.sample,
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans,
