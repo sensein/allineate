@@ -2889,6 +2889,10 @@ async function installModes(o) {
     }
   }
   let coarseOk = 0;
+  try {
+    coarseOk = Number(sessionStorage.getItem("hw-thick-planes")) || 0;
+  } catch {
+  }
   async function checkThickness() {
     const t = shell.hook()?.trace;
     const drawing = currentTool !== "pan" && currentTool !== "edit" && !t?.info?.().drawing;
@@ -2898,14 +2902,14 @@ async function installModes(o) {
       return;
     }
     const depth = `${now.planes} planes of the image${now.um === null ? "" : ` (${+(now.um / 1e3).toPrecision(2)} mm)`}`;
-    const [head, text] = !now.fixed ? [
+    const [head, text2] = !now.fixed ? [
       "Zoom in before you draw.",
       `At this zoom each shape fills ${depth}. The first shape decides this for all later ones, so shapes on planes nearby would lie on top of each other.`
     ] : [
       `Each of your shapes fills ${depth}.`,
       "Shapes on planes nearby lie on top of each other. " + (now.shapes ? "To draw plane by plane: save your work, clear the labels, zoom in, and draw again." : "To draw plane by plane, start again from a closer zoom.")
     ];
-    const key = `${head}${text}`;
+    const key = `${head}${text2}`;
     if (coarseBox.dataset.key !== key) {
       coarseBox.dataset.key = key;
       const button = (id, label, onclick) => h("button", { type: "button", id, onclick }, label);
@@ -2914,10 +2918,19 @@ async function installModes(o) {
         if (v) setCamera(v, void 0, now.scale);
       };
       coarseBox.replaceChildren(
-        h("p", {}, h("b", {}, head), " ", text),
-        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear labels…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => (t?.clear?.(), zoom())),
+        h("p", {}, h("b", {}, head), " ", text2),
+        !now.fixed ? button("hw-coarse-zoom", "Zoom in", zoom) : now.shapes ? button("hw-coarse-clear", "Clear labels…", () => byId("trace-clear")?.click()) : button("hw-coarse-again", "Start again", () => {
+          if (now.history && !window.confirm("Start again with finer planes? Undo cannot bring back the shapes that you deleted then."))
+            return;
+          t?.clear?.();
+          zoom();
+        }),
         button("hw-coarse-ok", "Keep thick planes", () => {
           coarseOk = now.planes;
+          try {
+            sessionStorage.setItem("hw-thick-planes", String(coarseOk));
+          } catch {
+          }
           coarseBox.hidden = true;
           byId("ng")?.focus();
         })
@@ -3378,7 +3391,6 @@ async function installModes(o) {
       parkedHidden.clear();
       presetShown.clear();
       parked = [];
-      coarseOk = 0;
       const names = new Set(c.layers().map((l) => l.name));
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false;
       if (session.mode === "compare" && !shell.ownsLayout) openCompare();

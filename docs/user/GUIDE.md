@@ -235,7 +235,7 @@ a plane navigator below and the annotation panel on the right.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
-  they undo your typing.
+  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file stay.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
@@ -264,7 +264,8 @@ their class until you give them another one.
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
 are too thick, undo them all and zoom in, or save your work and use **Clear**. The list shows the planes that a thick shape fills,
-such as `plane z 1129 (1120 to 1151)`. After you load a file, a shape is called by the middle of the planes that it fills.
+such as `plane z 1129 (1120 to 1151)`. After you load a file, a shape is
+called by the middle of the planes that it fills, and its row shows them.
 
 **Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Blind** hides model results, Python layers
 and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
