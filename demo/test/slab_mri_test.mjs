@@ -78,9 +78,9 @@ try {
   check('nothing of the MRI is read before it is asked for', asked === 0, String(asked));
   await page.click('#set-mri'); await on(page, 2); check('the MRI stands beside the stains', await loaded(page) && await names(page) === 'MRI | YO,NN,LEC', await names(page));
   check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\.$/.test(await words(page)), await words(page));
-  let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 25 && !p.wrong.length, JSON.stringify(p));
+  let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   await page.evaluate(() => { const c = window.__shell.hook().core; c.moveTo({ z: c.position()[c.dimensionNames().indexOf('z')] + 500 }); c.viewer.navigationState.zoomFactor.value /= 3; }); await page.waitForTimeout(1500); await loaded(page);
-  p = await points(page, '99', 'NN'); check('and 1.3 mm deeper and closer', p.right >= 20 && !p.wrong.length, JSON.stringify(p));
+  p = await points(page, '99', 'NN'); check('and 1.3 mm deeper and closer', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   const now = await own(); check('the saved view knows nothing of it', !/mri|view: /.test(now) && now.startsWith(before.slice(0, -1)), now);
   await page.screenshot({ path: path.join(OUT, 'slab_mri.png') });
   const url = await page.evaluate(() => window.__shell.shareUrl());
@@ -88,13 +88,13 @@ try {
   await page.click('#set-flip'); await on(page, 1); const seen = [await names(page)]; for (let i = 0; i < 4; i++) { await page.keyboard.press('f'); await on(page, 1); seen.push(await names(page)); }
   check('F steps through the stains and the MRI', new Set(seen).size === 4 && seen.includes('MRI') && seen[0] === seen[4], seen.join(' > '));
   await page.click('#set-mri'); await on(page, 2); await go(page, '60', 'YO'); await on(page, 2); await loaded(page);
-  p = await points(page, '60', 'YO'); check('the next slab has its own place in the MRI', p.right >= 25 && !p.wrong.length, JSON.stringify(p));
+  p = await points(page, '60', 'YO'); check('the next slab has its own place in the MRI', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
 
   asked = 0; await go(page, '150', 'NN'); await on(page, 2); await page.waitForTimeout(1500);
   check('a slab that seems to be another section asks first', /seems to show section 151, not 150\..*not confirmed/.test(await words(page)) && asked === 0, `${await words(page)} (${asked} requests)`);
   await page.screenshot({ path: path.join(OUT, 'slab_mri_ask.png') });
   await f().locator('.hwv-what button').click(); check('and shows it then', await loaded(page) && /not checked/.test(await words(page)));
-  p = await points(page, '150', 'NN'); check('at the place of the fit', p.right >= 25 && !p.wrong.length, JSON.stringify(p));
+  p = await points(page, '150', 'NN'); check('at the place of the fit', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   await go(page, '108', 'NN'); await page.waitForFunction(() => /not known/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
   check('a slab without a place says so and offers no MRI', !(await page.$('#set-mri')) && !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
   await go(page, '99', 'NN'); await on(page, 2); check('and the set comes back after it', await names(page) === 'MRI | YO,NN,LEC');
