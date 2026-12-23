@@ -11,7 +11,7 @@ deployed site is the same set of plain ES modules under `demo/`, and every exist
 | `@hwseg/core`    | zarr + pyramid access, virtual volumes (service worker), view state, field of view, layer list | any other package  |
 | `@hwseg/runtime` | segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends               | annotate, collab, app |
 | `@hwseg/models`  | model registry, cards, acceptance-gate logic; menu rule (only `stable` listed)                 | annotate, collab, app |
-| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume ([design](../design/DATA-SOURCES.md))     | app                |
+| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
 | `@hwseg/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
 | `@hwseg/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
 | `@hwseg/app`     | the shell: UI modes, channel manager, sidebar, Python workbench                                | (top of the graph) |

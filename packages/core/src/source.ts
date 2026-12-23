@@ -2,6 +2,7 @@
 // data type, channels and levels, and what the file does not say. A reader (packages/readers) makes it together with a function that
 // returns the stored values of a box. Pure: no DOM, no network, no decoding.
 import type { DataType, LevelGeometry, PrecomputedInfo } from './volumes.js';
+import type { ZarrPart } from './zarrimage.js';
 
 /** `volume`: planes at known distances of one body; `sections`: planes that are not aligned; `plane`: one 2-D image. */
 export type VolumeShape = 'volume' | 'sections' | 'plane';
@@ -19,7 +20,7 @@ export interface FileRef {
   size: number;
   /**
    * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive states it, `sha256:...`, or `sha256-samples:...` for a large
-   * file from the computer (of its size and FINGERPRINT.samples parts)
+   * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr
    */
   digest: string;
   /** a file of the DANDI archive: where it is listed, and its address */
@@ -102,6 +103,10 @@ export interface VolumeInfo {
   planes?: PlaneInfo[];
   /** plain sentences for the person: what was assumed or left out */
   notes: string[];
+  /** an OME-Zarr that the viewer reads itself (zarrimage.ts): one part, or one per slide of a stack */
+  zarr?: ZarrPart[];
+  /** its files hold the channels apart from each other: each is a layer of its own, and they are added up on screen */
+  apart?: boolean;
 }
 
 /** The id of an image opened from files: `f` and 64 hex digits. */
