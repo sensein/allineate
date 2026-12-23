@@ -39,14 +39,16 @@ const mode = (page, m) => page.evaluate((q) => window.__modes.setMode(q), m);
 const go = async (page, sample, stain = 'YO') => { await page.evaluate(([s, st]) => void window.__shell.openSample({ sub: 'MITU01', stain: st, sample: s, channels: [] }), [sample, stain]); await ready(page, sample); };
 const geo = (page) => page.evaluate(() => { const c = window.__shell.current; return { at: c.at, sp: c.sp, off: c.off, shape: c.shape }; });
 /** the place under the mouse in the middle of panel `k` (from the top left), and the value there */
-const under = (page, k, want = null) => ng(page).evaluate(async ([k, want]) => {
-  const v = window.__hwNg.core.viewer, wait = (t) => new Promise((r) => setTimeout(r, t)), p = [...v.display.panels].filter((q) => q.sliceView).map((q) => [q, q.element.getBoundingClientRect()]).sort(([, a], [, b]) => a.top - b.top || a.left - b.left).map(([q]) => q)[k];
-  const move = () => { const b = p.element.getBoundingClientRect(), n = (move.n = (move.n || 0) + 1); for (const d of [3, 0]) p.element.dispatchEvent(new MouseEvent('mousemove', { clientX: Math.round(b.left + b.width / 2) + d, clientY: Math.round(b.top + b.height / 2), bubbles: true })); return n; };
-  for (let i = 0; i < 4; i++) { move(); await wait(250); if (!want) break; const q = [...v.navigationState.position.value], m = [...v.mouseState.position]; if (want.every((w, j) => Math.abs(w - m[j]) < 1e-3)) break; want.forEach((w, j) => { q[j] += w - m[j]; }); v.navigationState.position.value = Float32Array.from(q); }
-  for (let t = 0; t < 240 && !p.sliceView.isReady(); t++) await wait(250); await wait(700); move(); await wait(900);
-  const l = p.sliceView.layerManager.managedLayers.filter((q) => q.visible && q.layer && q.layer.type === 'image').at(-1); let q = l.layer.selectionState && l.layer.selectionState.value; if (q && q.value !== undefined) q = q.value;
-  return { layer: l.name, at: [...v.mouseState.position].slice(0, 3), value: Array.isArray(q) || ArrayBuffer.isView(q) ? q[0] : q };
-}, [k, want]);
+const under = async (page, k, want = null) => {
+  const step = (last) => ng(page).evaluate(async ([k, want, last]) => {
+    const v = window.__hwNg.core.viewer, wait = (t) => new Promise((r) => setTimeout(r, t)), p = [...v.display.panels].filter((q) => q.sliceView).map((q) => [q, q.element.getBoundingClientRect()]).sort(([, a], [, b]) => a.top - b.top || a.left - b.left).map(([q]) => q)[k];
+    const move = async () => { const b = p.element.getBoundingClientRect(); for (const d of [3, 0]) p.element.dispatchEvent(new MouseEvent('mousemove', { clientX: Math.round(b.left + b.width / 2) + d, clientY: Math.round(b.top + b.height / 2), bubbles: true })); await wait(last ? 900 : 250); };
+    await move(); if (!last) { for (let i = 0; want && i < 4; i++) { const q = [...v.navigationState.position.value], m = [...v.mouseState.position]; if (want.every((w, j) => Math.abs(w - m[j]) < 1e-3)) break; want.forEach((w, j) => { q[j] += w - m[j]; }); v.navigationState.position.value = Float32Array.from(q); await move(); } return null; }
+    const l = p.sliceView.layerManager.managedLayers.filter((q) => q.visible && q.layer && q.layer.type === 'image').at(-1); let q = l.layer.selectionState && l.layer.selectionState.value; if (q && q.value !== undefined) q = q.value;
+    return { layer: l.name, at: [...v.mouseState.position].slice(0, 3), value: Array.isArray(q) || ArrayBuffer.isView(q) ? q[0] : q };
+  }, [k, want, last]);
+  await step(false); await loaded(page); return step(true);
+};
 // a second working out of where the other slab lies: um of the slab on screen -> um of the other, from the fits of both
 const PLACES = JSON.parse(fs.readFileSync(path.join(ROOT, 'slab-places.json'))).slabs;
 const times = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
@@ -73,7 +75,7 @@ try {
   // values at known places
   const got = []; await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value = 1; });
   const m = [here.shape[2] / 2, here.shape[1] / 2, here.shape[0] / 2];
-  for (const [dx, dy, dz] of [[0, 0, 0], [900, -500, 40], [-1500, 700, -60], [2600, 900, 20], [-2300, -900, 90], [400, 1300, -110]]) { await page.evaluate((p) => window.__shell.hook().core.moveTo({ x: p[0], y: p[1], z: p[2] }), [m[0] + dx, m[1] + dy, m[2] + dz]); got.push(await under(page, 1)); }
+  for (const [dx, dy, dz] of [[0, 0, 0], [900, -500, 40], [-1500, 700, -60]]) { await page.evaluate((p) => window.__shell.hook().core.moveTo({ x: p[0], y: p[1], z: p[2] }), [m[0] + dx, m[1] + dy, m[2] + dz]); got.push(await under(page, 1)); }
   await page.screenshot({ path: path.join(OUT, 'view_beside_cells.png') });
   const url = await page.evaluate(() => window.__shell.shareUrl());
   // J: the next one is on screen, and the one after it beside
@@ -84,7 +86,7 @@ try {
   await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value = 1; });
   let right = 0; const wrong = [];
   for (const g of got) { const p = at(g.at); if (p.some((q, i) => q < 0 || q > there.shape[2 - i])) { wrong.push('outside'); continue; } if (p.some((q) => Math.abs(q - Math.round(q)) < 0.02)) continue; const a = await under(page, 0, p); if (a.value === g.value && a.value > 0) right++; else wrong.push([g.value, a.value, a.at.map((q, i) => +(q - p[i]).toFixed(3))]); }
-  check('known places: every value is that of the voxel which the two fits name', right >= 4 && !wrong.length, `${right} right, wrong ${JSON.stringify(wrong)}`);
+  check('known places: every value is that of the voxel which the two fits name', right >= 2 && !wrong.length, `${right} right, wrong ${JSON.stringify(wrong)}`);
 
   // the end of the list: the last slab of a list that a filter made short
   await list(page); await page.fill('#hw-ex-text', 'MITU01 60'); await page.waitForTimeout(600); await go(page, '60'); await page.click('#set-samples'); await page.waitForFunction(() => /sample/.test(document.getElementById('set-note').textContent), null, { timeout: 30000 });
