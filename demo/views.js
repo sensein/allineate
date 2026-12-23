@@ -167,10 +167,10 @@ function stackImages(v) {
   const known = v.planes?.find((p) => p.pixel !== void 0)?.pixel ?? 1;
   return Array.from({ length: v.size[0] }, (_, z) => {
     const p = v.planes?.[z];
-    const [h, w] = p?.size ?? [v.size[1], v.size[2]];
-    if (p?.pixel !== void 0) return { w, h, um: [p.pixel, p.pixel], sized: true };
-    if (ux !== null && uy !== null) return { w, h, um: [ux, uy], sized: true };
-    return { w, h, um: [known, known], sized: false };
+    const [h2, w] = p?.size ?? [v.size[1], v.size[2]];
+    if (p?.pixel !== void 0) return { w, h: h2, um: [p.pixel, p.pixel], sized: true };
+    if (ux !== null && uy !== null) return { w, h: h2, um: [ux, uy], sized: true };
+    return { w, h: h2, um: [known, known], sized: false };
   });
 }
 var rad = (deg) => deg * Math.PI / 180;
@@ -298,7 +298,9 @@ var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 function readPlace(x) {
   const o = obj(x);
   const ok = [o.x, o.y, o.um].every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e9);
-  return ok && o.um > 1e-6 ? { x: o.x, y: o.y, um: o.um } : void 0;
+  if (!ok || !(o.um > 1e-6)) return void 0;
+  const z = typeof o.z === "number" && Number.isFinite(o.z) && Math.abs(o.z) < 1e9 ? { z: o.z } : {};
+  return { x: o.x, y: o.y, um: o.um, ...z };
 }
 function readArrangement(x, planes) {
   const o = obj(x);
@@ -437,14 +439,14 @@ var ROUGH_MIN = 0.75;
 var MIRROR_GAIN = 0.03;
 var SIZE2 = 256;
 var quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-function outlineOf(data, w, h, channels, um) {
-  const step = Math.max(1, Math.ceil(Math.max(w, h) / SIZE2));
-  const [W, H] = [Math.floor(w / step), Math.floor(h / step)];
+function outlineOf(data, w, h2, channels, um) {
+  const step = Math.max(1, Math.ceil(Math.max(w, h2) / SIZE2));
+  const [W, H] = [Math.floor(w / step), Math.floor(h2 / step)];
   if (W < 8 || H < 8) return null;
   const d = new Float64Array(W * H);
   let noise = 0;
   for (let c = 0; c < channels; c++) {
-    const at = (x, y) => data[(c * h + y * step) * w + x * step] ?? 0;
+    const at = (x, y) => data[(c * h2 + y * step) * w + x * step] ?? 0;
     const edge = [];
     for (let x = 0; x < W; x++) edge.push(at(x, 0), at(x, H - 1));
     for (let y = 0; y < H; y++) edge.push(at(0, y), at(W - 1, y));
@@ -600,11 +602,16 @@ function tellApart(name, names) {
 
 // packages/app/src/compare/views.ts
 var SVG = "http://www.w3.org/2000/svg";
-var HEAD = 30;
+var HEAD = typeof matchMedia === "function" && matchMedia("(pointer:coarse)").matches ? 48 : 30;
 var CSS = `
 .hwv { position:fixed; overflow:hidden; pointer-events:none; z-index:20; box-sizing:border-box; }
 .hwv.many { border:2px solid transparent; }
 .hwv.many.active { border-color:#4da3ff; }
+/* the views of a set (set-views.ts): the place under the mouse, in the other views; the box of a view has a border of 2 */
+.hwv-cross { position:absolute; left:-9px; top:-9px; width:14px; height:14px; box-sizing:border-box; border-radius:50%; }
+/* the name of a view is its menu */
+.hwv-head .hwv-pick { display:flex; gap:6px; font-weight:600; } .hwv-head .hwv-gap { flex:1 1 0; } .hwv-head .hwv-pick b { font-weight:600; }
+.hwv-cross { border:2px solid #00e5ff; box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000; }
 .hwv svg { position:absolute; inset:0; width:100%; height:100%; }
 body.hwv-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; }
 .hwv-head, .hwv-scale, .hwv-none { color:#eee; background:rgba(20,21,26,.86); font:12px/1.5 system-ui, sans-serif; }
@@ -618,7 +625,7 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-head :is(select, button) { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
 .hwv-head :is(select, button) { border-radius:5px; padding:1px 6px; max-width:100%; }
 .hwv-head select { font-weight:600; }
-.hwv-head button { cursor:pointer; }
+.hwv-head button { cursor:pointer; } @media (pointer:coarse) { .hwv-head :is(select, button) { min-width:44px; min-height:44px; } }
 .hwv-head :is(select, button):focus-visible { outline:2px solid #4da3ff; }
 .hwv-head .warn { color:#ffc56b; }
 .hwv-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
@@ -991,16 +998,16 @@ function installViews(o) {
     document.body.append(box, head);
     return { box, shapes, marks, head, key: "", scale, none, next };
   }
-  const remove = (h) => {
-    h.box.remove();
-    h.head.remove();
+  const remove = (h2) => {
+    h2.box.remove();
+    h2.head.remove();
   };
-  function header(i, h) {
+  function header(i, h2) {
     const v = views[i];
     const said = status(i);
     const key = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
-    if (key === h.key) return;
-    h.key = key;
+    if (key === h2.key) return;
+    h2.key = key;
     const pick = document.createElement("select");
     pick.setAttribute("aria-label", `Image in view ${i + 1}`);
     pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name(k), String(k)))));
@@ -1017,36 +1024,36 @@ function installViews(o) {
     link.title = v.own ? "This view follows the others again" : "Move this view alone";
     link.onclick = () => setLink(i, !!v.own);
     pick.disabled = !!align;
-    h.head.title = said.map((x) => x.text).join(", ");
-    h.head.replaceChildren(pick, ...words, ...align ? [] : [link]);
+    h2.head.title = said.map((x) => x.text).join(", ");
+    h2.head.replaceChildren(pick, ...words, ...align ? [] : [link]);
   }
   function paint() {
     const many = views.length > 1;
     if (!info || stale()) {
-      for (const h of over) remove(h);
+      for (const h2 of over) remove(h2);
       over = [];
       return;
     }
     while (over.length > views.length) remove(over.pop());
     while (over.length < views.length) over.push(makeOver(over.length));
     const list = outlines ? o.outlines() : [];
-    over.forEach((h, i) => {
+    over.forEach((h2, i) => {
       const s = screen(i);
       const v = views[i];
       const { r } = s;
-      h.box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
-      h.box.className = `hwv${many ? " many" : ""}${many && i === active ? " active" : ""}`;
-      h.head.style.cssText = many ? `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px` : "display:none";
-      if (many) header(i, h);
+      h2.box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      h2.box.className = `hwv${many ? " many" : ""}${many && i === active ? " active" : ""}`;
+      h2.head.style.cssText = many ? `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px` : "display:none";
+      if (many) header(i, h2);
       const inset = many ? 2 : 0;
       const shift2 = `translate(${-inset} ${-inset})`;
-      h.shapes.setAttribute("transform", shift2);
-      h.marks.setAttribute("transform", shift2);
+      h2.shapes.setAttribute("transform", shift2);
+      h2.marks.setAttribute("transform", shift2);
       const near_ = /* @__PURE__ */ new Set([...views.map((x) => x.plane), ...sameSection(placed_(), v.plane)]);
       near_.delete(v.plane);
       const show_ = list.filter((q) => near_.has(q.plane));
       const poses = /* @__PURE__ */ new Map();
-      h.shapes.replaceChildren(
+      h2.shapes.replaceChildren(
         ...show_.map((q) => {
           let p = poses.get(q.plane);
           if (!p) poses.set(q.plane, p = compose(s.to, pose(q.plane)));
@@ -1097,24 +1104,24 @@ function installViews(o) {
           );
         });
       }
-      h.marks.replaceChildren(...marks);
+      h2.marks.replaceChildren(...marks);
       const own = ownSizes() && images[v.plane].sized;
-      h.scale.style.display = own ? "" : "none";
+      h2.scale.style.display = own ? "" : "none";
       if (own) {
         const b = scaleBar(placeNow(v).um / (planes()[v.plane]?.align?.scale ?? 1), 120);
         const bar = document.createElement("i");
         bar.style.width = `${b.px.toFixed(1)}px`;
-        h.scale.replaceChildren(b.text, bar);
+        h2.scale.replaceChildren(b.text, bar);
       }
       const bad = many && i !== active ? o.problem(v.plane) : null;
       const wait = going?.slow && going.view === i ? going.plane : many && i !== active && o.loading(v.plane) ? v.plane : null;
       const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name(wait)}…` : "";
-      h.none.style.display = text ? "" : "none";
-      h.none.textContent = text;
+      h2.none.style.display = text ? "" : "none";
+      h2.none.textContent = text;
       const next = align?.way === "points" ? nextPoint(align.match) : null;
       const here = !!next?.side && i === (next.side === "own" ? align.view : align.on);
-      h.next.style.display = here ? "" : "none";
-      h.next.textContent = here ? `Point ${next.number}: click the same place here` : "";
+      h2.next.style.display = here ? "" : "none";
+      h2.next.textContent = here ? `Point ${next.number}: click the same place here` : "";
     });
     drawn = drawnKey();
   }
@@ -1623,9 +1630,9 @@ function installViews(o) {
     alignKey,
     /** why the last thing asked for was not done, once */
     hint() {
-      const h = hint;
+      const h2 = hint;
       hint = "";
-      return h;
+      return h2;
     },
     setOutlines(on) {
       outlines = on;
@@ -1698,6 +1705,844 @@ function installViews(o) {
   };
   return api;
 }
+
+// packages/app/src/channels.ts
+var CHANNEL_TAG = "// hwseg channel v1";
+var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
+var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
+var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
+var NG_IMAGE_OPACITY = 0.5;
+var CONTROL_RANGE = {
+  lo: [0, 12],
+  hi: [0, 12],
+  contrast: [0.2, 4],
+  brightness: [-0.5, 0.5],
+  gamma: [0.2, 3],
+  opacity: [0, 1]
+};
+var DIRECTIVE = /^#uicontrol\s+\w+\s+(\w+)\s+\w+\s*\((.*)\)\s*$/;
+function controlDefaults(shader) {
+  const out = {};
+  for (const line of shader.split("\n")) {
+    const m = line.trim().match(DIRECTIVE);
+    if (!m) continue;
+    const d = (m[2] ?? "").match(/(?:^|,)\s*default\s*=\s*("[^"]*"|[^,\s)]+)/);
+    if (!d) continue;
+    const v = d[1] ?? "";
+    out[m[1] ?? ""] = v.startsWith('"') ? v.slice(1, -1) : v === "true" ? true : v === "false" ? false : Number(v);
+  }
+  return out;
+}
+var HEX = /^#[0-9a-f]{6}$/i;
+var NAMED = { white: "#ffffff", black: "#000000", red: "#ff0000", green: "#00ff00", blue: "#0000ff" };
+function normColor(c) {
+  if (typeof c !== "string") return null;
+  const s = c.trim().toLowerCase();
+  if (HEX.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return "#" + [...s.slice(1)].map((h2) => h2 + h2).join("");
+  return NAMED[s] ?? null;
+}
+var clamp = (v, [a, b]) => Math.min(b, Math.max(a, v));
+var isChannelShader = (shader) => typeof shader === "string" && shader.startsWith(CHANNEL_TAG);
+var isPlainShader = (shader) => typeof shader === "string" && /#uicontrol float lo\b/.test(shader) && /#uicontrol float hi\b/.test(shader) && /emitGrayscale/.test(shader);
+function channelKind(l) {
+  return isChannelShader(l.shader) ? "channel" : isPlainShader(l.shader) ? "plain" : "custom";
+}
+function stainFromName(name) {
+  const m = name.match(/^([A-Za-z0-9]+) (?:slab|strip)\b/);
+  return m?.[1] ?? "";
+}
+function channelFromLayer(l, stainOf) {
+  const kind = channelKind(l);
+  const shader = typeof l.shader === "string" ? l.shader : "";
+  const sc = l.shaderControls ?? {};
+  const ctl = { ...kind === "custom" ? {} : controlDefaults(shader), ...sc };
+  const num = (k, dflt) => {
+    const v = Number(ctl[k]);
+    return Number.isFinite(v) ? clamp(v, CONTROL_RANGE[k]) : dflt;
+  };
+  const opacity = typeof l.opacity === "number" ? l.opacity : kind === "channel" ? NG_IMAGE_OPACITY : 1;
+  return {
+    layer: l.name,
+    stain: stainOf?.(l) || stainFromName(l.name),
+    kind,
+    color: kind === "channel" ? normColor(ctl.color) ?? "#ffffff" : "#ffffff",
+    lut: kind === "channel" && ctl.fire === true ? "fire" : "color",
+    lo: num("lo", 4),
+    hi: num("hi", 9),
+    contrast: num("contrast", 1),
+    brightness: num("brightness", 0),
+    gamma: num("gamma", 1),
+    opacity: clamp(opacity, CONTROL_RANGE.opacity),
+    visible: l.visible !== false
+  };
+}
+function channelControls(c) {
+  return { color: c.color, fire: c.lut === "fire", lo: c.lo, hi: c.hi, contrast: c.contrast, brightness: c.brightness, gamma: c.gamma };
+}
+
+// packages/app/src/modes/dom.ts
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === void 0 || v === null) continue;
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
+      el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
+  return el;
+}
+
+// packages/app/src/compare/popup.ts
+var CSS2 = `
+.vs-pop { position:fixed; z-index:60; display:grid; gap:3px; min-width:230px; max-width:350px; max-height:80vh; overflow:auto; padding:8px; }
+.vs-pop { box-sizing:border-box; background:#2d3136; color:#eef0f2; border:1px solid #59616a; border-radius:8px; }
+.vs-pop { box-shadow:0 8px 30px #000a; font:13px/1.35 system-ui, sans-serif; }
+.vs-pop h3 { margin:3px 6px 1px; font-size:12px; font-weight:600; color:#b3bac2; } .vs-pop p { margin:2px 6px; font-size:12px; color:#b3bac2; }
+.vs-pop .r { display:flex; align-items:center; gap:4px; } .vs-pop .r input { width:18px; height:18px; margin:0 6px; flex:none; }
+.vs-pop .r button { flex:1; display:flex; gap:8px; align-items:center; min-height:30px; margin:0; padding:0 9px; }
+.vs-pop .r button { text-align:left; font:inherit; color:inherit; background:none; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+.vs-pop .r button:hover { border-color:#7d8791; } .vs-pop .r button[aria-pressed=true] { background:#1f5fc4; color:#fff; }
+.vs-pop :focus-visible { outline:2px solid #6aa9ff; outline-offset:1px; } .vs-pop i { width:9px; height:9px; border-radius:9px; flex:none; }
+.vs-pop small { margin-left:auto; font-size:12px; color:#b3bac2; } .vs-pop [aria-pressed=true] small { color:#fff; }
+@media (pointer:coarse) { .vs-pop .r button { min-height:44px; } .vs-pop .r input { width:24px; height:24px; } }`;
+var close = null;
+var closeMenu = () => close?.(false);
+function openMenu(at, title, rows, foot = "") {
+  const again = at.getAttribute("aria-expanded") === "true";
+  closeMenu();
+  if (again) return;
+  const doc = at.ownerDocument;
+  if (!doc.getElementById("vs-pop-css")) doc.head.append(h("style", { id: "vs-pop-css", textContent: CSS2 }));
+  const row = (r) => {
+    const b = h("button", { type: "button", "aria-pressed": String(!!r.on), onclick: () => (close?.(true), r.onclick()) }, r.text);
+    if (r.dot) {
+      const dot = h("i");
+      dot.style.background = r.dot;
+      b.prepend(dot);
+    }
+    if (r.note) b.append(h("small", {}, r.note));
+    const { tick } = r;
+    const box = tick && h("input", {
+      type: "checkbox",
+      checked: tick.checked,
+      "aria-label": tick.label,
+      onchange: (e) => tick.set(e.target.checked)
+    });
+    return h("div", { className: "r" }, box, b);
+  };
+  const pop = h(
+    "div",
+    { className: "vs-pop", role: "group", "aria-label": title },
+    h("h3", {}, title),
+    ...rows.map(row),
+    foot && h("p", {}, foot)
+  );
+  doc.body.append(pop);
+  const a = at.getBoundingClientRect();
+  const view = doc.defaultView;
+  pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  at.setAttribute("aria-expanded", "true");
+  const outside = (e) => {
+    if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
+  };
+  const key = (e) => {
+    if (e.key === "Escape") close?.(true);
+    else if (!pop.contains(e.target)) return;
+    if (e.key !== "Tab" && e.key !== "Enter" && e.key !== " ") e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const away = () => close?.(false);
+  close = (back) => {
+    close = null;
+    pop.remove();
+    at.setAttribute("aria-expanded", "false");
+    view.removeEventListener("pointerdown", outside, true);
+    view.removeEventListener("keydown", key, true);
+    view.removeEventListener("blur", away);
+    if (back && at.isConnected) at.focus();
+  };
+  view.addEventListener("pointerdown", outside, true);
+  view.addEventListener("keydown", key, true);
+  view.addEventListener("blur", away);
+  pop.querySelector("button, input")?.focus();
+}
+
+// packages/app/src/compare/view-set.ts
+var ALL = "stains";
+var stainRole = (stain) => `stain:${stain}`;
+var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
+var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
+var sameImages = (a, b) => a.join() === b.join();
+function viewText(show) {
+  return show.map((r) => r === ALL ? "All stains combined" : stainIn(r) ?? r).join(" + ");
+}
+function nextImage(has, show, by) {
+  const n = has.stains.length;
+  const i = show.length === 1 ? has.stains.findIndex((s) => stainRole(s) === show[0]) : -1;
+  return n ? [stainRole(has.stains[i < 0 ? 0 : (i + by + n) % n])] : [...show];
+}
+function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
+  const of = (columns, rows) => ({ columns, rows, width: Math.min(width / columns, (height / rows - head) * shape) });
+  if (layout === "row") return of(n, 1);
+  if (layout === "column") return of(1, n);
+  let best = of(1, n);
+  for (let c = 2; c <= n; c++) {
+    const g = of(c, Math.ceil(n / c));
+    if (g.width > best.width + 1) best = g;
+  }
+  return best;
+}
+
+// packages/app/src/compare/set-views.ts
+var WAIT = 3e4;
+var SAY = 250;
+var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
+var NARROW = 330;
+var alone = (stain) => `view: ${stain}`;
+var inColor = (stain) => `view: ${stain} in color`;
+function installSetViews(o) {
+  const { core } = o;
+  const viewer = core.viewer;
+  let stains = [];
+  let set = null;
+  let told = () => {
+  };
+  let going = null;
+  let was = null;
+  let colors = [];
+  let ranges = /* @__PURE__ */ new Map();
+  let match = null;
+  let size = { width: 1, height: 1 };
+  let quick = false;
+  let enlarged = null;
+  const has = () => ({ stains: stains.map((s) => s.stain) });
+  function tight() {
+    if (!set || set.views.length < 2) return false;
+    if (set.layout === "single") return true;
+    return !set.layout && grid().width < NARROW;
+  }
+  let area = { width: innerWidth, height: innerHeight };
+  function measure() {
+    const all = slicePanels(viewer).map((p) => p.element.getBoundingClientRect());
+    if (!all.length || all.some((r) => !r.width)) return;
+    const from = (k) => Math.min(...all.map((r) => r[k]));
+    const to = (k) => Math.max(...all.map((r) => r[k]));
+    area = { width: to("right") - from("left"), height: to("bottom") - from("top") + (panels.length ? HEAD : 0) };
+  }
+  const grid = () => bestGrid(set.views.length, area.width, area.height, size.width / size.height, set.layout ?? "auto", HEAD);
+  function seen() {
+    if (!set) return [];
+    return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
+  }
+  function namesOf(show2) {
+    const of = stainsIn(show2, has());
+    return of.length === 1 ? [alone(of[0])] : of.map(inColor);
+  }
+  function color(l, i) {
+    const c = channelFromLayer(l);
+    return c.kind === "channel" && c.color !== "#ffffff" ? c.color : COLORS[stains[i].stain] ?? paletteColor(i);
+  }
+  function make(list) {
+    const on = new Set([...seen().map((i) => set.views[i].show), ...going ? [going.from] : []].flatMap(namesOf));
+    const out = [];
+    const found = stains.flatMap((s, i) => {
+      const l = list.find((x) => x.name === s.layer);
+      return l ? [{ s, i, l }] : [];
+    });
+    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
+    const base = (l) => ({ type: "image", source: l.source });
+    const hidden = (name) => on.has(name) ? {} : { visible: false };
+    for (const { s, l } of found) {
+      const c = channelFromLayer(l);
+      const look = c.kind === "channel" ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: "#ffffff", lut: "color" }) } : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
+      out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: "default", ...hidden(alone(s.stain)) });
+    }
+    for (const { s, i, l } of found) {
+      const c = { ...channelFromLayer(l), ...ranges.get(s.stain), color: color(l, i), lut: "color" };
+      out.push({
+        ...base(l),
+        name: inColor(s.stain),
+        shader: CHANNEL_SHADER,
+        shaderControls: channelControls(c),
+        opacity: 1,
+        blend: "additive",
+        ...hidden(inColor(s.stain))
+      });
+    }
+    return out;
+  }
+  function groups(all) {
+    const names = all.map((l) => l.name);
+    const mine = new Set(stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]));
+    const own = names.filter((n) => !mine.has(n));
+    const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
+    const used = /* @__PURE__ */ new Set();
+    const out = seen().map((i) => {
+      const next = namesOf(set.views[i].show);
+      const from = going?.view === i ? namesOf(going.from) : [];
+      const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
+      for (const n of here) used.add(n);
+      return [...here, ...own.filter((n) => !images.has(n))];
+    });
+    out[0]?.unshift(...names.filter((n) => (images.has(n) || mine.has(n)) && !used.has(n)));
+    return out;
+  }
+  let panels = [];
+  const stale = () => {
+    const now = /* @__PURE__ */ new Set([...viewer.display.panels]);
+    return panels.length !== seen().length || panels.some((p) => !now.has(p.panel));
+  };
+  function panelsNow() {
+    const all = slicePanels(viewer);
+    return [...viewer.layerSpecification.subsets ?? []].flatMap((s) => {
+      const p = all.find((q) => q.sliceView.layerManager === s.layerManager);
+      return p ? [p] : [];
+    });
+  }
+  let laid = "";
+  const layoutKey = () => {
+    const g = seen().length > 1 ? grid() : { columns: 1, rows: 1 };
+    return JSON.stringify([g.columns, g.rows, seen().length, seen().map((i) => !!set?.views[i]?.own)]);
+  };
+  function layoutOf() {
+    const list = core.layers();
+    const g = groups([...list, ...make(list)]);
+    const vs = seen().map((i, k) => ({
+      type: "viewer",
+      layers: g[k],
+      layout: "xy",
+      ...set.views[i].own ? { position: { link: "unlinked" }, crossSectionScale: { link: "unlinked" } } : {}
+    }));
+    if (vs.length === 1) return vs[0];
+    const { columns, rows } = grid();
+    const lines = Array.from({ length: rows }, (_, k) => vs.slice(k * columns, (k + 1) * columns));
+    const line = (l) => l.length === 1 ? l[0] : { type: "row", children: l };
+    return rows === 1 ? line(lines[0]) : { type: "column", children: lines.map(line) };
+  }
+  function steps() {
+    const cs = core.viewer.coordinateSpace?.value;
+    const [x, y, z] = ["x", "y", "z"].map((k) => {
+      const i = cs?.names.indexOf(k) ?? -1;
+      return i >= 0 && cs.units?.[i] === "m" ? cs.scales[i] * 1e6 : NaN;
+    });
+    return x > 0 && y > 0 && z > 0 ? { x, y, z, least: Math.min(x, y, z) } : null;
+  }
+  function cameraAt(p) {
+    const sp = steps();
+    const main = cameraOf(viewer.navigationState);
+    if (!main || !sp) return null;
+    const at = { x: p.x / sp.x, y: p.y / sp.y, z: p.z === void 0 ? void 0 : p.z / sp.z };
+    return { ...main, position: core.dimensionNames().map((k, i) => at[k] ?? main.position[i]), zoom: p.um / sp.least };
+  }
+  function whereIs(k) {
+    const c = panels[k] && cameraOf(panels[k].nav);
+    const sp = steps();
+    if (!c || !sp) return void 0;
+    const at = (d) => c.position[core.dimensionNames().indexOf(d)] * sp[d];
+    return { x: at("x"), y: at("y"), um: c.zoom * sp.least, z: at("z") };
+  }
+  let laidAt = 0;
+  let fits = false;
+  function whole() {
+    const e = slicePanels(viewer)[0]?.element;
+    const um = viewer.navigationState.zoomFactor.value * (steps()?.least ?? 0);
+    return !!e && um > 0 && e.clientWidth * um > 0.9 * size.width && e.clientHeight * um > 0.9 * size.height;
+  }
+  function fit() {
+    const e = slicePanels(viewer)[0]?.element;
+    const sp = steps();
+    if (!fits || !e || !sp || !e.clientWidth || !e.clientHeight) return;
+    fits = false;
+    viewer.navigationState.zoomFactor.value = 1.05 * Math.max(size.width / e.clientWidth, size.height / e.clientHeight) / sp.least;
+  }
+  function layout() {
+    fits ||= whole();
+    laid = layoutKey();
+    viewer.layout.restoreState(layoutOf());
+    panels = [];
+    laidAt = performance.now();
+    settle();
+  }
+  function settle() {
+    if (!set || !stale()) return;
+    const found = panelsNow();
+    if (found.length === seen().length && found.every((p) => p.element.clientWidth > 0)) {
+      panels = found.map((panel) => ({ panel, nav: panel.sliceView.navigationState }));
+      seen().forEach((i, k) => {
+        const own = set.views[i].own;
+        const c = own && cameraAt(own);
+        if (c) lookFrom(panels[k].nav, c);
+      });
+      fit();
+      draw();
+    } else if (performance.now() - laidAt < 1e3) requestAnimationFrame(settle);
+    else layout();
+  }
+  function chrome(on) {
+    const ui = viewer.uiControlVisibilityState?.showLayerPanel;
+    document.body.classList.toggle("hwv-on", on);
+    document.body.classList.toggle("hwv-many", on);
+    if (ui) ui.value = on ? false : was?.bar;
+    if (viewer.showScaleBar) viewer.showScaleBar.value = on ? false : was?.scale ?? true;
+    if (viewer.showAxisLines) viewer.showAxisLines.value = on ? false : was?.lines ?? true;
+  }
+  function start(of, next, um) {
+    const first = !set;
+    stains = [...of];
+    ranges = /* @__PURE__ */ new Map();
+    size = um;
+    panels = [];
+    measure();
+    going = null;
+    enlarged = null;
+    set = structuredClone(next);
+    if (!quick) together2(set);
+    if (first)
+      was = {
+        layout: viewer.layout.toJSON(),
+        bar: viewer.uiControlVisibilityState?.showLayerPanel?.value,
+        scale: viewer.showScaleBar?.value,
+        lines: viewer.showAxisLines?.value
+      };
+    core.viewLayers = { make, groups };
+    core.refreshViews();
+    layout();
+    chrome(true);
+    told();
+  }
+  function stop() {
+    if (!set) return;
+    keepPlaces();
+    fits = whole();
+    const old = slicePanels(viewer);
+    const plain = typeof was?.layout === "string" ? was.layout : "xy";
+    set = null;
+    going = null;
+    enlarged = null;
+    closeMenu();
+    panels = [];
+    viewer.layout.restoreState(plain);
+    core.viewLayers = null;
+    core.refreshViews();
+    chrome(false);
+    const before = new Set(old);
+    const late = performance.now() + 1e3;
+    const again = () => {
+      if (set || !fits || performance.now() > late) return;
+      const p = slicePanels(viewer)[0];
+      if (p && !before.has(p) && p.element.clientWidth) fit();
+      else requestAnimationFrame(again);
+    };
+    again();
+    was = null;
+    draw();
+    told();
+  }
+  function keepPlaces() {
+    if (!set || panels.length !== seen().length || stale()) return;
+    seen().forEach((i, k) => {
+      const v = set.views[i];
+      if (v.own) v.own = whereIs(k) ?? v.own;
+    });
+  }
+  function changed() {
+    measure();
+    core.refreshViews();
+    if (layoutKey() !== laid) layout();
+    draw();
+    told();
+  }
+  function setActive(i) {
+    if (!set || i === set.active || !set.views[i]) return;
+    const one = seen().length === 1 && set.views.length > 1;
+    if (one) keepPlaces();
+    const from = set.views[set.active].show;
+    set.active = i;
+    if (enlarged !== null) enlarged = i;
+    if (one) {
+      const own = set.views[i].own;
+      const c = own && panels[0] ? cameraAt(own) : null;
+      if (c) lookFrom(panels[0].nav, c);
+      return void arrive(i, from);
+    }
+    draw();
+    told();
+  }
+  async function show(i, next) {
+    const v = set?.views[i];
+    if (!set || !v || sameImages(v.show, next) || !stainsIn(next, has()).length || o.drawing()) return;
+    const before = v.show;
+    v.show = [...next];
+    if (set.set !== "flip" || next.length > 1 || next[0] === ALL) set.changed = true;
+    if (seen().includes(i)) await arrive(i, before);
+    else changed();
+  }
+  async function arrive(i, before) {
+    const mine = going = { view: i, from: before, slow: false };
+    changed();
+    const from = performance.now();
+    while (going === mine && performance.now() - from < WAIT && !ready(i)) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (!mine.slow && performance.now() - from > SAY) {
+        mine.slow = true;
+        draw();
+      }
+    }
+    if (going !== mine) return;
+    going = null;
+    if (set) changed();
+  }
+  function ready(i) {
+    const p = panels[seen().indexOf(i)];
+    if (!p || !set?.views[i]) return false;
+    const names = new Set(namesOf(set.views[i].show));
+    const { managedLayers } = core.viewer.layerManager;
+    const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
+    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+  }
+  async function flip(by = 1) {
+    if (!set || o.drawing()) return;
+    const n = set.views.length;
+    if (n > 1 && seen().length === 1) return setActive((set.active + by + n) % n);
+    await show(set.active, nextImage(has(), set.views[set.active].show, by));
+  }
+  function add(show_) {
+    if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
+    enlarged = null;
+    set.views.push({ show: [...show_] });
+    set.active = set.views.length - 1;
+    set.changed = true;
+    changed();
+  }
+  function remove(i) {
+    if (!set || set.views.length < 2 || !set.views[i] || o.drawing()) return;
+    keepPlaces();
+    going = null;
+    enlarged = null;
+    set.views.splice(i, 1);
+    if (set.active >= i && set.active > 0) set.active--;
+    set.changed = true;
+    changed();
+  }
+  function enlarge(i) {
+    if (!set || set.views.length < 2 || o.drawing()) return;
+    keepPlaces();
+    going = null;
+    if (i !== null && set.views[i]) set.active = i;
+    enlarged = i;
+    changed();
+  }
+  function setLayout(l) {
+    if (!set || o.drawing()) return;
+    keepPlaces();
+    enlarged = null;
+    if (l === "auto") delete set.layout;
+    else set.layout = l;
+    changed();
+  }
+  const linked = () => !set?.views.some((v) => v.own);
+  function setLinked(on) {
+    if (!set || on === linked() || o.drawing() || !(on || quick)) return;
+    keepPlaces();
+    if (on) together2(set);
+    else {
+      const here = whereIs(0);
+      for (const v of set.views) if (here) v.own = { ...here };
+    }
+    changed();
+  }
+  function together2(s) {
+    const own = s.views[s.active]?.own ?? s.views.find((v) => v.own)?.own;
+    for (const v of s.views) delete v.own;
+    const c = own && cameraAt(own);
+    if (c) lookFrom(viewer.navigationState, c);
+  }
+  const el = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
+  let over = [];
+  let mouse = null;
+  let frame = 0;
+  const draw = () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      paint();
+    });
+  };
+  const drop = (h2) => (h2.box.remove(), h2.head.remove());
+  const many = () => seen().length > 1;
+  function makeOver(i) {
+    const [box, head, scale, say, cross] = ["hwv", "hwv-head", "hwv-scale", "hwv-none", "hwv-cross"].map((c) => el("div", c));
+    box.append(cross, scale, say);
+    head.addEventListener("mousedown", () => many() && setActive(seen()[i]));
+    document.body.append(box, head);
+    return { box, head, scale, say, cross, key: "" };
+  }
+  const button = (text, label, onclick) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: text, title: label, onclick });
+    b.setAttribute("aria-label", label);
+    return b;
+  };
+  function larger(b) {
+    const NS = "http://www.w3.org/2000/svg";
+    const [svg, path] = [document.createElementNS(NS, "svg"), document.createElementNS(NS, "path")];
+    for (const [k, v] of Object.entries({ viewBox: "0 0 14 14", width: 13, height: 13, fill: "none", stroke: "currentColor" }))
+      svg.setAttribute(k, String(v));
+    svg.setAttribute("style", "position:static;width:13px;height:13px;vertical-align:-2px");
+    path.setAttribute("d", "M8 1h5v5M13 1L8 6M6 13H1V8M1 13l5-5");
+    path.setAttribute("stroke-width", "1.6");
+    svg.append(path);
+    b.append(svg);
+    return b;
+  }
+  const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color ?? "#ffffff";
+  function menu(at, i) {
+    const now = () => stainsIn(set?.views[i]?.show ?? [], has());
+    const roles = (l) => has().stains.filter((s) => l.includes(s)).map(stainRole);
+    const rows = has().stains.map((s) => ({
+      text: s,
+      dot: colorOf(s),
+      on: now().join() === s,
+      onclick: () => void show(i, [stainRole(s)]),
+      tick: {
+        label: `Combine ${s}`,
+        checked: now().includes(s),
+        set: (on) => {
+          const next = on ? [...now(), s] : now().filter((q) => q !== s);
+          if (next.length) void show(i, roles(next));
+          else closeMenu();
+        }
+      }
+    }));
+    if (has().stains.length > 1)
+      rows.push({ text: "All stains combined", on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
+    if (match) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
+    openMenu(at, "This view shows", rows, "A name shows only that image. Boxes combine stains in color.");
+  }
+  function header(i, h2) {
+    const v = set.views[i];
+    const of = stainsIn(v.show, has());
+    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: of[0] ?? viewText(v.show), color: "" }];
+    const n = set.views.length;
+    const one = seen().length === 1;
+    const key = JSON.stringify([i, letters, n, one, enlarged, tight()]);
+    if (key === h2.key) return;
+    h2.key = key;
+    const pick = button("", "What this view shows", () => menu(pick, i));
+    pick.className = "hwv-pick";
+    pick.setAttribute("aria-haspopup", "true");
+    for (const l of letters) {
+      const b = el("b", "", l.text);
+      if (l.color) b.style.color = l.color;
+      pick.append(b);
+    }
+    pick.append(" ▾");
+    const steps_ = one ? [button("‹", "Image before (Shift+F)", () => void flip(-1)), button("›", "Next image (F)", () => void flip(1))] : [];
+    const size2 = n < 2 || one && enlarged === null ? [] : [one ? button("All views", "Back to all views", () => enlarge(null)) : larger(button("", "Enlarge", () => enlarge(i)))];
+    const gone = one ? [] : [button("×", "Remove this view", () => remove(i))];
+    h2.head.replaceChildren(
+      pick,
+      ...one && n > 1 ? [el("span", "", `${i + 1} of ${n}`)] : [],
+      el("span", "hwv-gap"),
+      ...steps_,
+      ...size2,
+      ...gone
+    );
+  }
+  function paint() {
+    if (!set || stale()) {
+      for (const h2 of over) drop(h2);
+      over = [];
+      return;
+    }
+    const vis = seen();
+    while (over.length > vis.length) drop(over.pop());
+    while (over.length < vis.length) over.push(makeOver(over.length));
+    const sp = steps();
+    const unit2 = sp?.least ?? 0;
+    over.forEach((h2, k) => {
+      const i = vis[k];
+      const { panel, nav } = panels[k];
+      const r = panel.element.getBoundingClientRect();
+      h2.box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      h2.box.className = `hwv${many() ? " many" : ""}${many() && i === set.active ? " active" : ""}`;
+      h2.head.style.cssText = `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px`;
+      header(i, h2);
+      const um = nav.zoomFactor.value * unit2;
+      h2.scale.style.display = um > 0 ? "" : "none";
+      if (um > 0) {
+        const b = scaleBar(um, 120);
+        const bar = document.createElement("i");
+        bar.style.width = `${b.px.toFixed(1)}px`;
+        h2.scale.replaceChildren(b.text, bar);
+      }
+      const wait = going?.slow && going.view === i || empty(set.views[i].show);
+      h2.say.style.display = wait ? "" : "none";
+      h2.say.textContent = wait ? `Loading ${viewText(set.views[i].show)}…` : "";
+      const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
+      h2.cross.style.display = at ? "" : "none";
+      if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
+    });
+  }
+  function empty(show_) {
+    const names = new Set(namesOf(show_));
+    const { managedLayers } = core.viewer.layerManager;
+    const of = managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
+    const wanted = of.filter((q) => q?.numVisibleChunksNeeded);
+    return wanted.length > 0 && wanted.every((q) => !q.numVisibleChunksAvailable);
+  }
+  function seenAt(m, i, sp) {
+    const [a, b] = [cameraOf(panels[m.view].nav), cameraOf(panels[i].nav)];
+    if (!a || !b) return null;
+    const [e, f] = [panels[m.view].panel.element, panels[i].panel.element];
+    const names = core.dimensionNames();
+    return ["x", "y"].map((k, d) => {
+      const n = names.indexOf(k);
+      const half = (q) => (d ? q.clientHeight : q.clientWidth) / 2;
+      const um = a.position[n] * sp[k] + ((d ? m.y : m.x) - half(e)) * a.zoom * sp.least;
+      return (um - b.position[n] * sp[k]) / (b.zoom * sp.least) + half(f);
+    });
+  }
+  const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
+  addEventListener(
+    "mousemove",
+    (e) => {
+      if (!set || !many()) return;
+      const i = viewAt(e.target);
+      const r = i < 0 ? null : panels[i].panel.element.getBoundingClientRect();
+      if (!r && !mouse) return;
+      mouse = r ? { view: i, x: e.clientX - r.left, y: e.clientY - r.top } : null;
+      draw();
+    },
+    true
+  );
+  addEventListener(
+    "mousedown",
+    (e) => {
+      const k = set && many() ? viewAt(e.target) : -1;
+      if (k >= 0) setActive(seen()[k]);
+    },
+    true
+  );
+  addEventListener(
+    "dblclick",
+    (e) => {
+      const k = set && quick && set.views.length > 1 ? viewAt(e.target) : -1;
+      if (k < 0) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (enlarged !== null) enlarge(null);
+      else if (many()) enlarge(seen()[k]);
+    },
+    true
+  );
+  document.documentElement.addEventListener("mouseleave", () => {
+    mouse = null;
+    if (set) draw();
+  });
+  let timer;
+  viewer.state.changed.add(() => {
+    if (!set) return;
+    draw();
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!set) return;
+      if (stale()) settle();
+      core.refreshViews();
+      draw();
+    }, 120);
+  });
+  let sized;
+  addEventListener("resize", () => {
+    if (!set) return;
+    draw();
+    clearTimeout(sized);
+    sized = setTimeout(() => {
+      if (!set || o.drawing()) return;
+      keepPlaces();
+      changed();
+    }, 200);
+  });
+  setInterval(() => {
+    if (!set) return;
+    if (stale()) return settle();
+    measure();
+    if (layoutKey() === laid || o.drawing()) return draw();
+    keepPlaces();
+    changed();
+  }, 500);
+  return {
+    get on() {
+      return !!set;
+    },
+    /** the set as a link or a project file keeps it */
+    set() {
+      keepPlaces();
+      return structuredClone(set);
+    },
+    info: () => ({
+      on: !!set,
+      set,
+      seen: seen(),
+      single: !set || set.views.length < 2 || many() ? null : enlarged !== null ? "enlarged" : "room",
+      linked: linked(),
+      loading: !!going
+    }),
+    /** the person's layer is on screen through a view of the set */
+    shows(layer) {
+      const s = stains.find((q) => q.layer === layer);
+      return !!s && seen().some((i) => stainsIn(set.views[i].show, has()).includes(s.stain));
+    },
+    /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
+    chrome(free) {
+      quick = free;
+      if (!set) return;
+      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      chrome(true);
+      if (!free) setLinked(true);
+    },
+    onChange(cb) {
+      told = cb;
+    },
+    start,
+    stop,
+    show,
+    flip,
+    add,
+    remove,
+    enlarge,
+    setActive,
+    setLayout,
+    setLinked,
+    /** what the menu of a view does for its stains: a range for the part of the image on screen (the ranges of a whole slab are too wide at cell level) */
+    onMatch(cb) {
+      match = cb;
+    },
+    /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
+    setRanges(next) {
+      for (const [k, v] of Object.entries(next)) if (v) ranges.set(k, v);
+      if (set) core.refreshViews();
+    }
+  };
+}
 export {
+  installSetViews,
   installViews
 };

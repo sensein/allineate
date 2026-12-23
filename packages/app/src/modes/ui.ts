@@ -144,6 +144,10 @@ export interface ShellLike extends ExploreShell {
   toggleEven?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
   readonly ownsLayout?: boolean;
+  /** the mode is about to change: views that the next mode does not have are put aside (#306) */
+  beforeMode?(to: ModeName): void;
+  /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
+  readonly viewSetOn?: boolean;
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
   /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
@@ -440,6 +444,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
+    viewSetOn: () => !!shell.viewSetOn,
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
@@ -1066,6 +1071,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setMode(to: ModeName) {
     const from = session.mode;
     const v = viewer();
+    if (from !== to) shell.beforeMode?.(to);
     if (to === 'compare' && from !== to && !shell.ownsLayout) openCompare();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
     if (from === 'compare' && to !== 'compare') unparkAll();
@@ -1353,6 +1359,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
+    planeSel.disabled = !!shell.viewSetOn; // the views of a set show the plane of the slab
     const p = planeInfo();
     if (!p) return;
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))

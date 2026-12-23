@@ -407,17 +407,21 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
-        if: matrix.shard == 3
+        if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/front_test.mjs
       - name: A shape that is still being filled is in every file, link and warning (slowed filling; about three minutes)
-        if: matrix.shard == 3
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fill_wait_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_test.mjs
+      - name: Views of a slab's stains (issue #306 - the right image under every name, sets, link, file, modes; about three minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_sets_test.mjs
       # -- CSP, JPEG XL, shape editing, regions list, fresh link, Python demos, side by side
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4

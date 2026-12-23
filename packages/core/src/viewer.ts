@@ -9,10 +9,11 @@ import {
   removeLayers,
   sourceUrls,
   upsertLayer,
+  type BlendMode,
   type LayerPatch,
   type LayerSpec,
 } from './layers.js';
-import { refillGroups } from './panels.js';
+import { fillGroups, refillGroups } from './panels.js';
 import { cloneState, viewKey, type ViewState } from './view.js';
 import { namePadding } from './zarrimage.js';
 
@@ -163,10 +164,26 @@ export interface SettledHandle {
   rebase(): void;
 }
 
+export interface ViewLayers {
+  /** the layers that are drawn instead of the images of this list: after its images, below labels and shapes */
+  make(layers: readonly LayerSpec[]): LayerSpec[];
+  /** the names in each layer group, in the order of the groups; every layer of `all` stands in one of them */
+  groups(all: readonly LayerSpec[]): string[][];
+}
+
 export interface ViewerCore {
   readonly viewer: NgViewerLike;
   /** every layer group of the layout holds all layers, also after the layer list was built again (side by side views, panels.ts) */
   allLayersInGroups: boolean;
+  /**
+   * Layers that views draw instead of the person's images (a stain alone, a stain in its color, an MRI, issue #306). They are made
+   * from the list whenever it changes. Nobody else sees them: state(), layers() and all that is built on them leave them out, and
+   * say of the person's images whether they are visible as if there were no views. So nothing of it is in a link, an export or a list
+   * of stains. Call refreshViews() after setting this, or after what it makes has changed.
+   */
+  viewLayers: ViewLayers | null;
+  /** brings the layers for the views up to date: in place where that is possible, else the layer list is built again */
+  refreshViews(): void;
   /** the view state as Neuroglancer serializes it */
   state(): ViewState;
   /** a copy of the layer list */
@@ -249,11 +266,38 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       /* older builds */
     }
   };
+  /** the layers for the views that are in the viewer now */
+  let made: LayerSpec[] = [];
+  /** the person's images, which the views stand in for: whether each is visible without them */
+  let own = new Map<string, boolean>();
   const state = () => {
-    const s = viewer.state.toJSON() as ViewState;
-    for (const l of s.layers ?? []) if (l.type === 'image') namePadding(l.source);
-    return s;
+    const st = viewer.state.toJSON() as ViewState;
+    for (const l of st.layers ?? []) if (l.type === 'image') namePadding(l.source);
+    if (!st.layers || !(made.length + own.size)) return st;
+    const extra = new Set(made.map((l) => l.name));
+    const layers = st.layers
+      .filter((l) => !extra.has(l.name))
+      .map((l) => {
+        if (!own.has(l.name)) return l;
+        const out: LayerSpec = { ...l, visible: false };
+        if (own.get(l.name)) delete out.visible; // as Neuroglancer writes it
+        return out;
+      });
+    return { ...st, layers };
   };
+  /** what the views need for `list`; a layer of the person keeps its name, whatever it is */
+  function forViews(list: readonly LayerSpec[]): LayerSpec[] {
+    const taken = new Set(list.map((l) => l.name));
+    return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
+  }
+  /** `list` as the viewer gets it: its images hidden, and the layers for the views after them */
+  function withViews(list: readonly LayerSpec[]): LayerSpec[] {
+    made = forViews(list);
+    own = new Map(api.viewLayers ? list.filter((l) => l.type === 'image').map((l) => [l.name, l.visible !== false]) : []);
+    const at = list.reduce((k, l, i) => (l.type === 'image' ? i + 1 : k), 0);
+    const all = list.map((l) => (own.has(l.name) ? { ...l, visible: false } : l));
+    return [...all.slice(0, at), ...made, ...all.slice(at)];
+  }
   const layers = () => cloneState(state().layers ?? []);
   let urls: string[] | null = null;
   disposers.push(viewer.state.changed.add(() => (urls = null)));
@@ -267,8 +311,14 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const edited = typeof next === 'function' ? (next(cur) ?? cur) : next;
     // new annotation layers live in the viewer's own coordinate space, so adding or removing them never moves the view
     const out = edited.map((l) => (had.has(l.name) ? l : inViewerSpace(l, st.dimensions)));
-    const text = JSON.stringify(out);
-    if (text === before) return false;
+    if (JSON.stringify(out) === before) return false;
+    restoreLayers(out, st);
+    return true;
+  }
+
+  function restoreLayers(list: readonly LayerSpec[], st: ViewState): void {
+    const all = withViews(list);
+    const text = JSON.stringify(all);
     patch();
     quietMouse();
     // Hold the global coordinate space for the restore, as Neuroglancer does while a layer loads. The restore removes the
@@ -278,14 +328,47 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
     try {
       viewer.layerSpecification.restoreState(JSON.parse(text));
-      if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
+      if (api.viewLayers) fillGroups(viewer.layerSpecification, api.viewLayers.groups(all), viewer.layerManager.managedLayers);
+      else if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
     } finally {
       release?.();
     }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
-    return true;
+  }
+
+  function refreshViews(): void {
+    const st = state();
+    const list = st.layers ?? [];
+    const next = forViews(list);
+    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source]);
+    const images = list.filter((l) => l.type === 'image');
+    const same =
+      !!api.viewLayers &&
+      next.map(what).join() === made.map(what).join() &&
+      images.length === own.size &&
+      images.every((l) => own.has(l.name));
+    if (!same) {
+      if (next.length + made.length + own.size) restoreLayers(cloneState(list), st);
+      return;
+    }
+    for (const [i, l] of next.entries()) {
+      const was = made[i]!;
+      const p: LayerPatch = {};
+      if (l.shader !== was.shader) p.shader = l.shader as string;
+      if (p.shader !== undefined || JSON.stringify(l.shaderControls) !== JSON.stringify(was.shaderControls))
+        p.shaderControls = (l.shaderControls ?? {}) as Record<string, unknown>;
+      if (l.opacity !== was.opacity) p.opacity = Number(l.opacity ?? 1);
+      if (l.blend !== was.blend) p.blend = l.blend as BlendMode;
+      if ((l.visible !== false) !== (was.visible !== false)) p.visible = l.visible !== false;
+      if (!Object.keys(p).length) continue;
+      const ml = liveLayer(l.name, p);
+      if (!ml) return restoreLayers(cloneState(list), st); // not loaded yet
+      patchLive(ml, p);
+    }
+    made = next;
+    fillGroups(viewer.layerSpecification, api.viewLayers!.groups([...list, ...next]), viewer.layerManager.managedLayers);
   }
 
   // Without the hold above (a viewer with no combiner to retain), rebuilding the layer list empties the global coordinate
@@ -428,7 +511,14 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     return ok ? (ml as ManagedLayerLike & { layer: UserLayerLike }) : null;
   }
 
-  function patchLayer(name: string, p: LayerPatch): PatchResult {
+  function patchLayer(name: string, given: LayerPatch): PatchResult {
+    let p = given;
+    if (own.has(name) && p.visible !== undefined) {
+      // an image the views stand in for: what the person wants is kept for later
+      const { visible, ...rest } = p;
+      own.set(name, visible);
+      p = rest;
+    }
     const ml = liveLayer(name, p);
     if (!ml) {
       let found = false;
@@ -441,6 +531,10 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       );
       return found ? 'rebuilt' : 'none';
     }
+    patchLive(ml, p);
+    return 'live';
+  }
+  function patchLive(ml: ManagedLayerLike & { layer: UserLayerLike }, p: LayerPatch): void {
     const u = ml.layer;
     const unit = (v: number) => Math.max(0, Math.min(1, +v));
     // the shader first: its new controls exist right after (Neuroglancer parses it synchronously), then their values
@@ -450,13 +544,14 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     if (p.blend !== undefined) u.blendMode!.restoreState(p.blend);
     if (p.selectedAlpha !== undefined) u.displayState!.selectedAlpha!.value = unit(p.selectedAlpha);
     if (p.visible !== undefined && ml.visible !== p.visible) ml.setVisible!(p.visible);
-    return 'live';
   }
 
   const position = () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []);
   const api: ViewerCore = {
     viewer,
     allLayersInGroups: false,
+    viewLayers: null,
+    refreshViews,
     state,
     layers,
     layerSourceUrls,
