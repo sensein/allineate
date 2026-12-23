@@ -23,7 +23,6 @@ from PIL import Image
 API = "https://api.dandiarchive.org/api/dandisets/{}/versions/draft/assets/?page_size=1000&glob={}"
 STORE = "https://dandiarchive.s3.amazonaws.com/zarr/{}/"
 UM = {"micrometer": 1.0, "millimeter": 1000.0}
-STAINS = {"NN": "NeuN", "YO": "nuclei", "LEC": "vessels"}
 WHY = "allineate cannot open this volume yet."
 
 
@@ -159,11 +158,7 @@ def main() -> None:
                 "id": a["asset_id"],
                 "path": a["path"],
                 "props": {"subject": part["sub"], "sample": sample or "hemisphere"},
-                "facts": {
-                    "contrast": STAINS.get(
-                        part.get("stain", ""), part.get("stain") or o.contrast
-                    )
-                },
+                "facts": {"contrast": part.get("stain") or o.contrast},
                 "thumb": thumb,
                 "open": {"neuroglancer": link, "why": WHY},
             }

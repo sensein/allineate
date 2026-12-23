@@ -27,7 +27,7 @@
     "sample": "hemisphere"
    },
    "facts": {
-    "contrast": "vessels"
+    "contrast": "LEC"
    },
    "thumb": "000026/ba3ddf40.webp",
    "open": {
@@ -43,7 +43,7 @@
     "sample": "hemisphere"
    },
    "facts": {
-    "contrast": "NeuN"
+    "contrast": "NN"
    },
    "thumb": "000026/86434b1f.webp",
    "open": {
@@ -59,7 +59,7 @@
     "sample": "hemisphere"
    },
    "facts": {
-    "contrast": "nuclei"
+    "contrast": "YO"
    },
    "thumb": "000026/09ae6daa.webp",
    "open": {
