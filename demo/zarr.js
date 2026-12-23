@@ -73,14 +73,18 @@ export class Zarr {
     }));
     this.top = this.levels.length - 1;
   }
-  // true when the archive holds the metadata of this strip but no image data: no chunk of the coarsest level is there. False when
-  // one is, or when that cannot be told. Asks for the middle first, so a normal strip costs one small request.
-  async empty() {
-    const L = this.levels[this.top], [nz, ny, nx] = L.shape.map((v, a) => Math.ceil(v / L.chunks[a])), at = [];
-    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) at.push([z, y, x]);
-    at.sort((a, b) => Math.abs(a[2] - nx / 2) - Math.abs(b[2] - nx / 2));
-    for (const c of at) { const r = await fetch(`${this.base}/${L.path}/0/0/${c.join('/')}`, { method: 'HEAD' }).catch(() => null); if (!r || (r.status !== 404 && r.status !== 403)) return false; }
-    return true;
+  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when it cannot be told. From
+  // one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all strips that lack a level
+  // lack some of them (3,873 strips checked, issue #273). A strip that lacks only finer chunks is not found.
+  async held() {
+    const from = Math.max(0, this.levels.length - 3), root = `zarr/${this.base.slice(S3.length)}/`, levels = this.levels.slice(from);
+    const list = async (q) => { const r = await fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`).catch(() => null), t = r && r.ok ? await r.text().catch(() => '') : ''; return /<KeyCount>\d/.test(t) && !/<IsTruncated>true/.test(t) ? [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length)) : null; };
+    const keys = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!keys) return null;
+    const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
+    if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / L.chunks[k]), 1))) return 'all';
+    if (n.some(Boolean)) return 'part';
+    const finer = await Promise.all(this.levels.slice(0, from).map((L) => fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', 'max-keys': '1', prefix: `${root}${L.path}/0/` })}`).then((r) => (r.ok ? r.text() : null)).then((t) => (t ? !/<KeyCount>0</.test(t) : null), () => null)));
+    return finer.includes(true) ? 'part' : finer.includes(null) ? null : 'none';
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
   // stops retrying, once no caller is waiting for it any more

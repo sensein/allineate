@@ -62,6 +62,11 @@ await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
   if (ch) { zarrHits.chunks++; return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: chunkFor(+ch[1], k) }); }
   return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });   // e.g. a zarr v3 probe (zarr.json)
 });
+// the bucket's listing of a strip (is it whole?): both levels, one chunk each
+await ctx.route((u) => u.hostname === 'dandiarchive.s3.amazonaws.com' && u.pathname === '/', (route) => {
+  const pre = new URL(route.request().url()).searchParams.get('prefix'), keys = ['0/0/0/0/0/0', '1/.zarray', '1/0/0/0/0/0'].map((k) => pre + k);
+  return route.fulfill({ status: 200, contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` });
+});
 // the DANDI API listing (paged as the API pages it)
 const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
 const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
