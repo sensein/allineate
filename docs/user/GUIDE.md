@@ -135,7 +135,7 @@ you see: **even**, **stored** or **no correction**. Click that for the reason. T
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
 Python read the stored values. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
 the slab here** moves to the plane in the middle of the tissue at the current place.
-A slab with a correction opens on the plane that lies inside the tissue at the most places.
+A slab with a correction opens on a plane inside the tissue, the same one for all stains of its acquisition.
 
 **Navigation.** The viewer is Neuroglancer, so its usual controls apply in a cross-section panel:
 

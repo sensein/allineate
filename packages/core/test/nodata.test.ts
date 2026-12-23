@@ -346,10 +346,11 @@ describe('strips the archive does not hold completely', () => {
           .filter((k) => k.startsWith(q.get('prefix')!) && k > (q.get('start-after') ?? ''));
         const page = hit.slice(0, Number(q.get('max-keys') ?? 1000));
         const more = page.length < hit.length;
+        const rows = page.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('');
         return fail
           ? new Response(null, { status: 503 })
           : new Response(
-              `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${page.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>`,
+              `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${rows}</ListBucketResult>`,
             );
       });
     at(whole);
