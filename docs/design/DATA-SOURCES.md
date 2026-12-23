@@ -105,9 +105,10 @@ one stack: gray becomes three equal samples.
 
 Stains and sections side by side are planes of one stack, in one Neuroglancer viewer: `packages/app/src/compare`.
 
-- `together.ts`: which images belong to one section, which are neighbors, and the next stain. It knows no views, so a list can use it.
+- `together.ts`: which images belong to one section of one subject, which are neighbors, and the next stain. It knows no views, so a list can use it.
 - `align.ts`: the pose of each image in a common plane (mirror, turn, optional stretch, where its middle lies, in µm), the fit to
   points, and sets of images that are aligned with each other. An image without a pose lies with its middle on the middle of the others.
+- `match.ts`: the pairs of points a person places. `rough.ts`: a first fit from the outline of the tissue alone.
 - `arrangement.ts`: which image is in which view and where it looks. In links and project files: `ui.views`, and
   `ui.image.planes[].align` and `.pixel`.
 - `views.ts` runs in the Neuroglancer page, `bar.ts` in the page around it. `packages/core/src/panels.ts` has the parts that touch

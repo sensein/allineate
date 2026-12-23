@@ -163,25 +163,35 @@ and in Compare. You can draw in every view.
 image is an outline in the others.](img/compare-images.jpg)
 
 - **Next stain** (`F`) shows the next image of the same section at the same place and zoom. `Shift+F` goes back. The other stains
-  are loaded ahead. When one is not ready, the image before stays until it is.
+  are loaded ahead. When one is not ready, the image before stays until it is, for up to half a minute.
 - **Views** `1` to `4` puts images side by side. Choose the image of a view in its header: any stain, any section. The header says
-  what is known: same section, neighboring section, another section, or not known. The view with the blue frame is the active one.
+  what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
+  is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
+  the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
   The bar, `F`, the wheel and Page Up and Page Down work on it.
 - The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
   other views. **Let go** moves a view alone, and **Link again** brings it back.
 - **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
-  asks. Each view then has its own scale bar. Lengths in label files count pixels.
+  asks. Each view then has its own scale bar. Lengths in label files count pixels. When you
+  type one size for all later, the alignment is removed, because it was made for the sizes before.
+- While you draw a shape, no view shows another image. Finish the shape (Enter) or cancel it (Esc) first.
 - A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
   section when you flip. **Outlines of other images** turns this off.
 
-**Align two images.** Without an alignment, images lie center on center, and the header says "not aligned". Press **Align…**. The image
-of the active view is laid on that of the first view (the second view's image when the first is active).
+**Align two images.** Without an alignment, images lie center on center, and the line above the view says "not aligned". Press
+**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
 
-- **Drag and turn:** drag the image, type the turn in degrees, or use the buttons. **Mirror** flips it left to right.
-- **Match points:** click a place in one image and the same place in the other, two or three times, far apart. The page says how well
-  the points fit. Press **Use these points**. Three points also tell whether an image is mirrored. The size stays as it is unless you
+- **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
+  and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.
+- Click a place in one image, then the same place in the other. The page says what comes next. The point lands where you press, also
+  when the finger drifts. Two or three pairs are enough, far apart. Three pairs also tell whether an image is mirrored.
+- Drag a point to correct it. Click it and press Delete to remove it with its partner. **Undo** takes back the last step.
+- **Use these points** turns the image and links both again. The page says how well the points fit. The size stays as it is unless you
   tick **Also change the size**.
-- **Undo** takes back a step, and **Remove alignment** links by center again. Esc closes the panel.
+- **Rough fit** lays the outline of the tissue on that of the other image. It is a start, so that both look alike before you match
+  points. The view then says "roughly aligned by outline". It needs images that show the whole section.
+- **Drag and turn:** drag the image, type the turn in degrees, or use the buttons. **Mirror** flips it left to right.
+- **Done** keeps the alignment. **Cancel** brings back the one from before. Points that you did not use are asked about first.
 
 An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
 then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only

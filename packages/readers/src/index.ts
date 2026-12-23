@@ -150,6 +150,8 @@ export class FileVolumes {
   /** why the last read of a plane failed; `lasting`: the file is the reason, not the network */
   private readonly badPlanes = new Map<string, Map<number, { why: string; lasting: boolean }>>();
   private readonly looked = new Map<string, number[]>();
+  /** when the first part of a plane was asked for, and whether one has come */
+  private readonly first = new Map<string, { at: number; come: boolean }>();
   constructor(
     private readonly reader: Reader,
     /** the image with this id, if the person has opened it */
@@ -186,6 +188,11 @@ export class FileVolumes {
       () => {},
     );
   }
+  /** a plane is read for the first time, and no part of it has come for a moment */
+  loading(id: string, z: number): boolean {
+    const f = this.first.get(`${id}/${z}`);
+    return !!f && !f.come && Date.now() - f.at > 300;
+  }
   /** why a plane cannot be shown (`lasting`: and will not be, because of its file); null when nothing is known against it */
   problem(id: string, z: number): { why: string; lasting: boolean } | null {
     const all = this.failed.get(id);
@@ -202,12 +209,17 @@ export class FileVolumes {
       chunk: async (scale, box) => {
         const why = this.failed.get(id);
         if (why) throw new ReadError(why);
+        const key = `${id}/${box[4]}`;
+        const first = this.first.get(key) ?? { at: Date.now(), come: false };
+        this.first.set(key, first);
         const h = await this.handle(id);
         try {
           const v = await h.read(Number(scale.key), box);
+          first.come = true;
           this.badPlanes.get(id)?.delete(box[4]);
           return v;
         } catch (e) {
+          if (!first.come) this.first.delete(key);
           const bad = this.badPlanes.get(id) ?? new Map<number, { why: string; lasting: boolean }>();
           this.badPlanes.set(id, bad.set(box[4], { why: (e as Error).message, lasting: e instanceof ReadError }));
           if ((await this.open.get(id)?.catch(() => null)) !== h) this.failed.set(id, (e as Error).message); // the worker was ended

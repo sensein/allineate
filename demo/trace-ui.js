@@ -234,10 +234,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
   // A shape belongs to the plane it began on. While one is drawn, or dragged in Edit, the page does not go to another plane (the wheel and
   // the keys here, the page's own buttons through api.hold), and a point is taken only while that plane is shown.
-  const planeIn = (axis) => Math.floor(core.position()[dimIdx()[axis]] ?? NaN);
+  const planeIn = (panel, axis) => Math.floor(panel.position()[dimIdx()[axis]] ?? NaN);   // with images side by side each panel has its own
   const HOLD = 'finish the shape first (Enter), or cancel it (Esc)';
-  const hold = () => { if (!drawing && !drag) return false; note(`trace: the plane stays while you draw: ${HOLD}`); return true; };
-  const offPlane = () => { if (planeIn(drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
+  const hold = (what = 'plane') => { if (!drawing && !drag) return false; note(`trace: the ${what} stays while you draw: ${HOLD}`); return true; };
+  const offPlane = () => { if (planeIn(drawing.panel, drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
   window.addEventListener('wheel', (ev) => { if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
   function addPoint(ev) {
     if (offPlane()) return;
@@ -268,7 +268,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     { const why = unreadable(axis); if (why) { note('trace: ' + NOTHING_THERE(why)); return; } }
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
-    drawing = { panel, axis, kind, plane: planeIn(axis), clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
+    drawing = { panel, axis, kind, plane: planeIn(panel, axis), clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
       spec: { task: opt.task, cls: opt.cls, mode: opt.mode } };
     addPoint(ev); if (drawing.clicks) placing(kind);
     if (document.hasFocus && !document.hasFocus()) window.focus();             // Enter / Backspace / Esc must reach this frame (the press itself is cancelled)

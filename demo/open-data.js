@@ -685,14 +685,14 @@ function patternSample(hits) {
     return `${w}: ${name}: ${what.join(", ")}.`;
   }).join(" ");
 }
-function positionsFrom(sections, um2) {
+function positionsFrom(sections, um) {
   const n = sections.map((s) => {
     const m = s === void 0 ? null : /^\D*(\d+)\D*$/.exec(s);
     return m ? Number(m[1]) : NaN;
   });
   if (!n.length || n.some(Number.isNaN)) return null;
   const first = n.reduce((a, b) => Math.min(a, b));
-  return n.map((v) => +((v - first) * um2).toFixed(6));
+  return n.map((v) => +((v - first) * um).toFixed(6));
 }
 var TIES = {
   position: ["position", "section", "contrast"],
@@ -804,13 +804,13 @@ function factsEditor(o) {
       id: `${o.id}-apart-use`,
       onclick: () => {
         const two = twoWays(apart.value);
-        const um2 = positive(apart.value);
+        const um = positive(apart.value);
         if (two) return tell(`${apart.value.trim()} can be read as ${two.join(" or ")}. Write one of these.`, true);
-        if (um2 === null) return tell("The distance is not a number above 0.", true);
+        if (um === null) return tell("The distance is not a number above 0.", true);
         const rows = o.rows();
         const at = positionsFrom(
           rows.map((r) => o.get(r.key).section),
-          um2
+          um
         );
         if (!at) return tell("Not every image has a section with a number.", true);
         o.set(new Map(rows.map((r, i) => [r.key, { ...o.get(r.key), position: at[i], from: "assumed" }])));
@@ -1164,10 +1164,19 @@ async function keepFolder(f) {
 }
 
 // packages/app/src/compare/align.ts
+var withAligns = (planes, al) => planes.map((p, i) => {
+  if (JSON.stringify(p.align) === JSON.stringify(al[i])) return p;
+  const next = { ...p };
+  delete next.align;
+  if (al[i]) next.align = al[i];
+  return next;
+});
 function rescaled(was, now) {
-  if (!was.planes || was.planes.some((p) => p.pixel !== void 0)) return now;
-  const f = (now.voxel[2] ?? 1) / (was.voxel[2] ?? 1);
-  if (f === 1 || !now.planes) return now;
+  if (!was.planes || !now.planes) return now;
+  const sizes = (v) => v.planes.map((p) => p.pixel ?? null).join();
+  if (sizes(was) !== sizes(now)) return { ...now, planes: withAligns(now.planes, []) };
+  const f = was.planes.some((p) => p.pixel !== void 0) ? 1 : (now.voxel[2] ?? 1) / (was.voxel[2] ?? 1);
+  if (f === 1) return now;
   return { ...now, planes: now.planes.map((p) => p.align ? { ...p, align: { ...p.align, x: p.align.x * f, y: p.align.y * f } } : p) };
 }
 var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
@@ -1177,7 +1186,15 @@ function readAlign(x) {
   const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
   if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
     return void 0;
-  return { set, turn, ...o.mirror === true ? { mirror: true } : {}, ...scale !== 1 ? { scale } : {}, x: px, y: py, how: "hand" };
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
 }
 
 // packages/app/src/image-spec.ts
@@ -1377,7 +1394,8 @@ function knownPixel(k, assets, planes) {
 
 // packages/app/src/compare/bar.ts
 var LINKED = 'Views are linked: they move and zoom together. "Let go" on a view moves it alone.';
-var um = (v) => v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
+var length = (v, sized) => !sized ? `${+v.toPrecision(2)} pixels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
+var SCROLL = "Scroll or Space and drag moves an image, pinch or Ctrl and scroll zooms.";
 function installCompareBar(o) {
   const api = () => {
     const v = o.views();
@@ -1412,20 +1430,38 @@ function installCompareBar(o) {
   );
   const what = h("b", { id: "cmp-what" });
   const say = h("span", { id: "cmp-say", role: "status" });
+  const how = h("span", { id: "cmp-how" });
   const way = (k, text2) => {
     const r = h("input", { type: "radio", name: "cmp-way", id: `cmp-way-${k}`, onchange: () => api()?.align.way(k) });
     return { r, label: h("label", { className: "check" }, r, text2) };
   };
-  const move = way("move", "Drag and turn");
   const points = way("points", "Match points");
+  const move = way("move", "Drag and turn");
+  const rough = button(
+    "Rough fit",
+    "cmp-rough",
+    "Lays the outline of the tissue on that of the other image, as a start",
+    () => void guess()
+  );
+  async function guess() {
+    rough.disabled = true;
+    told = "";
+    try {
+      if (!await api()?.align.rough())
+        told = "No rough fit: the outlines of the tissue are not alike, or the tissue is cut off. Match points instead.";
+    } catch (e) {
+      told = `No rough fit: ${e.message}.`;
+    }
+    rough.disabled = false;
+    refresh();
+  }
   const turn = h("input", { type: "text", inputMode: "decimal", id: "cmp-turn", "aria-label": "Turned by, in degrees" });
-  const turnNow = () => {
+  turn.onchange = () => {
     const t = turn.value.trim().replace(",", ".").replace("−", "-");
     const v = Number(t);
     if (!t || !Number.isFinite(v) || twoWays(turn.value)) return void (say.textContent = "The turn is not a number of degrees.");
     api()?.align.turnTo(v);
   };
-  turn.onchange = turnNow;
   const by = (deg) => button(`${deg > 0 ? "+" : "−"}${Math.abs(deg)}°`, `cmp-turn${deg}`, `Turn ${deg > 0 ? "right" : "left"}`, () => api()?.align.turn(deg));
   const byHand = h(
     "span",
@@ -1441,108 +1477,120 @@ function installCompareBar(o) {
   );
   const stretch = h("input", { type: "checkbox", id: "cmp-stretch", onchange: () => api()?.align.stretch(stretch.checked) });
   const use = button("Use these points", "cmp-use", "", () => {
-    const f = api()?.align.usePoints();
-    if (f)
-      used = `Aligned. The points fit within ${um(f.worst)}${f.scale !== 1 ? `, size x ${+f.scale.toPrecision(4)}` : ""}${f.mirror ? ", mirrored" : ""}.`;
+    const v = api();
+    const a = v?.info().align;
+    const f = v?.align.usePoints();
+    if (f && a) told = `Aligned, and linked again. ${fits(f, a)} Look around. Undo brings the points back.`;
     refresh();
   });
   use.className = "primary";
+  const drop = button("Remove point", "cmp-remove", "The chosen point and its partner (Delete)", () => api()?.align.removePoint());
   const byPoints = h(
     "span",
     { id: "cmp-points", className: "cmp-row" },
     use,
-    button("Clear points", "cmp-clear", "", () => api()?.align.clearPoints()),
+    drop,
     h("label", { className: "check", title: "Off: the image is only moved and turned" }, stretch, "Also change the size")
   );
-  const undo = button("Undo", "cmp-undo", "", () => api()?.align.undo());
+  const undo = button("Undo", "cmp-undo", "The last point, or the last change (Ctrl+Z)", () => {
+    told = "";
+    api()?.align.undo();
+  });
   const reset = button("Remove alignment", "cmp-reset", "Link this image by center and size again", () => api()?.align.reset());
+  const cancel = button("Cancel", "cmp-cancel", "The alignment as it was before", () => api()?.align.cancel());
+  const done = button("Done", "cmp-done", "Keep the alignment", () => api()?.align.stop());
+  const yes = button("Drop the points", "cmp-drop", "", () => api()?.align.answer(true));
+  const no = button("Go on matching", "cmp-keep", "Esc", () => api()?.align.answer(false));
+  no.className = "primary";
+  const question = h("span", { id: "cmp-question", className: "cmp-row" }, yes, no);
+  const tools = h("span", { className: "cmp-row" }, points.label, move.label, rough, byPoints, byHand, undo, reset, cancel, done);
   const panel = h(
     "div",
     { id: "cmp-align", hidden: true, role: "group", "aria-label": "Align by hand" },
-    h(
-      "span",
-      { className: "cmp-row" },
-      what,
-      move.label,
-      points.label,
-      byHand,
-      byPoints,
-      undo,
-      reset,
-      button("Done", "cmp-done", "Esc", () => api()?.align.stop())
-    ),
-    say
+    h("div", { className: "cmp-line" }, say, question),
+    tools,
+    h("div", { className: "cmp-line" }, what, how)
   );
   o.bar.append(group, panel);
-  let note = "";
-  let used = "";
+  let note = { text: "", views: "" };
+  let told = "";
+  const shown = (i) => i.views.map((v) => v.plane).join();
   function openAlign() {
     const v = api();
     if (!v) return;
-    note = "";
+    note = { text: "", views: "" };
+    told = "";
     let i = v.info();
-    if (i.align) return v.align.stop();
     if (i.views.length < 2) {
       v.setCount(2);
       i = v.info();
+      if (i.views.length < 2) return refresh();
     }
     const own = i.active === 0 ? 1 : i.active;
-    if (!v.align.start(own, 0)) note = "Both views show the same image. Choose another one in one of them.";
+    if (!v.align.start(own, 0) && i.views[own].plane === i.views[0].plane)
+      note = { text: "Both views show the same image. Choose another one in one of them.", views: shown(i) };
     refresh();
   }
-  const STEPS = (n) => {
-    const pairs = Math.min(...n);
-    const half = n[0] !== n[1];
-    if (half) return "Now click the same place in the other image.";
-    if (!pairs) return "Click a place in one image, then the same place in the other. Two or three pairs, far apart.";
-    if (pairs === 1) return "One pair. Click the next place.";
-    return "";
-  };
+  const fits = (f, a) => `The points fit within ${length(f.worst, a.sized)}${f.mirror ? ", with the image mirrored" : ""}${a.stretch ? `, size x ${+f.scale.toPrecision(4)}` : ""}.`;
+  function step(a) {
+    const { view, number, full } = a.next;
+    if (view !== null) return `Point ${number}: now click the same place in the ${a.where[view === a.view ? 0 : 1]} image.`;
+    if (number === 1) return "Point 1: click a place that you find in both images. Then click the same place in the other image.";
+    if (number === 2) return "One pair is placed. Point 2: click another place, far from the first.";
+    if (!a.fit) return "These points do not say how the image lies. Take places far apart.";
+    const more = full ? "" : number === 3 ? " A third pair shows how good that is." : " You can add another pair.";
+    return `${fits(a.fit, a)} Press "Use these points".${more}`;
+  }
   function refresh(i = api()?.info()) {
     group.hidden = !i;
-    panel.hidden = !i?.align && !note;
+    if (i && note.views !== shown(i)) note = { text: "", views: "" };
+    const a = i?.align;
+    panel.hidden = !a && !note.text;
+    o.bar.classList.toggle("aligning", !!a);
     if (!i) return;
     counts.forEach((b, k) => b.setAttribute("aria-pressed", String(i.views.length === k + 1)));
     flip.disabled = i.stains < 2;
     flip.title = i.stains < 2 ? "No other image of this section is known. Give the sections under the pixel size." : "The next stain of this section, at the same place. Shift+F: the one before";
     outlines.checked = i.outlines;
     counts[1].title = `2 images side by side. ${LINKED}`;
-    alignButton.setAttribute("aria-pressed", String(!!i.align));
-    const a = i.align;
-    for (const e of [move.label, points.label, byHand, byPoints, undo, reset]) e.hidden = !a;
-    if (!a) return void ([what.textContent, say.textContent] = ["", note]);
-    note = "";
-    what.textContent = `${i.views[a.view].name} on ${i.views[a.on].name}`;
+    tools.hidden = !a;
+    question.hidden = !a?.asks;
+    if (!a) return void ([what.textContent, how.textContent, say.textContent] = ["", "", note.text]);
+    what.textContent = `${i.views[a.view].name} (${a.where[0]}) on ${i.views[a.on].name} (${a.where[1]})`;
     move.r.checked = a.way === "move";
     points.r.checked = a.way === "points";
-    byHand.hidden = a.way !== "move";
+    byHand.hidden = a.way === "points";
     byPoints.hidden = a.way !== "points";
     if (turn.ownerDocument.activeElement !== turn) turn.value = String(+a.turn.toFixed(2));
     stretch.checked = a.stretch;
     use.disabled = !a.fit;
+    drop.disabled = a.picked === null;
     undo.disabled = !a.canUndo;
     reset.disabled = !a.together;
-    if (a.way === "move" || a.points[0] || a.points[1]) used = "";
-    const image = i.views[a.view].name;
-    if (a.way === "move")
-      say.textContent = `Drag the image "${image}". It turns about the middle of the view. The other image stays; drag it to move both.` + (a.mirror ? " Mirrored." : "");
+    if (a.way === "points" && a.points[0] + a.points[1]) told = "";
+    const placed = Math.max(...a.points);
+    const hint = api()?.hint();
+    if (a.asks)
+      say.textContent = `${placed === 1 ? "A point is" : `${placed} points are`} placed but not used. End without ${placed === 1 ? "it" : "them"}?`;
+    else if (hint || told) say.textContent = hint || told;
+    else if (a.way === "points") say.textContent = step(a);
     else
-      say.textContent = used || STEPS(a.points) || (a.fit ? fits(a.fit, a) : "These points do not say how the image lies. Take places far apart.");
+      say.textContent = `Drag the ${a.where[0]} image to move it alone. The other one stays; drag it to move both.${a.mirror ? " Mirrored." : ""}`;
+    how.textContent = a.way === "points" ? `${SCROLL} Z zooms in at the mouse and back. Drag a point to correct it.` : `${SCROLL} The image turns about the middle of the view.`;
   }
-  const fits = (f, a) => `The points fit within ${um(f.worst)}${f.mirror ? ", with this image mirrored" : ""}${a.stretch ? `, size x ${+f.scale.toPrecision(4)}` : ""}.` + (a.points[0] > 2 ? "" : " A third pair shows better how good that is.");
   function onKey(e) {
     const v = api();
     const t = e.target;
-    if (!v || e.ctrlKey || e.metaKey || e.altKey || o.bar.ownerDocument.querySelector("dialog[open]")) return;
+    if (!v || o.bar.ownerDocument.querySelector("dialog[open]")) return;
     if (isTyping(t) && !/^(checkbox|radio|range)$/.test(t.type)) return;
-    if (e.key.toLowerCase() === "f") {
+    if (v.alignKey(e)) refresh();
+    else if (e.type === "keydown" && e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (!e.repeat) void v.flip(e.shiftKey ? -1 : 1);
-    } else if (e.key === "Escape" && v.info().align) v.align.stop();
-    else return;
+    } else return;
     e.preventDefault();
     e.stopImmediatePropagation();
   }
-  o.bar.ownerDocument.addEventListener("keydown", onKey, true);
+  for (const type of ["keydown", "keyup"]) o.bar.ownerDocument.addEventListener(type, onKey, true);
   refresh();
   return { refresh: () => refresh(), onKey, openAlign };
 }

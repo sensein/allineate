@@ -76,7 +76,7 @@ await A.evaluate(([a, b]) => { const v = window.__shell.hook().views; return v.s
 { const c = await drawnAt(A, 0, [1200, 900]), d = await drawnAt(A, 1, [1500, 1150]), w = (z, k) => drawnAt(A, k, [im(z).w / 2 + 1000 / im(z).um, im(z).h / 2]); const [a, b] = [await w(DF, 0), await w(BF, 1)], e = Math.hypot(a[0] - c[0] - b[0] + d[0], a[1] - c[1] - b[1] + d[1]); check('without an alignment 1 mm is as long in both, though the pixels differ', e < 0.05, e.toFixed(3) + ' px'); }
 
 // ---- align by points
-await A.click('#cmp-align-open'); await shot(A, 'align_move'); check('the panel names what is laid on what', /Section 1 · brightfield on Section 1 · darkfield/.test(await A.textContent('#cmp-what')), await A.textContent('#cmp-what'));
+await A.click('#cmp-align-open'); await shot(A, 'align_move'); check('the panel names what is laid on what', /Section 1 · brightfield \(right\) on Section 1 · darkfield \(left\)/.test(await A.textContent('#cmp-what')), await A.textContent('#cmp-what'));
 await byPoints(A, MARKS.slice(0, 2)); await shot(A, 'points'); let f = (await info(A)).align.fit; check('two pairs of points are enough', !!f && f.worst < 15, JSON.stringify(f)); await byPoints(A, MARKS); await A.click('#cmp-use'); await settled(A);
 let e = await alignError(A, BF, DF); check('three points: brightfield lies on darkfield as in truth', e < 12, `${e.toFixed(1)} um at worst, one screen pixel is ${(await A.evaluate(() => window.__shell.hook().views.arrangement().at.um)).toFixed(1)} um`); check('the page says that it is aligned by hand', /same section, aligned by hand/.test((await info(A)).views[1].status), (await info(A)).views[1].status);
 await A.click('#cmp-done'); await shot(A, 'two_aligned'); check('both views show the same tissue: darkfield', ...(await shows(A, 0, DF, PLACES))); check('and brightfield', ...(await shows(A, 1, BF, PLACES)));
@@ -84,7 +84,7 @@ await A.evaluate((z) => window.__shell.hook().views.show(1, z), NS); await settl
 
 // ---- by hand: turn and drag, the neighboring section
 await A.evaluate((z) => window.__shell.hook().views.show(1, z), D2); await settled(A); check('another section is called one', /^neighboring section, not aligned/.test((await info(A)).views[1].status), (await info(A)).views[1].status);
-await A.click('#cmp-align-open'); await A.fill('#cmp-turn', '-15'); await A.press('#cmp-turn', 'Enter'); await sleep(200);
+await A.click('#cmp-align-open'); await A.click('#cmp-way-move'); await A.fill('#cmp-turn', '-15'); await A.press('#cmp-turn', 'Enter'); await sleep(200);
 { const a = await at(A, 1, toPixel(im(D2), ...MARKS[0])), l = await A.evaluate(() => { const r = [...document.getElementById('ng').contentDocument.querySelectorAll('.hwv')].map((q) => q.getBoundingClientRect().left); return r[1] - r[0]; }), b = await at(A, 0, toPixel(im(DF), ...MARKS[0])); await A.mouse.move(...a); await A.mouse.down(); await A.mouse.move(a[0] + 20, a[1] + 10, { steps: 4 }); await A.mouse.move(b[0] + l, b[1], { steps: 4 }); await A.mouse.up(); await sleep(200); }
 e = await alignError(A, D2, DF); check('turned by a number and dragged with the mouse: as in truth', e < 14, e.toFixed(1) + ' um'); await A.click('#cmp-turn90'); await A.click('#cmp-mirror'); const wrong = await alignError(A, D2, DF); await A.click('#cmp-undo'); await A.click('#cmp-undo'); check('undo takes back a turn and a mirror', wrong > 1000 && Math.abs((await alignError(A, D2, DF)) - e) < 0.01, wrong.toFixed(0)); await A.keyboard.press('Escape'); check('Esc closes the panel', !(await info(A)).align && !(await A.isVisible('#cmp-align')));
 

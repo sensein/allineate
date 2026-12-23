@@ -280,7 +280,7 @@ async function startViews(h) {
   compareBar ||= import('./open-data.js').then((m) => m.installCompareBar({ bar: $('planebar'), views: () => comparing() }));
   const bar = await compareBar; if (current !== c) return;
   h.views.onChange(() => { planeKey = ''; showPlanes(); bar.refresh(); }, () => { c.aligned = true; });
-  $('ng').contentWindow.addEventListener('keydown', bar.onKey, true);
+  for (const t of ['keydown', 'keyup']) $('ng').contentWindow.addEventListener(t, bar.onKey, true);
   h.views.start(c.image, c.arrangement); modeViews(); bar.refresh();
 }
 /** Compare starts with two images; the views stay as they are in the other modes, so that one can draw in each */
@@ -311,11 +311,13 @@ document.addEventListener('keydown', planeKeys);
 let wheelAt = 0;   // the wheel steps through sections too (Neuroglancer's own step needs the axis on screen); with Ctrl it zooms, as everywhere
 const planeWheel = (e) => { const im = current && current.image; if (!im || im.shape === 'volume' || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || !(e.target.closest && e.target.closest('.neuroglancer-panel, .neuroglancer-rendered-data-panel'))) return; e.preventDefault(); e.stopPropagation(); if (im.size[0] < 2 || e.timeStamp - wheelAt < 60) return; wheelAt = e.timeStamp; goPlane(planeNow() + Math.sign(e.deltaY)); };
 $('plane-size').onclick = async () => {
+  const drawing = hook(); if (drawing && drawing.trace && drawing.trace.hold('image')) return;
   const was = current, p = await dataPanel(), said = was && was.image && await p.correct(was.image); if (!said || current !== was) return;
   const { describe, rescaled } = await import('./open-data.js'), old = was.image, info = rescaled(old, describe(old, said)), h = hook(); if (!h || !h.ready) return;
   if (JSON.stringify(old.planes) !== JSON.stringify(info.planes) && !p.take(old, info)) was.corrected = true;   // the list it was opened from takes the sections; without it they are on the image only
+  const together = was.image.planes && was.image.planes.some((p) => p.align); if (together && !(info.planes || []).some((p) => p.align)) { const t = 'Every image has another pixel size now. The alignment was made for the sizes before, so it is removed. Align the images again.'; $('imagenote').firstChild.textContent = t; $('imagenote').hidden = false; banner.log(t, 'error'); }
   window.__openImages.get(info.id).info = info; was.image = info; was.sp = info.voxel.map((v) => v ?? 1);
-  try { await h.setImage(info); planeKey = ''; showPlanes(); updateInfo(); banner.log(`${info.name}: ${info.voxel[2] === null ? 'shown in pixels' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}; the shapes stay where they are in the image, their sizes in µm follow`); } catch (e) { banner.log('the new pixel size could not be applied: ' + e.message, 'error'); }
+  try { await h.setImage(info); document.body.classList.toggle('hw-stack', isStack(info)); if (isStack(info) && !h.views.on) await startViews(h); else if (!isStack(info) && compareBar) (await compareBar).refresh(); planeKey = ''; showPlanes(); updateInfo(); banner.log(`${info.name}: ${info.voxel[2] === null ? 'shown in pixels' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}; the shapes stay where they are in the image, their sizes in µm follow`); } catch (e) { banner.log('the new pixel size could not be applied: ' + e.message, 'error'); }
 };
 // other people's images start with a label of free text in the plain "tissue" set, not with the cortex classes
 let generic = false;
@@ -677,7 +679,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   const named = who !== 'anonymous';
   if (named) omitted = await t.exportJson({ anonymous: true });
   const kept = describeKeptNames(JSON.parse(omitted), who);
-  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since, new Date().toISOString()),
+  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...describeLabelExport(JSON.parse(text), since, new Date().toISOString()), ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
     sections: [{ id: 'kept', ...kept }],
     buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],
     note: 'The annotator name is the one typed in this panel (not verified). It is kept for this tab only, not stored in the browser.' });

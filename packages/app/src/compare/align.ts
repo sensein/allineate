@@ -157,22 +157,29 @@ export const laidTogether = (al: Aligns, a: number, b: number): boolean => a ===
  * Image `z` laid on image `ref` with the pose `pose`. Images that were laid on `z` before come along, unless `z` and `ref` are already
  * together: then `z` alone is corrected.
  */
-export function lay(images: readonly ImageSize[], al: Aligns, z: number, ref: number, pose: Pose): (PlaneAlign | undefined)[] {
+export function lay(
+  images: readonly ImageSize[],
+  al: Aligns,
+  z: number,
+  ref: number,
+  pose: Pose,
+  how: PlaneAlign['how'] = 'hand',
+): (PlaneAlign | undefined)[] {
   const out = [...al];
   if (z === ref) return out;
   const free = 1 + Math.max(0, ...al.map((x) => x?.set ?? 0));
   const target = al[ref] ?? { ...partsOf(poseOf(images[ref]!), images[ref]!), set: free, how: 'hand' as const };
   out[ref] = target;
   const set = target.set;
-  const put = (i: number, p: Pose) => (out[i] = { ...partsOf(p, images[i]!), set, how: 'hand' });
+  const put = (i: number, p: Pose, from: PlaneAlign['how']) => (out[i] = { ...partsOf(p, images[i]!), set, how: from });
   const was = al[z];
   if (was && was.set !== set) {
     const change = compose(pose, invert(poseOf(images[z]!, was)));
     al.forEach((x, i) => {
-      if (x?.set === was.set && i !== z) put(i, compose(change, poseOf(images[i]!, x)));
+      if (x?.set === was.set && i !== z) put(i, compose(change, poseOf(images[i]!, x)), x.how);
     });
   }
-  put(z, pose);
+  put(z, pose, how);
   return out;
 }
 /** image `z` is not aligned any more; an image that is left alone in its set is not either */
@@ -194,13 +201,15 @@ export const withAligns = (planes: readonly PlaneInfo[], al: Aligns): PlaneInfo[
   });
 
 /**
- * The stack has another pixel size now: distances between the images that counted in the old size follow it, so that each image stays at the
- * same pixels of the others.
+ * The stack has another pixel size now. When all images had one size, distances between them follow it, so that each image stays at the same
+ * pixels of the others. When each had its own, an alignment was made for sizes that do not hold any more: it is removed.
  */
 export function rescaled(was: Pick<VolumeInfo, 'voxel' | 'planes'>, now: VolumeInfo): VolumeInfo {
-  if (!was.planes || was.planes.some((p) => p.pixel !== undefined)) return now; // each image had its own size: distances are in um already
-  const f = (now.voxel[2] ?? 1) / (was.voxel[2] ?? 1);
-  if (f === 1 || !now.planes) return now;
+  if (!was.planes || !now.planes) return now;
+  const sizes = (v: Pick<VolumeInfo, 'planes'>) => v.planes!.map((p) => p.pixel ?? null).join();
+  if (sizes(was) !== sizes(now)) return { ...now, planes: withAligns(now.planes, []) };
+  const f = was.planes.some((p) => p.pixel !== undefined) ? 1 : (now.voxel[2] ?? 1) / (was.voxel[2] ?? 1);
+  if (f === 1) return now;
   return { ...now, planes: now.planes.map((p) => (p.align ? { ...p, align: { ...p.align, x: p.align.x * f, y: p.align.y * f } } : p)) };
 }
 
@@ -212,5 +221,13 @@ export function readAlign(x: unknown): PlaneAlign | undefined {
   const scale = o.scale === undefined ? 1 : fin(o.scale, 100);
   if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
     return undefined;
-  return { set, turn, ...(o.mirror === true ? { mirror: true } : {}), ...(scale !== 1 ? { scale } : {}), x: px, y: py, how: 'hand' };
+  return {
+    set,
+    turn,
+    ...(o.mirror === true ? { mirror: true } : {}),
+    ...(scale !== 1 ? { scale } : {}),
+    x: px,
+    y: py,
+    how: o.how === 'outline' ? 'outline' : 'hand',
+  };
 }

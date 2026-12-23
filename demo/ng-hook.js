@@ -450,7 +450,9 @@ async function computePy(P) {                                                   
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
 // images of a stack side by side (#280): its listeners come before those of the tracing tools, so that the view under the mouse is the active one
-const views = installViews({ core, room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
+const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('image'), loading: (z) => { const id = fileOnScreen(); return !!id && fileVolumes.loading(id, z); },
+  small: async (z) => { const h = await fileVolumes.handle(fileOnScreen()), l = h.levels.length - 1, L = h.levels[l], own = h.info.planes?.[z]?.size || [h.info.size[1], h.info.size[2]], [ny, nx] = [1, 2].map((a) => Math.min(L.shape[a], Math.floor(own[a - 1] / L.factor[a]))); return { data: await h.read(l, [0, nx, 0, ny, z, z + 1]), w: nx, h: ny, channels: h.info.channels.length, factor: L.factor[2] }; },
+  room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
   problem: (z) => { const id = fileOnScreen(), p = id && fileVolumes.problem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
 { const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,

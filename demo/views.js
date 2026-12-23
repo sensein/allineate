@@ -242,22 +242,22 @@ function fitEitherWay(im, from, to, o) {
   return as && other && other.rms < as.rms / 2 ? other : as;
 }
 var laidTogether = (al, a, b) => a === b || !!al[a] && al[a].set === al[b]?.set;
-function lay(images, al, z, ref, pose) {
+function lay(images, al, z, ref, pose, how = "hand") {
   const out = [...al];
   if (z === ref) return out;
   const free = 1 + Math.max(0, ...al.map((x) => x?.set ?? 0));
   const target = al[ref] ?? { ...partsOf(poseOf(images[ref]), images[ref]), set: free, how: "hand" };
   out[ref] = target;
   const set = target.set;
-  const put = (i, p) => out[i] = { ...partsOf(p, images[i]), set, how: "hand" };
+  const put = (i, p, from) => out[i] = { ...partsOf(p, images[i]), set, how: from };
   const was = al[z];
   if (was && was.set !== set) {
     const change = compose(pose, invert(poseOf(images[z], was)));
     al.forEach((x, i) => {
-      if (x?.set === was.set && i !== z) put(i, compose(change, poseOf(images[i], x)));
+      if (x?.set === was.set && i !== z) put(i, compose(change, poseOf(images[i], x)), x.how);
     });
   }
-  put(z, pose);
+  put(z, pose, how);
   return out;
 }
 function letGo(al, z) {
@@ -315,17 +315,217 @@ function scaleBar(um, px) {
   return { px: v / um, text: v >= 1e3 ? `${n(v / 1e3)} mm` : v < 1 ? `${n(v * 1e3)} nm` : `${n(v)} µm` };
 }
 
+// packages/app/src/bids.ts
+var ENTITY = {
+  sub: "subject",
+  ses: "session",
+  sample: "sample",
+  stain: "contrast",
+  ce: "contrast",
+  acq: "acquisition",
+  chunk: "chunk",
+  run: "run",
+  desc: "description"
+};
+var SUFFIX_CONTRAST = {
+  BF: "brightfield",
+  DF: "darkfield",
+  PC: "phase contrast",
+  DIC: "interference contrast",
+  FLUO: "fluorescence",
+  CONF: "confocal",
+  PLI: "polarized light",
+  TEM: "electron (TEM)",
+  SEM: "electron (SEM)",
+  "2PE": "two-photon",
+  SPIM: "light sheet",
+  photo: "photo"
+};
+var EXT = /(\.ome)?\.(tiff?|png|jpe?g|zarr|btf|nii(?:\.gz)?)$/i;
+var stemOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(EXT, "");
+function bidsProperties(path) {
+  const out = {};
+  const parts = stemOf(path).split("_");
+  for (const p of parts) {
+    const m = p.match(/^([a-zA-Z]+)-(.+)$/);
+    const key = m && ENTITY[m[1]];
+    if (key && m) out[key] = m[2];
+  }
+  const last = parts[parts.length - 1] ?? "";
+  if (parts.length > 1 && /^[A-Za-z0-9]+$/.test(last)) {
+    out.suffix = last;
+    if (out.contrast === void 0 && SUFFIX_CONTRAST[last]) out.contrast = SUFFIX_CONTRAST[last];
+  }
+  const e = path.match(EXT);
+  if (e)
+    out.format = (e[1] ? "OME-" : "") + { t: "TIFF", p: "PNG", j: "JPEG", z: "Zarr", b: "TIFF", n: "NIfTI" }[e[2].toLowerCase()[0]];
+  return out;
+}
+var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+// packages/app/src/side-files.ts
+var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+
+// packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
+var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var IS_UUID = new RegExp(`^${UUID}$`);
+var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+
+// packages/app/src/facts.ts
+var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
+var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
+var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
+var OTHERS = new RegExp(
+  "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
+  "gi"
+);
+
+// packages/app/src/image-spec.ts
+function placedOf(v) {
+  return Array.from({ length: v.size[0] }, (_, z) => {
+    const { section, contrast, position, from } = v.planes?.[z] ?? {};
+    const path = planePath(v, z) ?? "";
+    const { subject } = bidsProperties(path);
+    return { section, contrast, position, from, folder: folderOf(path), ...subject !== void 0 ? { subject: String(subject) } : {} };
+  });
+}
+function planePath(v, z) {
+  const f = v.files.length === v.size[0] ? v.files[v.options.reverse ? v.files.length - 1 - z : z] : void 0;
+  return f && (f.local?.path ?? f.dandi?.path ?? f.name);
+}
+
+// packages/app/src/compare/match.ts
+var NO_POINTS = { own: [], other: [] };
+var MAX_PAIRS = 6;
+var pairsOf = (m) => Math.min(m.own.length, m.other.length);
+function nextPoint(m) {
+  const n = pairsOf(m);
+  const side = m.own.length > n ? "other" : m.other.length > n ? "own" : null;
+  return { side, number: n + 1, full: !side && n >= MAX_PAIRS };
+}
+function placed(m, side, p) {
+  const n = pairsOf(m);
+  if (m[side].length > n) return { ...m, [side]: [...m[side].slice(0, n), p] };
+  return nextPoint(m).full ? m : { ...m, [side]: [...m[side], p] };
+}
+var movedPoint = (m, side, k, p) => ({ ...m, [side]: m[side].map((q, i) => i === k ? p : q) });
+var withoutPair = (m, k) => ({
+  own: m.own.filter((_, i) => i !== k),
+  other: m.other.filter((_, i) => i !== k)
+});
+
+// packages/app/src/compare/rough.ts
+var ROUGH_MIN = 0.75;
+var MIRROR_GAIN = 0.03;
+var SIZE2 = 256;
+var quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+function outlineOf(data, w, h, channels, um) {
+  const step = Math.max(1, Math.ceil(Math.max(w, h) / SIZE2));
+  const [W, H] = [Math.floor(w / step), Math.floor(h / step)];
+  if (W < 8 || H < 8) return null;
+  const d = new Float64Array(W * H);
+  let noise = 0;
+  for (let c = 0; c < channels; c++) {
+    const at = (x, y) => data[(c * h + y * step) * w + x * step] ?? 0;
+    const edge = [];
+    for (let x = 0; x < W; x++) edge.push(at(x, 0), at(x, H - 1));
+    for (let y = 0; y < H; y++) edge.push(at(0, y), at(W - 1, y));
+    const glass = quantile(
+      edge.sort((a, b) => a - b),
+      0.5
+    );
+    const off = edge.map((v) => Math.abs(v - glass)).sort((a, b) => a - b);
+    noise = Math.max(noise, quantile(off, 0.7));
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) d[i] = Math.max(d[i], Math.abs(at(x, y) - glass));
+  }
+  const cut = Math.max(3 * noise, 0.1 * quantile(Float64Array.from(d).sort(), 0.98));
+  if (!(cut > 0)) return null;
+  const on = Uint8Array.from(d, (v) => +(v > cut));
+  return on.some(Boolean) ? { w: W, h: H, um: um * step, on } : null;
+}
+var middle = (o) => {
+  let [n, x, y] = [0, 0, 0];
+  for (let j = 0, i = 0; j < o.h; j++)
+    for (let k = 0; k < o.w; k++, i++)
+      if (o.on[i]) {
+        n++;
+        x += k + 0.5;
+        y += j + 0.5;
+      }
+  return { n, x: x / n, y: y / n };
+};
+function roughFit(a, b) {
+  const [p, q] = [middle(a), middle(b)];
+  const pts = [];
+  const every = Math.max(1, Math.floor(p.n / 4e3));
+  for (let i = 0, n = 0; i < a.on.length; i++)
+    if (a.on[i] && n++ % every === 0) pts.push([(i % a.w + 0.5 - p.x) * a.um, (Math.floor(i / a.w) + 0.5 - p.y) * a.um]);
+  const [areaA, areaB] = [p.n * a.um ** 2, q.n * b.um ** 2];
+  const overlap = (turn, mirror2, dx, dy) => {
+    const [cos2, sin2] = [Math.cos(turn * Math.PI / 180), Math.sin(turn * Math.PI / 180)];
+    let hit = 0;
+    for (const [x0, y] of pts) {
+      const x = mirror2 ? -x0 : x0;
+      const k = Math.floor((cos2 * x - sin2 * y + dx) / b.um + q.x);
+      const j = Math.floor((sin2 * x + cos2 * y + dy) / b.um + q.y);
+      if (k >= 0 && j >= 0 && k < b.w && j < b.h) hit += b.on[j * b.w + k];
+    }
+    const both = hit / pts.length * areaA;
+    return both / (areaA + areaB - both);
+  };
+  const search = (mirror2) => {
+    let best = { turn: 0, dx: 0, dy: 0, o: overlap(0, mirror2, 0, 0) };
+    for (let t = 5; t <= 180; t += 5)
+      for (const turn of [t, -t]) {
+        const o = overlap(turn, mirror2, 0, 0);
+        if (o > best.o + 5e-3) best = { turn, dx: 0, dy: 0, o };
+      }
+    for (let s = 4; s >= 0.25; s /= 2)
+      for (let again = true, n = 0; again && n < 20; n++) {
+        again = false;
+        for (const [t, x, y] of [
+          [1, 0, 0],
+          [-1, 0, 0],
+          [0, 1, 0],
+          [0, -1, 0],
+          [0, 0, 1],
+          [0, 0, -1]
+        ]) {
+          const next = { turn: best.turn + t * s * 0.5, dx: best.dx + x * s * b.um, dy: best.dy + y * s * b.um };
+          const o = overlap(next.turn, mirror2, next.dx, next.dy);
+          if (o > best.o + 1e-6) [best, again] = [{ ...next, o }, true];
+        }
+      }
+    return best;
+  };
+  const [as, other] = [search(false), search(true)];
+  const mirror = other.o > as.o + MIRROR_GAIN;
+  const f = mirror ? other : as;
+  if (f.o < ROUGH_MIN) return null;
+  const [cos, sin] = [Math.cos(f.turn * Math.PI / 180), Math.sin(f.turn * Math.PI / 180)];
+  const [mx, my] = [(a.w / 2 - p.x) * a.um * (mirror ? -1 : 1), (a.h / 2 - p.y) * a.um];
+  return {
+    turn: f.turn,
+    mirror,
+    x: cos * mx - sin * my + f.dx + (q.x - b.w / 2) * b.um,
+    y: sin * mx + cos * my + f.dy + (q.y - b.h / 2) * b.um,
+    overlap: f.o
+  };
+}
+
 // packages/app/src/compare/together.ts
+var oneBody = (a, b) => a.subject && b.subject ? a.subject === b.subject : a.folder === b.folder || !a.subject && !b.subject && a.from === "stated" && b.from === "stated";
 function sectionsOf(images) {
   const out = [];
   const at = /* @__PURE__ */ new Map();
   images.forEach((im, i) => {
-    const s = im.section;
-    const known = s === void 0 ? void 0 : at.get(s);
+    const alike = im.section === void 0 ? void 0 : at.get(im.section);
+    const known = alike?.find((g2) => g2.images.some((k) => oneBody(images[k], im)));
     if (known) return void known.images.push(i);
-    const g = { section: s ?? null, images: [i] };
+    const g = { section: im.section ?? null, images: [i] };
     out.push(g);
-    if (s !== void 0) at.set(s, g);
+    if (im.section !== void 0) at.set(im.section, [...alike ?? [], g]);
   });
   return out;
 }
@@ -349,19 +549,23 @@ var number = (s) => {
   return m ? Number(m[1]) : null;
 };
 function relation(images, a, b) {
-  const [p, q] = [images[a]?.section, images[b]?.section];
   if (a === b) return "same";
-  if (p === void 0 || q === void 0) return "unknown";
-  if (p === q) return "same";
+  const [v, w] = [images[a], images[b]];
+  if (v?.subject && w?.subject && v.subject !== w.subject) return "subject";
+  const [p, q] = [v?.section, w?.section];
+  if (!v || !w || p === void 0 || q === void 0) return "unknown";
+  if (p === q) return sameSection(images, a).includes(b) ? "same" : "unknown";
+  if (!oneBody(v, w)) return "unknown";
   const [m, n] = [number(p), number(q)];
   if (m !== null && n !== null && m !== n) return Math.abs(m - n) === 1 ? "next" : "other";
-  const order = sectionsOf(images).map((g) => g.section).filter((s) => s !== null);
+  const order = sectionsOf(images.filter((im) => oneBody(im, v))).map((g) => g.section).filter((s) => s !== null);
   return Math.abs(order.indexOf(p) - order.indexOf(q)) === 1 ? "next" : "other";
 }
 var RELATION_TEXT = {
   same: "same section",
   next: "neighboring section",
   other: "another section",
+  subject: "another subject",
   unknown: "not known if same section"
 };
 function pickViews(images, now, n) {
@@ -379,6 +583,7 @@ function tellApart(name, names) {
 
 // packages/app/src/compare/views.ts
 var SVG = "http://www.w3.org/2000/svg";
+var HEAD = 30;
 var CSS = `
 .hwv { position:fixed; overflow:hidden; pointer-events:none; z-index:20; box-sizing:border-box; }
 .hwv.many { border:2px solid transparent; }
@@ -386,8 +591,12 @@ var CSS = `
 .hwv svg { position:absolute; inset:0; width:100%; height:100%; }
 body.hwv-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; }
 .hwv-head, .hwv-scale, .hwv-none { color:#eee; background:rgba(20,21,26,.86); font:12px/1.5 system-ui, sans-serif; }
-.hwv-head { position:absolute; left:0; top:0; right:0; padding:4px 8px; pointer-events:auto; }
-.hwv-head { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+/* the headers stand above the images, not on them */
+body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizing:border-box; }
+.hwv-head { position:fixed; z-index:20; height:${HEAD}px; padding:0 8px; box-sizing:border-box; overflow:hidden; }
+.hwv-head { display:flex; gap:8px; align-items:center; white-space:nowrap; }
+.hwv-head select { flex:0 1 auto; min-width:6em; text-overflow:ellipsis; } .hwv-head button { flex:none; }
+.hwv-head span { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .hwv-head :is(select, button) { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
 .hwv-head :is(select, button) { border-radius:5px; padding:1px 6px; max-width:100%; }
 .hwv-head select { font-weight:600; }
@@ -397,11 +606,19 @@ body.hwv-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-pane
 .hwv-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
 .hwv-scale i { display:block; height:4px; background:#fff; }
 .hwv-none { position:absolute; inset:0; margin:auto; width:fit-content; height:fit-content; max-width:80%; }
-.hwv-none { padding:8px 14px; border-radius:8px; font-size:14px; }`;
-var FLIP_WAIT = 8e3;
+.hwv-none { padding:8px 14px; border-radius:8px; font-size:14px; }
+.hwv-next { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); width:max-content; max-width:90%; }
+.hwv-next { padding:4px 12px; border-radius:8px; background:#ffe14d; color:#111; font:600 13px/1.4 system-ui, sans-serif; }
+body.hwv-points .neuroglancer-panel, body.hwv-points .neuroglancer-panel * { cursor:crosshair !important; }
+body.hwv-points.hwv-hand .neuroglancer-panel, body.hwv-points.hwv-hand .neuroglancer-panel * { cursor:grab !important; }`;
+var FLIP_WAIT = 3e4;
 var FLIP_SAY = 250;
 var AHEAD_AFTER = 120;
 var AHEAD_MAX = 3;
+var DRAG = 4;
+var NEAR = 10;
+var COAST = 150;
+var CLOSER = 4;
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2 };
 function installViews(o) {
   const { core } = o;
@@ -419,6 +636,12 @@ function installViews(o) {
   let alignedNow = () => {
   };
   const planes = () => info?.planes ?? [];
+  const placed_ = () => {
+    if (knownOf.planes !== info?.planes || knownOf.info !== info)
+      knownOf = { info, planes: info?.planes, list: info ? placedOf(info) : [] };
+    return knownOf.list;
+  };
+  let knownOf = { info: null, planes: void 0, list: [] };
   const aligns = () => images.map((_, i) => planes()[i]?.align);
   const pose = (i) => poseOf(images[i], planes()[i]?.align);
   const placeNow = (v) => v.own ?? at;
@@ -457,6 +680,14 @@ function installViews(o) {
     wanted();
     aheadSoon();
   }
+  let hint = "";
+  function locked() {
+    if (o.drawing()) return true;
+    if (!align) return false;
+    hint = "The images stay while you align them. Finish that first.";
+    told();
+    return true;
+  }
   function followed(i, nav, page) {
     if (busy || held || !info) return;
     const c = cameraOf(nav);
@@ -471,6 +702,7 @@ function installViews(o) {
     if (ix < 0 || iy < 0 || iz < 0) return;
     const plane = Math.max(0, Math.min(images.length - 1, Math.floor(c.position[iz])));
     const changed = plane !== v.plane;
+    if (changed && locked()) return put();
     if (changed) {
       const same = wrote && samePlace([c.position[ix], c.position[iy]], [wrote.position[ix], wrote.position[iy]]);
       const shown = page && !same ? views.findIndex((x) => x.plane === plane) : -1;
@@ -479,7 +711,6 @@ function installViews(o) {
         active = shown;
         v = views[shown];
       } else v.plane = plane;
-      if (align) stopAlign();
       if (page && same) {
         told();
         return put();
@@ -516,6 +747,7 @@ function installViews(o) {
     const ui = viewer.uiControlVisibilityState;
     const set = (k, v) => ui?.[k] && ui[k].value !== v && (ui[k].value = v);
     document.body.classList.toggle("hwv-on", on);
+    document.body.classList.toggle("hwv-many", on && views.length > 1);
     if (views.length > 1) {
       if (barWas === null) barWas = [ui?.showLayerPanel?.value];
       set("showLayerPanel", false);
@@ -572,7 +804,7 @@ function installViews(o) {
     const shown = new Set(views.map((v) => v.plane));
     let left = o.room - [...shown].reduce((t, i) => t + bytes(i), 0);
     const out = [];
-    for (const i of stainsAhead(planes(), views[active].plane)) {
+    for (const i of stainsAhead(placed_(), views[active].plane)) {
       if (shown.has(i)) continue;
       left -= bytes(i);
       if (left < 0 || out.length === AHEAD_MAX) break;
@@ -581,7 +813,10 @@ function installViews(o) {
     return out;
   }
   function wanted() {
-    if (info) o.wanted([.../* @__PURE__ */ new Set([views[active].plane, ...views.map((v) => v.plane), ...ahead.map((a) => a.plane)])]);
+    if (info)
+      o.wanted([
+        .../* @__PURE__ */ new Set([views[active].plane, ...going ? [going.plane] : [], ...views.map((v) => v.plane), ...ahead.map((a) => a.plane)])
+      ]);
   }
   function lookAhead(plane) {
     const panel = panels[active]?.panel;
@@ -596,8 +831,7 @@ function installViews(o) {
     clearTimeout(aheadTimer);
     aheadTimer = setTimeout(() => {
       if (!info || stale()) return;
-      const want = ahead_();
-      if (going && !want.includes(going.plane)) want.push(going.plane);
+      const want = going ? [going.plane] : ahead_();
       for (const a of ahead.filter((x) => !want.includes(x.plane))) a.view.dispose();
       ahead = ahead.filter((x) => want.includes(x.plane));
       for (const i of want) lookAhead(i);
@@ -607,7 +841,7 @@ function installViews(o) {
   let going = null;
   async function show(i, plane) {
     const v = views[i];
-    if (!info || !v || !images[plane]) return;
+    if (!info || !v || !images[plane] || plane !== v.plane && locked()) return;
     const mine = going = { plane, view: i };
     if (i === active && plane !== v.plane && !stale()) {
       const next = lookAhead(plane);
@@ -624,16 +858,16 @@ function installViews(o) {
     if (going !== mine) return;
     going = null;
     draw();
-    if (!info || views[i] !== v) return;
+    aheadSoon();
+    if (!info || views[i] !== v || plane !== v.plane && locked()) return;
     v.plane = plane;
-    if (align) stopAlign();
     put();
     told();
   }
   function flip(by = 1) {
     if (!info) return Promise.resolve();
     const from = going && going.view === active ? going.plane : views[active].plane;
-    return show(active, nextStain(planes(), from, by));
+    return show(active, nextStain(placed_(), from, by));
   }
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
   const svg = (tag, at_) => {
@@ -664,7 +898,7 @@ function installViews(o) {
   }
   const stain = (i) => {
     const p = planes()[i];
-    const twins = sameSection(planes(), i).filter((k) => planes()[k]?.contrast === p?.contrast);
+    const twins = sameSection(placed_(), i).filter((k) => planes()[k]?.contrast === p?.contrast);
     const file = p?.name ?? `Image ${i + 1}`;
     if (!p?.contrast) return file;
     return twins.length > 1 ? `${p.contrast} (${tellApart(
@@ -674,19 +908,44 @@ function installViews(o) {
   };
   const name = (i) => {
     const p = planes()[i];
-    const what = p?.contrast || sameSection(planes(), i).length > 1 ? stain(i) : "";
-    const parts = [p?.section !== void 0 ? `Section ${p.section}` : "", what].filter(Boolean);
+    const what = p?.contrast || sameSection(placed_(), i).length > 1 ? stain(i) : "";
+    const who = new Set(placed_().map((q) => q.subject)).size > 1 ? placed_()[i]?.subject : void 0;
+    const parts = [who ?? "", p?.section !== void 0 ? `Section ${p.section}` : "", what].filter(Boolean);
     return parts.length ? parts.join(" · ") : p?.name ?? `Image ${i + 1}`;
   };
-  const others = (i) => sameSection(planes(), i).filter((k) => k !== i);
+  function where(i) {
+    const r = panels.map((p) => p.panel.element.getBoundingClientRect());
+    const a = r[i];
+    if (!a) return "";
+    const word = (all, mine, first, last) => {
+      const l = [...new Set(all.map(Math.round))].sort((x, y) => x - y);
+      const k = l.indexOf(Math.round(mine));
+      return l.length < 2 ? "" : k === 0 ? first : k === l.length - 1 ? last : "middle";
+    };
+    const [down, across] = [r.map((q) => q.top), r.map((q) => q.left)];
+    return [word(down, a.top, "upper", "lower"), word(across, a.left, "left", "right")].filter(Boolean).join(" ");
+  }
+  const others = (i) => sameSection(placed_(), i).filter((k) => k !== i);
+  const matching = (i) => align?.way === "points" && (i === align.view || i === align.on);
   function status(i) {
     const v = views[i];
     const out = [];
-    const hand = (on) => ({ text: on ? "aligned by hand" : "not aligned: linked by center and size", warn: !on });
+    const laid = (a, b) => {
+      const on = laidTogether(aligns(), a, b);
+      const rough = on && [a, b].some((k) => aligns()[k]?.how === "outline");
+      return {
+        text: rough ? "roughly aligned by outline" : on ? "aligned by hand" : "not aligned: linked by center and size",
+        warn: rough || !on
+      };
+    };
+    if (matching(i)) {
+      const rough = laid(views[align.view].plane, views[align.on].plane);
+      return [.../^roughly/.test(rough.text) ? [rough] : [], { text: "moves by itself while you match points", warn: false }];
+    }
     if (i > 0 && views[0].plane !== v.plane) {
       const first = views[0].plane;
-      const rel = relation(planes(), first, v.plane);
-      out.push({ text: RELATION_TEXT[rel], warn: rel !== "same" }, hand(laidTogether(aligns(), first, v.plane)));
+      const rel = relation(placed_(), first, v.plane);
+      out.push({ text: RELATION_TEXT[rel], warn: rel !== "same" }, laid(first, v.plane));
     } else if (views.length === 1 && others(v.plane).length) {
       const n = others(v.plane).filter((k) => !laidTogether(aligns(), v.plane, k)).length;
       out.push({ text: n ? "stains not aligned: linked by center and size" : "stains aligned by hand", warn: !!n });
@@ -703,24 +962,29 @@ function installViews(o) {
     const head = Object.assign(document.createElement("div"), { className: "hwv-head" });
     const scale = Object.assign(document.createElement("div"), { className: "hwv-scale" });
     const none = Object.assign(document.createElement("div"), { className: "hwv-none" });
-    box.append(s, none, head, scale);
+    const next = Object.assign(document.createElement("div"), { className: "hwv-next" });
+    box.append(s, none, scale, next);
     head.addEventListener("mousedown", () => setActive(i));
-    document.body.append(box);
-    return { box, shapes, marks, head, key: "", scale, none };
+    document.body.append(box, head);
+    return { box, shapes, marks, head, key: "", scale, none, next };
   }
+  const remove = (h) => {
+    h.box.remove();
+    h.head.remove();
+  };
   function header(i, h) {
     const v = views[i];
     const said = status(i);
-    const key = JSON.stringify([v.plane, !!v.own, said, planes().map((p) => [p.section, p.contrast]), views.length]);
+    const key = JSON.stringify([v.plane, !!v.own, !!align, said, placed_().map((p) => [p.subject, p.section, p.contrast]), views.length]);
     if (key === h.key) return;
     h.key = key;
     const pick = document.createElement("select");
     pick.setAttribute("aria-label", `Image in view ${i + 1}`);
-    pick.append(...sectionsOf(planes()).flatMap((g) => g.images.map((k) => new Option(name(k), String(k)))));
+    pick.append(...sectionsOf(placed_()).flatMap((g) => g.images.map((k) => new Option(name(k), String(k)))));
     pick.value = String(v.plane);
     pick.onchange = () => {
       setActive(i);
-      void show(i, Number(pick.value));
+      void show(i, Number(pick.value)).then(() => pick.value = String(views[i]?.plane ?? v.plane));
       pick.blur();
     };
     const words = said.map(
@@ -729,16 +993,18 @@ function installViews(o) {
     const link = Object.assign(document.createElement("button"), { type: "button", textContent: v.own ? "Link again" : "Let go" });
     link.title = v.own ? "This view follows the others again" : "Move this view alone";
     link.onclick = () => setLink(i, !!v.own);
-    h.head.replaceChildren(pick, ...words, link);
+    pick.disabled = !!align;
+    h.head.title = said.map((x) => x.text).join(", ");
+    h.head.replaceChildren(pick, ...words, ...align ? [] : [link]);
   }
   function paint() {
     const many = views.length > 1;
     if (!info || stale()) {
-      for (const h of over) h.box.remove();
+      for (const h of over) remove(h);
       over = [];
       return;
     }
-    while (over.length > views.length) over.pop().box.remove();
+    while (over.length > views.length) remove(over.pop());
     while (over.length < views.length) over.push(makeOver(over.length));
     const list = outlines ? o.outlines() : [];
     over.forEach((h, i) => {
@@ -747,14 +1013,13 @@ function installViews(o) {
       const { r } = s;
       h.box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
       h.box.className = `hwv${many ? " many" : ""}${many && i === active ? " active" : ""}`;
-      h.head.hidden = !many;
-      h.head.style.display = many ? "" : "none";
+      h.head.style.cssText = many ? `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px` : "display:none";
       if (many) header(i, h);
       const inset = many ? 2 : 0;
-      const shift = `translate(${-inset} ${-inset})`;
-      h.shapes.setAttribute("transform", shift);
-      h.marks.setAttribute("transform", shift);
-      const near_ = /* @__PURE__ */ new Set([...views.map((x) => x.plane), ...sameSection(planes(), v.plane)]);
+      const shift2 = `translate(${-inset} ${-inset})`;
+      h.shapes.setAttribute("transform", shift2);
+      h.marks.setAttribute("transform", shift2);
+      const near_ = /* @__PURE__ */ new Set([...views.map((x) => x.plane), ...sameSection(placed_(), v.plane)]);
       near_.delete(v.plane);
       const show_ = list.filter((q) => near_.has(q.plane));
       const poses = /* @__PURE__ */ new Map();
@@ -776,7 +1041,7 @@ function installViews(o) {
         })
       );
       const marks = [];
-      if (many && mouse && mouse.view !== i && views[mouse.view]) {
+      if (many && mouse && mouse.view !== i && views[mouse.view] && !matching(i) && !matching(mouse.view)) {
         const from = views[mouse.view];
         const [x, y] = apply(compose(s.to, pose(from.plane)), mouse.p);
         marks.push(
@@ -786,14 +1051,15 @@ function installViews(o) {
         );
       }
       if (align && (i === align.view || i === align.on)) {
-        const pts = i === align.view ? align.own : align.other;
+        const side = i === align.view ? "own" : "other";
         const p = compose(s.to, pose(v.plane));
-        pts.forEach((q, k) => {
+        (align.way === "points" ? align.match[side] : []).forEach((q, k) => {
+          const color = align?.picked?.k === k ? "#ff6b5e" : "#ffe14d";
           const [x, y] = apply(p, q);
           const t = svg("text", {
             x: x + 9,
             y: y - 7,
-            fill: "#ffe14d",
+            fill: color,
             stroke: "#000",
             "stroke-width": 3,
             "paint-order": "stroke",
@@ -801,8 +1067,9 @@ function installViews(o) {
           });
           t.textContent = String(k + 1);
           marks.push(
-            svg("circle", { cx: x, cy: y, r: 5, fill: "none", stroke: "#000", "stroke-width": 4 }),
-            svg("circle", { cx: x, cy: y, r: 5, fill: "none", stroke: "#ffe14d", "stroke-width": 2, "data-point": k + 1 }),
+            svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 4 }),
+            svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: color, "stroke-width": 2, "data-point": k + 1 }),
+            svg("circle", { cx: x, cy: y, r: 1.2, fill: color, stroke: "#000", "stroke-width": 0.6 }),
             t
           );
         });
@@ -817,9 +1084,14 @@ function installViews(o) {
         h.scale.replaceChildren(b.text, bar);
       }
       const bad = many && i !== active ? o.problem(v.plane) : null;
-      const text = bad ? `This image cannot be shown: ${bad}.` : going?.slow && going.view === i ? `Loading ${name(going.plane)}…` : "";
+      const wait = going?.slow && going.view === i ? going.plane : many && i !== active && o.loading(v.plane) ? v.plane : null;
+      const text = bad ? `This image cannot be shown: ${bad}.` : wait !== null ? `Loading ${name(wait)}…` : "";
       h.none.style.display = text ? "" : "none";
       h.none.textContent = text;
+      const next = align?.way === "points" ? nextPoint(align.match) : null;
+      const here = !!next?.side && i === (next.side === "own" ? align.view : align.on);
+      h.next.style.display = here ? "" : "none";
+      h.next.textContent = here ? `Point ${next.number}: click the same place here` : "";
     });
     drawn = drawnKey();
   }
@@ -829,7 +1101,7 @@ function installViews(o) {
       const r = p.panel.element.getBoundingClientRect();
       return [r.left, r.top, r.width, r.height];
     }),
-    views.map((v) => o.problem(v.plane))
+    views.map((v) => [o.problem(v.plane), o.loading(v.plane)])
   ]);
   const lists = /* @__PURE__ */ new WeakMap();
   let listN = 0;
@@ -865,10 +1137,27 @@ function installViews(o) {
     draw();
   });
   let grab = null;
+  let hand = false;
   const stop = (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
+  const sideOf = (i) => i === align?.view ? "own" : i === align?.on ? "other" : null;
+  function pointAt(i, e) {
+    const side = sideOf(i);
+    if (align?.way !== "points" || !side) return null;
+    const s = screen(i);
+    const to = compose(s.to, pose(views[i].plane));
+    const [mx, my] = [e.clientX - s.r.left, e.clientY - s.r.top];
+    let best = null;
+    let d = NEAR;
+    align.match[side].forEach((q, k) => {
+      const [x, y] = apply(to, q);
+      const far = Math.hypot(x - mx, y - my);
+      if (far <= d) [best, d] = [{ side, k, off: [x - mx, y - my] }, far];
+    });
+    return best;
+  }
   addEventListener(
     "mousedown",
     (e) => {
@@ -876,60 +1165,145 @@ function installViews(o) {
       const i = viewAt(e.target);
       if (i < 0) return;
       setActive(i);
-      if (!align || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (!align) return;
       stop(e);
-      grab = { view: i, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, before: aligns() };
+      const move = hand || e.shiftKey || e.button === 1;
+      if (e.button > 1 || e.button === 0 && !e.shiftKey && (e.ctrlKey || e.metaKey || e.altKey)) return;
+      still = true;
+      const [x, y] = [e.clientX, e.clientY];
+      const own = align.way === "move" && i === align.view ? "image" : align.way === "points" && sideOf(i) ? "none" : "view";
+      grab = { view: i, x, y, x0: x, y0: y, moved: false, p: pixel(i, e), what: move ? "view" : pointAt(i, e) ?? own, aligns: aligns() };
+      if (!document.hasFocus()) window.focus();
     },
     true
   );
+  addEventListener("contextmenu", (e) => align && viewAt(e.target) >= 0 && stop(e), true);
+  function shift(v, dx, dy) {
+    const p = placeNow(v);
+    const next = { ...p, x: p.x - dx * p.um, y: p.y - dy * p.um };
+    if (v.own) v.own = next;
+    else at = next;
+    put();
+  }
   function dragged(e) {
     const g = grab;
     stop(e);
     if (e.buttons === 0) return void (grab = null);
-    if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 4) return;
-    const v = views[g.view];
-    const { um } = placeNow(v);
-    const [dx, dy] = [(e.clientX - g.x) * um, (e.clientY - g.y) * um];
+    if (!align || g.what === "none") return;
+    if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < (typeof g.what === "object" ? 3 : DRAG)) return;
     const first = !g.moved;
-    [g.x, g.y, g.moved] = [e.clientX, e.clientY, true];
-    if (align?.way === "move" && g.view === align.view) {
-      if (first) undo.push(g.before);
-      setPose(moved(pose(v.plane), dx, dy), false);
-    } else {
-      const p = placeNow(v);
-      const next = { ...p, x: p.x - dx, y: p.y - dy };
-      if (v.own) v.own = next;
-      else at = next;
-      put();
+    g.moved = true;
+    const v = views[g.view];
+    if (typeof g.what === "object") {
+      const { side, k, off } = g.what;
+      if (first) remember();
+      const s = screen(g.view);
+      const p = apply(invert(compose(s.to, pose(v.plane))), [e.clientX - s.r.left + off[0], e.clientY - s.r.top + off[1]]);
+      align.match = movedPoint(align.match, side, k, p);
+      align.picked = { side, k };
+      return draw();
     }
+    const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
+    [g.x, g.y] = [e.clientX, e.clientY];
+    if (g.what === "image") {
+      if (first) undo.push(g.aligns);
+      const { um } = placeNow(v);
+      setPose(moved(pose(v.plane), dx * um, dy * um), false);
+    } else shift(v, dx, dy);
   }
   addEventListener(
     "mouseup",
     (e) => {
-      if (!grab || e.button !== 0) return;
+      if (!grab) return;
       const g = grab;
       grab = null;
       stop(e);
-      if (g.moved || align?.way !== "points") return void (g.moved && told());
-      const list = g.view === align.view ? align.own : g.view === align.on ? align.other : null;
-      const partner = g.view === align.view ? align.other : align.own;
-      if (!list) return;
-      if (list.length > partner.length)
-        list[list.length - 1] = pixel(g.view, e);
-      else if (list.length < 3) list.push(pixel(g.view, e));
+      const side = sideOf(g.view);
+      if (!align || !side) return;
+      if (typeof g.what === "object") align.picked = { side, k: g.what.k };
+      else if (g.what === "none") {
+        const next = placed(align.match, side, g.p);
+        if (next !== align.match) {
+          remember();
+          align.match = next;
+        }
+        align.picked = null;
+      }
+      align.asks = null;
       draw();
       told();
     },
     true
   );
+  let still = false;
+  let wheelAt = -Infinity;
+  function zoomAt(v, by, [x, y]) {
+    const p = placeNow(v);
+    const um = Math.max(1e-4, Math.min(1e5, p.um * by));
+    const next = { x: x + (p.x - x) * um / p.um, y: y + (p.y - y) * um / p.um, um };
+    if (v.own) v.own = next;
+    else at = next;
+    put();
+  }
   addEventListener(
     "wheel",
     (e) => {
-      const i = info && views.length > 1 && !e.ctrlKey ? viewAt(e.target) : -1;
-      if (i >= 0) setActive(i);
+      const i = info && views.length > 1 ? viewAt(e.target) : -1;
+      if (i < 0) return;
+      if (!align) {
+        if (!e.ctrlKey) setActive(i);
+        return;
+      }
+      stop(e);
+      if (e.timeStamp - wheelAt > COAST) still = false;
+      wheelAt = e.timeStamp;
+      if (grab || still) return;
+      const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+      const v = views[i];
+      if (!e.ctrlKey && !e.metaKey) return shift(v, -e.deltaX * line, -e.deltaY * line);
+      zoomAt(v, Math.exp(Math.max(-35, Math.min(35, e.deltaY * line)) * 0.01), apply(pose(v.plane), pixel(i, e)));
     },
-    { capture: true, passive: true }
+    { capture: true, passive: false }
   );
+  let closer = /* @__PURE__ */ new Map();
+  function alignKey(e) {
+    if (!align) return false;
+    const k = e.key.toLowerCase();
+    if (k === " ") {
+      hand = e.type === "keydown";
+      document.body.classList.toggle("hwv-hand", hand);
+      return true;
+    }
+    if (e.type !== "keydown") return false;
+    if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) aligner.undo();
+    else if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    else if (k === "z") {
+      if (e.repeat) return true;
+      const i = mouse?.view ?? active;
+      const v = views[i];
+      const p = mouse ? apply(pose(v.plane), mouse.p) : [placeNow(v).x, placeNow(v).y];
+      const was = closer.get(i);
+      if (was === void 0) closer.set(i, placeNow(v).um);
+      else closer.delete(i);
+      zoomAt(v, was === void 0 ? 1 / CLOSER : was / placeNow(v).um, p);
+    } else if (k === "delete" || k === "backspace") aligner.removePoint();
+    else if (k === "escape") {
+      if (align.asks) aligner.answer(false);
+      else if (align.way === "points") aligner.cancel();
+      else aligner.stop();
+    } else if (k === "f" || k === "pageup" || k === "pagedown") locked();
+    else return false;
+    return true;
+  }
+  for (const type of ["keydown", "keyup"])
+    addEventListener(
+      type,
+      (e) => {
+        const t = e.target;
+        if (info && !/^(INPUT|SELECT|TEXTAREA)$/.test(t?.tagName ?? "") && alignKey(e)) stop(e);
+      },
+      true
+    );
   function save(next) {
     if (!info) return;
     info.planes = withAligns(
@@ -939,46 +1313,104 @@ function installViews(o) {
     alignedNow();
     put();
   }
-  function setPose(p, remember = true) {
+  function setPose(p, step = true, how = "hand") {
     if (!align) return;
-    if (remember) undo.push(aligns());
-    if (undo.length > 100) undo.shift();
-    save(lay(images, aligns(), views[align.view].plane, views[align.on].plane, p));
-    if (remember) told();
+    if (step) undo.push(aligns());
+    save(lay(images, aligns(), views[align.view].plane, views[align.on].plane, p, how));
+    if (step) told();
+  }
+  function remember() {
+    if (align) align.steps = [...align.steps, align.match];
   }
   const fitNow = () => {
     if (!align) return null;
-    const n = Math.min(align.own.length, align.other.length);
+    const n = pairsOf(align.match);
     const [z, ref] = [views[align.view].plane, views[align.on].plane];
     const to = pose(ref);
     return fitEitherWay(
       images[z],
-      align.own.slice(0, n),
-      align.other.slice(0, n).map((p) => apply(to, p)),
+      align.match.own.slice(0, n),
+      align.match.other.slice(0, n).map((p) => apply(to, p)),
       { mirror: !!planes()[z]?.align?.mirror, scale: align.stretch }
     );
   };
-  function stopAlign() {
-    align = null;
+  function setWay(w) {
+    if (!align) return;
+    const [v, on] = [views[align.view], views[align.on]];
+    if (w === "points") {
+      v.own ??= { ...at };
+      on.own ??= { ...at };
+    } else {
+      if (on.own) at = on.own;
+      delete v.own;
+      delete on.own;
+    }
+    align.way = w;
+    align.picked = align.asks = null;
     grab = null;
-    draw();
-    told();
+    closer = /* @__PURE__ */ new Map();
+    document.body.classList.toggle("hwv-points", w === "points");
   }
+  function end() {
+    align = null;
+    hand = false;
+    document.body.classList.remove("hwv-hand");
+  }
+  function mayEnd(how, sure) {
+    if (!align) return false;
+    if (sure || align.way !== "points" || !(align.match.own.length + align.match.other.length)) return true;
+    align.asks = how;
+    told();
+    return false;
+  }
+  let guess = 0;
   const aligner = {
-    /** the image of view `view` is laid on that of view `on`; the views are linked for it */
+    /** the image of view `view` is laid on that of view `on` */
     start(view = active, on = view === 0 ? 1 : 0) {
-      if (!info || view === on || !views[view] || !views[on] || views[view].plane === views[on].plane) return false;
-      delete views[view].own;
-      delete views[on].own;
-      align = { view, on, way: "move", own: [], other: [], stretch: false };
+      if (!info || o.drawing() || view === on || !views[view] || !views[on] || views[view].plane === views[on].plane) return false;
+      const before = { aligns: aligns(), at: { ...at }, own: views.map((v) => v.own && { ...v.own }), undo: undo.length };
+      align = { view, on, way: "points", match: NO_POINTS, steps: [], picked: null, stretch: false, asks: null, before };
+      setWay("points");
       put();
       told();
       return true;
     },
-    stop: stopAlign,
+    /** keeps what was done; points that were not used are asked about */
+    stop(sure = false) {
+      if (!mayEnd("done", sure)) return;
+      setWay("check");
+      end();
+      put();
+      told();
+    },
+    /** everything is again as it was when the panel was opened */
+    cancel(sure = false) {
+      if (!align || !mayEnd("cancel", sure)) return;
+      const { before } = align;
+      setWay("check");
+      end();
+      undo.length = before.undo;
+      at = before.at;
+      views.forEach((v, i) => {
+        if (before.own[i]) v.own = before.own[i];
+        else delete v.own;
+      });
+      if (aligns().some((x, i) => x !== before.aligns[i])) save(before.aligns);
+      put();
+      told();
+    },
+    /** to the question about points that are not used: true drops them */
+    answer(drop) {
+      const how = align?.asks;
+      if (!align || !how) return;
+      align.asks = null;
+      if (!drop) told();
+      else if (how === "cancel") aligner.cancel(true);
+      else aligner.stop(true);
+    },
     way(w) {
-      if (align) align = { ...align, way: w, own: [], other: [] };
-      draw();
+      setWay(w);
+      put();
       told();
     },
     stretch(on) {
@@ -995,18 +1427,40 @@ function installViews(o) {
     mirror() {
       if (align) setPose(mirrored(pose(views[align.view].plane), [at.x, at.y]));
     },
-    clearPoints() {
-      if (align) [align.own, align.other] = [[], []];
+    /** lays the outline of the tissue on that of the other image; false: they do not fit. The points stay: they are places in the images */
+    async rough() {
+      if (!align) return false;
+      const mine = ++guess;
+      const mode = align;
+      const [z, ref] = [views[align.view].plane, views[align.on].plane];
+      const outline = async (i) => {
+        const q = await o.small(i);
+        return outlineOf(q.data, q.w, q.h, q.channels, q.factor * images[i].um[0]);
+      };
+      const [a, b] = await Promise.all([outline(z), outline(ref)]);
+      if (mine !== guess || align !== mode) return true;
+      const f = a && b && roughFit(a, b);
+      if (!f) return false;
+      const on = compose(pose(ref), invert(poseOf(images[ref])));
+      if (align.way === "check") setWay("move");
+      const { own } = views[align.on];
+      if (own) views[align.view].own = { ...own };
+      setPose(compose(on, poseOf(images[z], f)), true, "outline");
+      return true;
+    },
+    removePoint() {
+      if (align?.way !== "points" || !align.picked) return;
+      remember();
+      align.match = withoutPair(align.match, align.picked.k);
+      align.picked = null;
       draw();
       told();
     },
     usePoints() {
       const f = fitNow();
       if (!f || !align) return null;
+      setWay("check");
       setPose(f.pose);
-      [align.own, align.other] = [[], []];
-      draw();
-      told();
       return f;
     },
     /** this image is not aligned any more */
@@ -1016,9 +1470,20 @@ function installViews(o) {
       save(letGo(aligns(), views[align.view].plane));
       told();
     },
+    /** the last point, or when there is none the last change of the alignment */
     undo() {
-      const was = undo.pop();
-      if (was) save(was);
+      if (!align) return;
+      align.asks = null;
+      const last = align.way === "points" ? align.steps.at(-1) : void 0;
+      if (last) {
+        align.match = last;
+        align.steps = align.steps.slice(0, -1);
+        align.picked = null;
+        draw();
+      } else if (undo.length > align.before.undo) {
+        if (align.way === "check" && pairsOf(align.match)) setWay("points");
+        save(undo.pop());
+      }
       told();
     }
   };
@@ -1033,26 +1498,44 @@ function installViews(o) {
   function setLink(i, on) {
     const v = views[i];
     if (!info || !v) return;
+    if (align) return;
     if (on) delete v.own;
-    else v.own = { ...at };
-    if (align && !on) stopAlign();
+    else v.own ??= { ...at };
     put();
     told();
   }
   function setCount(n) {
     if (!info) return;
     const k = Math.max(1, Math.min(MAX_VIEWS, images.length, Math.round(n)));
-    if (k === views.length) return;
+    if (k === views.length || locked()) return;
     const now = views.map((v) => v.plane);
     if (k < views.length && active >= k) {
       const v = views[active];
       if (v.own && k === 1) at = v.own;
       views = [v, ...views.filter((x) => x !== v)].slice(0, k);
       active = 0;
-    } else views = pickViews(planes(), now, k).map((plane, i) => views[i]?.plane === plane ? views[i] : { plane });
+    } else views = pickViews(placed_(), now, k).map((plane, i) => views[i]?.plane === plane ? views[i] : { plane });
     if (k === 1) delete views[0].own;
-    if (align) stopAlign();
     layout();
+    told();
+  }
+  function leave() {
+    dropAhead();
+    if (align) end();
+    document.body.classList.remove("hwv-points");
+    for (const p of panels) p.off();
+    panels = [];
+    views = views.slice(0, 1);
+    core.allLayersInGroups = false;
+    info = null;
+    busy = true;
+    try {
+      viewer.layout.restoreState("xy");
+      chrome(false);
+    } finally {
+      busy = false;
+    }
+    paint();
     told();
   }
   const api = {
@@ -1095,6 +1578,7 @@ function installViews(o) {
     update(v = info) {
       held = false;
       if (!info) return;
+      if (v.shape !== "sections" || v.size[0] < 2) return leave();
       const f = Math.min(...stackImages(v)[0].um) / Math.min(...images[0].um);
       const same = ownSizes() || v.planes?.some((p) => p.pixel !== void 0);
       info = v;
@@ -1113,6 +1597,13 @@ function installViews(o) {
     show,
     flip,
     align: aligner,
+    alignKey,
+    /** why the last thing asked for was not done, once */
+    hint() {
+      const h = hint;
+      hint = "";
+      return h;
+    },
     setOutlines(on) {
       outlines = on;
       draw();
@@ -1123,28 +1614,34 @@ function installViews(o) {
     info() {
       const z = align ? views[align.view].plane : 0;
       const al = planes()[z]?.align;
-      const f = fitNow();
+      const f = align?.way === "points" ? fitNow() : null;
+      const next = align && nextPoint(align.match);
       return {
         on: !!info,
-        views: views.map((v, i) => ({
+        views: (info ? views : []).map((v, i) => ({
           ...v,
           name: name(v.plane),
           status: status(i).map((s) => s.text).join(", ")
         })),
         active,
         outlines,
-        stains: info ? sameSection(planes(), views[active].plane).length : 0,
+        stains: info ? sameSection(placed_(), views[active].plane).length : 0,
         align: align && {
           view: align.view,
           on: align.on,
           way: align.way,
-          points: [align.own.length, align.other.length],
+          where: [where(align.view), where(align.on)],
+          points: [align.match.own.length, align.match.other.length],
+          next: { ...next, view: next.side && (next.side === "own" ? align.view : align.on) },
+          picked: align.picked && align.picked.k,
+          asks: align.asks,
+          sized: images[z].sized && images[views[align.on].plane].sized,
           stretch: align.stretch,
           fit: f && { rms: f.rms, worst: f.worst, mirror: f.mirror, scale: f.scale },
           together: laidTogether(aligns(), z, views[align.on].plane),
           turn: al?.turn ?? 0,
           mirror: !!al?.mirror,
-          canUndo: undo.length > 0
+          canUndo: undo.length > align.before.undo || align.way === "points" && align.steps.length > 0
         }
       };
     },
@@ -1170,6 +1667,8 @@ function installViews(o) {
       const [x, y] = apply(compose(s.to, pose(views[i].plane)), p);
       return [s.r.left + x, s.r.top + y];
     },
+    /** for tests: where the placed points are, in pixels of their images */
+    match: () => align && align.match,
     aheadReady: () => ahead.filter((a) => a.view.ready()).map((a) => a.plane)
   };
   return api;

@@ -12,6 +12,7 @@ import {
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
 import { readAlign } from './compare/align.js';
+import type { Placed } from './compare/together.js';
 import { assetOf, folderFiles, getJson, type Get, type Listed } from './dandi.js';
 import { guessFacts } from './facts.js';
 import { folderOf } from './side-files.js';
@@ -225,6 +226,15 @@ export function describe(
     shape: read.size[0] === 1 ? 'plane' : (said.shape ?? read.shape),
     ...(known ? { planes } : {}),
   };
+}
+/** What tells which images of a stack belong together (compare/together.ts): the subject and the folder stand in the path of the file. */
+export function placedOf(v: Pick<VolumeInfo, 'size' | 'files' | 'options' | 'planes'>): Placed[] {
+  return Array.from({ length: v.size[0] }, (_, z) => {
+    const { section, contrast, position, from } = v.planes?.[z] ?? {};
+    const path = planePath(v, z) ?? '';
+    const { subject } = bidsProperties(path);
+    return { section, contrast, position, from, folder: folderOf(path), ...(subject !== undefined ? { subject: String(subject) } : {}) };
+  });
 }
 /** the file of a plane with its folders, when the image has one file per plane */
 export function planePath(v: Pick<VolumeInfo, 'size' | 'files' | 'options'>, z: number): string | undefined {
