@@ -35,6 +35,7 @@ check('the first shape after an undo takes the thin planes of the new zoom', fin
 // ---- one number for a plane
 const z0 = await plane(); await step(1); await step(1); await step(1); await step(1); await step(1); const z1 = await plane(); await freehand(150, 60); await shapes(2); await listed(2);
 const rows = await meta(), message = await T('t.status'); check('list, message and navigator name a plane alike', rows[0].includes(`plane z ${z0}`) && rows[1].includes(`plane z ${z1}`) && message.includes(`plane z ${z1}`) && (await p.textContent('#hw-plane-z')) === `plane z ${z1}`, JSON.stringify([rows, message, z0, z1]));
+await T("t.edit(t.shapes()[0].id, { op: 'remove' }).then(() => true)"); check('deleting the first shape after an undo leaves the second', (await T('t.shapes().length')) === 1, await T('t.shapes().length')); await T('t.undo()'); await shapes(2);
 await p.click('.region-go >> nth=0'); await sleep(600); check('a row goes to the plane that it names', (await plane()) === z0, await plane());
 check('outlines have the color of their class', (await T('t.regions().map((r) => r.color)')).join() === '#ffa028,#ffa028'); await p.click('.hw-cls:has-text("white matter")'); await freehand(0, 180, 50); await shapes(3); await listed(3);
 check('and another one for another class', (await T('t.regions()[2].color')) === '#3c8cff'); await p.screenshot({ path: path.join(SHOTS, 'annotate_shapes.png') });
