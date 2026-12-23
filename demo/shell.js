@@ -510,7 +510,7 @@ setInterval(() => {
   updateEpBadge(h.ep);
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
-  for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
+  for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); showBright(h); onePlane(h); awaitImage(h); } }
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
@@ -730,9 +730,16 @@ try {
   $('trace-annotator').value = sessionStorage.getItem('hw-annotator') || '';
 } catch (e) { /* private mode */ }
 const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
+// what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
+let toldN = 0, tellTimer = 0;
+function tell(text, kind = '') {
+  const el = $('told'); el.textContent = text; el.dataset.kind = kind; el.hidden = !text; clearTimeout(tellTimer);
+  if (text && kind !== 'hint') tellTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 9000 : 4000);
+}
+function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
-const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'error'); } };
+const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'quiet'); tell(`${String(e.message || e).replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message || e) ? '' : '.'}`, 'error'); } };
 $('trace-task').onchange = () => { fillTraceCls(); showLabel(); syncTrace(); };
 for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace(); };
 // shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
@@ -785,7 +792,7 @@ const currentLabel = () => pickedLabel() || itemLabel($('trace-task').value, { t
 function showLabel() {
   const l = currentLabel(), el = $('trace-label-current'); el.replaceChildren();
   const b = document.createElement('span'); b.className = 'label-badge'; b.textContent = sourceBadge(l);
-  el.append('New shapes: ', b, ' ' + l.text + (l.term ? ` (${l.term}${l.version ? ', release ' + l.version : ''})` : '') + (l.source === 'list' ? '' : `; class ${CLS_NAME[l.class] || l.class}`));
+  el.append('New shapes: ', b, ' ' + (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text) + (l.term ? ` (${l.term}${l.version ? ', release ' + l.version : ''})` : '') + (l.source === 'list' ? '' : `; class ${CLS_NAME[l.class] || l.class}`));
   // typed text is a label only once it is chosen: said when the person goes on without choosing (#285)
   const typed = $('trace-label-q').value.trim(); if (typed && document.activeElement !== $('trace-label-q')) el.append(`. "${typed.slice(0, 80)}" is typed but not chosen: press Enter in the box, or pick a line`);
   $('trace-label-reset').disabled = !picked;
@@ -849,7 +856,7 @@ function chooseLabel(l) {
 $('trace-label-q').oninput = updateSuggestions;
 $('trace-label-q').onfocus = updateSuggestions;
 $('trace-label-q').onblur = () => setTimeout(showLabel, 200);                   // after a click on a suggestion has chosen it
-$('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); } };
+$('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); $('trace-label-q').blur(); } };
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
@@ -918,7 +925,7 @@ const listNow = () => { if ($('regionspanel').open) renderRegions(); };
 setInterval(listNow, 500);
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); t.listen(listNow); }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.listen(() => { hear(t); listNow(); }); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
