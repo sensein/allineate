@@ -1,0 +1,198 @@
+JPEG XL in Zarr v3 (allineate issue #242). scripts/build_neuroglancer.sh applies this patch to the Neuroglancer commit it
+pins and stops if it does not apply. The pinned source reads JPEG XL in precomputed volumes only.
+  * src/datasource/zarr/codec/jpegxl/ and three imports: the array -> bytes codec, for uint8 chunks of shape [h, w] or
+    [h, w, 3] (a transpose codec before it moves the channel axis), alone or inside sharding_indexed, under two names:
+    "jpegxl", proposed for the registry (github.com/zarr-developers/zarr-extensions, pull request 70), and
+    "imagecodecs_jpegxl", which the imagecodecs-zarr package writes;
+  * src/async_computation/decode_jxl.ts: an RGB image is decoded by the browser when it can (ImageDecoder with
+    image/jxl), else by the WebAssembly decoder Neuroglancer already ships.
+Upstream work on the same codec: github.com/google/neuroglancer, pull request 1082. Drop this patch when the pin has it.
+demo/test/jpegxl_test.mjs checks the values each decoder gives, under the site's policy.
+
+diff --git a/src/async_computation/decode_jxl.ts b/src/async_computation/decode_jxl.ts
+index 916e956..6c15492 100644
+--- a/src/async_computation/decode_jxl.ts
++++ b/src/async_computation/decode_jxl.ts
+@@ -18,6 +18,54 @@ import { decodeJxl } from "#src/async_computation/decode_jxl_request.js";
+ import { registerAsyncComputation } from "#src/async_computation/handler.js";
+ import { decompressJxl } from "#src/sliceview/jxl/index.js";
+ 
++// A browser that has JPEG XL decodes an RGB image several times faster than the WebAssembly decoder. An image it does not
++// return as opaque 8-bit RGB of the expected size goes to the WebAssembly decoder. One it refuses is an error: the
++// WebAssembly decoder returns arbitrary values for an image that is cut off. No color conversion: the values stay as they
++// are stored.
++let nativeSupport: Promise<boolean> | undefined;
++
++async function decodeNative(data: Uint8Array, area: number) {
++  const { ImageDecoder } = globalThis as any;
++  if (ImageDecoder === undefined) return undefined;
++  nativeSupport ??= ImageDecoder.isTypeSupported("image/jxl").catch(
++    () => false,
++  );
++  if (!(await nativeSupport)) return undefined;
++  let decoder: any;
++  let image: any;
++  try {
++    decoder = new ImageDecoder({
++      data,
++      type: "image/jxl",
++      colorSpaceConversion: "none",
++    });
++    ({ image } = await decoder.decode());
++    const { codedWidth: width, codedHeight: height, colorSpace } = image;
++    if (
++      width * height !== area ||
++      (image.format !== "RGBX" && image.format !== "BGRX") ||
++      (colorSpace.transfer ?? "iec61966-2-1") !== "iec61966-2-1" ||
++      (colorSpace.primaries ?? "bt709") !== "bt709"
++    ) {
++      return undefined;
++    }
++    const rgba = new Uint8Array(area * 4);
++    await image.copyTo(rgba, { format: "RGBA" });
++    const rgb = new Uint8Array(area * 3);
++    for (let i = 0, j = 0; j < rgb.length; i += 4) {
++      rgb[j++] = rgba[i];
++      rgb[j++] = rgba[i + 1];
++      rgb[j++] = rgba[i + 2];
++    }
++    return { width, height, numComponents: 3, uint8Array: rgb };
++  } catch (e) {
++    throw new Error(`jxl: the browser cannot decode the image: ${e}`);
++  } finally {
++    image?.close();
++    decoder?.close();
++  }
++}
++
+ registerAsyncComputation(
+   decodeJxl,
+   async (
+@@ -26,12 +74,11 @@ registerAsyncComputation(
+     numComponents: number | undefined,
+     bytesPerPixel: number,
+   ) => {
+-    const result = await decompressJxl(
+-      data,
+-      area,
+-      numComponents,
+-      bytesPerPixel,
+-    );
++    const result =
++      (numComponents === 3 && bytesPerPixel === 1 && area !== undefined
++        ? await decodeNative(data, area)
++        : undefined) ??
++      (await decompressJxl(data, area, numComponents, bytesPerPixel));
+     return { value: result, transfer: [result.uint8Array.buffer] };
+   },
+ );
+diff --git a/src/datasource/zarr/async_computation.ts b/src/datasource/zarr/async_computation.ts
+index 678e1d6..5f3ee92 100644
+--- a/src/datasource/zarr/async_computation.ts
++++ b/src/datasource/zarr/async_computation.ts
+@@ -1,3 +1,4 @@
+ import "#src/async_computation/decode_blosc.js";
++import "#src/async_computation/decode_jxl.js";
+ import "#src/async_computation/decode_zstd.js";
+ import "#src/async_computation/encode_blosc.js";
+diff --git a/src/datasource/zarr/backend.ts b/src/datasource/zarr/backend.ts
+index a4880cb..8785bee 100644
+--- a/src/datasource/zarr/backend.ts
++++ b/src/datasource/zarr/backend.ts
+@@ -15,6 +15,7 @@
+  */
+ 
+ import "#src/datasource/zarr/codec/blosc/decode.js";
++import "#src/datasource/zarr/codec/jpegxl/decode.js";
+ import "#src/datasource/zarr/codec/zstd/decode.js";
+ import "#src/datasource/zarr/codec/bytes/decode.js";
+ import "#src/datasource/zarr/codec/crc32c/decode.js";
+diff --git a/src/datasource/zarr/codec/jpegxl/decode.ts b/src/datasource/zarr/codec/jpegxl/decode.ts
+new file mode 100644
+index 0000000..bf0c2aa
+--- /dev/null
++++ b/src/datasource/zarr/codec/jpegxl/decode.ts
+@@ -0,0 +1,31 @@
++// See resolve.ts. The image decoder is the one Neuroglancer has for precomputed volumes.
++import { decodeJxl } from "#src/async_computation/decode_jxl_request.js";
++import { requestAsyncComputation } from "#src/async_computation/request.js";
++import { registerCodec } from "#src/datasource/zarr/codec/decode.js";
++import type { CodecArrayInfo } from "#src/datasource/zarr/codec/index.js";
++import { CodecKind } from "#src/datasource/zarr/codec/index.js";
++
++for (const name of ["jpegxl", "imagecodecs_jpegxl"]) {
++  registerCodec({
++    name,
++    kind: CodecKind.arrayToBytes,
++    async decode(
++      _: unknown,
++      info: CodecArrayInfo,
++      encoded: Uint8Array<ArrayBuffer>,
++      signal: AbortSignal,
++    ) {
++      const [h, w, c = 1] = info.chunkShape;
++      const { uint8Array } = await requestAsyncComputation(
++        decodeJxl,
++        signal,
++        [encoded.buffer],
++        encoded,
++        h * w,
++        c,
++        1,
++      );
++      return uint8Array;
++    },
++  });
++}
+diff --git a/src/datasource/zarr/codec/jpegxl/resolve.ts b/src/datasource/zarr/codec/jpegxl/resolve.ts
+new file mode 100644
+index 0000000..b0a16c4
+--- /dev/null
++++ b/src/datasource/zarr/codec/jpegxl/resolve.ts
+@@ -0,0 +1,34 @@
++// `jpegxl` as proposed for the zarr-extensions registry (pull request 70), and the name imagecodecs registers: array ->
++// bytes, uint8 [h, w] or [h, w, 3] (put a transpose codec before it when the channel axis is not the last). The decoder
++// takes everything it needs from the image itself, so the configuration is not used.
++import type { CodecArrayInfo } from "#src/datasource/zarr/codec/index.js";
++import { CodecKind } from "#src/datasource/zarr/codec/index.js";
++import { registerCodec } from "#src/datasource/zarr/codec/resolve.js";
++import { DataType } from "#src/util/data_type.js";
++import { verifyObject } from "#src/util/json.js";
++
++for (const name of ["jpegxl", "imagecodecs_jpegxl"]) {
++  registerCodec({
++    name,
++    kind: CodecKind.arrayToBytes,
++    resolve(configuration: unknown, info: CodecArrayInfo) {
++      if (configuration !== undefined) verifyObject(configuration);
++      const s = info.chunkShape;
++      if (
++        info.dataType !== DataType.UINT8 ||
++        !(s.length === 2 || (s.length === 3 && s[2] === 3))
++      ) {
++        throw new Error(
++          `jpegxl: expected uint8 [h,w] or [h,w,3], got ${JSON.stringify(s)}`,
++        );
++      }
++      return { configuration: {}, encodedSize: undefined };
++    },
++    getDecodedArrayLayoutInfo(_: unknown, info: CodecArrayInfo) {
++      return {
++        physicalToLogicalDimension: Array.from(info.chunkShape, (_, i) => i),
++        readChunkShape: info.chunkShape,
++      };
++    },
++  });
++}
+diff --git a/src/datasource/zarr/frontend.ts b/src/datasource/zarr/frontend.ts
+index 87e2959..e0cf3c5 100644
+--- a/src/datasource/zarr/frontend.ts
++++ b/src/datasource/zarr/frontend.ts
+@@ -15,6 +15,7 @@
+  */
+ 
+ import "#src/datasource/zarr/codec/blosc/resolve.js";
++import "#src/datasource/zarr/codec/jpegxl/resolve.js";
+ import "#src/datasource/zarr/codec/zstd/resolve.js";
+ 
+ import { makeDataBoundsBoundingBoxAnnotationSet } from "#src/annotation/index.js";

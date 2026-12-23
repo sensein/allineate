@@ -8,13 +8,15 @@
 # a bump; it must be a full SHA too. $NG_SRC is a build checkout: the pinned commit is checked out over it and its
 # untracked files are removed (ignored ones such as node_modules stay); then HEAD must be that commit and the tree clean,
 # or nothing is built. npm ci runs with --ignore-scripts: no install script of Neuroglancer's dependency tree runs.
-# Three patches in scripts/neuroglancer/ are applied, and the build stops if one does not apply (update it with the pin):
+# Four patches in scripts/neuroglancer/ are applied, and the build stops if one does not apply (update it with the pin):
 #   annotation-to-json.patch, to the source (issue #95): restoring a layer list can save the state to the URL hash halfway
 #     through (the hash update runs inside a change event once its timer is overdue, i.e. on a busy main thread), and an
 #     annotation layer that is not restored yet then threw in toJSON; Neuroglancer deletes the layer whose restore raised
 #     the change, so opening a shared link or editing the layer list could silently lose a layer (in the tests, the image).
 #   no-eval.patch, to the source, and numcodecs-no-eval.patch, to node_modules after npm ci (issue #94): the pinned source
 #     and its numcodecs dependency make code from strings (Function), which the site's Content Security Policy refuses.
+#   zarr3-jpegxl.patch, to the source (issue #242): the pinned source reads JPEG XL in precomputed volumes only; with the
+#     patch also in Zarr v3 arrays, decoded by the browser when it can and by Neuroglancer's WebAssembly decoder otherwise.
 # The build also stops if the patched code does not give the same bytes as the unpatched code or makes code from strings
 # when run (scripts/neuroglancer/no_eval_test.mjs), or if a built chunk still uses Function or eval outside the known
 # fallbacks (scripts/check_ng_eval.mjs).
@@ -23,7 +25,7 @@ NG_COMMIT="${NG_COMMIT:-547848ac653071f5b0d4600d18d6117bb1eb0967}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; SRC="${NG_SRC:-$ROOT/build/ng-src}"; OUT="${NG_DIST:-$ROOT/build/ng-dist}"
 REMOTE="${NG_REMOTE:-https://github.com/google/neuroglancer}"
 ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"; PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"
-DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"
+JXL_PATCH="$ROOT/scripts/neuroglancer/zarr3-jpegxl.patch"; DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"
 die() { echo "build_neuroglancer: $*" >&2; exit 1; }
 
 # 1. the pinned commit, checked out over whatever an earlier run left, and verified
@@ -48,6 +50,10 @@ if ! git -C "$SRC" apply --check "$PATCH"; then
   echo "build_neuroglancer: scripts/neuroglancer/no-eval.patch does not apply to $head; update it with the pin" >&2; exit 1
 fi
 git -C "$SRC" apply "$PATCH"
+if ! git -C "$SRC" apply --check "$JXL_PATCH"; then
+  echo "build_neuroglancer: scripts/neuroglancer/zarr3-jpegxl.patch does not apply to $head; update it with the pin" >&2; exit 1
+fi
+git -C "$SRC" apply "$JXL_PATCH"
 (cd "$SRC" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
 if ! git -C "$SRC" apply --check "$DEPS_PATCH"; then
   echo "build_neuroglancer: scripts/neuroglancer/numcodecs-no-eval.patch does not apply to $head's numcodecs; update it" >&2; exit 1
@@ -58,4 +64,4 @@ git -C "$SRC" apply "$DEPS_PATCH"
 node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"
 (cd "$SRC" && npm run build -- --output "$OUT")
 node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"
-echo "built neuroglancer $head with annotation-to-json.patch, no-eval.patch and numcodecs-no-eval.patch -> $OUT"
+echo "built neuroglancer $head with annotation-to-json.patch, no-eval.patch, zarr3-jpegxl.patch and numcodecs-no-eval.patch -> $OUT"
