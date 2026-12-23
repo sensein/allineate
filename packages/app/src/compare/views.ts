@@ -116,11 +116,16 @@ export interface ViewsInfo {
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** height of the line above each view */
-const HEAD = 30;
+export const HEAD = 30;
 const CSS = `
 .hwv { position:fixed; overflow:hidden; pointer-events:none; z-index:20; box-sizing:border-box; }
 .hwv.many { border:2px solid transparent; }
 .hwv.many.active { border-color:#4da3ff; }
+/* the views of a set (set-views.ts): the place under the mouse, in the other views; the box of a view has a border of 2 */
+.hwv-cross { position:absolute; left:-9px; top:-9px; width:14px; height:14px; box-sizing:border-box; border-radius:50%; }
+/* the name of a view is its menu */
+.hwv-head .hwv-pick { display:flex; gap:6px; font-weight:600; } .hwv-head .hwv-gap { flex:1 1 0; } .hwv-head .hwv-pick b { font-weight:600; }
+.hwv-cross { border:2px solid #00e5ff; box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000; }
 .hwv svg { position:absolute; inset:0; width:100%; height:100%; }
 body.hwv-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; }
 .hwv-head, .hwv-scale, .hwv-none { color:#eee; background:rgba(20,21,26,.86); font:12px/1.5 system-ui, sans-serif; }
