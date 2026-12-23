@@ -181,6 +181,9 @@ describe('strips that can not be joined', () => {
     expect(v.ids).toEqual([id(1), id(2)]);
     expect(await v.counts(0, 30, 31, 100, 101, 100, 101)).toEqual(new Uint16Array(1)); // only strip 1 has data here
     const p: Vec3 = [30, STEP + 200, 100];
+    chunksRead = [];
+    await v.preview(0, 16); // the coarse picture reads the strips that are shown, and only those
+    expect(new Set(chunksRead)).toEqual(new Set([1, 2]));
     expect(j.voxelAt(p)).toMatchObject({ chunk: 2, voxel: joinOf(s, table(), assetsOf('NN'))!.voxelAt(p).voxel });
     const mid = joinOf(s, without(2), assetsOf('NN'))!;
     const none = table((e) => Object.assign(e.stains.NN!, { copies: [[1, 'YO'], [2, 'YO'], [3, 'YO']], strips: [], seams: [] })); // prettier-ignore

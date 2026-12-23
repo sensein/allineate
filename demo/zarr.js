@@ -4,9 +4,21 @@ import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by s
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
-export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
-  async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
-    try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
+// The archive answers over HTTP/1.1, so a browser has six connections to it, whatever is asked at once. All strips wait in this one
+// line: the coarsest level goes first (it covers the most of the view with the fewest bytes), then who came first. A read that nobody
+// waits for any more leaves the line at once.
+export class Line { constructor(n) { this.n = n; this.q = []; this.run = 0; }
+  async go(level, fn, signal) {
+    if (this.run < this.n) this.run++;
+    else await new Promise((start, reject) => {
+      const me = { level, start: () => { signal && signal.removeEventListener('abort', leave); start(); } };
+      const leave = () => { this.q.splice(this.q.indexOf(me), 1); reject(abortError(signal)); };
+      if (signal) { if (signal.aborted) return reject(abortError(signal)); signal.addEventListener('abort', leave, { once: true }); }
+      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me);
+    });
+    try { return await fn(); } finally { const next = this.q.shift(); if (next) next.start(); else this.run--; }   // the place goes on to the next one
+  } }
+export const LINE = new Line(8);
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
@@ -56,7 +68,7 @@ export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
-    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map();
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
   async init() {
     try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
@@ -127,7 +139,7 @@ export class Zarr {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       try {
-        arr = await this.lim.go(async () => {
+        arr = await LINE.go(l, async () => {
           const r = await fetch(url, { signal });
           if (r.status === 404) return new Uint16Array(n);
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
@@ -137,7 +149,7 @@ export class Zarr {
           const a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
           if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
           return a;
-        });
+        }, signal);
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
@@ -339,6 +351,17 @@ export class Slab {
     }
     await Promise.all(jobs);
     return out;
+  }
+  // Read the whole coarsest level at planes [z0, z1) into the chunk cache, so that zooming out has a picture at once: some 60 chunks,
+  // half a megabyte, for the largest slab.
+  async preview(z0, z1) {
+    const l = this.top, L = this.levels[l], jobs = [];
+    this.members.forEach((m, i) => {
+      const { shape: s, chunks: c } = m.levels[l], o = this.join ? this.join.shift(i, l, L.shape[1] >> 1)[0] : L.offs[i][0], near = this.join ? 1 : 0;   // joined: the place in depth changes a little along y
+      const a = Math.max(0, z0 - o - near), b = Math.min(s[0], z1 - o + near);
+      for (let z = Math.floor(a / c[0]); z * c[0] < b; z++) for (let y = 0; y * c[1] < s[1]; y++) for (let x = 0; x * c[2] < s[2]; x++) jobs.push(m.chunk(l, z, y, x));
+    });
+    await Promise.all(jobs);
   }
   // strip i's counts of a box of the slab, written to `out` from `start` on; `plane`: values per z in it
   async _one(i, level, [z0, z1, y0, y1, x0, x1], signal, out, start, plane) {
