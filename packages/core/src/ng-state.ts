@@ -57,7 +57,8 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
     layout: 'xy',
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name }, // opens the layer panel with the shader sliders (lo / hi / contrast / brightness / gamma)
+    // Neuroglancer's own panel (program code, a second set of sliders) starts closed: the page has a button for it
+    selectedLayer: { visible: false, layer: name },
     layers: [
       {
         type: 'image',
@@ -97,7 +98,7 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     layout: 'xy',
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name },
+    selectedLayer: { visible: false, layer: name },
     layers: [
       {
         type: 'image',
