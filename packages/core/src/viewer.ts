@@ -65,6 +65,8 @@ export interface PanelLike {
   element?: PanelElementLike | null;
   /** 2-D cross-section panels only */
   sliceView?: {
+    isReady?(): boolean;
+    visibleLayers?: { size: number };
     projectionParameters: { value: SliceProjectionLike };
     /** in a layout of several groups each view has its own place */
     navigationState?: { position: { value: ArrayLike<number> } };
@@ -227,6 +229,8 @@ export interface ViewerCore {
   dimensionNames(): string[];
   /** global index of each displayed dimension (-1: none) */
   displayDimensionIndices(): number[];
+  /** every 2-D view has its image, all of what it shows now */
+  imageLoaded(): boolean;
   /** the 2-D cross-section panel whose element contains `target` (an event target), if any */
   slicePanelAt(target: unknown): SlicePanel | null;
   dispose(): void;
@@ -612,6 +616,10 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
+    imageLoaded() {
+      const views = [...viewer.display.panels].flatMap((p) => p.sliceView ?? []);
+      return views.length > 0 && views.every((v) => !!v.visibleLayers?.size && !!v.isReady?.());
+    },
     slicePanelAt(target: unknown): SlicePanel | null {
       for (const p of viewer.display.panels) {
         const el = p.element,

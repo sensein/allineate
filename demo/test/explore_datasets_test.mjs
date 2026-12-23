@@ -83,7 +83,7 @@ const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
 
-check('the filters of the link are named while the panel is closed', !(await visible(p, '#hw-ex-set')) && (await p.textContent('#hw-ex-active')) === 'Made-up sections · by stain', await p.textContent('#hw-ex-active')); await p.click('#hw-ex-filter');
+check('the filters of the link are named while the panel is closed', !(await visible(p, '#hw-ex-set')) && (await p.textContent('#hw-ex-active')) === 'Made-up sections · by stain · along the brain', await p.textContent('#hw-ex-active')); await p.click('#hw-ex-filter');
 
 // 2. what only Neuroglancer opens
 const ng = await p.$$eval('#hw-ex-list .hw-ex-card[data-stain="DAPI"]', (l) => l.map((e) => ({ thumb: e.querySelector('a.hw-ex-thumb')?.href, link: e.querySelector('.hw-ex-out a')?.href, rel: e.querySelector('.hw-ex-out a')?.rel, text: e.querySelector('.hw-ex-out')?.textContent, open: !!e.querySelector('.hw-ex-open') })));
@@ -133,7 +133,7 @@ check('the width that the person chose is not changed by it', await q.evaluate((
 // 6. a filter that the list does not have
 const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
-await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
+await o.click('#hw-ex-clear'); check('Clear shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
 // 7. the photo of a slab: an image of the same sample, upright, with its scale, and annotated like any other
 { const h = await fresh(listLink({ filter: { dataset: '000108', text: 'MITU01 90' } })); await until(h, () => !!document.querySelector('#hw-ex-list .hw-ex-stain[data-stain="photo"]'));
   const card = await h.evaluate(() => { const l = document.querySelector('#hw-ex-list .hw-ex-card'); return { n: document.querySelectorAll('#hw-ex-list .hw-ex-card').length, chips: [...l.querySelectorAll('.hw-ex-stain')].map((e) => e.textContent).join(), open: l.querySelector('.hw-ex-open').textContent, text: l.textContent }; });

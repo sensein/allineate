@@ -101,9 +101,11 @@ export interface ExploreDeps {
   viewSetOn(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
+  /** all of the image on screen has come */
+  imageLoaded(): boolean;
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
-  /** switch to another mode ("Show all controls" opens Workbench) */
+  /** switch to another mode ("All controls" opens Workbench) */
   goMode(mode: 'workbench' | 'annotate'): void;
   /** a status message (errors from opening a sample) */
   log(msg: string, kind?: 'info' | 'error'): void;
@@ -216,6 +218,19 @@ function setListShown(on: boolean): void {
   listShown = on;
   pump();
 }
+/** false while the image on screen loads: the pictures of the list come after it (they take the same connections) */
+let imageLoaded: () => boolean = () => true;
+/** they do not wait longer than this for one image, ms: it may be large, or not come at all */
+const IMAGE_FIRST = 15000;
+let waitsSince = 0;
+async function afterImage(): Promise<void> {
+  while (!imageLoaded()) {
+    waitsSince ||= Date.now();
+    if (Date.now() - waitsSince > IMAGE_FIRST) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  waitsSince = 0;
+}
 const idle = (): Promise<void> =>
   new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 2000 }) : setTimeout(r, 50)));
 function inSight(key: string): boolean {
@@ -234,7 +249,8 @@ function pump(): void {
   // a slot takes its job once the page is idle: what is in sight may have changed by then
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
-    void idle()
+    void afterImage()
+      .then(idle)
       .then(() => {
         if (!listShown || !queue.length) return undefined;
         return queue
@@ -341,6 +357,7 @@ const gapText = (g: Gap): string =>
     : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
 
 export function buildExplore(d: ExploreDeps): ExploreApi {
+  imageLoaded = () => d.imageLoaded();
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
@@ -421,21 +438,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const orderInWords = () => ORDER_TEXT[arrangement.order as keyof typeof ORDER_TEXT] ?? '';
   const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k as keyof typeof GROUP_TEXT] ?? k).join(', then ');
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
-  const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
+  const clear = h(
+    'button',
+    { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters(), title: 'Show every sample, without groups' },
+    'Clear',
+  );
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
   const none = h('p', { className: 'note', id: 'hw-ex-none', hidden: true }, 'No sample matches the filters. › shows them.'); // with thumbnails only
-  const allControls = h(
-    'button',
-    {
-      type: 'button',
-      id: 'hw-ex-all',
-      title: 'The full control panel (data pickers, models, display) is in Workbench',
-      onclick: () => d.goMode('workbench'),
-    },
-    'Show all controls',
-  );
   // the choices behind one button; what is chosen stays in words beside the count
   const chosenText = h('span', { id: 'hw-ex-active' });
   const filterButton = h(
@@ -461,7 +473,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     intro,
     h('div', { className: 'hw-ex-top' }, fText, filterButton),
     filterPanel,
-    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear, allControls),
+    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear),
     none,
     list,
   );
@@ -541,6 +553,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function clearFilters() {
     for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
     fText.value = '';
+    arrangement = { ...arrangement, group: [] };
+    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -622,6 +636,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       'p',
       { className: 'hw-ex-meta' },
       [
+        entry && nameOf(s),
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
         stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? 's' : ''}`,
         stainsOf(s).length < s.stains.length && 'photo',
@@ -630,13 +645,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
         s.date && `acquired ${s.date}`,
+        placeText(s),
       ]
         .filter(Boolean)
         .join(' · '),
     );
     const side = h('p', { className: 'hw-ex-side note' });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? 'are' : 'is'} left out.`;
     const parts = h('div', { className: 'hw-ex-parts' });
     /** which acquisition, when there are several, and single strips; read when one asks for the details */
     const sayParts = () => {
@@ -764,7 +780,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
                 {
                   type: 'button',
                   className: 'hw-ex-name hw-ex-open',
-                  title: primary.stain ? `Open with ${primary.stain}` : 'Open',
+                  title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ''}`,
                   onclick: () => void openNow(s, primary),
                 },
                 nameOf(s),
@@ -805,13 +821,18 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     return li;
   }
 
+  const placed = (s: Sample): Facts['from'] =>
+    s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== undefined)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+  /** how its place along the brain is known */
+  function placeText(s: Sample): string {
+    const how = placed(s);
+    if (how === 'measured') return 'place along the brain: measured';
+    if (how === 'assumed') return 'place along the brain: from the samples beside it, not measured';
+    return `place along the brain: ${how === 'stated' ? 'as the data state it' : 'not known'}`;
+  }
   /** which places along the brain are measured, from the data at hand */
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s: Sample): Facts['from'] =>
-      s.stains[0]?.entry
-        ? s.stains.find((x) => x.entry?.facts.position !== undefined)?.entry?.facts.from
-        : positions[s.sub]?.[s.sample]?.[1];
     const subs = new Map<string, Sample[]>();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...(subs.get(`${s.dataset}/${s.sub}`) ?? []), s]);
     const all = [...subs.values()];
@@ -860,11 +881,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`]
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()]
       .filter(Boolean)
       .join(' · ');
-    chosenText.title = chosenText.textContent;
-    clear.disabled = !Object.keys(filters).length;
+    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     cards = [];
