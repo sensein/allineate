@@ -2,20 +2,16 @@
  "about": "What the Open data dialog knows beside the archive (issue #269): examples to try, and pixel sizes that were measured on images whose files do not say them, in um per stored pixel (across, down), by asset id.",
  "examples": [
   {
-   "name": "Photos of brain slabs (JPEG)",
-   "open": "https://dandiarchive.org/dandiset/000108/draft/files?location=sub-MITU01/ses-20211016h18m33s42/micr/"
+   "name": "Block of human brain, HiP-CT (3-D)",
+   "open": "https://dandiarchive.org/dandiset/001278/draft/files?location=sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi%2BSTNblock_acq-overview_XPCT.ome.zarr"
   },
   {
-   "name": "Fluorescence sections of mouse brain (TIFF)",
-   "open": "https://dandiarchive.org/dandiset/001345/0.250521.2344/files?location=sub-HK220615/micr/"
+   "name": "MRI of a human brain (3-D)",
+   "open": "https://dandiarchive.org/dandiset/000108/draft/files?location=derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
   },
   {
-   "name": "Bright-field nerve sections (TIFF)",
-   "open": "https://dandiarchive.org/dandiset/001630/0.251127.1424/files?location=sub-"
-  },
-  {
-   "name": "Electron microscopy (PNG)",
-   "open": "https://dandiarchive.org/dandiset/001442/0.250512.1626/files?location=sub-"
+   "name": "One block of cortex in three contrasts, OCT (3-D)",
+   "open": "https://dandiarchive.org/dandiset/001246/draft/files?location=sub-I39/micr/sub-I39_ses-01"
   }
  ],
  "pixel_sizes": [

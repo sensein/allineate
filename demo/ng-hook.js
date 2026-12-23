@@ -12,7 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -83,7 +83,12 @@ async function evenSlab(z) {
 // by id) and this page opens them again in its own worker, serves them as a virtual volume, and reads them for tracing. Not uploaded.
 const openImages = () => { try { const m = window.parent !== window && window.parent.__openImages; return m instanceof window.parent.Map ? m : null; } catch (e) { return null; } };   // another origin above: none
 const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })), (id) => { const m = openImages(); return m && m.get(id); });
+// an OME-Zarr (issue #242) is read by Neuroglancer itself: this page only has its description. `image` in the address of this page says which image it shows
+const OWN_IMAGE = new URLSearchParams(location.search).get('image');
+const ownZarr = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im && im.info.zarr ? im.info : null; };
+const zarrOpened = (source) => { const z = ownZarr(); return readsImage(source, z) ? z.id : null; };
 async function fileSource(id) {                                                 // as openSource gives a slab: levels with their factor per axis, no origin
+  const z = ownZarr(); if (z && z.id === id) { const levels = withVoxel(imageLevels(z), z.voxel); return { z: { levels, top: levels.length - 1, file: z }, off: [0, 0, 0] }; }
   const h = await fileVolumes.handle(id), info = fileVolumes.find(id).info, levels = withVoxel(h.levels, info.voxel);
   return { z: { levels, top: levels.length - 1, file: info }, off: [0, 0, 0] };
 }
@@ -297,14 +302,14 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && z.zarr.some((p) => p.zarr === id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
 // ---- read the view: the field of view comes from the view state (position, zoom, panel size) through the viewer core
 const probeFov = () => core.getFov();
-const imageSource = (j) => imageSourceOf(j.layers);   // DANDI zarr ids (or the virtual slab) of the view's image layer
+const imageSource = (j) => imageSourceOf(j.layers, zarrOpened);   // DANDI zarr ids (or the virtual slab) of the view's image layer
 const openedOnce = new Set();
 async function openSource({ ids, virtual, seams }) {
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
@@ -450,12 +455,13 @@ async function computePy(P) {                                                   
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
 // images of a stack side by side (#280): its listeners come before those of the tracing tools, so that the view under the mouse is the active one
-const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('image'), loading: (z) => { const id = fileOnScreen(); return !!id && fileVolumes.loading(id, z); },
-  small: async (z) => { const h = await fileVolumes.handle(fileOnScreen()), l = h.levels.length - 1, L = h.levels[l], own = h.info.planes?.[z]?.size || [h.info.size[1], h.info.size[2]], [ny, nx] = [1, 2].map((a) => Math.min(L.shape[a], Math.floor(own[a - 1] / L.factor[a]))); return { data: await h.read(l, [0, nx, 0, ny, z, z + 1]), w: nx, h: ny, channels: h.info.channels.length, factor: L.factor[2] }; },
+const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('image'), loading: (z) => { const id = fileOnScreen(); return !!id && (ownZarr() ? partLoading(zarrLayer()?.live, z) : fileVolumes.loading(id, z)); },
+  small: async (z) => { const o = ownZarr(); if (o) return planeOf(zarrLayer()?.live, o.zarr.map((q) => q.axes), z, o.channels.length);
+    const h = await fileVolumes.handle(fileOnScreen()), l = h.levels.length - 1, L = h.levels[l], own = h.info.planes?.[z]?.size || [h.info.size[1], h.info.size[2]], [ny, nx] = [1, 2].map((a) => Math.min(L.shape[a], Math.floor(own[a - 1] / L.factor[a]))); return { data: await h.read(l, [0, nx, 0, ny, z, z + 1]), w: nx, h: ny, channels: h.info.channels.length, factor: L.factor[2] }; },
   room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
-  problem: (z) => { const id = fileOnScreen(), p = id && fileVolumes.problem(id, z); return p && p.lasting ? p.why : null; } });
+  problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
-{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -749,10 +755,11 @@ window.__hwNg.slabDepth = async (ids) => {
 // The opened image has another voxel size (the app page has changed its description): the same pixels at the same place on screen, axes in
 // the new unit, and the traced shapes at their pixels.
 window.__hwNg.setImage = async (info) => {
-  views.hold(); const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x');
+  views.hold(); const st = core.state(), names = core.dimensionNames(), pos = core.position(), perPx = xPerPixel(core.state());
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
   st.dimensions = { ...st.dimensions, ...dims }; if (views.on) st.layout = 'xy';
   st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
+    if (l.type === 'image' && zarrOpened(l.source)) return { ...l, source: zarrLayerSource(info) };
     const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
     return { ...l, source: { ...s, url: nu, ...(s.transform && s.transform.outputDimensions ? { transform: od(s.transform) } : {}) } };
@@ -760,17 +767,41 @@ window.__hwNg.setImage = async (info) => {
   viewer.state.restoreState(st); viewer.position.restoreState(names.map((k, q) => pos[q]));
   for (let t = 0; t < 40; t++) { await new Promise((r) => setTimeout(r, 50)); if (core.dimensionNames().join() === names.join()) break; }
   viewer.position.restoreState(pos); viewer.navigationState.pose.displayDimensions.restoreState(info.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y']);   // as fileNgState
-  if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
+  viewer.crossSectionScale.restoreState(perPx / xPerPixel(core.state(), 1));   // as many pixels of the image on the screen as before
   await traceApi.rescale(); views.update(info);
 };
 /** the image opened from files that is on screen (its id), and the plane the view is at */
-const fileOnScreen = () => { const l = core && core.layers().find((q) => q.type === 'image' && q.visible !== false), v = l && volumeIdOf(layerSourceUrl(l) || ''), id = v && v.which === 'vol' ? v.id.split('.')[0] : null; return id && fileVolumes.has(id) ? id : null; };
+const fileOnScreen = () => { const l = core && core.layers().find((q) => q.type === 'image' && q.visible !== false), v = l && volumeIdOf(layerSourceUrl(l) || ''), id = v && v.which === 'vol' ? v.id.split('.')[0] : l && zarrOpened(l.source); return id && fileVolumes.has(id) ? id : null; };
 const planeZ = () => Math.floor(core.position()[core.dimensionNames().indexOf('z')] ?? 0);
 const lookAtPlane = () => { if (views.on) return; try { const id = fileOnScreen(); if (id) fileVolumes.look(id, [planeZ()]); } catch (e) { /* the layers are being rebuilt */ } };   // the plane on screen is read before its neighbors
 viewer.navigationState.position.changed.add(lookAtPlane); viewer.layerManager.layersChanged.add(lookAtPlane);
+// An OME-Zarr has no reader of ours to ask, so Neuroglancer is asked for a few chunks of a coarse level (packages/core/src/chunkvalues.ts): they
+// give the brightness the image opens with, and the reason when its data cannot be read. Slides of a stack are looked at one by one, when they are on screen.
+const zarrBad = new Map(), zarrSeen = new Set(); let zarrReady = null;           // by slide (0: the image alone): why it cannot be read; zarrReady: opened, and its brightness is set
+const imageProblem = (id, z) => { const o = ownZarr(); return o && o.id === id ? zarrBad.get(o.zarr.length > 1 ? z : 0) || null : fileVolumes.problem(id, z); };
+const zarrLayer = () => { const l = core.layers().find((q) => q.type === 'image' && zarrOpened(q.source)); return l && { spec: l, live: viewer.layerManager.managedLayers.find((m) => m.name === l.name) }; };
+const zarrWhy = (e) => { const t = String((e && e.message) || e), net = /fetch|network|HTTP|status|timeout/i.test(t); return { why: net ? `the archive did not send its data (${t.slice(0, 160)}); reload the page to try again` : `its data could not be decoded (${t.slice(0, 200)})`, lasting: !net }; };
+async function lookAtSlide(z) {
+  const o = ownZarr(), l = o && o.zarr.length > 1 && zarrLayer(); if (!l || zarrSeen.has(z) || !o.zarr[z] || openParts(l.live) !== o.zarr.length) return; zarrSeen.add(z);
+  try { await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { part: z, chunks: 1 }); } catch (e) { zarrBad.set(z, zarrWhy(e)); }
+}
+async function startZarr() {
+  const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
+  for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
+  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
+  try {
+    const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
+    const now = core.layers().find((q) => q.name === l.spec.name);
+    if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
+    else if (auto && now) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, ...Object.fromEntries(w.flatMap((r, c) => (r ? [[o.channels.length > 1 ? `value${c}` : 'value', { range: r }]] : []))) } });
+  } catch (e) { zarrBad.set(0, zarrWhy(e)); if (o.zarr.length > 1) { zarrBad.clear(); zarrSeen.clear(); } }
+  zarrReady = true;
+}
+startZarr();
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
-  const id = fileOnScreen(), plane = id && fileVolumes.problem(id, planeZ());
+  const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
+  const plane = id && imageProblem(id, planeZ());
   const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = plane ? plane.why : (!id && ([...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError) || [])[1]?.lastError);
   const drawn = l && l.layer ? [...l.layer.renderLayers] : [], parts = drawn.map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
   return plane && plane.lasting ? { error: plane.why } : parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
