@@ -1220,20 +1220,10 @@ function buildExplore(d) {
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
-  const chanHead = h(
-    "div",
-    {},
-    h("h4", {}, "Channels"),
-    h(
-      "p",
-      { className: "note" },
-      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
-    )
-  );
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -1253,8 +1243,6 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanHead,
-    chans,
     chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
@@ -1799,7 +1787,7 @@ function buildExplore(d) {
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chanHead.hidden = chans.hidden = !!primary.entry;
+    chans.hidden = !!primary.entry;
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
@@ -1844,7 +1832,7 @@ function buildExplore(d) {
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chanHead.hidden = chans.hidden = false;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1934,6 +1922,7 @@ function buildExplore(d) {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
@@ -2493,6 +2482,10 @@ async function installModes(o) {
     pop.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && closePop(true)) e.stopPropagation();
     });
+    pop.addEventListener("focusout", (e) => {
+      const to = e.relatedTarget;
+      if (to && !pop.contains(to) && !button.contains(to) && openPop?.pop === pop) closePop();
+    });
     return h("span", { className: "hw-popbox" }, button, pop);
   }
   function placePop() {
@@ -2567,15 +2560,18 @@ async function installModes(o) {
       "Label blind"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Outlines and files"));
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-load", "trace-status"]);
-  const annSec = h("section", {}, h("h3", {}, "Annotator"));
+  const advSec = h("section", {}, h("h3", {}, "Outlines"));
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
+  const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
-  if (annLabel) annLabel.textContent = "Your name or initials, for the files you save";
+  if (annLabel) annLabel.textContent = "Your name or initials";
   const annName = annSec.querySelector("#trace-annotator");
-  if (annName) annName.title = "Kept for this browser tab only, and not checked";
-  adopt(annSec, ["trace-export"]);
+  if (annName) annName.title = "Kept with the shapes, and in this browser tab only. Not checked.";
+  const labelFiles = h("section", {}, h("h3", {}, "Label file, for other programs"));
+  adopt(labelFiles, ["trace-export", "trace-load"]);
+  const projClose = projPop.querySelector("#hw-projpop-close");
+  if (projClose) projClose.before(annSec, labelFiles);
   lookGroup.append(popButton("hw-stains", "Stains", "Stains, colors and brightness of the image", chanSlot("annotate")), resultsBox);
   const alignBtn = h(
     "button",
@@ -2584,9 +2580,8 @@ async function installModes(o) {
   );
   toolGroup("Align", alignBtn);
   rail.append(strokeGroup, undoGroup);
-  toolGroup("More", popButton("hw-more", "More", "Your name, outlines, label files", annSec, advSec), keysBtn);
+  toolGroup("More", popButton("hw-more", "More", "How outlines are kept, and Clear", advSec), keysBtn);
   app.append(rail);
-  panel("annotate", "right", backToReview, labelSec, regions, editSec).id = "hw-side";
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
   const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
@@ -2611,6 +2606,7 @@ async function installModes(o) {
     nav("»", 10, "Forward 10 planes")
   );
   app.append(below);
+  panel("annotate", "right", backToReview, labelSec, regions, editSec).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
   const pickA = h("div", { className: "hw-pick", id: "hw-pick-a" });
@@ -3007,12 +3003,15 @@ async function installModes(o) {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
+    if (slot === explore.chanSlot) chan.querySelector(":scope > summary")?.after(explore.ticks);
+    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
   function render2() {
     document.body.dataset.hwMode = session.mode;
     placeChannels();
     explore.setActive(session.mode === "explore");
+    checkRoom();
     if (regions) regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
@@ -3025,6 +3024,33 @@ async function installModes(o) {
       byId("hw-ex-sub")?.focus();
     });
   }
+  const IMAGE_MIN = { w: 480, h: 200 };
+  const small = h(
+    "div",
+    { id: "hw-small", role: "status", hidden: true },
+    h("p", {}, "Annotate needs a larger window. Use a tablet or a computer, or make this window wider."),
+    h("p", { id: "hw-small-kept", className: "note", hidden: true }, "Your shapes are kept while this page is open."),
+    h("button", { type: "button", id: "hw-small-explore", onclick: () => chooseMode("explore") }, "Go to Explore")
+  );
+  document.body.append(small);
+  let covered = false;
+  function checkRoom() {
+    const r = document.querySelector("main").getBoundingClientRect();
+    const on = session.mode === "annotate" && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    if (on) {
+      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      const t = shell.hook()?.trace;
+      byId("hw-small-kept").hidden = !(t?.shapes?.().length || t?.info?.().drawing);
+    }
+    if (on === covered) return;
+    covered = on;
+    if (on) closePop();
+    small.hidden = !on;
+    app.inert = on;
+  }
+  const roomWatch = new ResizeObserver(() => checkRoom());
+  roomWatch.observe(document.querySelector("main"));
+  roomWatch.observe(top);
   let blindHidden = [];
   function classes() {
     const sel = byId("trace-cls");
@@ -3138,6 +3164,7 @@ async function installModes(o) {
   function setBlind(on) {
     session.annotate.blind = on;
     blind.checked = on;
+    resultsBox.querySelector("button").textContent = on ? "Results: blind ▾" : "Results ▾";
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -3166,6 +3193,7 @@ async function installModes(o) {
     updatePlane();
   }
   function leaveAnnotate() {
+    coarseBox.hidden = true;
     closePop();
     setControl("trace-on", false);
     if (blindHidden.length) {
@@ -3641,6 +3669,7 @@ async function installModes(o) {
     true
   );
   function onKey(e) {
+    if (covered) return;
     onCommand(e);
     const typing = isTextField(e.target) || e.target.tagName === "SELECT";
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
@@ -3661,11 +3690,11 @@ async function installModes(o) {
       const t = shell.hook()?.trace;
       const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
       used = true;
-      if (draft && t?.draftPress?.(e.key)) {
+      if (e.key === "Escape" && closePop(true)) {
+      } else if (draft && t?.draftPress?.(e.key)) {
       } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.(handHeld = true);
-      else if (e.key === "Escape" && closePop(true)) {
-      } else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
+      else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id);
       } else if (cls !== null) setClass(cls);

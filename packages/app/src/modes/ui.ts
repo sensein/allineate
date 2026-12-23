@@ -96,6 +96,7 @@ interface Thickness {
   scale: number;
 }
 interface TraceLike {
+  shapes?(): unknown[];
   set(o: Record<string, unknown>): unknown;
   readonly status: string;
   readonly canUndo?: boolean;
@@ -594,6 +595,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     pop.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && closePop(true)) e.stopPropagation();
     });
+    pop.addEventListener('focusout', (e) => {
+      const to = e.relatedTarget as Node | null; // none: the window lost the focus, or a press on nothing
+      if (to && !pop.contains(to) && !button.contains(to) && openPop?.pop === pop) closePop();
+    });
     return h('span', { className: 'hw-popbox' }, button, pop);
   }
   /** under its button, or over it where the bar stands low; never past the edge of the window */
@@ -675,15 +680,19 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       'Label blind',
     ),
   );
-  const advSec = h('section', {}, h('h3', {}, 'Outlines and files'));
-  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-load', 'trace-status']);
-  const annSec = h('section', {}, h('h3', {}, 'Annotator'));
+  const advSec = h('section', {}, h('h3', {}, 'Outlines'));
+  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-status']);
+  const annSec = h('section', {});
   adopt(annSec, ['trace-annotator']);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
-  if (annLabel) annLabel.textContent = 'Your name or initials, for the files you save';
+  if (annLabel) annLabel.textContent = 'Your name or initials';
   const annName = annSec.querySelector<HTMLElement>('#trace-annotator');
-  if (annName) annName.title = 'Kept for this browser tab only, and not checked';
-  adopt(annSec, ['trace-export']);
+  if (annName) annName.title = 'Kept with the shapes, and in this browser tab only. Not checked.';
+  // the name and the label files stand with the project file: what is saved, and as whose
+  const labelFiles = h('section', {}, h('h3', {}, 'Label file, for other programs'));
+  adopt(labelFiles, ['trace-export', 'trace-load']);
+  const projClose = projPop.querySelector('#hw-projpop-close');
+  if (projClose) projClose.before(annSec, labelFiles);
   lookGroup.append(popButton('hw-stains', 'Stains', 'Stains, colors and brightness of the image', chanSlot('annotate')), resultsBox);
   const alignBtn = h(
     'button',
@@ -692,9 +701,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   toolGroup('Align', alignBtn);
   rail.append(strokeGroup, undoGroup);
-  toolGroup('More', popButton('hw-more', 'More', 'Your name, outlines, label files', annSec, advSec), keysBtn);
+  toolGroup('More', popButton('hw-more', 'More', 'How outlines are kept, and Clear', advSec), keysBtn);
   app.append(rail);
-  panel('annotate', 'right', backToReview, labelSec, regions, editSec).id = 'hw-side';
 
   const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
   const planeRange = h('span', { className: 'note' });
@@ -719,7 +727,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     nav('›', 1, 'Next plane'),
     nav('»', 10, 'Forward 10 planes'),
   );
-  app.append(below);
+  app.append(below); // before the labels, also for the Tab key
+  panel('annotate', 'right', backToReview, labelSec, regions, editSec).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   document.querySelector('main')?.append(coarseBox);
 
@@ -1165,6 +1174,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     document.body.dataset.hwMode = session.mode;
     placeChannels();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
+    checkRoom();
     if (regions) regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the shell refreshes the list only while it is on screen
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
@@ -1179,6 +1189,37 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId('hw-ex-sub')?.focus();
     });
   }
+
+  // ------------------------------------------------------------ a window too small for Annotate
+  // The page under the message stays as it is: the mode, the shapes, one that was begun. It is there again as soon as there is room.
+  const IMAGE_MIN = { w: 480, h: 200 };
+  const small = h(
+    'div',
+    { id: 'hw-small', role: 'status', hidden: true },
+    h('p', {}, 'Annotate needs a larger window. Use a tablet or a computer, or make this window wider.'),
+    h('p', { id: 'hw-small-kept', className: 'note', hidden: true }, 'Your shapes are kept while this page is open.'),
+    h('button', { type: 'button', id: 'hw-small-explore', onclick: () => chooseMode('explore') }, 'Go to Explore'),
+  );
+  document.body.append(small);
+  let covered = false;
+  /** measured by the room that is left for the image, which is laid out under the message too */
+  function checkRoom() {
+    const r = document.querySelector('main')!.getBoundingClientRect();
+    const on = session.mode === 'annotate' && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    if (on) {
+      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      const t = shell.hook()?.trace;
+      byId('hw-small-kept')!.hidden = !(t?.shapes?.().length || t?.info?.().drawing);
+    }
+    if (on === covered) return;
+    covered = on;
+    if (on) closePop();
+    small.hidden = !on;
+    app.inert = on;
+  }
+  const roomWatch = new ResizeObserver(() => checkRoom());
+  roomWatch.observe(document.querySelector('main')!);
+  roomWatch.observe(top);
 
   // ------------------------------------------------------------ Annotate actions
   let blindHidden: string[] = [];
@@ -1300,6 +1341,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setBlind(on: boolean) {
     session.annotate.blind = on;
     blind.checked = on;
+    resultsBox.querySelector('button')!.textContent = on ? 'Results: blind ▾' : 'Results ▾';
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -1852,6 +1894,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     true,
   );
   function onKey(e: KeyboardEvent) {
+    if (covered) return; // nothing under the message hears a key: a shape that was begun stays
     onCommand(e);
     const typing = isTextField(e.target) || (e.target as HTMLElement).tagName === 'SELECT'; // a box or a color keeps the focus after a click
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
@@ -1872,13 +1915,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       const t = shell.hook()?.trace;
       const draft = !inFrame(e) && !(e.key === 'Enter' && onControl(e)) && !(e.target as HTMLElement).closest?.('[role="dialog"]');
       used = true;
-      if (draft && t?.draftPress?.(e.key)) {
+      if (e.key === 'Escape' && closePop(true)) {
+        // what is open over the image closes first; the shape that is being drawn stays
+      } else if (draft && t?.draftPress?.(e.key)) {
         // the shape that is being drawn has Enter, Backspace and Esc, also after a click in the panel
       } else if (k === ' ' && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.((handHeld = true)); // Neuroglancer would change its panels, and a button in focus would be pressed
-      else if (e.key === 'Escape' && closePop(true)) {
-        // a popover had it
-      } else if (e.key === '?' || (k === 'h' && !e.shiftKey)) showKeys();
+      else if (e.key === '?' || (k === 'h' && !e.shiftKey)) showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id); // another tool would end a shape that is being drawn
       } else if (cls !== null) setClass(cls);

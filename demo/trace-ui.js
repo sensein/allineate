@@ -795,6 +795,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const [k, text] of bases) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
       if (store.edits.length) saved = { ...saved, stale: true }; pinned.clear(); refreshLayers();
     },
+    /** shapes drawn here before a name was given get it (never those of a file or link); how many stand under no name: unsigned() */
+    unsigned: () => store.shapes.filter((s) => drawnOn.has(s.id) && s.author === 'anonymous').length,
+    sign(name) { store.rewrite((e) => (e.shape && !e.loaded && drawnOn.has(e.shape.id) && e.shape.author === 'anonymous' ? { ...e, shape: { ...e.shape, author: name } } : e)); refreshLayers(); },
     fillPolylines: () => track(fillPolylines()), exportJson,
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,

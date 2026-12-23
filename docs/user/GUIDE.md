@@ -283,8 +283,8 @@ or under the image in a tall window.
   or erases it. Untick **Fill** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
   they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
-- **Annotator**, under **More**, is your name or initials. It is stored with each shape and in the files you save.
-  It is kept for this browser tab only, and it is not checked.
+- **Your name or initials** are stored with each shape and in the files you save. The page asks for them once, at the first save. You can
+  leave them empty, and change them under **Project**. They are kept for this browser tab only, and they are not checked.
 
 While you draw, the view keeps its panels, and a point on the button in the corner of the view is a point of your shape. To see
 several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
@@ -319,8 +319,11 @@ called by the middle of the planes that it fills, and its row shows them.
 
 **Results** in the bar names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
 and other labels while you label a gold set. **Stains** has the colors and the brightness of the
-image. **More** holds your name, the export of labels, the outline smoothing and simplification for new shapes,
-**Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
+image. **More** holds the outline smoothing and simplification for new shapes,
+**Fill polylines** (for polylines drawn with Neuroglancer's own tool) and **Clear**. Esc or a press elsewhere closes what you opened from the bar.
+
+**In a small window,** such as a phone, there is no room to draw. Annotate then shows a short message. A larger window, or a turned
+device, brings it back with your shapes and with a shape you had begun. Explore works at every size.
 
 ## 5. Save and reload a project
 
@@ -355,7 +358,7 @@ project file in Python.
 
 ## 6. Export the labels
 
-**Export labels (JSON)** in Annotate (under **Annotator**) first lists what the file records, with an option
+**Export labels (JSON)** (under **Project**, with **Label file, for other programs**) first lists what the file records, with an option
 to omit your current name. Then it downloads `labels-trace-<date>-<time>.json` in the
 [label schema](../labels/SCHEMA.md). It holds:
 
@@ -364,7 +367,7 @@ to omit your current name. Then it downloads `labels-trace-<date>-<time>.json` i
 - the painted labels of each label set;
 - a provenance record and a reference to the volume.
 
-**Load labels** (under **Advanced**) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
+**Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
 the same format.
 
 ## 7. Compare two views

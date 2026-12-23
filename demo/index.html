@@ -117,8 +117,8 @@
   #about::backdrop { background:rgba(0,0,0,.45); }
   #about header { position:sticky; top:0; display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
   #about header h2 { margin:0; font-size:16px; flex:1; } #about-close { width:auto; margin:0; }
-  #leave { width:min(520px, 94vw); padding:14px 18px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font-size:13px; }
-  #leave::backdrop { background:rgba(0,0,0,.45); } #leave h2 { margin:0; font-size:16px; } #leave ul { padding-left:18px; } #leave .row { display:flex; gap:8px; }
+  :is(#leave, #who) { width:min(520px, 94vw); padding:14px 18px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font-size:13px; }
+  :is(#leave, #who)::backdrop { background:rgba(0,0,0,.45); } :is(#leave, #who) h2 { margin:0; font-size:16px; } #leave ul { padding-left:18px; } #who { width:min(380px, 94vw); } #who h2 label { margin:0; font:inherit; color:inherit; } #who input { width:100%; box-sizing:border-box; margin:8px 0 0; padding:7px 9px; font:inherit; font-size:16px; } :is(#leave, #who) .row { display:flex; gap:8px; }
   #about-body { padding:4px 16px 16px; font-size:13px; } #about-body a { color:var(--accent); }
   .about-sec h3 { font-size:14px; margin:16px 0 4px; } .about-sec h4 { font-size:13px; margin:10px 0 2px; }
   .about-list { margin:4px 0; padding-left:18px; } .about-entry { margin:3px 0; } .about-name { font-weight:600; }
@@ -184,7 +184,7 @@
       <div id="trace-edit" hidden>
         <p class="note">Drag a point to move it. Press on the outline to add one.</p>
         <button id="trace-del-vertex" title="Click a point first (Delete)">Delete point</button> <button id="trace-del-shape" title="Shift + Delete">Delete shape</button> <button id="trace-toggle-closed" title="Make a line of a closed shape, or close a line">Open / close</button>
-        <button id="trace-simplify-shape" title="Fewer points, within the distance beside it">Simplify</button> <select id="trace-edit-tol" aria-label="How far Simplify may move the outline"><option value="0.5">half a voxel</option><option value="1" selected>1 voxel</option><option value="2">2 voxels</option><option value="4">4 voxels</option></select>
+        <button id="trace-simplify-shape" title="Fewer points, within the distance beside it">Simplify</button> <label for="trace-edit-tol" title="How far Simplify may move the outline">within</label> <select id="trace-edit-tol"><option value="0.5">half a voxel</option><option value="1" selected>1 voxel</option><option value="2">2 voxels</option><option value="4">4 voxels</option></select>
         <p class="note" id="trace-selection"></p>
       </div>
       <label for="trace-task">Label set</label><select id="trace-task"><option value="tissue">tissue</option><option value="regions" selected>regions</option><option value="layers">layers</option></select>
@@ -229,6 +229,7 @@
   <main><div id="setbar" role="group" aria-label="Views of this slab" hidden></div><iframe id="ng" title="Neuroglancer" allow="fullscreen"></iframe><p id="told" role="status" hidden></p><div id="draft" role="group" aria-label="The shape you are drawing" hidden><button id="draft-finish" type="button" class="primary">Finish</button><button id="draft-back" type="button">Undo point</button><button id="draft-cancel" type="button">Cancel</button></div><p id="imagenote" role="status" hidden><span></span><button type="button">OK</button></p><div id="planebar" hidden><button id="plane-prev" type="button" title="Plane before (Page Up)" aria-label="Plane before">‹</button><input id="plane-at" type="range" min="0" max="0" step="1" value="0" aria-label="Plane"><button id="plane-next" type="button" title="Next plane (Page Down)" aria-label="Next plane">›</button><span id="plane-text"></span><button id="plane-size" type="button" title="Set or correct the pixel size"></button></div><p id="openwait" class="viewmsg" role="status" hidden></p><p id="openfail" class="viewmsg" role="alert" hidden></p></main>
 </div>
 <dialog id="about" aria-labelledby="about-title"><header><h2 id="about-title">About allineate</h2><button id="about-close" type="button">Close</button></header><div id="about-body"><p class="about-note">Loading the credits…</p></div></dialog>
+<dialog id="who" aria-labelledby="who-title"><form method="dialog"><h2 id="who-title"><label for="who-name">Your name or initials</label></h2><input id="who-name" type="text" maxlength="100" autocomplete="off"><p>Kept with the shapes. You can leave it empty.</p><div class="row"><button value="save" class="primary">Save</button><button type="button" id="who-cancel">Cancel</button></div></form></dialog>
 <dialog id="leave" aria-labelledby="leave-title"><h2 id="leave-title">Unsaved work</h2><p id="leave-head"></p><ul id="leave-what"></ul><div class="row"><button id="leave-stay" type="button" autofocus>Stay</button><button id="leave-go" type="button">Go on without it</button></div></dialog>
 <script type="module" src="about.js"></script>
 </body>
