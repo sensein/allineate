@@ -149,7 +149,7 @@ try {
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); const w = await views(page); seen.push(right(w) ? names(w) : 'wrong image'); }
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
   check('F steps through the stains and round', new Set(seen).size === 3 && seen[0] === seen[3], seen.join(' > ')); await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
