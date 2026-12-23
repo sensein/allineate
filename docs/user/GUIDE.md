@@ -155,6 +155,50 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 | see every key and mouse binding | `h` |
 | Explore: full panel, thumbnails only, closed | `t` |
 
+### Compare stains and sections
+
+Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Annotate
+and in Compare. You can draw in every view.
+
+![Four views of made-up sections: three stains of one section and a neighboring section, aligned by hand. A shape drawn on the Nissl
+image is an outline in the others.](img/compare-images.jpg)
+
+- **Next stain** (`F`) shows the next image of the same section at the same place and zoom. `Shift+F` goes back. The other stains
+  are loaded ahead. When one is not ready, the image before stays until it is, for up to half a minute.
+- **Views** `1` to `4` puts images side by side. Choose the image of a view in its header: any stain, any section. The header says
+  what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
+  is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
+  the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
+  The bar, `F`, the wheel and Page Up and Page Down work on it.
+- The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
+  other views. **Let go** moves a view alone, and **Link again** brings it back.
+- **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
+  asks. Each view then has its own scale bar. Lengths in label files count pixels. When you
+  type one size for all later, the alignment is removed, because it was made for the sizes before.
+- While you draw a shape, no view shows another image. Finish the shape (Enter) or cancel it (Esc) first.
+- A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
+  section when you flip. **Outlines of other images** turns this off.
+
+**Align two images.** Without an alignment, images lie center on center, and the line above the view says "not aligned". Press
+**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
+
+- **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
+  and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.
+- Click a place in one image, then the same place in the other. The page says what comes next. The point lands where you press, also
+  when the finger drifts. Two or three pairs are enough, far apart. Three pairs also tell whether an image is mirrored.
+- Drag a point to correct it. Click it and press Delete to remove it with its partner. **Undo** takes back the last step.
+- **Use these points** turns the image and links both again. The page says how well the points fit. The size stays as it is unless you
+  tick **Also change the size**.
+- **Rough fit** lays the outline of the tissue on that of the other image. It is a start, so that both look alike before you match
+  points. The view then says "roughly aligned by outline". It needs images that show the whole section.
+- **Drag and turn:** drag the image, type the turn in degrees, or use the buttons. **Mirror** flips it left to right.
+- **Done** keeps the alignment. **Cancel** brings back the one from before. Points that you did not use are asked about first.
+
+An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
+then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only
+follow a shift, a turn, a mirror and one size: torn or stretched sections fit in one place at a time.
+
 ## 4. Draw and label regions (Annotate)
 
 Click **Annotate** in the top bar (or on the sample's panel). The viewer shows one large plane, with the tools on the left,
@@ -263,10 +307,13 @@ the same format.
 
 ## 7. Compare two views
 
-**Compare** shows two sets of layers side by side, A on the left and B on the right, linked by position, zoom and plane
+**Compare** shows two sets of layers of one sample side by side, A on the left and B on the right, linked by position, zoom and plane
 orientation.
 
 ![Compare with the preset "Two stains of the same slab": YO on the left, NN on the right.](img/compare.jpg)
+
+For a stack of images from **Open data**, Compare shows two images instead. See
+[Compare stains and sections](#compare-stains-and-sections).
 
 - A **preset** fills both sides at once: *Model output vs your labels*, *Two stains of the same slab* or *Two models*.
   A preset you cannot use yet is grayed out and says what it needs (for example a model result, or your labels).
@@ -359,6 +406,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
+| Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
 | OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 

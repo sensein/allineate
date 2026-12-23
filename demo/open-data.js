@@ -55,6 +55,19 @@ var WORKER = {
 };
 
 // packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/readers/src/types.ts
@@ -87,7 +100,7 @@ var ImageHandle = class {
   window(z) {
     return this.reader.call({ op: "window", image: this.image, z });
   }
-  /** the plane on screen: it is decoded first */
+  /** the planes on screen, or soon, in the order they matter: they are decoded first */
   look(z) {
     void this.reader.call({ op: "look", image: this.image, z }).catch(() => {
     });
@@ -337,6 +350,10 @@ var SideFiles = class {
     return inParts(paths, 6, (p) => this.of(p, signal).catch(() => null));
   }
 };
+function ownPixel(s) {
+  const [, y, x] = s?.voxel ?? [];
+  return x && y && Math.abs(x - y) <= 1e-3 * x ? { pixel: x } : {};
+}
 function together(side) {
   const same = (a) => {
     const v = side.map((s) => s?.voxel[a] ?? null);
@@ -537,7 +554,12 @@ var DandiCollection = class {
     const planes = got.map(({ item: g }, k) => {
       const contrast = str(g.props.contrast ?? side[k]?.contrast ?? "", 80);
       const section = str(g.props.sample ?? "", 80);
-      return { name: g.name, ...section ? { section, from: "stated" } : {}, ...contrast ? { contrast } : {} };
+      return {
+        name: g.name,
+        ...section ? { section, from: "stated" } : {},
+        ...contrast ? { contrast } : {},
+        ...ownPixel(side[k])
+      };
     });
     return { files, planes, ...together(side) };
   }
@@ -706,6 +728,11 @@ function h(tag, props = {}, ...kids) {
   for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
   return el;
 }
+var isTyping = (t) => {
+  const el = t;
+  if (!el || typeof el.tagName !== "string") return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true;
+};
 
 // packages/app/src/numbers.ts
 var positive = (text3) => {
@@ -1031,7 +1058,8 @@ var FolderCollection = class {
       return {
         name: i.name,
         ...section !== void 0 ? { section: String(section), from: i.props.sample !== void 0 ? "stated" : "assumed" } : {},
-        ...contrast !== void 0 ? { contrast: String(contrast) } : {}
+        ...contrast !== void 0 ? { contrast: String(contrast) } : {},
+        ...ownPixel(side[k])
       };
     });
     return { files, local, planes, ...together(side) };
@@ -1135,10 +1163,52 @@ async function keepFolder(f) {
   for (const old of (await keptFolders()).slice(KEPT)) await forgetFolder(old.key);
 }
 
+// packages/app/src/compare/align.ts
+var withAligns = (planes, al) => planes.map((p, i) => {
+  if (JSON.stringify(p.align) === JSON.stringify(al[i])) return p;
+  const next = { ...p };
+  delete next.align;
+  if (al[i]) next.align = al[i];
+  return next;
+});
+function rescaled(was, now) {
+  if (!was.planes || !now.planes) return now;
+  const sizes = (v) => v.planes.map((p) => p.pixel ?? null).join();
+  if (sizes(was) !== sizes(now)) return { ...now, planes: withAligns(now.planes, []) };
+  const f = was.planes.some((p) => p.pixel !== void 0) ? 1 : (now.voxel[2] ?? 1) / (was.voxel[2] ?? 1);
+  if (f === 1) return now;
+  return { ...now, planes: now.planes.map((p) => p.align ? { ...p, align: { ...p.align, x: p.align.x * f, y: p.align.y * f } } : p) };
+}
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
+
 // packages/app/src/image-spec.ts
 var SPEC_FILES = 5e3;
 function specOf(v) {
-  const planes = v.planes?.map(({ section, contrast, position, from, error }) => ({ section, contrast, position, from, error }));
+  const planes = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
+    section,
+    contrast,
+    position,
+    from,
+    error,
+    pixel,
+    align
+  }));
   return {
     v: 1,
     id: v.id,
@@ -1193,7 +1263,15 @@ function readSpec(x) {
   const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
     const o = isObj(q) ? q : {};
     const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
-    return { section: text(o.section, 80), contrast: text(o.contrast, 80), position: num(o.position), error: num(o.error), from };
+    return {
+      section: text(o.section, 80),
+      contrast: text(o.contrast, 80),
+      position: num(o.position),
+      error: num(o.error),
+      from,
+      pixel: size(o.pixel) ?? void 0,
+      align: readAlign(o.align)
+    };
   }) : void 0;
   return {
     v: 1,
@@ -1252,6 +1330,8 @@ function describe(read, said2) {
     const q = said2.planes?.length === read.size[0] ? said2.planes[z] : said2.planes?.length === 1 ? { ...said2.planes[0], position: void 0, name: void 0 } : void 0;
     const o = own?.orientation;
     const p = { ...own, ...q, name: own?.name ?? q?.name, orientation: o, size: own?.size };
+    const one = (said2.voxel ?? read.voxel)[2] !== null || read.size[0] === 1;
+    p.pixel = one ? void 0 : q?.pixel ?? own?.pixel;
     return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== void 0));
   });
   const known = planes.some((p) => Object.keys(p).length);
@@ -1403,8 +1483,215 @@ function knownPixel(k, assets, planes) {
   if (!a || !all.every((p) => p)) return null;
   const across = all.map((p) => p.um[1]);
   const [lo, hi] = [Math.min(...across), Math.max(...across)];
-  if (hi / lo > 1.005) return { differ: `${+lo.toPrecision(3)} to ${+hi.toPrecision(3)} µm` };
+  if (hi / lo > 1.005)
+    return {
+      differ: `${+lo.toPrecision(3)} to ${+hi.toPrecision(3)} µm`,
+      each: all.map((p) => Math.abs(p.um[0] - p.um[1]) <= 5e-3 * p.um[1] ? { pixel: p.um[1] } : {})
+    };
   return a;
+}
+
+// packages/app/src/compare/bar.ts
+var LINKED = 'Views are linked: they move and zoom together. "Let go" on a view moves it alone.';
+var length = (v, sized) => !sized ? `${+v.toPrecision(2)} pixels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
+var SCROLL = "Scroll or Space and drag moves an image, pinch or Ctrl and scroll zooms.";
+function installCompareBar(o) {
+  const api = () => {
+    const v = o.views();
+    return v?.on ? v : null;
+  };
+  const button = (text3, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text3);
+  const counts = [1, 2, 3, 4].map((n) => {
+    const b = button(String(n), `cmp-${n}`, n === 1 ? "One image" : `${n} images side by side`, () => api()?.setCount(n));
+    b.setAttribute("aria-label", n === 1 ? "One view" : `${n} views`);
+    return b;
+  });
+  const flip = button("Next stain (F)", "cmp-flip", "", () => void api()?.flip(1));
+  const alignButton = button("Align…", "cmp-align-open", "Lay the image of the active view on another one", () => openAlign());
+  const outlines = h("input", {
+    type: "checkbox",
+    id: "cmp-outlines",
+    checked: true,
+    onchange: () => api()?.setOutlines(outlines.checked)
+  });
+  const group = h(
+    "div",
+    { id: "cmp-bar", role: "group", "aria-label": "Compare images" },
+    h("span", { id: "cmp-counts", role: "group", "aria-label": "Views" }, "Views ", ...counts),
+    flip,
+    alignButton,
+    h(
+      "label",
+      { className: "check", title: "Shapes of the other images, dashed, where they lie on this one" },
+      outlines,
+      "Outlines of other images"
+    )
+  );
+  const what = h("b", { id: "cmp-what" });
+  const say = h("span", { id: "cmp-say", role: "status" });
+  const how = h("span", { id: "cmp-how" });
+  const way = (k, text3) => {
+    const r = h("input", { type: "radio", name: "cmp-way", id: `cmp-way-${k}`, onchange: () => api()?.align.way(k) });
+    return { r, label: h("label", { className: "check" }, r, text3) };
+  };
+  const points = way("points", "Match points");
+  const move = way("move", "Drag and turn");
+  const rough = button(
+    "Rough fit",
+    "cmp-rough",
+    "Lays the outline of the tissue on that of the other image, as a start",
+    () => void guess()
+  );
+  async function guess() {
+    rough.disabled = true;
+    told = "";
+    try {
+      if (!await api()?.align.rough())
+        told = "No rough fit: the outlines of the tissue are not alike, or the tissue is cut off. Match points instead.";
+    } catch (e) {
+      told = `No rough fit: ${e.message}.`;
+    }
+    rough.disabled = false;
+    refresh();
+  }
+  const turn = h("input", { type: "text", inputMode: "decimal", id: "cmp-turn", "aria-label": "Turned by, in degrees" });
+  turn.onchange = () => {
+    const t = turn.value.trim().replace(",", ".").replace("−", "-");
+    const v = Number(t);
+    if (!t || !Number.isFinite(v) || twoWays(turn.value)) return void (say.textContent = "The turn is not a number of degrees.");
+    api()?.align.turnTo(v);
+  };
+  const by = (deg) => button(`${deg > 0 ? "+" : "−"}${Math.abs(deg)}°`, `cmp-turn${deg}`, `Turn ${deg > 0 ? "right" : "left"}`, () => api()?.align.turn(deg));
+  const byHand = h(
+    "span",
+    { id: "cmp-hand", className: "cmp-row" },
+    "Turned ",
+    turn,
+    "° ",
+    by(-90),
+    by(-1),
+    by(1),
+    by(90),
+    button("Mirror", "cmp-mirror", "Mirror left to right", () => api()?.align.mirror())
+  );
+  const stretch = h("input", { type: "checkbox", id: "cmp-stretch", onchange: () => api()?.align.stretch(stretch.checked) });
+  const use = button("Use these points", "cmp-use", "", () => {
+    const v = api();
+    const a = v?.info().align;
+    const f = v?.align.usePoints();
+    if (f && a) told = `Aligned, and linked again. ${fits(f, a)} Look around. Undo brings the points back.`;
+    refresh();
+  });
+  use.className = "primary";
+  const drop = button("Remove point", "cmp-remove", "The chosen point and its partner (Delete)", () => api()?.align.removePoint());
+  const byPoints = h(
+    "span",
+    { id: "cmp-points", className: "cmp-row" },
+    use,
+    drop,
+    h("label", { className: "check", title: "Off: the image is only moved and turned" }, stretch, "Also change the size")
+  );
+  const undo = button("Undo", "cmp-undo", "The last point, or the last change (Ctrl+Z)", () => {
+    told = "";
+    api()?.align.undo();
+  });
+  const reset = button("Remove alignment", "cmp-reset", "Link this image by center and size again", () => api()?.align.reset());
+  const cancel = button("Cancel", "cmp-cancel", "The alignment as it was before", () => api()?.align.cancel());
+  const done = button("Done", "cmp-done", "Keep the alignment", () => api()?.align.stop());
+  const yes = button("Drop the points", "cmp-drop", "", () => api()?.align.answer(true));
+  const no = button("Go on matching", "cmp-keep", "Esc", () => api()?.align.answer(false));
+  no.className = "primary";
+  const question = h("span", { id: "cmp-question", className: "cmp-row" }, yes, no);
+  const tools = h("span", { className: "cmp-row" }, points.label, move.label, rough, byPoints, byHand, undo, reset, cancel, done);
+  const panel = h(
+    "div",
+    { id: "cmp-align", hidden: true, role: "group", "aria-label": "Align by hand" },
+    h("div", { className: "cmp-line" }, say, question),
+    tools,
+    h("div", { className: "cmp-line" }, what, how)
+  );
+  o.bar.append(group, panel);
+  let note = { text: "", views: "" };
+  let told = "";
+  const shown = (i) => i.views.map((v) => v.plane).join();
+  function openAlign() {
+    const v = api();
+    if (!v) return;
+    note = { text: "", views: "" };
+    told = "";
+    let i = v.info();
+    if (i.views.length < 2) {
+      v.setCount(2);
+      i = v.info();
+      if (i.views.length < 2) return refresh();
+    }
+    const own = i.active === 0 ? 1 : i.active;
+    if (!v.align.start(own, 0) && i.views[own].plane === i.views[0].plane)
+      note = { text: "Both views show the same image. Choose another one in one of them.", views: shown(i) };
+    refresh();
+  }
+  const fits = (f, a) => `The points fit within ${length(f.worst, a.sized)}${f.mirror ? ", with the image mirrored" : ""}${a.stretch ? `, size x ${+f.scale.toPrecision(4)}` : ""}.`;
+  function step(a) {
+    const { view, number, full } = a.next;
+    if (view !== null) return `Point ${number}: now click the same place in the ${a.where[view === a.view ? 0 : 1]} image.`;
+    if (number === 1) return "Point 1: click a place that you find in both images. Then click the same place in the other image.";
+    if (number === 2) return "One pair is placed. Point 2: click another place, far from the first.";
+    if (!a.fit) return "These points do not say how the image lies. Take places far apart.";
+    const more = full ? "" : number === 3 ? " A third pair shows how good that is." : " You can add another pair.";
+    return `${fits(a.fit, a)} Press "Use these points".${more}`;
+  }
+  function refresh(i = api()?.info()) {
+    group.hidden = !i;
+    if (i && note.views !== shown(i)) note = { text: "", views: "" };
+    const a = i?.align;
+    panel.hidden = !a && !note.text;
+    o.bar.classList.toggle("aligning", !!a);
+    if (!i) return;
+    counts.forEach((b, k) => b.setAttribute("aria-pressed", String(i.views.length === k + 1)));
+    flip.disabled = i.stains < 2;
+    flip.title = i.stains < 2 ? "No other image of this section is known. Give the sections under the pixel size." : "The next stain of this section, at the same place. Shift+F: the one before";
+    outlines.checked = i.outlines;
+    counts[1].title = `2 images side by side. ${LINKED}`;
+    tools.hidden = !a;
+    question.hidden = !a?.asks;
+    if (!a) return void ([what.textContent, how.textContent, say.textContent] = ["", "", note.text]);
+    what.textContent = `${i.views[a.view].name} (${a.where[0]}) on ${i.views[a.on].name} (${a.where[1]})`;
+    move.r.checked = a.way === "move";
+    points.r.checked = a.way === "points";
+    byHand.hidden = a.way === "points";
+    byPoints.hidden = a.way !== "points";
+    if (turn.ownerDocument.activeElement !== turn) turn.value = String(+a.turn.toFixed(2));
+    stretch.checked = a.stretch;
+    use.disabled = !a.fit;
+    drop.disabled = a.picked === null;
+    undo.disabled = !a.canUndo;
+    reset.disabled = !a.together;
+    if (a.way === "points" && a.points[0] + a.points[1]) told = "";
+    const placed = Math.max(...a.points);
+    const hint = api()?.hint();
+    if (a.asks)
+      say.textContent = `${placed === 1 ? "A point is" : `${placed} points are`} placed but not used. End without ${placed === 1 ? "it" : "them"}?`;
+    else if (hint || told) say.textContent = hint || told;
+    else if (a.way === "points") say.textContent = step(a);
+    else
+      say.textContent = `Drag the ${a.where[0]} image to move it alone. The other one stays; drag it to move both.${a.mirror ? " Mirrored." : ""}`;
+    how.textContent = a.way === "points" ? `${SCROLL} Z zooms in at the mouse and back. Drag a point to correct it.` : `${SCROLL} The image turns about the middle of the view.`;
+  }
+  function onKey(e) {
+    const v = api();
+    const t = e.target;
+    if (!v || o.bar.ownerDocument.querySelector("dialog[open]")) return;
+    if (isTyping(t) && !/^(checkbox|radio|range)$/.test(t.type)) return;
+    if (v.alignKey(e)) refresh();
+    else if (e.type === "keydown" && e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!e.repeat) void v.flip(e.shiftKey ? -1 : 1);
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  for (const type of ["keydown", "keyup"]) o.bar.ownerDocument.addEventListener(type, onKey, true);
+  refresh();
+  return { refresh: () => refresh(), onKey, openAlign };
 }
 
 // packages/app/src/open-data.ts
@@ -1999,11 +2286,21 @@ function installOpenData(o) {
       if (k && "um" in k) {
         [voxel[1], voxel[2]] = k.um;
         from = `Not in the file: ${k.how}.`;
-      } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
+      }
+      const each = k && "each" in k ? k.each : [];
       const planes = withFacts(
-        r.planes,
+        list3.map((_, i) => {
+          const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
+          return { ...r.planes[i], ...pixel !== void 0 ? { pixel } : {} };
+        }),
         list3.map((i) => said2.get(i.id))
       );
+      const sizes = voxel[2] === null && list3.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
+      if (sizes.length) {
+        const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)].map((v2) => +v2.toPrecision(3));
+        const few = sizes.length < list3.length ? `${sizes.length} of the ${list3.length} images give their pixel size` : "The images have their own pixel sizes";
+        from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
+      }
       const info = describe(im.info, { voxel, planes });
       if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = "thickness" in r ? r.thickness : void 0;
@@ -2052,8 +2349,9 @@ function installOpenData(o) {
     const open2 = h("button", { type: "submit", id: "od-ok", className: "od-primary" });
     const label2 = () => {
       const known_ = positive(px.value) !== null;
-      open2.textContent = known2.again ? "Use this" : known_ ? "Open" : "Open in pixels";
-      state.textContent = known_ ? "" : "Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.";
+      const own = info.planes?.some((p) => p.pixel !== void 0);
+      open2.textContent = known2.again ? "Use this" : known_ || own ? "Open" : "Open in pixels";
+      state.textContent = known_ ? own ? "This replaces the size of each image." : "" : own ? "Lengths in label files count pixels, because the images differ. The project file holds the size of each." : "Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.";
     };
     const state = h("p", { className: "od-note", id: "od-pxstate" });
     px.oninput = label2;
@@ -2346,9 +2644,11 @@ function installOpenData(o) {
 }
 export {
   describe,
+  installCompareBar,
   installOpenData,
   planePath,
   planeText,
   readSpec,
+  rescaled,
   specOf
 };
