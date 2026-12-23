@@ -8,6 +8,7 @@ import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parse
 import { knownPixel, readKnown } from '../src/known.js';
 import { describe as describeImage, filesOfSpec, planeText, readSpec, renamedPlanes, specOf, type SpecAsset } from '../src/image-spec.js';
 import { positive, twoWays } from '../src/numbers.js';
+import { costText } from '../src/open-data.js';
 import { folderOf } from '../src/side-files.js';
 import { ownImage } from '../src/own-image.js';
 
@@ -31,6 +32,16 @@ describe('what a person pastes', () => {
       dandiset: '000108',
       version: 'draft',
     });
+    const z = `https://dandiarchive.s3.amazonaws.com/zarr/${id('a')}/`;
+    for (const t of [z, `zarr://${z}`, z.slice(0, -1)]) expect(parseTarget(t)).toEqual({ zarr: id('a') });
+    // a plus in a name is a plus, and a place inside a Zarr is the Zarr
+    expect(parseTarget('https://dandiarchive.org/dandiset/001278/draft/files?location=a/s+b%2Bc_X.ome.zarr/0/&page=1')).toEqual({
+      dandiset: '001278',
+      version: 'draft',
+      path: 'a/s+b+c_X.ome.zarr',
+    });
+    expect(parseTarget('dandi:001278/a/b+c.ome.zarr/0')).toEqual({ dandiset: '001278', path: 'a/b+c.ome.zarr' });
+    expect(parseTarget('001278/draft/a/x.tif')).toEqual({ dandiset: '001278', version: 'draft', path: 'a/x.tif' });
     for (const t of ['', '108', 'hello', 'https://example.org/dandiset/000108', 'javascript:alert(1)', 'file:///x.tif'])
       expect(parseTarget(t)).toBeNull();
   });
@@ -342,4 +353,79 @@ describe('the view of a link next to the image it names', () => {
     expect([r.state.dimensions, r.state.position]).toEqual([undefined, undefined]);
     expect(ownImage(null, own)).toEqual({ state: { layers: [] }, say: '' });
   });
+});
+
+describe('OME-Zarr of the archive', () => {
+  const zarr = {
+    asset_id: id('a'),
+    zarr: id('b'),
+    blob: null,
+    path: 'x/sub-1_XPCT.ome.zarr',
+    size: 5e11,
+    modified: '2026-01-02T00:00:00Z',
+  };
+  const sum = `${'c'.repeat(32)}-11--500`;
+  const get: Get = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith(`/zarr/${id('b')}/`)) return { name: zarr.path, dandiset: '000001' };
+    if (u.pathname.endsWith('/info/')) return { ...zarr, metadata: { digest: { 'dandi:dandi-zarr-checksum': sum } } };
+    if (u.pathname.endsWith('/dandisets/000001/')) return { embargo_status: 'OPEN', draft_version: { version: 'draft' } };
+    if (u.pathname.endsWith('/assets/')) return { count: 1, next: null, results: u.searchParams.get('path') ? [zarr] : [] };
+    return { name: 'x' };
+  };
+  it('is one item, with the checksum of all its files', async () => {
+    const { item, digest } = await assetOf(id('a'), get);
+    expect(item).toMatchObject({
+      kind: 'zarr',
+      url: `https://dandiarchive.s3.amazonaws.com/zarr/${id('b')}/`,
+      props: { format: 'OME-Zarr' },
+    });
+    expect(digest).toBe(`dandi-zarr:${sum}`);
+  });
+  it('without a checksum it is not opened: nobody could tell later whether it changed', async () => {
+    const odd: Get = async (url) =>
+      url.includes('/info/') ? { ...zarr, metadata: { digest: { 'dandi:dandi-zarr-checksum': 'x' } } } : get(url);
+    await expect(assetOf(id('a'), odd)).rejects.toThrow(/no checksum/);
+  });
+  it('is found by its address in the storage', async () => {
+    expect((await openTarget({ zarr: id('b') }, get)).item).toMatchObject({ id: id('a'), path: zarr.path });
+  });
+});
+describe('files that are loaded whole', () => {
+  const f = (size: number, url = 'https://dandiarchive.s3.amazonaws.com/blobs/x') => ({ name: 'x.tif', size, digest: '', url });
+  it('say what they cost from 20 MB on; OME-Zarr and files on the computer do not', () => {
+    expect(costText([f(1e6)])).toBe('');
+    expect(costText([f(97e6)])).toBe('This file is 97 MB and is loaded as a whole. OME-Zarr loads only what is on the screen.');
+    expect(costText([f(15e6), f(15e6)])).toMatch(/^These 2 files are 30 MB together\./);
+    expect(costText([f(5e11, `https://dandiarchive.s3.amazonaws.com/zarr/${id('b')}/`)])).toBe('');
+    expect(costText([{ ...f(97e6), local: { folder: 'a', path: 'b' } }])).toBe('');
+  });
+});
+it('a link to an image with a layer per channel: each layer is the page’s own, one that is missing is hidden', () => {
+  const src = { url: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id('b')}/` };
+  const layer = (name: string, c: number, more = {}) => ({
+    type: 'image',
+    name,
+    source: src,
+    localPosition: [c + 0.5],
+    localDimensions: {},
+    ...more,
+  });
+  const own = { dimensions: {}, layers: [layer('image', 0), layer('image, channel 2', 1)] };
+  const r = ownImage({ layers: [layer('image', 7, { opacity: 0.3 })] }, own);
+  expect(r.say).toBe('');
+  expect(r.state.layers).toEqual([layer('image', 0, { opacity: 0.3 }), layer('image, channel 2', 1, { visible: false })]);
+});
+
+it('the facts of a volume of many planes are said once in a link, and hold for every plane again', () => {
+  const file = { name: 'x', size: 1, digest: '', dandi: { dandiset: '000001', version: 'draft', asset: id('a'), path: 'x' } };
+  const v = {
+    ...{ id: `f${'1'.repeat(64)}`, name: 'x', size: [900, 5, 5], voxel: [1, 1, 1], shape: 'volume', files: [file], options: {}, notes: [] },
+    planes: Array.from({ length: 900 }, () => ({ section: 'block' })),
+  } as unknown as VolumeInfo;
+  const s = readSpec(JSON.parse(JSON.stringify(specOf(v))));
+  expect(s.planes).toHaveLength(1);
+  const again = describeImage({ ...v, planes: undefined } as unknown as VolumeInfo, s);
+  expect(again.planes).toHaveLength(900);
+  expect(again.planes![899]!.section).toBe('block');
 });

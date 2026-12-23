@@ -45,7 +45,7 @@ minified, measured on 22 December 2026. None uses `eval`, so the policy of the p
 | PNG, and Deflate in TIFF | fflate 0.8.4, own PNG reader | 9 KB (4) | MIT | keeps 16 bit; the browser's decoder gives 8; unpacks no more than the pixels need |
 | JPEG | jpeg-js 0.4.4 | 21 KB (9) | BSD-3 | the same values in every browser, which a canvas does not promise; slower |
 | NIfTI | nifti-reader-js 0.8.1 | 33 KB (9) | MIT | later |
-| Zarr v2 and v3, shards | zarrita 0.7.7 | 46 KB (codecs on demand) | MIT | later; for tools and models. Neuroglancer reads the link itself |
+| OME-Zarr 0.4 to 0.6, Zarr v2 and v3, shards | none | 0 | | Neuroglancer reads the values; `omezarr.ts` reads only the metadata. A reader for models (such as zarrita 0.7.7, 46 KB) can come later |
 
 Size caps apply before decoding: files, planes, pixels per plane, decoded bytes, and memory for the cache. Compressed data are
 unpacked up to the size of the image and no further. A worker that no longer answers is ended after 60 seconds, with a message.
@@ -78,6 +78,27 @@ physical units are worked out again with the new size.
 
 **Sizes.** The archive answers range requests, so of a TIFF only the needed parts are read. PNG and JPEG files are loaded
 whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page says which limit was met.
+
+## OME-Zarr (#242)
+
+**Neuroglancer reads OME-Zarr itself.** Nothing is decoded by our code or served through the service worker, so shards, codecs
+(JPEG XL too), levels and the memory limit are Neuroglancer's, and only the parts on the screen are loaded. The other way, through the
+virtual volume of the whole-file images, would decode every chunk twice and need our own codecs.
+
+- **Metadata.** `packages/readers/src/omezarr.ts` reads axes, sizes, levels and transforms of 0.4 (Zarr v2), 0.5 and 0.6 (v3). It
+  follows Neuroglancer's reading of the same file. What Neuroglancer would refuse is refused here, in words.
+- **The image's own pixels.** `packages/core/src/zarrimage.ts` writes the source of the layer with a transform that takes the stated place
+  away: the view counts voxels of level 0, and voxel *i* covers *i* to *i + 1*, as for every opened image. Outlines, label grids and fills
+  therefore need no change. Labels use the levels of the file, whose factors need not be whole numbers.
+- **Identity.** The id is made from the archive's checksum of the whole Zarr. A link or project file names the asset. The layer source in
+  it is never used: the page writes its own.
+- **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
+  comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
+  layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.
+- **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
+  request tells why data cannot be read.
+- **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not
+  read these images yet.
 
 ## A folder on the computer
 
@@ -155,6 +176,10 @@ priority, so they come after what is on screen. As many stains are loaded ahead 
 
 | Dandiset | What |
 |---|---|
+| 001278 | HiP-CT of human brain, OME-Zarr 0.5 (an example in the dialog) |
+| 000108 | MRI of a human brain, OME-Zarr 0.6, 32-bit float (an example in the dialog) |
+| 001246 | one block of cortex in three contrasts, OCT, OME-Zarr 0.4 (an example in the dialog) |
+| 001875 | color images of nerves, OME-Zarr 0.4 with channels apart, no pixel size |
 | 000108 | 110 photos of slabs, JPEG, most turned by the camera |
 | 001345, 001353 | fluorescence sections of mouse brain, TIFF, with `PixelSize` and `SliceThickness` |
 | 001630 | bright-field nerve sections, TIFF |
