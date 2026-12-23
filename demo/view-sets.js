@@ -327,6 +327,44 @@ function slabBeside(p, here, there, role, layer, url) {
 }
 
 // packages/app/src/modes/state.ts
+var TOOLS = [
+  { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
+  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" },
+  { name: "Edit", id: "edit", key: "e", how: "click a shape; drag its points, press on the outline to add one" }
+];
+var KEY_LIST = [
+  { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
+  {
+    title: "While you draw",
+    keys: [
+      ["Enter", "finish the shape"],
+      ["Backspace", "take back the last point"],
+      ["Esc", "cancel the shape"],
+      ["1 to 9", "choose a class"],
+      ["A or S", "add, or subtract"]
+    ]
+  },
+  {
+    title: "Changes",
+    keys: [
+      ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
+      ["Delete", "Edit: delete the chosen point; with Shift: the shape"],
+      ["Ctrl or Cmd + S", "save the project"]
+    ]
+  },
+  {
+    title: "The image",
+    keys: [
+      ["Space + drag", "move it, with any tool; so does the middle button"],
+      ["Ctrl + wheel", "zoom (or pinch)"],
+      ["Wheel or , .", "next plane, plane before"],
+      ["M", "hide or show model results"],
+      ["I", "even illumination on or off"]
+    ]
+  }
+];
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);

@@ -73,7 +73,7 @@ check('Annotate: one x-y panel, layer panel hidden, frame not reloaded', (await 
 check('Annotate: palette, stroke, reference, blind, plane navigator shown; model menu and Python hidden',
   await visible('#hw-palette .hw-cls') && await visible('#hw-add') && await visible('#hw-blind') && await visible('#hw-planenav') && await visible('#trace-undo')
   && !(await visible('#model')) && !(await visible('#pycode')));
-check('Annotate: the planned tools are shown disabled with a hint', await page.$$eval('#hw-rail button[disabled]', (b) => b.length === 4 && b.every((x) => /planned \(#21\)/.test(x.title))));
+check('Annotate: only tools that work are shown, each with its key in its tip', await page.$$eval('#hw-rail button[data-tool]', (b) => b.length === 5 && b.every((x) => !x.disabled && /\([VDPLE]\)/.test(x.title))));
 check('Annotate: freehand is on (trace mode)', await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000));
 check('Annotate: the label picker (#148) and the regions list (#149) are in its panel, About in the top bar',
   await visible('#trace-label-q') && await visible('#trace-label-current') && await visible('#regionspanel #regions-list') && await visible('#bn-about')

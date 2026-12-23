@@ -118,8 +118,8 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents | ~11.5 min |
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~11 min |
-| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane | ~12 min |
-| 8 | open_zarr, front, explore, slab_mri, fill_wait | ~13 min |
+| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane | ~16 min |
+| 8 | open_zarr, front, explore, slab_mri, fill_wait, zoom_out | ~14 min |
 
 The longest shard, runtime, sets the length of a run: about 15 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard

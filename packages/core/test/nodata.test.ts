@@ -2,7 +2,7 @@
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Slab, Zarr, lacking } from '@legacy/zarr.js';
+import { LINE, Slab, Zarr, lacking } from '@legacy/zarr.js';
 import { fovNorm } from '@legacy/nd/nd-seg.js';
 
 /** a zarr id of the right form (zarr.js takes DANDI zarr ids only, issue #69): `u('a')` -> 00000000-0000-0000-0000-00000000000a */
@@ -171,7 +171,7 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
       ctl = new AbortController();
     const p = z.chunk(0, 0, 0, 0, ctl.signal);
     await new Promise((r) => setTimeout(r, 20));
-    expect(z.lim.run).toBe(0); // sleeping outside the limiter
+    expect(LINE.run).toBe(0); // sleeping outside the limiter
     ctl.abort();
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
     expect(z.inflight.size).toBe(0);
