@@ -304,7 +304,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (on) byId('proj-save')?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
-  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  // with a review link the page shows the review alone (#288); its name leads to everything else
+  const showGuest = (on: boolean) => {
+    if (on) document.body.dataset.hwGuest = '1';
+    else delete document.body.dataset.hwGuest;
+  };
+  const whole = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-whole',
+      title: 'Show the whole page; the review stays open',
+      onclick: () => {
+        structures.whole();
+        showGuest(false);
+        ngResize();
+      },
+    },
+    'allineate',
+  );
+  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), whole, switcher, dataLine, status);
   const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
   if (even) top.append(even);
   if (copy) {
@@ -664,12 +683,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     hash: location.hash,
     onChange: (open) => {
       document.body.dataset.hwReview = open ? 'set' : 'queue';
+      if (!open) showGuest(false);
       if (open && session.mode !== 'review') setMode('review');
       ngResize();
     },
   });
   app.append(structures.left, structures.right, structures.below, structures.card, structures.sign);
   document.body.dataset.hwReview = structures.pending ? 'set' : 'queue';
+  showGuest(structures.guest);
   if (structures.pending) session.mode = 'review';
 
   // ------------------------------------------------------------ Review: the queue of views

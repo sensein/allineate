@@ -3106,6 +3106,7 @@ function whereText(name, f, all) {
 
 // packages/app/src/structures/panel.ts
 var OPEN_KEY = "hw-review-set";
+var GUEST_KEY = "hw-review-guest";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
 var STAIN_NAMES = { YO: "nuclei", NN: "neurons", LEC: "vessels", NPY: "NPY", SST: "SST", CR: "calretinin" };
@@ -3312,7 +3313,7 @@ function installStructures(o) {
   });
   const results = h("ul", { id: "hw-term-list" });
   const termSay = h("p", { className: "note", id: "hw-term-say" });
-  const corrected = h("p", { id: "hw-term-chosen" });
+  const corrected = h("p", { id: "hw-term-chosen", tabIndex: -1 });
   const nameBox = h(
     "div",
     { id: "hw-term", hidden: true },
@@ -3413,7 +3414,7 @@ function installStructures(o) {
     { className: "hw-seg", role: "group", "aria-label": "Zoom" },
     zoomBtn("hw-zoom-out", "−", "Zoom out (or Ctrl and the wheel)", () => zoom(1.6)),
     zoomBtn("hw-zoom-in", "+", "Zoom in (or Ctrl and the wheel)", () => zoom(1 / 1.6)),
-    zoomBtn("hw-zoom-structure", "Structure", "Back to the structure", () => void lookAt("structure"), "F"),
+    zoomBtn("hw-zoom-structure", "Structure", "Back to the structure", () => void lookAt("structure"), "B"),
     zoomBtn("hw-zoom-place", "Surroundings", "The structure with what is around it", () => void lookAt("place")),
     zoomBtn("hw-zoom-all", "Whole image", "The whole image, to see where you are", () => void lookAt("all"), "Z")
   );
@@ -3524,7 +3525,7 @@ function installStructures(o) {
           ["Drag", "move the image"],
           ["Wheel", "go through the planes"],
           ["Ctrl + wheel", "zoom, down to single cells"],
-          ["S", "next stain"],
+          ["F", "next stain"],
           ["Space", "hide and show the outlines"],
           ["R", "name and outline are right, next"]
         ]).flatMap(([k, t]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, t)])
@@ -3756,8 +3757,10 @@ Cancel, and press "Save my answers" to keep them.`
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(GUEST_KEY);
     } catch {
     }
+    guest = false;
     address(null);
     sign.hidden = true;
     o.onChange(false);
@@ -4105,9 +4108,9 @@ Cancel, and press "Save my answers" to keep them.`
     const order = im?.kind === "slab" ? Object.keys(im.stains) : [];
     return [...shell.current?.channels ?? []].sort((a2, b) => order.indexOf(a2.stain) - order.indexOf(b.stain));
   };
-  function nextStain() {
+  function nextStain(d) {
     const all = stainList().map((q) => q.stain);
-    if (all.length > 1) showStain(all[(all.indexOf(stainsOn()[0] ?? "") + 1) % all.length]);
+    if (all.length > 1) showStain(all[(Math.max(0, all.indexOf(stainsOn()[0] ?? "")) + d + all.length) % all.length]);
   }
   function toggleOutlines() {
     outlinesOn = !outlinesOn;
@@ -4197,6 +4200,7 @@ Cancel, and press "Save my answers" to keep them.`
     const to = ids[i + d];
     if (to) void choose(to);
   }
+  let guest = false;
   let commentFor = null;
   comment.oninput = () => {
     commentFor = chosen;
@@ -4211,6 +4215,9 @@ Cancel, and press "Save my answers" to keep them.`
     }
   }
   window.addEventListener("pagehide", flushComment);
+  comment.onkeydown = (e) => {
+    if (e.key === "Escape" && !e.isComposing) comment.blur();
+  };
   comment.onblur = () => {
     flushComment();
     render2();
@@ -4230,7 +4237,7 @@ Cancel, and press "Save my answers" to keep them.`
       search.value = "";
       say({ correct_label: l });
       results.replaceChildren();
-      comment.focus();
+      corrected.focus({ preventScroll: true });
     };
     const row = (main, sub, l) => h("li", {}, h("button", { type: "button", dataset: { term: l.term ?? "" }, onclick: pick(l) }, h("b", {}, main), h("span", {}, sub)));
     results.replaceChildren(
@@ -4510,7 +4517,7 @@ Cancel, and press "Save my answers" to keep them.`
     const s = byIdOf(chosen);
     const group = s?.coverage === "sample";
     if (e.repeat && !["j", "k"].includes(k))
-      return ["r", "u", "y", "m", "w", "n", "t", "g", "h", "o", "l", "s", "z", "f", " ", "enter"].includes(k);
+      return ["r", "u", "y", "m", "w", "n", "t", "g", "h", "o", "l", "f", "z", "b", " ", "enter"].includes(k);
     if (k === "r") sayRight();
     else if (k === "u") sayUnsure();
     else if (k === "y") say({ name: "right" });
@@ -4522,9 +4529,9 @@ Cancel, and press "Save my answers" to keep them.`
     } else if (k === "g" || k === "h" || k === "o" || k === "l") {
       const what = { g: "right", h: "some", o: "off", l: "can't tell" }[k];
       if ((k !== "h" || group) && (!s || answers?.by[s.id]?.name !== "not there")) say({ outline: what });
-    } else if (k === "s") nextStain();
+    } else if (k === "f") nextStain(e.shiftKey ? -1 : 1);
     else if (k === "z") void lookAt("all");
-    else if (k === "f") void lookAt("structure");
+    else if (k === "b") void lookAt("structure");
     else if (k === "j") step2(1);
     else if (k === "k") step2(-1);
     else if (k === " " && !onButton) toggleOutlines();
@@ -4536,8 +4543,11 @@ Cancel, and press "Save my answers" to keep them.`
   const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get("review") ?? "")?.[0] ?? null;
   const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
   let again = null;
+  guest = !!(named || word);
   try {
     again = sessionStorage.getItem(OPEN_KEY);
+    if (guest) sessionStorage.setItem(GUEST_KEY, "1");
+    else guest = !!again && !!sessionStorage.getItem(GUEST_KEY);
   } catch {
   }
   const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
@@ -4575,6 +4585,17 @@ Cancel, and press "Save my answers" to keep them.`
       return !!set;
     },
     pending,
+    get guest() {
+      return guest;
+    },
+    whole() {
+      guest = false;
+      try {
+        sessionStorage.removeItem(GUEST_KEY);
+      } catch {
+      }
+      if (named) address(null);
+    },
     async start() {
       if (named) return openNamed(named);
       if (word) {
@@ -4725,7 +4746,25 @@ async function installModes(o) {
     if (on) byId("proj-save")?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
-  const top = h("header", { id: "hw-top" }, h("span", { className: "hw-brand" }, "allineate"), switcher, dataLine, status);
+  const showGuest = (on) => {
+    if (on) document.body.dataset.hwGuest = "1";
+    else delete document.body.dataset.hwGuest;
+  };
+  const whole = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-whole",
+      title: "Show the whole page; the review stays open",
+      onclick: () => {
+        structures.whole();
+        showGuest(false);
+        ngResize();
+      }
+    },
+    "allineate"
+  );
+  const top = h("header", { id: "hw-top" }, h("span", { className: "hw-brand" }, "allineate"), whole, switcher, dataLine, status);
   const even = byId("evenctl");
   if (even) top.append(even);
   if (copy) {
@@ -5057,12 +5096,14 @@ async function installModes(o) {
     hash: location.hash,
     onChange: (open2) => {
       document.body.dataset.hwReview = open2 ? "set" : "queue";
+      if (!open2) showGuest(false);
       if (open2 && session.mode !== "review") setMode("review");
       ngResize();
     }
   });
   app.append(structures.left, structures.right, structures.below, structures.card, structures.sign);
   document.body.dataset.hwReview = structures.pending ? "set" : "queue";
+  showGuest(structures.guest);
   if (structures.pending) session.mode = "review";
   const qList = h("ol", { id: "hw-queue" });
   const qProgress = h("p", { className: "note", id: "hw-progress" });
