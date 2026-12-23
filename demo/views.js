@@ -602,7 +602,7 @@ function tellApart(name, names) {
 
 // packages/app/src/compare/views.ts
 var SVG = "http://www.w3.org/2000/svg";
-var HEAD = 30;
+var HEAD = typeof matchMedia === "function" && matchMedia("(pointer:coarse)").matches ? 48 : 30;
 var CSS = `
 .hwv { position:fixed; overflow:hidden; pointer-events:none; z-index:20; box-sizing:border-box; }
 .hwv.many { border:2px solid transparent; }
@@ -625,7 +625,7 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-head :is(select, button) { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
 .hwv-head :is(select, button) { border-radius:5px; padding:1px 6px; max-width:100%; }
 .hwv-head select { font-weight:600; }
-.hwv-head button { cursor:pointer; }
+.hwv-head button { cursor:pointer; } @media (pointer:coarse) { .hwv-head :is(select, button) { min-width:44px; min-height:44px; } }
 .hwv-head :is(select, button):focus-visible { outline:2px solid #4da3ff; }
 .hwv-head .warn { color:#ffc56b; }
 .hwv-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
@@ -2115,6 +2115,7 @@ function installSetViews(o) {
     going = null;
     enlarged = null;
     set = structuredClone(next);
+    if (!quick) together2(set);
     if (first)
       was = {
         layout: viewer.layout.toJSON(),
@@ -2251,7 +2252,7 @@ function installSetViews(o) {
     changed();
   }
   function setLayout(l) {
-    if (!set) return;
+    if (!set || o.drawing()) return;
     keepPlaces();
     enlarged = null;
     if (l === "auto") delete set.layout;
@@ -2260,13 +2261,20 @@ function installSetViews(o) {
   }
   const linked = () => !set?.views.some((v) => v.own);
   function setLinked(on) {
-    if (!set || on === linked()) return;
+    if (!set || on === linked() || o.drawing() || !(on || quick)) return;
     keepPlaces();
-    const here = whereIs(0);
-    for (const v of set.views)
-      if (on) delete v.own;
-      else if (here) v.own = { ...here };
+    if (on) together2(set);
+    else {
+      const here = whereIs(0);
+      for (const v of set.views) if (here) v.own = { ...here };
+    }
     changed();
+  }
+  function together2(s) {
+    const own = s.views[s.active]?.own ?? s.views.find((v) => v.own)?.own;
+    for (const v of s.views) delete v.own;
+    const c = own && cameraAt(own);
+    if (c) lookFrom(viewer.navigationState, c);
   }
   const el = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
   let over = [];
@@ -2467,15 +2475,16 @@ function installSetViews(o) {
     draw();
     clearTimeout(sized);
     sized = setTimeout(() => {
+      if (!set || o.drawing()) return;
       keepPlaces();
-      if (set) changed();
+      changed();
     }, 200);
   });
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
     measure();
-    if (layoutKey() === laid) return draw();
+    if (layoutKey() === laid || o.drawing()) return draw();
     keepPlaces();
     changed();
   }, 500);
@@ -2501,12 +2510,13 @@ function installSetViews(o) {
       const s = stains.find((q) => q.layer === layer);
       return !!s && seen().some((i) => stainsIn(set.views[i].show, has()).includes(s.stain));
     },
-    /** the mode has set the parts of the viewer that are shown; `free`: no tool uses the double-click */
+    /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
     chrome(free) {
       quick = free;
       if (!set) return;
       if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
       chrome(true);
+      if (!free) setLinked(true);
     },
     onChange(cb) {
       told = cb;
