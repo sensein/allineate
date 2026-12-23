@@ -170,16 +170,18 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   let saved = mark();
   // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
   // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
-  const making = [], work = new Set(), failed = []; let refills = 0;
+  const making = [], work = new Set(), waits = new Set(); let refills = 0;
+  /** every wait that is going on hears what was not made: a shape, or a change of one */
+  const failed = (what, why) => { for (const w of waits) w.push(`the last ${what} was not kept: ${why}`); };
   const track = (p) => { work.add(p); const done = () => work.delete(p); p.then(done, done); return p; };
   /** Until every shape drawn so far is in the labels. Throws when one could not be filled, or is not within `limit` ms: then nothing is written. */
   async function settled(limit = 120000) {
-    const end = Date.now() + limit; failed.length = 0;
-    while (work.size) {
+    const end = Date.now() + limit, bad = []; waits.add(bad);
+    try { while (work.size) {
       const left = end - Date.now(); if (left <= 0) throw new Error('the last shape is still being filled. Try again in a moment');
       let timer; await Promise.race([Promise.allSettled([...work]), new Promise((r) => { timer = setTimeout(r, left); })]); clearTimeout(timer);
-    }
-    if (failed.length) throw new Error(`the last shape was not kept: ${failed.splice(0).join('; ')}. Do it again to go on without it`);
+    } } finally { waits.delete(bad); }
+    if (bad.length) throw new Error(`${bad.join('; ')}. Do it again to go on without it`);
   }
   /** null when nothing would be lost; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
@@ -309,7 +311,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const d = drawing; drawing = null; d.hover = null; d.id = shapeId(); d.created = new Date().toISOString(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
     making.push(d); requestAnimationFrame(() => follow(d));
     const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)'), 700);
-    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed.push(failWhy); }, (e) => { failed.push(pyWhy(e)); note('trace error: ' + (e.message || e)); })
+    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed('shape', failWhy); }, (e) => { failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e)); })
       .finally(() => { clearTimeout(slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); }));
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
@@ -494,7 +496,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
   // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
   // Edits run one at a time, in order.
-  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch(() => {}); track(run).catch(() => {}); return run; }
+  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
   async function applyEdit(id, op) {
     const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);
     if (e.loaded) throw new Error('this shape was loaded from a file and is shown as loaded: its voxels are part of the file\'s label blocks, so it cannot be edited here yet');
