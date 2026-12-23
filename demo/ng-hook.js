@@ -21,7 +21,7 @@ import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
-import { installViews } from './views.js';
+import { installViews, installSetViews } from './views.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -461,6 +461,7 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
+const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // the views of a slab's stains (#306)
 { const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
@@ -726,7 +727,7 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
-window.__hwNg.viewState = () => (views.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
+window.__hwNg.viewState = () => (views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
 // sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.

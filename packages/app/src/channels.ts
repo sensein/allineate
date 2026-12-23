@@ -518,6 +518,38 @@ export function autoWindow(
 }
 
 /**
+ * The range of a stain where several are laid over each other in color (issue #306): from the darker part of the tissue to its brightest
+ * parts. With one range for all, or one that begins at black, tissue is bright in every stain and the sum is white. `v`: log(I+1); the
+ * tissue is what lies above the threshold that parts dark and bright best (Otsu). null when there is hardly any.
+ */
+export function tissueWindow(v: ArrayLike<number>, floor = Math.log(11)): { lo: number; hi: number; gamma: number } | null {
+  const BINS = 240;
+  const at = (b: number) => ((b + 0.5) * 12) / BINS;
+  const hist = new Float64Array(BINS);
+  for (let i = 0; i < v.length; i++) if (v[i]! >= floor) hist[Math.min(BINS - 1, Math.floor((v[i]! / 12) * BINS))]!++;
+  const n = hist.reduce((t, k) => t + k, 0);
+  const all = hist.reduce((t, k, b) => t + k * at(b), 0);
+  let [best, cut, below, sum] = [0, 0, 0, 0];
+  for (let b = 0; b < BINS - 1; b++) {
+    below += hist[b]!;
+    sum += hist[b]! * at(b);
+    if (!below || n - below < 1) continue;
+    const apart = below * (n - below) * (sum / below - (all - sum) / (n - below)) ** 2;
+    if (apart > best) [best, cut] = [apart, b + 1];
+  }
+  const tissue = hist.slice(cut).reduce((t, k) => t + k, 0);
+  if (tissue < 100) return null;
+  const part = (p: number) => {
+    let t = 0;
+    for (let b = cut; b < BINS; b++) if ((t += hist[b]!) >= p * tissue) return at(b);
+    return 12;
+  };
+  const lo = part(0.25);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(Math.min(12, Math.max(part(0.997), lo + 0.3))), gamma: 1 };
+}
+
+/**
  * What to sample for an automatic window: the field of view (x and y ranges in level-0 voxels of the channel) at the finest
  * pyramid level where it has at most `maxVoxels` voxels (the coarsest level when none does), clipped to that level.
  * `levels`: per level, its factor to level 0 and its size (x, y). Returns null when the field of view misses the volume.

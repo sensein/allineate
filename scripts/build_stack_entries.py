@@ -1,6 +1,6 @@
 """Entries of Explore and "Open data" for a dandiset of sections whose order stands in derivatives/stack/stack.tsv (issue #269).
 
-    python scripts/build_stack_entries.py 001762 "Macaque sections, Nissl and tracer"
+    python scripts/build_stack_entries.py 001762 "Macaque brain sections, Nissl and tracer"
 
 It reads the public archive only, writes demo/collections/<dandiset>.json and its line in demo/collections/index.json, and stops when an
 image of the table is not in the archive or an image of rawbids/ is not in the table. The form is described in packages/app/src/entries.ts.
@@ -74,7 +74,7 @@ def main(dandiset: str, name: str, version: str = "draft") -> None:
         index["datasets"].append(line)
     else:
         old.update(line)
-    (OUT / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+    (OUT / "index.json").write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n")
     print(len(rows), "images")
 
 

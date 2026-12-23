@@ -742,3 +742,75 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     expect(ng).not.toHaveBeenCalled();
   });
 });
+
+describe('layers for the views (issue #306)', () => {
+  const image = (name: string, extra: Partial<LayerSpec> = {}): LayerSpec => ({
+    type: 'image',
+    name,
+    source: `precomputed://${name}`,
+    opacity: 1,
+    shaderControls: { lo: 4 },
+    ...extra,
+  });
+  const cells = (name: string): LayerSpec => ({ type: 'segmentation', name, source: `precomputed://${name}` });
+  const start = () => {
+    const layers = [image('YO'), image('NN', { visible: false }), cells('cells')];
+    const f = fakeViewer({ dimensions: {}, position: [0, 0, 0], layers } as unknown as ViewState);
+    f.viewer.layerSpecification.restoreState(cloneState(layers));
+    const core = createViewerCore(f.viewer as never);
+    const before = core.layers();
+    core.viewLayers = {
+      make: (list) => list.filter((l) => l.type === 'image').map((l) => ({ ...l, name: `view: ${l.name}`, visible: true })),
+      groups: (all) => [all.map((l) => l.name)],
+    };
+    core.refreshViews();
+    const inViewer = () => (f.viewer.state.toJSON().layers as LayerSpec[]).map((l) => [l.name, l.visible !== false]);
+    return { ...f, core, before, inViewer };
+  };
+
+  it('stand in for the images, and nobody else sees them', () => {
+    const { core, before, inViewer } = start();
+    expect(inViewer()).toEqual([
+      ['YO', false],
+      ['NN', false],
+      ['view: YO', true],
+      ['view: NN', true],
+      ['cells', true],
+    ]);
+    expect(core.layers()).toEqual(before);
+  });
+  it('are made again with the list, and go with the views', () => {
+    const { core, before, inViewer } = start();
+    core.addLayer(cells('more'));
+    expect(inViewer().map(([n]) => n)).toEqual(['YO', 'NN', 'view: YO', 'view: NN', 'cells', 'more']);
+    core.removeLayer('more');
+    core.viewLayers = null;
+    core.refreshViews();
+    expect(inViewer()).toEqual([
+      ['YO', true],
+      ['NN', false],
+      ['cells', true],
+    ]);
+    expect(core.layers()).toEqual(before);
+  });
+  it('follow a change of the image without a new layer list, and keep what the person wants to see for later', () => {
+    const { core, viewer, inViewer } = start();
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    core.patchLayer('YO', { shaderControls: { lo: 6 } });
+    core.refreshViews();
+    const copy = (viewer.state.toJSON().layers as LayerSpec[]).find((l) => l.name === 'view: YO');
+    expect(copy?.shaderControls).toEqual({ lo: 6 });
+    core.patchLayer('NN', { visible: true });
+    core.patchLayer('YO', { visible: false });
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
+    const originals = () =>
+      inViewer()
+        .slice(0, 2)
+        .map(([, v]) => v);
+    expect(originals()).toEqual([false, false]);
+    expect(core.layers().map((l) => l.visible !== false)).toEqual([false, true, true]);
+    core.viewLayers = null;
+    core.refreshViews();
+    expect(originals()).toEqual([false, true]);
+  });
+});
