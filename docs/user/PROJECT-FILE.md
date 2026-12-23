@@ -10,8 +10,8 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 
 ## Save
 
-1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**. In
-   Annotate, **Save to project** (under the tools) saves with the options as they are set there.
+1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
+   **Save** beside it, or Ctrl or Cmd + S, saves at once with the options as they are set there.
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
