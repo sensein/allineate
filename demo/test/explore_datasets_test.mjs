@@ -3,7 +3,7 @@
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
 // previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
-import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -58,7 +58,8 @@ async function fresh(at) {
   p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p;
 }
 const listLink = (o) => `${URL0}?explore=${encodeURIComponent(JSON.stringify(o))}`;
-const until = (p, f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout }).then(() => true, () => false);
+/** waits also while the page is still starting: the shell comes first */
+const until = (p, f, a, timeout = 60000) => p.waitForFunction(() => !!window.__shell, null, { timeout: 60000 }).then(() => p.waitForFunction(f, a, { timeout })).then(() => true, () => false);
 const cards = (p) => p.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.classList.contains('hw-ex-group') ? `# ${e.textContent}` : e.dataset.key)));
 const visible = (p, s) => p.evaluate((q) => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0; }, s);
 /** the asset of the image on screen, once it is drawn */
@@ -101,6 +102,15 @@ check('an image that arrives after a slab was opened does not replace it', await
 slow = 1500; await p.evaluate(() => { if (document.body.dataset.hwList !== 'list') document.getElementById('hw-list-more').click(); }); await p.click('#hw-ex-back'); await p.click('#hw-ex-list .hw-ex-card[data-sample="3"] .hw-ex-open'); check('while an image is on its way, the page says so', await until(p, () => /^Opening M1 · sample 3…$/.test(document.getElementById('hw-ex-said').textContent), null, 1400)); slow = 0;
 check('... and stops when it is there', await shows(p, 3) && await until(p, () => document.getElementById('hw-ex-said').hidden, null, 5000));
 
+// ... and to a folder on the computer, while the page asks about the image chosen from it
+{ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'made-up-')); fs.writeFileSync(path.join(dir, 'own.png'), png(300, 200, [90, 90, 90]));
+  const f = await fresh(`${URL0}?app=explore`); await f.evaluate(() => { window.showDirectoryPicker = undefined; }); await until(f, () => { const h = window.__shell.hook(); return !!(h && h.ready); });
+  slow = 5000; await f.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }).catch(() => {}); }); await f.waitForTimeout(500);
+  await f.click('#open-data'); const [c] = await Promise.all([f.waitForEvent('filechooser'), f.click('#od-pick')]); await c.setFiles(dir); await until(f, () => document.querySelectorAll('#od-rows .od-name').length === 1, null, 20000); await f.click('#od-all'); await f.click('#od-open'); await f.waitForSelector('#od-ok', { timeout: 20000 });
+  await f.evaluate(() => window.__late); await f.waitForTimeout(6000); slow = 0;
+  const still = await f.evaluate(() => ({ asks: !!document.querySelector('dialog[open] #od-ok'), image: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name })); check('a late image does not close the question about an image from a folder', still.asks && !still.image, JSON.stringify(still));
+  if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
+
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
 const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.parse(new URLSearchParams(new URL(link).hash.slice(1)).get('s')).ui.explore;
 check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
@@ -114,6 +124,6 @@ const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' 
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
 await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
 // 7. lists that never answer hold up nothing
-silent = true; const z = await fresh(URL0); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
+silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

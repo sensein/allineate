@@ -749,9 +749,10 @@ export function installOpenData(o: OpenDataOptions) {
       if (!mine.signal.aborted) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[]) {
+  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[], late: () => boolean = () => false) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    if (late()) return;
     dlg.close();
     await o.show({ info, files, windows, ...(local ? { local } : {}) });
   }
@@ -953,6 +954,7 @@ export function installOpenData(o: OpenDataOptions) {
   }
   /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
   function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+    stop(); // an image on its way gives way to the question
     const want = localFiles(s)!;
     const name = s.folder ?? 'folder';
     return new Promise((res) => {
@@ -1009,7 +1011,6 @@ export function installOpenData(o: OpenDataOptions) {
     });
   }
 
-  let asked = 0;
   return {
     dialog: dlg,
     /** the dialog, with `text` looked up when given */
@@ -1051,17 +1052,19 @@ export function installOpenData(o: OpenDataOptions) {
      * each. Without a pixel size the image opens in pixels, and the bar under it says so.
      */
     async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
-      const mine = ++asked;
+      stop();
+      const mine = (busy = new AbortController());
+      const late = () => mine.signal.aborted; // a list, a folder or an image was asked for since
       const { dandiset, version } = assets[0]!;
       const [set, ...own] = await Promise.all([dandisetInfo(dandiset, version, get), ...assets.map((a) => assetOf(a.asset, get))]);
       const r = await new DandiCollection(set, '', get).resolve(own.map((g) => g.item));
       const im = await reader.open(r.files.map(inputOf), { known: r.files });
-      if (mine !== asked) return im.close(); // another image was asked for meanwhile
+      if (late()) return im.close();
       handle?.close();
       handle = im;
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
-      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files);
+      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files, undefined, late);
     },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,

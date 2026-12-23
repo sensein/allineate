@@ -129,6 +129,15 @@ describe('the files of the site', () => {
       const { entries, dropped } = parseEntries(json(d.entries), d.id);
       expect([d.id, dropped, entries.length > 0]).toEqual([d.id, 0, true]);
       expect(entries.map((e) => [e.path, ...differsFromName(e, SAME)]).filter((x) => x.length > 1)).toEqual([]);
+      // where the id of an entry is an asset id, it is the one that opens
+      const other = entries.filter(
+        (e) =>
+          'assets' in e.open &&
+          e.open.assets.length === 1 &&
+          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-/.test(e.id) &&
+          e.open.assets[0]!.asset !== e.id,
+      );
+      expect(other.map((e) => e.path)).toEqual([]);
       for (const e of entries) if (e.thumb) expect([e.thumb, existsSync(new URL(e.thumb, dir))]).toEqual([e.thumb, true]);
     }
   });
