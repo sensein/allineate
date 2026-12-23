@@ -194,6 +194,22 @@ function parseCatalog(json) {
   };
 }
 var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+function acquisitionsOf(rows, slab, left = []) {
+  const by2 = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (r.sub !== slab.sub || r.sample !== slab.sample || r.stain !== slab.stain || left.includes(r.zarr)) continue;
+    by2.set(r.session, [...by2.get(r.session) ?? [], r]);
+  }
+  const day = (session) => sessionDate(session) || session;
+  const time = (session) => session.replace(/^\d{8}h(\d\d)m(\d\d).*$|^.*$/, (_, h2, m) => h2 ? ` ${h2}:${m}` : "");
+  const days = [...by2.keys()].map(day);
+  return [...by2].map(([session, strips]) => ({
+    session,
+    when: day(session) + (days.filter((x) => x === day(session)).length > 1 ? time(session) : ""),
+    strips: strips.sort((a, b) => a.chunk - b.chunk),
+    count: new Set(strips.map((r) => r.chunk)).size
+  })).sort((a, b) => b.count - a.count || b.session.localeCompare(a.session));
+}
 var datasetOrder = (a, b) => Number(b === BUILT_IN.id) - Number(a === BUILT_IN.id) || a.localeCompare(b);
 var subjectOrder = (a, b) => {
   const rank = (s) => s === "MITU01" ? "" : s;
@@ -1257,6 +1273,59 @@ function buildExplore(d) {
     const side = h("p", { className: "hw-ex-side note" });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
     const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const parts = h("div", { className: "hw-ex-parts" });
+    const sayParts = () => {
+      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const first = all.find((a) => a.session === primary.sessions[0]) ?? all[0];
+      const many = all.length > 1;
+      const strips = all.flatMap((a) => [
+        many ? h("span", { className: "note" }, a.when) : null,
+        h(
+          "span",
+          { className: "hw-ex-strips" },
+          ...a.strips.map(
+            (r) => h(
+              "button",
+              {
+                type: "button",
+                className: "hw-ex-strip",
+                title: `Open strip ${r.chunk} alone`,
+                "aria-label": `Open strip ${r.chunk} alone${many ? `, ${a.when}` : ""}`,
+                onclick: () => void openNow(s, primary, true, { session: a.session, strip: r.zarr })
+              },
+              String(r.chunk)
+            )
+          )
+        )
+      ]);
+      parts.replaceChildren(
+        ...many ? [
+          h(
+            "p",
+            { className: "note" },
+            `${primary.stain} was acquired ${all.length} times. A click on the sample opens ${first.when}.`
+          ),
+          h(
+            "div",
+            { className: "hw-ex-acqs" },
+            ...all.map(
+              (a) => h(
+                "button",
+                {
+                  type: "button",
+                  className: "hw-ex-acq",
+                  title: "Open this acquisition",
+                  dataset: { session: a.session },
+                  onclick: () => void openNow(s, primary, true, { session: a.session })
+                },
+                `${a.when} · ${a.count} strip${a.count === 1 ? "" : "s"}`
+              )
+            )
+          )
+        ] : [],
+        ...all.length ? [h("details", {}, h("summary", {}, "Strips"), ...strips)] : []
+      );
+    };
     const more = h(
       "div",
       { className: "hw-ex-more", hidden: true },
@@ -1273,6 +1342,7 @@ function buildExplore(d) {
         },
         "Show beside the sample on screen"
       ) : null,
+      parts,
       canOpen(primary) ? null : h(
         "p",
         { className: "hw-ex-out" },
@@ -1296,7 +1366,9 @@ function buildExplore(d) {
         onclick: () => {
           more.hidden = !more.hidden;
           details.setAttribute("aria-expanded", String(!more.hidden));
-          if (!more.hidden && !entry) sayFile();
+          if (more.hidden || entry) return;
+          sayFile();
+          sayParts();
         }
       },
       "▾"
@@ -1625,7 +1697,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true) {
+  async function openNow(s, primary, choice = true, part) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1634,7 +1706,7 @@ function buildExplore(d) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const e = primary.entry;
     if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
-    const chans2 = e ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans2 = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
     const now = samples.find((x) => x.key === at?.key);
@@ -1644,6 +1716,7 @@ function buildExplore(d) {
       failedAt = "";
       if (e) tell("");
       opened = s;
+      openedPart = part;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
@@ -1662,7 +1735,8 @@ function buildExplore(d) {
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
-        session: primary.sessions[0],
+        session: part?.session ?? primary.sessions[0],
+        ...part?.strip ? { strip: part.strip } : {},
         channels: chans2,
         skip: s.stains.flatMap((x) => x.broken),
         opening
@@ -1679,7 +1753,14 @@ function buildExplore(d) {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
+  function stripsText(p) {
+    if (!openedPart) return String(p.strips);
+    const { session, strip } = openedPart;
+    const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ""} of ${a?.count ?? ""}` : String(a?.count ?? "");
+  }
   let channels = [];
+  let openedPart;
   function renderOpened(primary, ch) {
     const s = opened;
     if (!s) return;
@@ -1697,8 +1778,11 @@ function buildExplore(d) {
         "All stains",
         stainsOf(s).map((x) => x.stain).join(", ")
       ],
-      ["Acquired", primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
-      ["Strips", primary.entry ? "" : String(primary.strips)],
+      [
+        "Acquired",
+        primary.entry?.date ?? (openedPart ? [openedPart.session] : primary.sessions).map(sessionDate).filter(Boolean).join(", ")
+      ],
+      ["Strips", primary.entry ? "" : stripsText(primary)],
       ["Voxel", formatVoxel(primary.voxel)],
       ["Size (this stain)", formatBytes(primary.bytes)],
       ["Region", primary.region ?? (primary.entry ? "" : NO_REGION)],
@@ -2185,7 +2269,7 @@ async function installModes(o) {
   });
   const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
-  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "nglink"]);
+  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);

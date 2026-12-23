@@ -270,6 +270,18 @@ await page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"] .hw-ex-o
 // 5. back to the list; the old panel in Workbench
 await page.click('#hw-ex-back');
 check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
+// another acquisition, one strip, and a pasted link of Neuroglancer: what the older pickers did (#306)
+{ const of = (x) => assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '97' && a.stain === 'YO' && (!x || a.session === x)), sessions = [...new Set(of().map((a) => a.session))].sort(), card97 = '#hw-ex-list li[data-sub="MITU01"][data-sample="97"]';
+  const at = () => page.evaluate(() => window.__shell.current && window.__shell.current.at), opens = (want) => until((w) => { const c = window.__shell.current; return !!c && Object.entries(w).every(([k, v]) => c.at[k] === v); }, want, 60000);
+  await page.click(`${card97} .hw-ex-details`); const acqs = await page.$$eval(`${card97} .hw-ex-acq`, (l) => l.map((e) => [e.dataset.session, e.textContent])), size = (s) => new Set(of(s).map((a) => a.chunk)).size;
+  check('the details list the acquisitions with date and strips, the whole ones first', sessions.length > 1 && acqs.length === sessions.length && acqs.every(([s, t], i) => t.includes(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`) && t.includes(`${size(s)} strip`) && (!i || size(acqs[i - 1][0]) >= size(s))), JSON.stringify(acqs)); await shot('acquisitions');
+  const other = sessions[sessions.length - 1]; await page.click(`${card97} .hw-ex-acq[data-session="${other}"]`); check('a click opens that acquisition', await opens({ sample: '97', session: other, mode: 'slab' }), JSON.stringify(await at()));
+  await page.click('#hw-ex-back'); if (!(await visible(`${card97} .hw-ex-parts`))) await page.click(`${card97} .hw-ex-details`); await page.click(`${card97} .hw-ex-parts summary`); await page.click(`${card97} .hw-ex-strip >> nth=1`);
+  check('a number under Strips opens that strip alone', await opens({ sample: '97', mode: 'strip' }) && (await page.evaluate(() => window.__shell.current.ids.length)) === 1, JSON.stringify(await at()));
+  const zarr = (a) => ({ source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${a.zarr}/` }), link = (layers) => `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers }))}`, paste = async (t) => { await page.click('#open-data'); await page.fill('#od-input', t); await page.click('#od-form button[type=submit]'); };
+  const nn = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'); await paste(link([...nn.map(zarr), { source: 'precomputed://gs://x/y' }]));
+  check('a pasted link of Neuroglancer opens its slab, and the page says what it does not show', await opens({ sample: '90', stain: 'NN', mode: 'slab' }) && await until(() => /The link has 1 image more/.test(document.getElementById('missnote').textContent), null, 10000), await page.textContent('#missnote'));
+  await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
 await page.click('#hw-ex-all');
 check('"Show all controls" opens Workbench with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
   && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));

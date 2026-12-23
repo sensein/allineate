@@ -31,6 +31,7 @@ import {
   parsePositions,
   samplesOf,
   slabsOfEntries,
+  acquisitionsOf,
   sessionDate,
   sidecarRows,
   STAIN_NOTES,
@@ -75,6 +76,8 @@ export interface ExploreShell {
     sample: string;
     stain: string;
     session?: string;
+    /** one strip (its Zarr) instead of the whole slab */
+    strip?: string;
     channels?: string[];
     skip?: string[];
     /** called when the slab on screen is about to go; not called when the person stays with it (unsaved work) */
@@ -634,6 +637,62 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const side = h('p', { className: 'hw-ex-side note' });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
     const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const parts = h('div', { className: 'hw-ex-parts' });
+    /** which acquisition, when there are several, and single strips; read when one asks for the details */
+    const sayParts = () => {
+      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const first = all.find((a) => a.session === primary.sessions[0]) ?? all[0];
+      const many = all.length > 1;
+      const strips = all.flatMap((a) => [
+        many ? h('span', { className: 'note' }, a.when) : null,
+        h(
+          'span',
+          { className: 'hw-ex-strips' },
+          ...a.strips.map((r) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'hw-ex-strip',
+                title: `Open strip ${r.chunk} alone`,
+                'aria-label': `Open strip ${r.chunk} alone${many ? `, ${a.when}` : ''}`,
+                onclick: () => void openNow(s, primary, true, { session: a.session, strip: r.zarr }),
+              },
+              String(r.chunk),
+            ),
+          ),
+        ),
+      ]);
+      parts.replaceChildren(
+        ...(many
+          ? [
+              h(
+                'p',
+                { className: 'note' },
+                `${primary.stain} was acquired ${all.length} times. A click on the sample opens ${first!.when}.`,
+              ),
+              h(
+                'div',
+                { className: 'hw-ex-acqs' },
+                ...all.map((a) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'hw-ex-acq',
+                      title: 'Open this acquisition',
+                      dataset: { session: a.session },
+                      onclick: () => void openNow(s, primary, true, { session: a.session }),
+                    },
+                    `${a.when} · ${a.count} strip${a.count === 1 ? '' : 's'}`,
+                  ),
+                ),
+              ),
+            ]
+          : []),
+        ...(all.length ? [h('details', {}, h('summary', {}, 'Strips'), ...strips)] : []),
+      );
+    };
     const more = h(
       'div',
       { className: 'hw-ex-more', hidden: true },
@@ -652,6 +711,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
             'Show beside the sample on screen',
           )
         : null,
+      parts,
       canOpen(primary)
         ? null
         : h(
@@ -679,7 +739,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         onclick: () => {
           more.hidden = !more.hidden;
           details.setAttribute('aria-expanded', String(!more.hidden));
-          if (!more.hidden && !entry) sayFile();
+          if (more.hidden || entry) return;
+          sayFile();
+          sayParts();
         },
       },
       '▾',
@@ -1082,7 +1144,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ open
   let openings = 0;
   /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list */
-  async function openNow(s: Sample, primary: CatalogSlab, choice = true) {
+  async function openNow(s: Sample, primary: CatalogSlab, choice = true, part?: { session: string; strip?: string }) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1091,7 +1153,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
     const e = primary.entry;
     if (e && (!('assets' in e.open) || !d.shell.openEntry)) return d.log('this page cannot open this image yet', 'error');
-    const chans = e ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     // an image of the same subject in the same dataset: the place stays, when both have the same voxels
     const at = here();
@@ -1102,6 +1164,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       failedAt = '';
       if (e) tell('');
       opened = s;
+      openedPart = part;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
@@ -1120,7 +1183,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
-        session: primary.sessions[0],
+        session: part?.session ?? primary.sessions[0],
+        ...(part?.strip ? { strip: part.strip } : {}),
         channels: chans,
         skip: s.stains.flatMap((x) => x.broken),
         opening,
@@ -1137,7 +1201,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
+  function stripsText(p: CatalogSlab): string {
+    if (!openedPart) return String(p.strips);
+    const { session, strip } = openedPart;
+    const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ''} of ${a?.count ?? ''}` : String(a?.count ?? '');
+  }
   let channels: Channel[] = [];
+  /** what was asked for of the sample, when not the usual */
+  let openedPart: { session: string; strip?: string } | undefined;
   function renderOpened(primary: CatalogSlab, ch: Channel[]) {
     const s = opened;
     if (!s) return;
@@ -1157,8 +1229,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           .map((x) => x.stain)
           .join(', '),
       ],
-      ['Acquired', primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(', ')],
-      ['Strips', primary.entry ? '' : String(primary.strips)],
+      [
+        'Acquired',
+        primary.entry?.date ?? (openedPart ? [openedPart.session] : primary.sessions).map(sessionDate).filter(Boolean).join(', '),
+      ],
+      ['Strips', primary.entry ? '' : stripsText(primary)],
       ['Voxel', formatVoxel(primary.voxel)],
       ['Size (this stain)', formatBytes(primary.bytes)],
       ['Region', primary.region ?? (primary.entry ? '' : NO_REGION)],

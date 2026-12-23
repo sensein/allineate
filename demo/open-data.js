@@ -2369,6 +2369,45 @@ function knownPixel(k, assets, planes) {
   return a;
 }
 
+// packages/app/src/pasted-link.ts
+var MOST = { text: 2e6, sources: 2e3 };
+var IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
+var decoded = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+var idsIn = (s) => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]);
+function addresses(source) {
+  if (typeof source === "string") return [source];
+  if (Array.isArray(source)) return source.slice(0, MOST.sources).flatMap((x) => Array.isArray(x) ? [] : addresses(x));
+  return source && typeof source === "object" ? addresses(source.url) : [];
+}
+function readLink(text4) {
+  const t = text4.trim();
+  if (t.length > MOST.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
+  const at = t.search(/#!|#%21/i);
+  const view = at < 0 ? "" : decoded(t.slice(at).replace(/^#(!|%21)/i, ""));
+  if (view && !view.startsWith("{") && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
+  let layers;
+  try {
+    layers = JSON.parse(view)?.layers;
+  } catch {
+  }
+  if (!Array.isArray(layers)) {
+    const zarrs2 = [...new Set(idsIn(decoded(t)))].slice(0, MOST.sources);
+    return zarrs2.length ? { zarrs: zarrs2, others: 0 } : null;
+  }
+  const all = [...new Set(layers.slice(0, MOST.sources).flatMap((l) => addresses(l?.source)))];
+  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST.sources);
+  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith("local://")).length };
+}
+var images = (n) => `${n} image${n === 1 ? "" : "s"}`;
+var leftText = (n) => n ? `The link has ${images(n)} more, which ${n === 1 ? "is" : "are"} not shown here.` : "";
+var ONLY_IMAGES = "Only the images of the link are used, not its colors or its position.";
+
 // packages/app/src/compare/bar.ts
 var LINKED = 'Views are linked: they move and zoom together. "Let go" on a view moves it alone.';
 var length = (v, sized) => !sized ? `${+v.toPrecision(2)} pixels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
@@ -2681,7 +2720,7 @@ function installOpenData(o) {
   const input = h("input", {
     id: "od-input",
     type: "text",
-    placeholder: "dandiset number, link or asset id",
+    placeholder: "dandiset number, link (also of Neuroglancer) or asset id",
     autocomplete: "off",
     spellcheck: false
   });
@@ -2807,9 +2846,19 @@ function installOpenData(o) {
   }
   const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
   async function look() {
-    const t = parseTarget(input.value);
-    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
+    let t = parseTarget(input.value);
+    const link = t ? null : readLink(input.value);
+    if (link?.elsewhere)
+      return tell(
+        "This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.",
+        true
+      );
+    if (link && !link.zarrs.length)
+      return tell("None of the images in this link is in the DANDI archive, and this page opens images from there.", true);
+    if (link) t = { zarr: link.zarrs[0] };
+    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.", true);
     if (!await mayReplace()) return;
+    if (link && await o.slabOf?.(link)) return void dlg.close();
     const mine = begin();
     keepBox.hidden = furtherButton.hidden = true;
     tell("Asking the archive…");
@@ -2818,7 +2867,12 @@ function installOpenData(o) {
       if (mine.signal.aborted) return;
       const c = r.collection;
       collection = c;
-      if (r.item) return void await examine([r.item]);
+      if (r.item) {
+        await examine([r.item]);
+        if (link && say.className !== "od-bad")
+          o.log([leftText(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(" "));
+        return;
+      }
       if (!c || !await list3(c, mine)) return;
       const { info } = c;
       tell(
@@ -3613,10 +3667,12 @@ function installOpenData(o) {
   };
 }
 export {
+  ONLY_IMAGES,
   costText,
   describe,
   installCompareBar,
   installOpenData,
+  leftText,
   planePath,
   planeText,
   readSpec,
