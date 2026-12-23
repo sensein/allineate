@@ -1284,12 +1284,23 @@ function buildExplore(d) {
     setListShown(on);
     if (on) load();
   }
+  const builtInWanted = () => !filters.dataset || filters.dataset === BUILT_IN.id;
+  function follow(dataset2) {
+    for (const k of Object.keys(filters)) delete filters[k];
+    if (dataset2) filters.dataset = dataset2;
+    fText.value = "";
+    fillFilters();
+    keepList();
+    if (loading) renderList();
+    update();
+  }
   function setFilter(k, v) {
     if (v) filters[k] = v;
     else delete filters[k];
     if (k === "dataset") fillFilters();
     keepList();
     renderList();
+    update();
   }
   function clearFilters() {
     for (const k of Object.keys(filters)) delete filters[k];
@@ -1297,6 +1308,7 @@ function buildExplore(d) {
     fillFilters();
     keepList();
     renderList();
+    update();
   }
   const io = typeof IntersectionObserver === "function" ? new IntersectionObserver(
     (es) => {
@@ -1454,9 +1466,10 @@ function buildExplore(d) {
   }
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : "")));
-    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : "Samples of all datasets";
+    const unlisted = othersThere && !one ? filters.dataset : void 0;
+    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : "Samples of all datasets";
     const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
-    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : "";
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.' : "";
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
@@ -1571,10 +1584,10 @@ function buildExplore(d) {
     if (text3 && !stays) saidTimer = setTimeout(() => said.hidden = true, 6e3);
   }
   function go(by2) {
-    if (!own.length || !othersThere) {
+    if (builtInWanted() && !own.length || !othersThere) {
       if (!early) {
         tell("Loading the list of samples…");
-        void listed.then(() => {
+        void (builtInWanted() ? listed : others_).then(() => {
           const n = early;
           early = 0;
           tell("");
@@ -1637,12 +1650,12 @@ function buildExplore(d) {
     put(fStain.s, "stain", "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
     put(fRegion.s, "region", "all regions", o.regions);
   }
+  const get = async (file) => {
+    const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
   async function loadCollections() {
-    const get = async (file) => {
-      const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    };
     const index = parseIndex(await get("index.json").catch(() => null));
     const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
     const got = await Promise.all(
@@ -1654,11 +1667,9 @@ function buildExplore(d) {
       )
     );
     const line = index.find((x) => x.id === BUILT_IN.id);
-    const photos = await get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => []);
     datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
     datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
-    pictures = slabsOfEntries(photos);
     othersThere = true;
     joinLists();
     fillFilters();
@@ -1804,9 +1815,11 @@ function buildExplore(d) {
   let settle;
   let list_;
   let othersDone;
-  const listed = Promise.all([new Promise((r) => list_ = r), new Promise((r) => othersDone = r)]);
+  const others_ = new Promise((r) => othersDone = r);
+  const listed = Promise.all([new Promise((r) => list_ = r), others_]);
   const ready = new Promise((r) => settle = r);
   let loading = false;
+  let builtIn = false;
   function showCatalog(cat, snapshot, why) {
     intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
     slabs = cat.slabs;
@@ -1819,17 +1832,26 @@ function buildExplore(d) {
     list_();
   }
   function load() {
-    if (loading) return;
-    loading = true;
-    void loadCollections().finally(othersDone);
+    if (!loading) {
+      loading = true;
+      void loadCollections().finally(() => {
+        othersDone();
+        if (!builtInWanted()) settle();
+      });
+    }
+    if (builtIn || !builtInWanted()) return;
+    builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson, placeJson] = await Promise.all([
+        const [catJson, assetJson, placeJson, photos] = await Promise.all([
           fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
           fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : []),
-          fetch(new URL("positions.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : null).catch(() => null)
+          fetch(new URL("positions.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : null).catch(() => null),
           // the order is then that of the numbers
+          get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => [])
+          // the slabs stand without them
         ]);
+        pictures = slabsOfEntries(photos);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? assetJson : [];
         const snapshot = parseCatalog(catJson);
@@ -1885,7 +1907,8 @@ function buildExplore(d) {
     go,
     tick,
     setWidth,
-    setActive
+    setActive,
+    follow
   };
 }
 
@@ -3608,7 +3631,7 @@ async function installModes(o) {
   if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has("explore"))
     listWidth = viewLink ? "thumbs" : "list";
   applyListWidth();
-  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? "view" : "browse");
+  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id|data)=/.test(o.search) ? "view" : "browse");
   render2();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
@@ -3616,6 +3639,10 @@ async function installModes(o) {
       return session.mode;
     },
     setMode,
+    follow: (dataset, { list: list2 = false, keep = false } = {}) => {
+      if (!keep) explore.follow(dataset);
+      explore.show(list2 ? "browse" : "view");
+    },
     showPythonPane,
     linkState: () => encodeModes(session),
     get session() {
