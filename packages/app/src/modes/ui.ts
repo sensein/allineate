@@ -19,7 +19,22 @@ import {
 } from '../../../core/src/layout.js';
 import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
-import { PANE_KEY, PANE_MIN_H, PANE_MIN_W, clampPane, defaultPane, nudgePane, parsePane, serializePane, type PaneState } from './pane.js';
+import {
+  PANE_KEY,
+  PANE_MIN_H,
+  PANE_MIN_W,
+  clampPane,
+  defaultPane,
+  nudgePane,
+  parsePane,
+  serializePane,
+  type PaneState,
+  LIST_KEY,
+  nextListWidth,
+  parseListWidth,
+  stepListWidth,
+  type ListWidth,
+} from './pane.js';
 import {
   DECISION_KEYS,
   DECISIONS,
@@ -322,7 +337,65 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       status.append(notice);
     },
   });
-  app.append(explore.browse, explore.view);
+  // the handle beside its left panel (#272): full, thumbnails only, closed
+  const listLess = h('button', {
+    type: 'button',
+    id: 'hw-list-less',
+    'aria-keyshortcuts': 'T',
+    onclick: (e: MouseEvent) => setListWidth(stepListWidth(listWidth, 1), e.detail > 0),
+  });
+  const listMore = h('button', {
+    type: 'button',
+    id: 'hw-list-more',
+    'aria-keyshortcuts': 'T',
+    onclick: (e: MouseEvent) => setListWidth(stepListWidth(listWidth, -1), e.detail > 0),
+  });
+  const listSplit = h('div', { className: 'hw-list-split', role: 'group', 'aria-label': 'Width of the left panel' }, listLess, listMore);
+  app.append(listSplit, explore.browse, explore.view);
+  let listWidth: ListWidth = 'list';
+  try {
+    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
+  } catch {
+    /* private mode */
+  }
+  const LIST_TEXT: Record<ListWidth, string> = { list: 'Show the full panel', thumbs: 'Show thumbnails only', closed: 'Close the panel' };
+  function applyListWidth() {
+    document.body.dataset.hwList = listWidth;
+    for (const [b, by] of [
+      [listLess, 1],
+      [listMore, -1],
+    ] as const) {
+      const to = stepListWidth(listWidth, by);
+      b.disabled = to === listWidth;
+      b.title = `${LIST_TEXT[to]} (key T goes through the three widths)`;
+      b.setAttribute('aria-label', LIST_TEXT[to]);
+    }
+    explore.setWidth(listWidth);
+  }
+  function setListWidth(w: ListWidth, mouse = false) {
+    if (w === listWidth) return;
+    const focused = document.activeElement as HTMLButtonElement | null;
+    listWidth = w;
+    applyListWidth();
+    const onHandle = focused === listLess || focused === listMore;
+    if (mouse) {
+      if (onHandle) focused.blur(); // a click with the mouse leaves the keys to the viewer
+    } else if (onHandle || (w === 'closed' && (explore.browse.contains(focused) || explore.view.contains(focused)))) {
+      // the focus stays on the handle; from a button that is at its end, or from the panel that closed, it goes to the other arrow
+      const keep = !onHandle || focused.disabled ? (focused === listMore ? listLess : listMore) : focused;
+      keep.focus();
+      // Neuroglancer takes the focus when its frame changes size: back to the handle, so that the keyboard can go on
+      const taken = () => setTimeout(() => document.activeElement?.id === 'ng' && keep.focus());
+      keep.addEventListener('blur', taken);
+      setTimeout(() => keep.removeEventListener('blur', taken), 500);
+    }
+    try {
+      localStorage.setItem(LIST_KEY, w);
+    } catch {
+      /* private mode */
+    }
+    ngResize();
+  }
   chanSlots.explore = explore.chanSlot;
 
   // ------------------------------------------------------------ Annotate
@@ -899,6 +972,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function showData() {
     chooseMode('explore', () => {
       if (session.mode !== 'explore') setMode('explore');
+      setListWidth('list');
       explore.show('browse');
       byId('hw-ex-sub')?.focus();
     });
@@ -1420,7 +1494,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (k === 'i' && shell.toggleEven) {
+    if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
+      used = true;
+      if (!e.repeat) setListWidth(nextListWidth(listWidth));
+    } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === 'annotate') {
@@ -1503,6 +1580,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }, 400);
 
   // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
+  applyListWidth();
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
   render();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
