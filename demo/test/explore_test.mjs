@@ -196,6 +196,7 @@ const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
 check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
+check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #hw-ex-channels') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
 await page.check('#hw-ex-channels input[data-stain="NN"]');
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');

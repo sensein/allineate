@@ -14,7 +14,7 @@
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "strip"
     },
     "layers": [
@@ -41,7 +41,7 @@
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "slab (2 strips)"
     },
     "layers": [
@@ -74,7 +74,7 @@
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "slab (2 strips, stitched)"
     },
     "layers": [

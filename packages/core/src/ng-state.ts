@@ -57,7 +57,7 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
     layout: 'xy',
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name }, // opens the layer panel with the shader sliders (lo / hi / contrast / brightness / gamma)
+    selectedLayer: { visible: false, layer: name }, // its panel is closed: the page has the brightness (Channels), and the image has the room
     layers: [
       {
         type: 'image',
@@ -97,7 +97,7 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     layout: 'xy',
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name },
+    selectedLayer: { visible: false, layer: name },
     layers: [
       {
         type: 'image',

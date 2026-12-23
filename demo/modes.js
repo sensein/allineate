@@ -1116,7 +1116,7 @@ function buildExplore(d) {
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
@@ -1135,13 +1135,6 @@ function buildExplore(d) {
       h("button", { type: "button", id: "hw-ex-next", title: "The next sample of the list (key J)", onclick: () => go(1) }, "Next ›")
     ),
     vTitle,
-    h("h4", {}, "Channels"),
-    h(
-      "p",
-      { className: "note" },
-      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
-    ),
-    chans,
     chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
@@ -1768,6 +1761,7 @@ function buildExplore(d) {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
@@ -2750,6 +2744,8 @@ async function installModes(o) {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
+    if (slot === explore.chanSlot) chan.querySelector(":scope > summary")?.after(explore.ticks);
+    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
   function render2() {
@@ -2893,6 +2889,7 @@ async function installModes(o) {
     updatePlane();
   }
   function leaveAnnotate() {
+    coarseBox.hidden = true;
     setControl("trace-on", false);
     if (blindHidden.length) {
       const v = viewer();

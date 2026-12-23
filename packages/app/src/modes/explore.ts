@@ -104,8 +104,10 @@ export type ExploreState = 'browse' | 'view';
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
-  /** where the viewing layout holds the channel manager (#18), below the channel boxes; the page moves it in */
+  /** where the viewing layout holds the channel manager (#18); the page moves it in */
   chanSlot: HTMLElement;
+  /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
+  ticks: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -439,7 +441,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
   const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
@@ -458,13 +460,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       h('button', { type: 'button', id: 'hw-ex-next', title: 'The next sample of the list (key J)', onclick: () => go(1) }, 'Next ›'),
     ),
     vTitle,
-    h('h4', {}, 'Channels'),
-    h(
-      'p',
-      { className: 'note' },
-      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
-    ),
-    chans,
     chanSlot,
     h('h4', {}, 'Sample'),
     vMeta,
@@ -1198,6 +1193,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
