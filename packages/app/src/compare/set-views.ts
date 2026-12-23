@@ -16,10 +16,12 @@ import {
 import { CHANNEL_SHADER, channelControls, channelFromLayer, paletteColor, type ChannelDisplay } from '../channels.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
+import type { Beside } from './slab-mri.js';
 import {
   ALL,
   bestGrid,
   nextImage,
+  otherIn,
   sameImages,
   stainRole,
   stainsIn,
@@ -53,6 +55,8 @@ export interface SetViewsOptions {
   core: ViewerCore;
   /** a shape is drawn or dragged: then no view may show another image; the person is told why */
   drawing(): boolean;
+  /** a tool that draws is chosen: it works in the views of stains only */
+  tool?(): boolean;
 }
 
 interface Progress {
@@ -68,6 +72,7 @@ const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4a
 const NARROW = 330;
 const alone = (stain: string) => `view: ${stain}`;
 const inColor = (stain: string) => `view: ${stain} in color`;
+const other = (role: string) => `view: ${role}, no stain`;
 
 export function installSetViews(o: SetViewsOptions) {
   const { core } = o;
@@ -82,6 +87,10 @@ export function installSetViews(o: SetViewsOptions) {
     state: { changed: { add(cb: () => void): unknown } };
   };
   let stains: StainLayer[] = [];
+  /** pictures that are no stains, each in a view of its own */
+  let beside: Beside[] = [];
+  /** a person has read what they have to know before such a picture is shown */
+  const known = new Set<string>();
   let set: ViewSet | null = null;
   let told: () => void = () => {};
   /** a view keeps showing the image before until the next one is there */
@@ -98,7 +107,13 @@ export function installSetViews(o: SetViewsOptions) {
   /** double-click enlarges a view: not where it ends a shape */
   let quick = false;
   let enlarged: number | null = null;
-  const has = (): Has => ({ stains: stains.map((s) => s.stain) });
+  const has = (): Has => ({ stains: stains.map((s) => s.stain), others: beside.map((b) => b.role) });
+  const besideIn = (show: readonly Role[]) => beside.find((b) => b.role === otherIn(show, has()));
+  /** the view waits for a person to read something */
+  const asks = (show: readonly Role[]) => {
+    const b = besideIn(show);
+    return b?.ask && !known.has(b.ask) ? b.ask : '';
+  };
 
   /** there is no room for several views */
   function tight(): boolean {
@@ -123,6 +138,8 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** the layers a view draws */
   function namesOf(show: readonly Role[]): string[] {
+    const b = besideIn(show);
+    if (b) return asks(show) ? [] : [other(b.role)];
     const of = stainsIn(show, has());
     return of.length === 1 ? [alone(of[0]!)] : of.map(inColor);
   }
@@ -163,11 +180,13 @@ export function installSetViews(o: SetViewsOptions) {
         ...hidden(inColor(s.stain)),
       } as LayerSpec);
     }
+    // not there before a view shows it: a hidden layer reads its description
+    for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
     return out;
   }
   function groups(all: readonly LayerSpec[]): string[][] {
     const names = all.map((l) => l.name);
-    const mine = new Set(stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]));
+    const mine = new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
     const own = names.filter((n) => !mine.has(n));
     const images = new Set(all.filter((l) => l.type === 'image').map((l) => l.name));
     const used = new Set<string>();
@@ -296,9 +315,10 @@ export function installSetViews(o: SetViewsOptions) {
 
   // ------------------------------------------------------------ what a person does
   /** `um`: width and height of the sample */
-  function start(of: readonly StainLayer[], next: ViewSet, um: { width: number; height: number }): void {
+  function start(of: readonly StainLayer[], next: ViewSet, um: { width: number; height: number }, others: readonly Beside[] = []): void {
     const first = !set;
     stains = [...of];
+    beside = [...others];
     ranges = new Map();
     size = um;
     panels = [];
@@ -381,7 +401,7 @@ export function installSetViews(o: SetViewsOptions) {
   /** shows other images in view `i`; the ones before stay until these are loaded */
   async function show(i: number, next: readonly Role[]): Promise<void> {
     const v = set?.views[i];
-    if (!set || !v || sameImages(v.show, next) || !stainsIn(next, has()).length || o.drawing()) return;
+    if (!set || !v || sameImages(v.show, next) || !(stainsIn(next, has()).length || besideIn(next)) || o.drawing()) return;
     const before = v.show;
     v.show = [...next];
     if (set.set !== 'flip' || next.length > 1 || next[0] === ALL) set.changed = true;
@@ -407,6 +427,7 @@ export function installSetViews(o: SetViewsOptions) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i]!.show));
+    if (!names.size) return true; // it asks something first
     const { managedLayers } = core.viewer.layerManager as unknown as {
       managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
     };
@@ -469,6 +490,8 @@ export function installSetViews(o: SetViewsOptions) {
   // ------------------------------------------------------------ over the views
   const el = (tag: string, className: string, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
   interface Over {
+    /** what the picture is and how sure its place is, or what to know before it is shown */
+    what: HTMLElement;
     box: HTMLElement;
     head: HTMLElement;
     scale: HTMLElement;
@@ -477,6 +500,8 @@ export function installSetViews(o: SetViewsOptions) {
     key: string;
   }
   let over: Over[] = [];
+  /** until then a view says that one can't draw in it */
+  let noDraw = 0;
   let mouse: { view: number; x: number; y: number } | null = null;
   let frame = 0;
   const draw = () => {
@@ -488,17 +513,13 @@ export function installSetViews(o: SetViewsOptions) {
   const drop = (h: Over) => (h.box.remove(), h.head.remove());
   const many = () => seen().length > 1;
   function makeOver(i: number): Over {
-    const [box, head, scale, say, cross] = ['hwv', 'hwv-head', 'hwv-scale', 'hwv-none', 'hwv-cross'].map((c) => el('div', c)) as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ];
-    box.append(cross, scale, say);
+    const [box, head, scale, say, cross, what] = ['hwv', 'hwv-head', 'hwv-scale', 'hwv-none', 'hwv-cross', 'hwv-what'].map((c) =>
+      el('div', c),
+    ) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    box.append(cross, what, scale, say);
     head.addEventListener('mousedown', () => many() && setActive(seen()[i]!));
     document.body.append(box, head);
-    return { box, head, scale, say, cross, key: '' };
+    return { box, head, scale, say, cross, what, key: '' };
   }
   const button = (text: string, label: string, onclick: (e: MouseEvent) => void) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title: label, onclick });
@@ -521,6 +542,7 @@ export function installSetViews(o: SetViewsOptions) {
   /** what a view can show; a box adds a stain in color */
   function menu(at: HTMLElement, i: number): void {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
+    const pic = besideIn(set?.views[i]?.show ?? []);
     const roles = (l: string[]) =>
       has()
         .stains.filter((s) => l.includes(s))
@@ -542,7 +564,8 @@ export function installSetViews(o: SetViewsOptions) {
     }));
     if (has().stains.length > 1)
       rows.push({ text: 'All stains combined', on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    if (match) rows.push({ text: 'Match brightness to this place', onclick: () => (closeMenu(), match?.(now())) });
+    for (const b of beside) rows.push({ text: viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    if (match && !pic) rows.push({ text: 'Match brightness to this place', onclick: () => (closeMenu(), match?.(now())) });
     openMenu(at, 'This view shows', rows, 'A name shows only that image. Boxes combine stains in color.');
   }
   function header(i: number, h: Over): void {
@@ -607,13 +630,29 @@ export function installSetViews(o: SetViewsOptions) {
         bar.style.width = `${b.px.toFixed(1)}px`;
         h.scale.replaceChildren(b.text, bar);
       }
+      words(h, set!.views[i]!.show);
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
-      h.say.style.display = wait ? '' : 'none';
-      h.say.textContent = wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
+      const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
+      h.say.style.display = wait || here ? '' : 'none';
+      h.say.textContent = here ? 'Draw in a view of a stain' : wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  function words(h: Over, show_: readonly Role[]): void {
+    const b = besideIn(show_);
+    const ask = asks(show_);
+    const text = ask || b?.text || '';
+    if (h.what.dataset.text === text) return;
+    h.what.dataset.text = text;
+    h.what.className = ask ? 'hwv-what ask' : 'hwv-what';
+    h.what.style.display = text ? '' : 'none';
+    const go = () => {
+      known.add(ask);
+      changed();
+    };
+    h.what.replaceChildren(text, ...(ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []));
   }
   /** no part of an image has come yet */
   function empty(show_: readonly Role[]): boolean {
@@ -656,8 +695,15 @@ export function installSetViews(o: SetViewsOptions) {
   addEventListener(
     'mousedown',
     (e) => {
-      const k = set && many() ? viewAt(e.target) : -1;
-      if (k >= 0) setActive(seen()[k]!);
+      const k = set ? viewAt(e.target) : -1;
+      if (k < 0) return;
+      if (many()) setActive(seen()[k]!);
+      if (e.button || !o.tool?.() || !besideIn(set!.views[seen()[k]!]!.show)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      noDraw = performance.now() + 2500;
+      draw();
+      setTimeout(draw, 2600);
     },
     true,
   );
