@@ -68,6 +68,7 @@ const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'))), held
 const stainsAt = new Map(); for (const a of assets) if (a.sub === 'MITU01' && !held.includes(a.sample)) { const k = a.sample + '|' + a.session; stainsAt.set(k, (stainsAt.get(k) || new Set()).add(a.stain)); }
 const single = [...stainsAt].find(([k, v]) => v.size === 1 && v.has('YO') && ![...stainsAt.keys()].some((q) => q !== k && q.split('|')[0] === k.split('|')[0]))?.[0].split('|')[0];
 
+const lacks = [...stainsAt].find(([k, v]) => v.size === 2 && v.has('YO') && v.has('NN') && ![...stainsAt.keys()].some((q) => q !== k && q.split('|')[0] === k.split('|')[0]))?.[0].split('|')[0];
 try {
   const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), f = () => page.frameLocator('#ng');
   await page.waitForSelector('#set-stains', { timeout: 30000 }); await page.waitForFunction(() => [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.isReady()), null, { timeout: 90000 }).catch(() => {});
@@ -123,11 +124,30 @@ try {
     await other.click('#set-channels'); await other.waitForFunction(() => !window.__shell.hook().sets.on);
     const l = await other.evaluate(() => { const m = window.__shell.hook().core.viewer.layerManager.managedLayers; return m.map((q) => [q.name, q.visible]); });
     check('Channels goes back to the person\'s own view', l.length === 3 && l.filter((q) => q[1]).length === 1 && l[0][1], JSON.stringify(l)); await other.context().close(); }
+  // Annotate, from a link whose views each look elsewhere: they move together, so what the plane bar says is what one sees and draws on
+  { const hash = url.slice(url.indexOf('#')), j = JSON.parse(decodeURIComponent(hash.slice(3))); check('the link has views that look elsewhere', j.ui.views.views.some((q) => q.own)); j.ui.app = 'annotate';
+    const o = await start(BASE + '#s=' + encodeURIComponent(JSON.stringify(j))); await on(o, 4); let w = await views(o); const one = (l) => new Set(l.map((x) => JSON.stringify([x.place, +x.zoom.toPrecision(6)]))).size === 1;
+    check('in Annotate they move together, also from such a link', one(w) && (await info(o)).linked, JSON.stringify(w.map((x) => [x.place, x.zoom])));
+    check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-layout'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
+    await o.evaluate(() => { const e = document.getElementById('hw-plane-slider'); e.value = String(+e.value + 25); e.dispatchEvent(new Event('input')); window.__hwT = +e.value; const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 6; const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); }); await o.waitForTimeout(1500);
+    w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/z (\d+)/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
+    const b = await o.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], shapes = () => o.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return (l && l.annotations) || []; });
+    await o.mouse.move(c[0] - 60, c[1] - 40); await o.mouse.down(); for (const [x, y] of [[60, -40], [60, 40]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 });
+    const during = await o.evaluate(() => { const q = window.__shell.hook().sets, was = JSON.stringify(q.set()); q.setLayout('row'); q.setLinked(false); return JSON.stringify(q.set()) === was; }); check('the layout waits for a shape that is being drawn', during);
+    for (const [x, y] of [[-60, 40], [-60, -38]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await o.mouse.up(); let l = []; for (let i = 0; i < 60 && !l.length; i++) { await o.waitForTimeout(500); l = await shapes(); }
+    // the list says the plane that the shape was drawn on (its outline is at the middle of a label voxel, which can hold two planes)
+    const said = await o.evaluate(() => [...document.querySelectorAll('#hw-regions .region-meta, .region-meta')].map((e) => e.textContent)); check('and a shape is stored on the plane that the bar says', said.some((t) => new RegExp(`z ${bar}\\b`).test(t)), `${bar}: ${said}`);
+    await o.context().close(); }
   const saved = await page.evaluate(() => JSON.parse(JSON.stringify({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() })));
 
   // the next slab, and the one after a slab with one stain
   await page.click('#set-back').catch(() => page.click('#set-stains')); await on(page, 4);
   await go(page, '60'); await on(page, 4); v = await views(page); check('the set stays on the next slab', right(v) && v.length === 4, names(v));
+  // a stain that a slab lacks comes back with the next one, also after something else was changed there
+  if (lacks) {
+    await go(page, '99'); await page.click('#set-stains'); await on(page, 4); await f().locator('button[aria-label="Remove this view"]').nth(3).click(); await on(page, 3); await go(page, lacks); await on(page, 2);
+    await page.click('#set-layout'); await page.locator('.vs-pop button', { hasText: 'Side by side' }).click(); await page.waitForTimeout(400); await go(page, '99'); await on(page, 3); check('a stain that one slab lacks comes back with the next', names(await views(page)) === 'YO | NN | LEC', `${lacks}: ${names(await views(page))}`); await page.click('#set-back'); await on(page, 4);
+  }
   if (single) {
     await go(page, single); await page.waitForFunction(() => /one stain/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
     check('a slab with one stain says so', !(await info(page)).on, single); await go(page, '99'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
@@ -155,6 +175,8 @@ try {
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
   await small.keyboard.press('f'); await on(small, 1); w = await views(small); check('a small screen has one view at a time', a === 'YO' && names(w) === 'NN' && right(w), `${a} > ${names(w)}`);
+  { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
+    const h = await ng(o).evaluate(() => [...document.querySelectorAll('.hwv-head button')].map((b) => b.getBoundingClientRect()).map((r) => Math.min(r.width, r.height))); check('buttons on the views are large enough for a finger', h.length > 1 && h.every((q) => q >= 44), h.join()); await o.screenshot({ path: path.join(OUT, 'view_sets_touch.png') }); await o.context().close(); }
   await small.screenshot({ path: path.join(OUT, 'view_sets_small.png') });
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) { await p.screenshot({ path: path.join(OUT, 'view_sets_fail.png') }).catch(() => {}); console.log(await info(p).catch((x) => x.message)); } }
 check('no page errors', !errs.length, errs.slice(0, 3).join(' / ')); check('no policy violations', csp.ok(), csp.summary());
