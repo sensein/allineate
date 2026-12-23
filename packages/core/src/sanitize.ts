@@ -251,9 +251,9 @@ export function runSource(p: unknown): unknown {
 }
 
 /**
- * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~e|~j]`: the former seam correction, even
- * illumination, #236, or that with joined strips, #295) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of
- * them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
+ * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~j]`: the former seam correction, or even
+ * illumination with joined strips, #236, #295) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most
+ * RUN_LIMITS.slabIds of them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
  */
 export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): SlabId | null {
   const s = parseSlabId(id);

@@ -154,9 +154,9 @@ function slabVolumeId(ids, values = false) {
   return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sej])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
   if (!m) return null;
-  const joined = m[2] === "~j" || m[2] === "~e";
+  const joined = m[2] === "~j";
   return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {

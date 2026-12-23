@@ -159,11 +159,11 @@ export interface SlabId {
   joined?: true;
 }
 
-/** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. `~e` stands in older links for `~j`. */
+/** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
 export function parseSlabId(id: string): SlabId | null {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sej])?$/);
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
   if (!m) return null;
-  const joined = m[2] === '~j' || m[2] === '~e';
+  const joined = m[2] === '~j';
   return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined, ...(joined ? { joined } : {}) };
 }
 
