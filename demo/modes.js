@@ -1213,20 +1213,10 @@ function buildExplore(d) {
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
-  const chanHead = h(
-    "div",
-    {},
-    h("h4", {}, "Channels"),
-    h(
-      "p",
-      { className: "note" },
-      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
-    )
-  );
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -1246,8 +1236,6 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanHead,
-    chans,
     chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
@@ -1749,7 +1737,7 @@ function buildExplore(d) {
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chanHead.hidden = chans.hidden = !!primary.entry;
+    chans.hidden = !!primary.entry;
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
@@ -1794,7 +1782,7 @@ function buildExplore(d) {
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chanHead.hidden = chans.hidden = false;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1871,6 +1859,7 @@ function buildExplore(d) {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
@@ -2871,6 +2860,8 @@ async function installModes(o) {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
+    if (slot === explore.chanSlot) chan.querySelector(":scope > summary")?.after(explore.ticks);
+    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
   function render2() {
@@ -3022,6 +3013,7 @@ async function installModes(o) {
     updatePlane();
   }
   function leaveAnnotate() {
+    coarseBox.hidden = true;
     setControl("trace-on", false);
     if (blindHidden.length) {
       const v = viewer();
