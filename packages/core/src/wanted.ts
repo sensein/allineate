@@ -7,18 +7,32 @@ import { VolumeError } from './host.js';
 const FINER = 4;
 
 interface SliceLike {
-  sliceView?: {
-    projectionParameters?: {
-      value?: { invViewMatrix: ArrayLike<number>; displayDimensionRenderInfo?: { displayDimensionScales?: ArrayLike<number> } };
-    };
+  projectionParameters?: {
+    value?: { invViewMatrix: ArrayLike<number>; displayDimensionRenderInfo?: { displayDimensionScales?: ArrayLike<number> } };
   };
 }
-/** The size of a pixel (um) in the most enlarged cross-section on screen, or null when that cannot be told. */
-export function pixelSize(viewer: { display: { panels: Iterable<unknown> } } | null | undefined): number | null {
+interface PanelLike {
+  sliceView?: SliceLike;
+  /** of a 3-D panel: the cross-sections it draws, those of the flat panels and any with a zoom of their own */
+  sliceViews?: Iterable<readonly [SliceLike, unknown]>;
+}
+interface ViewerLike {
+  display: { panels: Iterable<unknown> };
+  layerManager?: { managedLayers: Iterable<unknown> };
+}
+/**
+ * The size of a pixel (um) in the most enlarged cross-section on screen, or null when that cannot be told. A 3-D panel that renders a volume
+ * asks for levels by its own zoom, so then it is null too.
+ */
+export function pixelSize(viewer: ViewerLike | null | undefined): number | null {
   let least: number | null = null;
-  for (const panel of (viewer?.display.panels ?? []) as Iterable<SliceLike>) {
-    if (!panel.sliceView) continue;
-    const p = panel.sliceView.projectionParameters?.value;
+  const panels = [...((viewer?.display.panels ?? []) as Iterable<PanelLike>)];
+  const layers = [
+    ...((viewer?.layerManager?.managedLayers ?? []) as Iterable<{ layer?: { volumeRenderingMode?: { value?: unknown } } | null }>),
+  ];
+  if (panels.some((p) => p.sliceViews) && layers.some((m) => m.layer?.volumeRenderingMode?.value)) return null;
+  for (const slice of panels.flatMap((p) => [...(p.sliceView ? [p.sliceView] : []), ...[...(p.sliceViews ?? [])].map(([s]) => s)])) {
+    const p = slice.projectionParameters?.value;
     const scale = p?.displayDimensionRenderInfo?.displayDimensionScales;
     if (!p || !scale) return null;
     const um = Math.hypot(...[0, 1, 2].map((i) => (p.invViewMatrix[i] ?? 0) * (scale[i] ?? 0))) * 1e6;

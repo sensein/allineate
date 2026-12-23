@@ -49,6 +49,11 @@ check('the fine chunks of the view left behind are given up', fine <= 12, `read 
 check('few requests in all', Object.values(after).reduce((a, n) => a + n, 0) <= 140, JSON.stringify(after));
 await ng(page).evaluate((z) => { window.viewer.crossSectionScale.value = z; }, seen); const t2 = Date.now();
 check('zoomed in again, the fine chunks are asked again', await until(() => log.some((e) => e.kind === 'read' && e.level <= 2 && e.t >= t2), 60000), JSON.stringify(by(log, 'read', t2)));
+// a page that is reloaded leaves its requests behind: they must not fill the service worker's count of open requests (512)
+const refused = []; page.context().on('response', (r) => { if (r.status() === 503) refused.push(r.url().slice(-60)); });
+for (let i = 0; i < 8; i++) { const t3 = Date.now(); await page.reload(); await until(() => log.filter((e) => e.kind === 'slab' && e.level <= 2 && e.t >= t3).length >= 60, 30000); }
+const t4 = Date.now(), again = await until(() => ng(page).evaluate(() => window.viewer.layerManager.managedLayers.some((m) => m.visible && (m.layer?.renderLayers ?? []).some((q) => q.layerChunkProgressInfo?.numVisibleChunksAvailable > 0))).catch(() => false), 40000);
+check('reloaded eight times while it loads, the page still gets its picture', again && !refused.length, `${Date.now() - t4} ms, ${refused.length} refused`);
 check('nothing is reported as failed', !/failed|error/i.test(await page.textContent('#bn-line')), await page.textContent('#bn-line'));
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 check('no Content Security Policy violations', csp.ok(), csp.summary());

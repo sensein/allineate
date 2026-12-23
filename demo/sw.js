@@ -333,7 +333,8 @@ function createRouter(env2, options = {}) {
     }
     return { owner: mine && pickOwner([mine]), cannot: !!mine && mine.rank <= 0, silent, client: c };
   }
-  async function findOwner(req) {
+  const givenUp = () => errorReply(499, "nobody waits for this chunk any more");
+  async function findOwner(req, signal) {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
@@ -343,6 +344,7 @@ function createRouter(env2, options = {}) {
     }
     const t0 = env2.now();
     for (; ; ) {
+      if (signal?.aborted) return { error: givenUp() };
       const { owner, cannot, silent, client } = await claimRound(req);
       if (owner && client) {
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
@@ -388,9 +390,9 @@ function createRouter(env2, options = {}) {
   async function routeOnce(req, signal) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const found = await findOwner(req);
+      const found = await findOwner(req, signal);
       if ("error" in found) return found.error;
-      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (signal?.aborted) return givenUp();
       const owner = found.client;
       const msg = {
         kind: "virtual",
@@ -406,6 +408,7 @@ function createRouter(env2, options = {}) {
       try {
         raw = await env2.ask(owner, msg, o.serveTimeoutMs, signal);
       } catch (e) {
+        if (signal?.aborted) return givenUp();
         owners.delete(key);
         const r2 = errorReply(
           504,
@@ -457,12 +460,26 @@ var env = {
   get: (id) => sw.clients.get(id),
   ask: (client, msg, timeoutMs, signal) => new Promise((resolve, reject) => {
     const ch = new MessageChannel();
-    const t = setTimeout(() => reject(new Error(`no answer in ${Math.round(timeoutMs / 1e3)} s`)), timeoutMs);
-    const cancel = () => ch.port1.postMessage({ kind: "hw-cancel" });
+    const end = () => {
+      clearTimeout(t);
+      clearInterval(alive);
+      signal?.removeEventListener("abort", cancel);
+    };
+    const fail = (why) => {
+      end();
+      reject(new Error(why));
+    };
+    const cancel = () => {
+      ch.port1.postMessage({ kind: "hw-cancel" });
+      fail("nobody waits for it any more");
+    };
+    const t = setTimeout(() => fail(`no answer in ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const alive = setInterval(() => {
+      void sw.clients.get(client.id).then((c) => c || fail("the page was closed"));
+    }, 3e3);
     signal?.addEventListener("abort", cancel, { once: true });
     ch.port1.onmessage = (ev) => {
-      clearTimeout(t);
-      signal?.removeEventListener("abort", cancel);
+      end();
       resolve(ev.data);
     };
     client.postMessage(msg, [ch.port2]);

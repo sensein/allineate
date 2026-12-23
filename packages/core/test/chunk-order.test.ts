@@ -173,4 +173,15 @@ describe('chunks that no view needs', () => {
     expect(pixelSize({ display: { panels: [{}] } })).toBeNull();
     expect(pixelSize({ display: { panels: [panel(2), { sliceView: {} }] } })).toBeNull();
   });
+  it('a 3-D panel: its cross-sections count, and with volume rendering nothing is put aside', () => {
+    const slice = (vx: number) => ({
+      projectionParameters: { value: { invViewMatrix: [vx, 0, 0], displayDimensionRenderInfo: { displayDimensionScales: [1e-6, 1, 1] } } },
+    });
+    const deep = { sliceViews: new Map([[slice(50), false], [slice(3), true]] as const) }; // prettier-ignore
+    const display = { panels: [{ sliceView: slice(50) }, deep] };
+    const layers = (value: number) => ({ managedLayers: [{ layer: null }, { layer: { volumeRenderingMode: { value } } }] });
+    expect(pixelSize({ display, layerManager: layers(0) })).toBeCloseTo(3);
+    expect(pixelSize({ display, layerManager: layers(1) })).toBeNull();
+    expect(pixelSize({ display: { panels: [{ sliceView: slice(50) }] }, layerManager: layers(1) })).toBeCloseTo(50);
+  });
 });

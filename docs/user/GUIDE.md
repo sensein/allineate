@@ -257,7 +257,7 @@ a plane navigator below and the annotation panel on the right.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
-  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file stay.
+  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
@@ -297,6 +297,9 @@ and other labels while you label a gold set. **Advanced** holds the outline smoo
 
 A project file holds the whole session: the view, the channels, the model runs behind any result layers, every shape with
 its label and color, the painted labels, and who saved it when.
+
+A shape is in the list as soon as you draw it, and is then filled. The first one takes some seconds, because Python is loaded for it.
+A project file, exported labels and a copied link wait until the last shape is filled, and the page says so.
 
 1. Click **Project** in the top bar. (**Save to project**, under **Annotator** in Annotate, saves at once with the
    options last chosen. So does Ctrl+S, or Cmd+S on a Mac, in every mode.)

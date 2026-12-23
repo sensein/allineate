@@ -52,7 +52,7 @@ export interface RouterEnv {
   /** window clients of this origin, including uncontrolled ones */
   windows(): Promise<ClientLike[]>;
   get(id: string): Promise<ClientLike | undefined>;
-  /** `signal`: nobody waits for the reply any more, which the client is told (hw-cancel); it still replies */
+  /** `signal`: nobody waits for the reply any more, which the client is told (hw-cancel); it rejects at once, as when the client is gone */
   ask(client: ClientLike, msg: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -199,8 +199,9 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return { owner: mine && pickOwner([mine]), cannot: !!mine && mine.rank <= 0, silent, client: c };
   }
 
+  const givenUp = () => errorReply(499, 'nobody waits for this chunk any more');
   type Found = { client: ClientLike; rank: ClaimRank } | { error: VolumeReply };
-  async function findOwner(req: VolumeRequest & { token: string }): Promise<Found> {
+  async function findOwner(req: VolumeRequest & { token: string }, signal?: AbortSignal): Promise<Found> {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
@@ -210,6 +211,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     }
     const t0 = env.now();
     for (;;) {
+      if (signal?.aborted) return { error: givenUp() };
       const { owner, cannot, silent, client } = await claimRound(req);
       if (owner && client) {
         // asked again next time: a blocked page (approved, it gets a new stamp), and a weak claim (painted labels of another
@@ -263,9 +265,9 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   async function routeOnce(req: VolumeRequest & { token: string }, signal?: AbortSignal): Promise<VolumeReply> {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const found = await findOwner(req);
+      const found = await findOwner(req, signal);
       if ('error' in found) return found.error;
-      if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more');
+      if (signal?.aborted) return givenUp();
       const owner = found.client;
       const msg: ServeRequest = {
         kind: 'virtual',
@@ -280,6 +282,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
       try {
         raw = await env.ask(owner, msg, o.serveTimeoutMs, signal);
       } catch (e) {
+        if (signal?.aborted) return givenUp(); // the page is well
         owners.delete(key);
         const r = errorReply(
           504,

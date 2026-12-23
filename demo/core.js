@@ -834,9 +834,13 @@ async function registerVolumeWorker(container, swUrl, o) {
 var FINER = 4;
 function pixelSize(viewer) {
   let least = null;
-  for (const panel of viewer?.display.panels ?? []) {
-    if (!panel.sliceView) continue;
-    const p = panel.sliceView.projectionParameters?.value;
+  const panels = [...viewer?.display.panels ?? []];
+  const layers = [
+    ...viewer?.layerManager?.managedLayers ?? []
+  ];
+  if (panels.some((p) => p.sliceViews) && layers.some((m) => m.layer?.volumeRenderingMode?.value)) return null;
+  for (const slice of panels.flatMap((p) => [...p.sliceView ? [p.sliceView] : [], ...[...p.sliceViews ?? []].map(([s]) => s)])) {
+    const p = slice.projectionParameters?.value;
     const scale = p?.displayDimensionRenderInfo?.displayDimensionScales;
     if (!p || !scale) return null;
     const um3 = Math.hypot(...[0, 1, 2].map((i) => (p.invViewMatrix[i] ?? 0) * (scale[i] ?? 0))) * 1e6;
