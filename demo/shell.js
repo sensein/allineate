@@ -17,7 +17,7 @@ import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
-import { fitTo, installSetBar, readViewSet } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, readViewSet } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -302,27 +302,38 @@ const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && win
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab';
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
-const setBar = installSetBar({ bar: $('setbar'), has: () => (isSlab(current) && SET_MODES.includes(modeNow()) ? { stains: stainsOf(current), first: current.at.stain } : null), views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
+const setBar = installSetBar({ bar: $('setbar'), has: () => (isSlab(current) && SET_MODES.includes(modeNow()) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null), views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
   pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); } });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
+// The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
+let places = null, placesAsked = null;
+const readPlaces = () => (placesAsked ||= fetch('slab-places.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { places = d; }, (e) => { placesAsked = null; banner.log('the place of the MRI is not available: ' + e.message, 'error'); }));
+/** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
+function besideOf(c) {
+  const none = { list: [], has: {} }; if (!places || c.at.sub !== 'MITU01') return none;
+  const m = mriFor(places, { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off });
+  return m && m.layer ? { list: [m], has: { others: ['mri'] } } : m ? { list: [], has: { missing: { mri: m.no } } } : none;
+}
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show }) => ({ show })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
-  const h = hook(), c = current; refreshSets(); if (!h || !h.ready || !h.sets || !mode || !isSlab(c)) return;
+  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(refreshSets);
+  if (!h || !h.ready || !h.sets || !mode || !isSlab(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
   if (c.setting) return; c.setting = true;
   try {
+    if (c.at.sub === 'MITU01') await readPlaces();
     const found = () => h.core.layers().filter((l) => l.type === 'image').map((l) => ({ stain: channels.stainOf(l), layer: l.name })), have = new Set(found().map((s) => s.stain));
     const more = await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
     if (current !== c || !viewSet || !SET_MODES.includes(modeNow())) return;
     if (more.length) h.core.setLayers((cur) => { const i = cur.reduce((k, l, j) => (l.type === 'image' ? j + 1 : k), 0); cur.splice(i, 0, ...more.map((m) => m.layer)); return cur; });
     const all = found(); c.stains = stainsOf(c).filter((st) => all.some((s) => s.stain === st));
     c.channels.push(...more.filter((m) => !c.channels.some((q) => q.layer === m.layer.name)).map((m) => ({ stain: m.stain, layer: m.layer.name })));
-    const fit = fitTo(viewSet, { stains: c.stains }, c.at.stain); if (!fit.set) return setBar.say(fit.note);
+    const fit = fitTo(viewSet, { stains: c.stains, ...besideOf(c).has }, c.at.stain); if (!fit.set) return setBar.say(fit.note);
     viewSet = withoutPlaces(viewSet); let starts = true;
     h.sets.onChange(() => { if (h.sets.on && !starts) viewSet = withoutPlaces(h.sets.set()); refreshSets(); });
-    h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }); starts = false; setBar.say(fit.note);
+    h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, besideOf(c).list); starts = false; setBar.say(fit.note);
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
       for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
