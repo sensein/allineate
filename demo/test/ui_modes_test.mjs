@@ -1,7 +1,7 @@
 // UI modes (issues #19, #176), the page's only layout: the page opens in Explore (also from the old ?ui=modes flag), and the
-// top bar switches through Explore, Annotate, Compare, Review and Workbench without reloading the Neuroglancer frame, and
+// top bar switches through Explore, Annotate, Review and Workbench without reloading the Neuroglancer frame, and
 // the view (position, zoom, layers) and the traced labels survive every switch. Also: Annotate's number keys and freehand
-// stroke, Compare's two linked layer groups, Review's keyboard decisions, Workbench's Python panel, and the mode carried
+// stroke, Review's keyboard decisions, Workbench's Python panel, and the mode carried
 // by a copied link.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT; DSF (device scale factor of the screenshots, default 1)
 import { chromium } from 'playwright';
@@ -53,8 +53,8 @@ if (!(await ready(page))) { check('hook ready', false); await done(); }
 check('the modes UI loads without a flag (modes.js and modes.css served)', served.some((u) => /modes\.js/.test(u)) && served.some((u) => /modes\.css/.test(u)));
 let frame = ngFrame(page);
 check('Neuroglancer shows the image', await imageUp(frame));
-check('the page opens in Explore with the top bar and five modes', (await mode()) === 'explore'
-  && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Compare,Review,Workbench'
+check('the page opens in Explore with the top bar and four modes', (await mode()) === 'explore'
+  && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Review,Workbench'
   && await visible('#hw-dataline') && await visible('#copy') && !(await visible('aside')));
 check('Explore shows the sample browser (#150); the data, model and display controls are in Workbench', await visible('#hw-explore') && await visible('#hw-ex-filter')
   && !(await visible('#stain')) && !(await visible('#model')) && !(await visible('#trace-task')) && !(await visible('#pycode')) && !(await visible('#regions-list')));
@@ -127,50 +127,17 @@ const vBase = await view(frame);
 check('back in Explore: the layout before Annotate, the same position and zoom, the trace layers added', JSON.stringify(vBase.layout) === JSON.stringify(v0.layout)
   && near(vBase.position, v0.position) && Math.abs(vBase.scale - v0.scale) < 1e-6 && v0.layers.every((n) => vBase.layers.includes(n)), JSON.stringify(vBase.layout));
 
-// Compare
-await page.click('#hw-modeswitch button[data-mode="compare"]'); await page.waitForTimeout(1500);
-v = await view(frame);
-const row = v.layout && v.layout.type === 'row' && v.layout.children.length === 2 ? v.layout.children : null;
-check('Compare: two layer groups side by side, each with layers, linked to the root', !!row && row.every((g) => g.type === 'viewer' && g.layers.length > 0 && !g.position && !g.crossSectionScale), JSON.stringify(v.layout).slice(0, 300));
-check('Compare: frame not reloaded, position and zoom kept', v.marker === 42 && near(v.position, vBase.position) && Math.abs(v.scale - vBase.scale) < 1e-6);
-check('Compare: "run both" and "disagreement" are marked TODO', await page.$$eval('.hw-cmp-actions button[disabled]', (b) => b.length === 2 && b.every((x) => /TODO\(#19/.test(x.title))));
-await shot('compare');
-const aboutCompare = await visible('#bn-about');
-// unlink position: the groups carry their own position; relink: shared again
-await page.locator('.hw-links label', { hasText: 'position' }).locator('input').uncheck(); await page.waitForTimeout(800);
-v = await view(frame);
-check('Compare: unlinking position gives each group its own position', v.layout.children && v.layout.children.every((g) => g.position && g.position.link === 'unlinked'), JSON.stringify(v.layout.children && v.layout.children[0].position));
-await page.locator('.hw-links label', { hasText: 'position' }).locator('input').check(); await page.waitForTimeout(800);
-v = await view(frame);
-check('Compare: relinking shares the position again', v.layout.children && v.layout.children.every((g) => !g.position));
-// a layer taken out of both groups stays in the view, hidden (Neuroglancer drops a layer no group lists), and comes back
-await page.locator('#hw-pick-a label', { hasText: 'trace outlines' }).locator('input').uncheck(); await page.waitForTimeout(1200);
-const parkedOk = await page.evaluate(() => { const l = window.__shell.hook().core.layers().find((x) => x.name === 'trace outlines'); return !!l && l.visible === false; });
-await page.locator('#hw-pick-a label', { hasText: 'trace outlines' }).locator('input').check(); await page.waitForTimeout(1200);
-check('Compare: a layer taken out of both groups is kept, hidden, and shown again when picked', parkedOk
-  && await page.evaluate(() => { const l = window.__shell.hook().core.layers().find((x) => x.name === 'trace outlines'); return !!l && l.visible !== false; }));
-// a drag in group A moves the shared position (and so group B)
-const panels = await frame.evaluate(() => [...window.viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).map((p) => { const b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }));
-check('Compare: two cross-section panels', panels.length === 2, JSON.stringify(panels));
-if (panels.length === 2) {
-  const fb2 = await page.$('#ng').then((e) => e.boundingBox()), a = panels[0], sx = fb2.x + a.x + a.w / 2, sy = fb2.y + a.y + a.h / 2;
-  await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx + 80, sy + 40, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(600);
-  const moved = await view(frame);
-  check('Compare: a drag in A moves the shared position', !near(moved.position, vBase.position), `${JSON.stringify(vBase.position)} -> ${JSON.stringify(moved.position)}`);
-  await frame.evaluate((p) => window.viewer.position.restoreState(p), vBase.position);   // back to the base view
-}
-// the mode in a copied link: a fresh page opens in Compare with the same groups
+// the mode in a copied link: a fresh page opens in it
+await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800);
 const url = await page.evaluate(() => window.__shell.shareUrl());
 const ui = JSON.parse(decodeURIComponent(new URL(url).hash.slice(3))).ui;
-check('a copied link carries the mode (ui.app) and the pairing, and no ?ui= flag is needed', ui.app === 'compare' && ui.compare && ui.compare.a.length > 0 && !new URL(url).search);
+check('a copied link carries the mode (ui.app), and no ?ui= flag is needed', ui.app === 'annotate' && !new URL(url).search);
 const p2 = await ctx.newPage(); watch(p2, 'link: ');
 await p2.goto(url);
-const p2ok = await ready(p2);
-const f2 = p2ok ? ngFrame(p2) : null;
-const v2 = f2 && (await imageUp(f2)) && (await p2.waitForTimeout(1500), await view(f2));
-check('the link opens in Compare with the same two groups', p2ok && (await p2.evaluate(() => document.body.dataset.hwMode)) === 'compare' && v2 && v2.layout && v2.layout.type === 'row'
-  && JSON.stringify(v2.layout.children.map((g) => g.layers)) === JSON.stringify(row && row.map((g) => g.layers)), v2 && JSON.stringify(v2.layout).slice(0, 200));
+check('the link opens in that mode', (await ready(p2)) && (await p2.evaluate(() => document.body.dataset.hwMode)) === 'annotate');
 await p2.close();
+await page.click('#hw-modeswitch button[data-mode="explore"]'); await page.waitForTimeout(800);
+await frame.evaluate(([p, s]) => { window.viewer.position.restoreState(p); window.viewer.crossSectionScale.restoreState(s); }, [vBase.position, vBase.scale]);
 
 // Review
 await page.click('#hw-modeswitch button[data-mode="review"]'); await page.waitForTimeout(1000);
@@ -204,7 +171,7 @@ v = await view(frame);
 check('Workbench: all controls (data, model, display) and the Python editor, run and self-test beside Neuroglancer; chrome back', (await mode()) === 'workbench' && await visible('#pycode') && await visible('#pyrun') && await visible('#pyselftest')
   && await visible('#pydemo') && await visible('#model') && await visible('#stain') && await visible('#run') && v.ui.showTopBar === undefined && v.ui.showLayerPanel === undefined && v.marker === 42, JSON.stringify(v.ui));
 await page.click('.hw-tabs button[data-tab="layers"]');
-check('About is reachable in every mode (Compare, Review, Workbench here; Explore, Annotate above)', aboutCompare && aboutReview && await visible('#bn-about'));
+check('About is reachable in every mode (Review, Workbench here; Explore, Annotate above)', aboutReview && await visible('#bn-about'));
 check('Workbench: the Layers tab lists the view\'s layers', await until(page, () => document.querySelectorAll('#hw-wb-layers li').length >= 2, null, 5000));
 await page.click('.hw-tabs button[data-tab="console"]');
 await shot('workbench');

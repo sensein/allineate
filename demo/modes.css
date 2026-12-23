@@ -38,7 +38,6 @@ body.hw-modes main { grid-area:main; }
 .hw-panel[data-area="rail"] { grid-area:rail; border-right:1px solid var(--line); padding:8px 5px; }
 body[data-hw-mode="explore"] .hw-panel[data-for="explore"],
 body[data-hw-mode="annotate"] .hw-panel[data-for="annotate"],
-body[data-hw-mode="compare"] .hw-panel[data-for="compare"],
 body[data-hw-mode="review"] .hw-panel[data-for="review"],
 body[data-hw-mode="workbench"] .hw-panel[data-for="workbench"] { display:block; }
 
@@ -47,7 +46,6 @@ body.hw-modes[data-hw-mode="explore"][data-hw-explore="view"] #app { grid-templa
 body.hw-modes[data-hw-mode="explore"][data-hw-list="thumbs"] #app { grid-template-columns:148px 28px minmax(0,1fr); }
 body.hw-modes[data-hw-mode="explore"][data-hw-list="closed"] #app { grid-template-columns:0 28px minmax(0,1fr); }
 body.hw-modes[data-hw-mode="annotate"] #app { grid-template-columns:64px minmax(0,1fr) 300px; grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"rail main right" "rail below right"; }
-body.hw-modes[data-hw-mode="compare"] #app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"above" "main" "below"; }
 body.hw-modes[data-hw-mode="review"] #app { grid-template-columns:240px minmax(0,1fr) 300px; grid-template-areas:"left main right"; }
 /* Workbench: the Python pane beside the viewer (#218), at its stored width (--hw-py-w, set by the divider) or 40%. The viewer keeps
    320 px at any window width, also with a stale stored width: between 821 and ~924 px that leaves the pane under its usual 300 px
@@ -100,15 +98,6 @@ body[data-hw-mode="annotate"] #hw-planenav { display:flex; }
 #hw-coarse { position:absolute; left:50%; transform:translateX(-50%); top:40px; z-index:6; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; width:min(600px, calc(100% - 24px)); box-sizing:border-box; padding:8px 12px; border:1px solid #e0a040; border-radius:8px; background:rgba(20,21,26,.95); color:#ffe3b8; font-size:13px; line-height:1.4; }
 #hw-coarse[hidden] { display:none; } #hw-coarse p { flex:1 1 100%; margin:0; } #hw-coarse b { color:#fff; } #hw-coarse button { width:auto; margin:0; padding:3px 10px; }
 
-/* Compare */
-body[data-hw-mode="compare"] .hw-panel[data-area="above"] { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:start; padding:6px 12px; }
-.hw-group { display:flex; gap:8px; align-items:flex-start; min-width:0; }
-.hw-pick { display:flex; flex-wrap:wrap; gap:2px 12px; min-width:0; max-height:64px; overflow:auto; }
-.hw-pick label.check, .hw-links label.check { margin:0; font-size:12px; white-space:nowrap; }
-.hw-cmp-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:520px; }
-.hw-cmp-actions button { width:auto; margin:0; }
-.hw-links { display:flex; gap:10px; align-items:center; }
-.hw-panel[data-for="compare"][data-area="below"] p { margin:0; }
 
 /* Review */
 #hw-queue { list-style:none; margin:8px 0 0; padding:0; }
@@ -202,7 +191,7 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 .hw-ex-mark { flex:none; padding:0 5px; border:1px dashed var(--muted); border-radius:4px; color:var(--muted); font-size:10.5px; line-height:1.5; }
 .hw-ex-card button.hw-ex-details { flex:none; width:32px; height:32px; margin:0; padding:0; border:0; background:none; color:var(--muted); } .hw-ex-details[aria-expanded="true"] { transform:rotate(180deg); }
 .hw-ex-card button.hw-ex-details:is(:hover, :focus-visible) { color:var(--accent); }
-.hw-ex-more { flex:0 0 100%; box-sizing:border-box; padding:2px 0 6px 86px; } .hw-ex-more[hidden] { display:none; }
+.hw-ex-more { flex:0 0 100%; box-sizing:border-box; padding:2px 0 6px 86px; } .hw-ex-more[hidden] { display:none; } .hw-ex-beside { width:auto; margin:4px 0 0; }
 .hw-ex-stains { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 0; }
 .hw-ex-stains button { width:auto; margin:0; padding:0 7px; border-radius:10px; font-size:11.5px; line-height:1.5; }
 .hw-ex-meta { margin:2px 0; font-size:12px; color:var(--ink); } .hw-ex-side { margin:2px 0; }
@@ -215,14 +204,3 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 #hw-ex-chanslot #chanpanel { margin-top:8px; border-top:1px solid var(--line); }
 #hw-explore-view:has(#hw-ex-channels > label + label) #hw-ex-chanslot :is(#ch-stains, .ch-intro) { display:none; }
 
-/* Compare (#151): what it is for, presets, and the empty state */
-#hw-cmp-explain, .hw-presets-wrap, #hw-cmp-empty { grid-column:1 / -1; margin:0; }
-#hw-cmp-explain { font-size:12.5px; }
-.hw-presets-wrap { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.hw-presets { display:flex; gap:6px; flex-wrap:wrap; }
-.hw-presets button { width:auto; margin:0; padding:3px 10px; border-radius:12px; font-size:12px; }
-.hw-presets button:disabled { opacity:.55; }
-.hw-needs { color:var(--muted); font-size:11px; }
-#hw-cmp-empty { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 10px; border:1px dashed var(--line); border-radius:6px; }
-#hw-cmp-empty[hidden] { display:none; }
-#hw-cmp-empty button { width:auto; margin:0; }

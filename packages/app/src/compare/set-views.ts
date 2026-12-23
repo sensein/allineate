@@ -14,19 +14,24 @@ import {
   type ViewerCore,
 } from '@hwseg/core';
 import { CHANNEL_SHADER, channelControls, channelFromLayer, paletteColor, type ChannelDisplay } from '../channels.js';
+import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
 import type { Beside } from './slab-mri.js';
 import {
   ALL,
   bestGrid,
+  isNear,
+  LABELS,
   nextImage,
   otherIn,
+  resultOver,
   sameImages,
   stainRole,
   stainsIn,
   viewText,
   type Has,
+  type Other,
   type Role,
   type SetLayout,
   type ViewSet,
@@ -107,7 +112,8 @@ export function installSetViews(o: SetViewsOptions) {
   /** double-click enlarges a view: not where it ends a shape */
   let quick = false;
   let enlarged: number | null = null;
-  const has = (): Has => ({ stains: stains.map((s) => s.stain), others: beside.map((b) => b.role) });
+  const has = (): Has => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)) as Other[], near: roles(isNear) });
+  const roles = (of: (r: Role) => boolean) => beside.map((b) => b.role).filter(of);
   const besideIn = (show: readonly Role[]) => beside.find((b) => b.role === otherIn(show, has()));
   /** the view waits for a person to read something */
   const asks = (show: readonly Role[]) => {
@@ -184,10 +190,19 @@ export function installSetViews(o: SetViewsOptions) {
     for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
     return out;
   }
+  /** labels, results and shapes that view `i` draws over its image; another sample has none of them */
+  function drawnIn(i: number, l: LayerLike): boolean {
+    const v = set!.views[i]!;
+    if (v.show.some(isNear)) return false;
+    if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
+    return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));
+  }
+  const hides = (list: readonly LayerSpec[]) =>
+    set ? list.filter((l) => l.type !== 'image' && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
   function groups(all: readonly LayerSpec[]): string[][] {
     const names = all.map((l) => l.name);
     const mine = new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
-    const own = names.filter((n) => !mine.has(n));
+    const own = all.filter((l) => !mine.has(l.name));
     const images = new Set(all.filter((l) => l.type === 'image').map((l) => l.name));
     const used = new Set<string>();
     const out = seen().map((i) => {
@@ -197,10 +212,11 @@ export function installSetViews(o: SetViewsOptions) {
       // sees through them, so they lie below
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
-      return [...here, ...own.filter((n) => !images.has(n))];
+      return [...here, ...own.filter((l) => l.type !== 'image' && drawnIn(i, l)).map((l) => l.name)];
     });
     // layers that no view shows are hidden, and stand in the first group: Neuroglancer drops a layer without one
-    out[0]?.unshift(...names.filter((n) => (images.has(n) || mine.has(n)) && !used.has(n)));
+    const no = new Set(hides(own));
+    out[0]?.unshift(...names.filter((n) => no.has(n) || ((images.has(n) || mine.has(n)) && !used.has(n))));
     return out;
   }
 
@@ -333,7 +349,7 @@ export function installSetViews(o: SetViewsOptions) {
         scale: viewer.showScaleBar?.value,
         lines: viewer.showAxisLines?.value,
       };
-    core.viewLayers = { make, groups };
+    core.viewLayers = { make, groups, hides };
     core.refreshViews();
     layout();
     chrome(true);
@@ -538,6 +554,11 @@ export function installSetViews(o: SetViewsOptions) {
     b.append(svg);
     return b;
   }
+  /** what is drawn over an image, when it is not everything */
+  const overText = (over: readonly string[]) =>
+    over.length
+      ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^(allineate|hwseg) /, ''))).join(', ')}`
+      : 'image only';
   const colorOf = (stain: string) => colors.find((c) => c.stain === stain)?.color ?? '#ffffff';
   /** what a view can show; a box adds a stain in color */
   function menu(at: HTMLElement, i: number): void {
@@ -564,17 +585,46 @@ export function installSetViews(o: SetViewsOptions) {
     }));
     if (has().stains.length > 1)
       rows.push({ text: 'All stains combined', on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    for (const b of beside) rows.push({ text: viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    for (const b of beside) rows.push({ text: b.name ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
     if (match && !pic) rows.push({ text: 'Match brightness to this place', onclick: () => (closeMenu(), match?.(now())) });
+    if (!set?.views[i]?.show.some(isNear)) {
+      const layers = core.layers() as LayerLike[];
+      const over: [string, string][] = [
+        ...(layers.some(isLabel) ? [[LABELS, 'Labels']] : []),
+        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^(allineate|hwseg) /, '')]),
+      ] as [string, string][];
+      const drawn = () => set?.views[i]?.over ?? over.map(([k]) => k);
+      const put = (next: string[]) => {
+        const v = set?.views[i];
+        if (!v) return;
+        if (over.every(([k]) => next.includes(k))) delete v.over;
+        else v.over = next;
+        set!.changed = true;
+        changed();
+      };
+      for (const [k, text] of over)
+        rows.push({
+          text: `Over it: ${text}`,
+          on: false,
+          onclick: () => put([k]),
+          tick: {
+            label: `Draw ${text}`,
+            checked: drawn().includes(k),
+            set: (on) => put(on ? [...drawn(), k] : drawn().filter((q) => q !== k)),
+          },
+        });
+    }
     openMenu(at, 'This view shows', rows, 'A name shows only that image. Boxes combine stains in color.');
   }
   function header(i: number, h: Over): void {
     const v = set!.views[i]!;
     const of = stainsIn(v.show, has());
-    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: of[0] ?? viewText(v.show), color: '' }];
+    const alone = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
+    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone, color: '' }];
     const n = set!.views.length;
     const one = seen().length === 1;
-    const key = JSON.stringify([i, letters, n, one, enlarged, tight()]);
+    const over = v.over && overText(v.over);
+    const key = JSON.stringify([i, letters, over, n, one, enlarged, tight()]);
     if (key === h.key) return;
     h.key = key;
     const pick = button('', 'What this view shows', () => menu(pick, i));
@@ -585,7 +635,7 @@ export function installSetViews(o: SetViewsOptions) {
       if (l.color) b.style.color = l.color;
       pick.append(b);
     }
-    pick.append(' ▾');
+    pick.append(over ? ` ${over} ▾` : ' ▾');
     const steps_ = one
       ? [button('‹', 'Image before (Shift+F)', () => void flip(-1)), button('›', 'Next image (F)', () => void flip(1))]
       : [];
@@ -634,7 +684,11 @@ export function installSetViews(o: SetViewsOptions) {
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
       const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
       h.say.style.display = wait || here ? '' : 'none';
-      h.say.textContent = here ? 'Draw in a view of a stain' : wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
+      h.say.textContent = here
+        ? 'Draw in a view of a stain'
+        : wait
+          ? `Loading ${besideIn(set!.views[i]!.show)?.name ?? viewText(set!.views[i]!.show)}…`
+          : '';
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -788,6 +842,10 @@ export function installSetViews(o: SetViewsOptions) {
       told = cb;
     },
     start,
+    /** one more picture that views can show */
+    bring(b: Beside): void {
+      beside = [...beside.filter((q) => q.role !== b.role), b];
+    },
     stop,
     show,
     flip,

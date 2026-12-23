@@ -17,7 +17,7 @@ import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, readViewSet } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, readViewSet, slabBeside, isNear, isResultLayer } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -302,18 +302,22 @@ async function startViews(h) {
   for (const t of ['keydown', 'keyup']) $('ng').contentWindow.addEventListener(t, bar.onKey, true);
   h.views.start(c.image, c.arrangement); modeViews(); bar.refresh();
 }
-/** Compare starts with two images; the views stay as they are in the other modes, so that one can draw in each */
-function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode); const v = comparing(); if (!v) return; if (mode === 'compare' && v.info().views.length < 2) v.setCount(2); v.chrome(); }
+/** the views stay as they are when the mode changes, so that one can draw in each */
+function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode); const v = comparing(); if (v) v.chrome(); }
 // ---- view sets of a slab (issue #306): which stains stand in which view. The description and the control are view-sets.js, the views live in the
 // Neuroglancer page. The set stays when one goes to the next slab, and between Explore and Annotate; the other modes put it aside.
 let viewSet = null;                                                              // what the person picked; null: one view, as set in Channels
 const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
-const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab';
+const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => isSlab(c) || !!(c && c.image && !isStack(c.image)), IMAGE = 'Image';   // one image alone: its results and labels side by side
+/** what was drawn and what models found on the image on screen */
+function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => q.name) }; }
+const has_ = (c) => (isSlab(c) ? { stains: stainsOf(c), first: c.at.stain, ...besideOf(c).has, near: ['next', 'before'], ...foundOn(hook()) } : hasSets(c) ? { stains: [IMAGE], first: IMAGE, ...foundOn(hook()) } : null);
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
-let slabHas = null;                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = isSlab(current) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null; const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
-  pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); } });
+let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
+  pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
+  near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
 // The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
 let places = null, placesAsked = null;
@@ -324,26 +328,52 @@ function besideOf(c) {
   const m = mriFor(places, { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off });
   return m && m.layer ? { list: [m], has: { others: ['mri'] } } : m ? { list: [], has: { missing: { mri: m.no } } } : none;
 }
-const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show }) => ({ show })) };   // where views look by themselves is kept for this slab only
+/** another slab for a view: `next`, `before` or `slab:MITU01/91/YO`; { no } says why there is none */
+async function nearSlab(role, c, h) {
+  if (!window.__modes) return { no: 'The list of samples is not there.' };
+  const s = await window.__modes.beside(role, c.at.stain); if (s.no) return s;
+  const ids = assets.filter((a) => a.sub === s.sub && a.sample === s.sample && a.stain === s.stain && a.session === s.session && !s.skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+  if (!ids.length) return { no: `${s.sub} ${s.sample} has no strips in the list of the app.` };
+  const z = new Slab(ids); await z.init(); if (c.at.sub === 'MITU01') await readPlaces(); const L0 = z.levels[0];
+  return slabBeside(places, { ...c.at, sp: c.sp, off: c.off, shape: c.shape }, { ...s, sp: L0.sp, off: L0.origin, shape: L0.shape }, role, ngStateVirtual(z.ids, { sp: L0.sp }, { cx: 0, cy: 0, z: 0, p: 1 }, slabValues()).layers[0], h.volumes.slabUrl(z.ids, slabValues()));
+}
+/** the other slabs that the views of a set show: { list, has } */
+async function nearOf(set, c, h) {
+  const list = [], missing = {}, get = async (role) => { try { const b = await nearSlab(role, c, h); if (b.no) missing[role] = b.no; else list.push(b); return !b.no; } catch (e) { missing[role] = `The other sample cannot be shown: ${e.message}.`; return false; } };
+  if (set.set === 'samples' && !set.changed) await get('next') || await get('before');
+  else for (const role of new Set(set.views.flatMap((v) => v.show).filter(isNear))) await get(role);
+  return { list, has: { near: list.map((b) => b.role), missing } };
+}
+/** one more view with another slab (the menu of the views, and the details in Explore's list) */
+async function showBeside(role) {
+  const c = current, h = hook(); if (!isSlab(c) || !h || !h.ready || !h.sets) return setBar.say('Open a sample first.');
+  if (role === `slab:${c.at.sub}/${c.at.sample}/${c.at.stain}`) return setBar.say('This sample is on screen already.');
+  if (!h.sets.on) { viewSet = { set: 'samples', views: [{ show: [`stain:${c.at.stain}`] }, { show: [role] }], active: 0, ...(role === 'next' ? {} : { changed: true }) }; return syncSets(); }
+  setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); if (current !== c || !h.sets.on) return;
+  setBar.say(b.no || (h.sets.info().set.views.length > 3 ? 'Four views at most.' : '')); if (!b.no) { h.sets.bring(b); h.sets.add([role]); }
+}
+const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over }) => ({ show, ...(over ? { over } : {}) })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
   const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(refreshSets);
-  if (!h || !h.ready || !h.sets || !mode || !isSlab(c)) return;
+  if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
   if (c.setting) return; c.setting = true;
   try {
     if (c.at.sub === 'MITU01') await readPlaces();
-    const found = () => h.core.layers().filter((l) => l.type === 'image').map((l) => ({ stain: channels.stainOf(l), layer: l.name })), have = new Set(found().map((s) => s.stain));
-    const more = await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
+    const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));
+    const more = !isSlab(c) ? [] : await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
+    const near = isSlab(c) ? await nearOf(viewSet, c, h) : { list: [], has: {} };
     if (current !== c || !viewSet || !SET_MODES.includes(modeNow())) return;
     if (more.length) h.core.setLayers((cur) => { const i = cur.reduce((k, l, j) => (l.type === 'image' ? j + 1 : k), 0); cur.splice(i, 0, ...more.map((m) => m.layer)); return cur; });
-    const all = found(); c.stains = stainsOf(c).filter((st) => all.some((s) => s.stain === st));
+    const all = found(); c.stains = isSlab(c) ? stainsOf(c).filter((st) => all.some((s) => s.stain === st)) : [IMAGE];
     c.channels.push(...more.filter((m) => !c.channels.some((q) => q.layer === m.layer.name)).map((m) => ({ stain: m.stain, layer: m.layer.name })));
-    const fit = fitTo(viewSet, { stains: c.stains, ...besideOf(c).has }, c.at.stain); if (!fit.set) return setBar.say(fit.note);
+    const b = isSlab(c) ? besideOf(c) : { list: [], has: {} };
+    const fit = fitTo(viewSet, { stains: c.stains, ...b.has, ...near.has, ...foundOn(h), missing: { ...b.has.missing, ...near.has.missing } }, isSlab(c) ? c.at.stain : IMAGE); if (!fit.set) return setBar.say(fit.note);
     viewSet = withoutPlaces(viewSet); let starts = true;
     h.sets.onChange(() => { if (h.sets.on && !starts) viewSet = withoutPlaces(h.sets.set()); refreshSets(); });
-    h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, besideOf(c).list); starts = false; setBar.say(fit.note);
+    h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, [...b.list, ...near.list]); starts = false; setBar.say(fit.note);
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
       for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
@@ -500,6 +530,7 @@ setInterval(() => {
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
+  if (h.ready && hasSets(current)) { const key = h.core.viewer.layerManager.managedLayers.map((l) => l.name).join('|'); if (key !== layersKey) { layersKey = key; refreshSets(); } }   // a result or a label came: they can stand side by side
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); } }
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
@@ -542,6 +573,7 @@ function evenSay(text, slabs) {
 function swapEven(h) {
   const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
   h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
+  if (setsOn() && viewSet && viewSet.views.some((v) => v.show.some(isNear))) { h.sets.stop(); syncSets(); }   // the other slab too
 }
 async function updateEven(h) {
   const on = slabLayers(h), key = JSON.stringify(on), fresh = h !== evenView;
@@ -610,7 +642,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && isSlab(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : {}), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && hasSets(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : {}), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -1015,7 +1047,7 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
-window.__shell = { toggleEven, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { toggleEven, showBeside, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

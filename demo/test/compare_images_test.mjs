@@ -129,6 +129,6 @@ const flips = await B.evaluate(async () => {
   return out;
 }); check('a flip shows the next stain whole at once, never gray', flips.every((x) => x.all), flips.map((x) => `${x.ms.toFixed(0)} ms${x.all ? '' : ' gray'}`).join(', '));
 const end = await B.evaluate(() => window.__shell.hook().views.arrangement()); check('six flips do not move the place', Math.hypot(end.at.x - mid.x, end.at.y - mid.y) < 0.5 && Math.abs(end.at.um - mid.um) < 1e-6 && end.views[0].plane === DF, JSON.stringify([mid, end.at])); check('darkfield at the end', ...(await shows(B, 0, DF, [[mid.x, mid.y]]))); await shot(B, 'flip');
-{ await B.click('button.hw-mode:has-text("Compare"), #hw-modeswitch button:has-text("Compare")'); await settled(B); check('Compare shows two images of a stack', (await info(B)).views.length === 2 && !(await B.isVisible('#hw-pick-a'))); await shot(B, 'mode'); await B.click('#hw-modeswitch button:has-text("Annotate")'); await sleep(500); check('and they stay in Annotate', (await info(B)).views.length === 2); }
+{ await B.click('#hw-modeswitch button:has-text("Annotate")'); await sleep(500); check('two views stay in Annotate', (await info(B)).views.length === 2); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); fs.rmSync(TOP, { recursive: true, force: true }); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

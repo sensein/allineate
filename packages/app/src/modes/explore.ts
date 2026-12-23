@@ -68,6 +68,8 @@ export interface OpenedSample {
   at?: { sub: string; stain: string; sample: string; session: string; /** of an opened image: its assets, joined */ assets?: string };
 }
 export interface ExploreShell {
+  /** one more view with another slab, beside the one on screen (#306) */
+  showBeside?(role: string): void;
   openSample?(o: {
     sub: string;
     sample: string;
@@ -99,12 +101,14 @@ export interface ExploreDeps {
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
   /** switch to another mode ("Show all controls" opens Workbench) */
-  goMode(mode: 'workbench' | 'annotate' | 'compare'): void;
+  goMode(mode: 'workbench' | 'annotate'): void;
   /** a status message (errors from opening a sample) */
   log(msg: string, kind?: 'info' | 'error'): void;
   catalogUrl: string;
 }
 export type ExploreState = 'browse' | 'view';
+/** a slab that can stand beside the one on screen; or why there is none */
+export type OtherSlab = { sub: string; sample: string; stain: string; session: string; skip: string[] } | { no: string };
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
@@ -121,6 +125,8 @@ export interface ExploreApi {
   ready: Promise<void>;
   /** open the next (1) or the previous (-1) sample of the list */
   go(by: number): void;
+  /** the slab that a view of another sample shows: `next` or `before` in the list, or `slab:<subject>/<sample>/<stain>` */
+  beside(role: string, stain: string): Promise<OtherSlab>;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
   /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
@@ -493,7 +499,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       'div',
       { className: 'hw-row hw-ex-next' },
       h('button', { type: 'button', onclick: () => d.goMode('annotate') }, 'Annotate'),
-      h('button', { type: 'button', onclick: () => d.goMode('compare') }, 'Compare'),
       h('button', { type: 'button', onclick: () => d.goMode('workbench') }, 'All controls'),
     ),
   );
@@ -636,6 +641,17 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       side,
       broken ? h('p', { className: 'note hw-ex-warn' }, lost) : null,
       notesOf(s) ? h('p', { className: 'note hw-ex-warn' }, notesOf(s)) : null,
+      !entry && d.shell.showBeside
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'hw-ex-beside',
+              onclick: () => d.shell.showBeside!(`slab:${primary.sub}/${primary.sample}/${primary.stain}`),
+            },
+            'Show beside the sample on screen',
+          )
+        : null,
       canOpen(primary)
         ? null
         : h(
@@ -983,6 +999,33 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     );
   }
 
+  async function beside(role: string, stain: string): Promise<OtherSlab> {
+    load();
+    await listed;
+    const found = (s: Sample, p: CatalogSlab): OtherSlab => ({
+      sub: s.sub,
+      sample: p.sample,
+      stain: p.stain,
+      session: p.sessions[0] ?? '',
+      skip: s.stains.flatMap((x) => x.broken),
+    });
+    if (role.startsWith('slab:')) {
+      const [sub, sample, st] = role.slice(5).split('/');
+      const s = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
+      const p = s && (stainsOf(s).find((q) => q.stain === st) ?? stainsOf(s)[0]);
+      return s && p ? found(s, p) : { no: `${sub} ${sample} is not in the list.` };
+    }
+    const at = here();
+    const by = role === 'next' ? 1 : -1;
+    const is = (c: Shown) => c.s.key === at?.key;
+    // each sample once, also in a list by stain
+    const slabs_ = cards.filter((c, i) => stainsOf(c.s).some((q) => !q.entry) && cards.findIndex((q) => q.s === c.s) === i);
+    const to = stepIn(slabs_, is, by);
+    if (!to) return { no: `This sample is not in the list${Object.keys(filters).length ? ': the filters leave it out' : ''}.` };
+    if (is(to)) return { no: `This is the ${by > 0 ? 'last' : 'first'} sample of the list.` };
+    return found(to.s, stainsOf(to.s).find((q) => q.stain === stain) ?? openStain(to.s, stain));
+  }
+
   /** the values to choose from: those of the chosen dataset. A value that the list does not have stays, says so, and can be taken off. */
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
@@ -1276,6 +1319,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     },
     ready,
     go,
+    beside,
     tick,
     setWidth,
     setActive,

@@ -1371,9 +1371,14 @@ function createViewerCore(viewer) {
     const taken = new Set(list.map((l) => l.name));
     return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
   }
+  function toHide(list) {
+    if (!api.viewLayers) return /* @__PURE__ */ new Set();
+    return /* @__PURE__ */ new Set([...list.filter((l) => l.type === "image").map((l) => l.name), ...api.viewLayers.hides?.(list) ?? []]);
+  }
   function withViews(list) {
     made = forViews(list);
-    own = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
+    const hide = toHide(list);
+    own = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at2 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
     const all = list.map((l) => own.has(l.name) ? { ...l, visible: false } : l);
     return [...all.slice(0, at2), ...made, ...all.slice(at2)];
@@ -1415,11 +1420,20 @@ function createViewerCore(viewer) {
     const list = st.layers ?? [];
     const next = forViews(list);
     const what = (l) => JSON.stringify([l.name, l.type, l.source]);
-    const images2 = list.filter((l) => l.type === "image");
-    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && images2.length === own.size && images2.every((l) => own.has(l.name));
+    const hide = toHide(list);
+    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== "image" || own.has(l.name));
     if (!same) {
       if (next.length + made.length + own.size) restoreLayers(cloneState(list), st);
       return;
+    }
+    for (const l of list) {
+      if (hide.has(l.name) === own.has(l.name)) continue;
+      const visible = own.has(l.name) ? own.get(l.name) : false;
+      const ml = liveLayer(l.name, { visible });
+      if (!ml) return restoreLayers(cloneState(list), st);
+      if (own.has(l.name)) own.delete(l.name);
+      else own.set(l.name, l.visible !== false);
+      patchLive(ml, { visible });
     }
     for (const [i, l] of next.entries()) {
       const was = made[i];
