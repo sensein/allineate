@@ -1,6 +1,6 @@
 {
  "v": 1,
- "about": "Datasets of the front page and of Explore (issues #289, #269); a dataset is added here, without code. Explore reads id, name, entries, license and citation (packages/app/src/entries.ts); a line without entries is for the front page only. \"front\" belongs to the front page (packages/app/src/front): \"hidden\" keeps a dataset off the page and says why; open.in is \"allineate\" or \"neuroglancer\"; facts_from says where each fact was looked up. Public data with a clear license only.",
+ "about": "Datasets of the front page and of Explore (issues #289, #269); a dataset is added here, without code. Explore reads id, name, entries, license and citation; a line without entries is for the front page only. \"front\" belongs to the front page (packages/app/src/front): \"hidden\" keeps a dataset off the page and says why; open.in is \"allineate\" or \"neuroglancer\"; facts_from says where each fact was looked up. Public data with a clear license only.",
  "checked": "2026-12-22",
  "front": {
   "zoom": {

@@ -2,7 +2,7 @@
 
 Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes one entry per volume. A volume that the app cannot
 open yet gets a link to Neuroglancer: middle of the volume, a brightness range from its coarsest level. Only metadata and the coarsest
-level are read. The form of the files: packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
+level are read. The form of the files is that of issue #289. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
 
   python scripts/build_entries.py 001278 --glob 'sourcedata/raw/*_XPCT.ome.zarr' --contrast HiP-CT
   python scripts/build_entries.py 000026 --from 000108 --glob 'derivatives/*_VFA.ome.zarr' --contrast MRI \
