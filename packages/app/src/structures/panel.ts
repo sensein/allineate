@@ -43,7 +43,7 @@ import {
 } from './set.js';
 import { keepReview, keepSet, keptReview, keptReviews, keptSet, tidyReviews, type KeptReview } from './store.js';
 import { loadTerms, searchTerms, type TermList } from './terms.js';
-import { isMirrored, readFrames, sidesOf, whereText, type Frames, type SlabFrame } from './where.js';
+import { FIT_NOTE, isMirrored, readFrames, sidesOf, whereText, type Frames, type SlabFrame } from './where.js';
 
 interface CurrentLike {
   ids: string[];
@@ -265,6 +265,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
 
   // ------------------------------------------------------------ right: the question
   const where = h('p', { className: 'note', id: 'hw-set-where' });
+  const fitNote = h('p', { className: 'note', id: 'hw-set-fit', textContent: FIT_NOTE, hidden: true });
   const swatch = h('i', { className: 'hw-swatch' });
   const q1 = h('h2', { id: 'hw-q-name' });
   const term = h('p', { className: 'note', id: 'hw-set-term' });
@@ -357,6 +358,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     'div',
     { className: 'hw-panel hw-set', dataset: { for: 'review', area: 'right' } },
     where,
+    fitNote,
     h('div', { className: 'hw-q' }, swatch, q1),
     term,
     maker,
@@ -1511,6 +1513,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       ? `${ids.includes(s.id) ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ` : ''}${p.title}, ${im.title}${lies}`
       : `${im.title}: this image can not be shown yet.`;
     where.title = w ? whereText(im.title, w.f, w.all) : '';
+    fitNote.hidden = !w || !canShow(im);
     swatch.style.background = s.color;
     q1.textContent = nameQuestion(s);
     const twin = twinOf(s);

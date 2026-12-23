@@ -163,6 +163,7 @@ describe('where a slab lies', () => {
   it('says that the stored slabs are mirror images, and how far back they lie', () => {
     expect(Object.values(all.slabs).every(isMirrored)).toBe(true);
     expect(whereText('Slab 105', f, all)).toMatch(/^Slab 105 lies about 9\d mm behind .* mirror image/);
+    expect(whereText('Slab 105', f, all)).toMatch(/our own fit to the MRI, not yet confirmed by an anatomist\.$/);
   });
 });
 

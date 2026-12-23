@@ -40,6 +40,8 @@ export function sidesOf(v: PanelView, f: SlabFrame, voxel: readonly number[]): [
     direction([0, 1, 2].map((i) => sign * AXES.reduce((s, a, k) => s + step[a] * (voxel[k] ?? 1) * f.dir[a][i]!, 0)));
   return [to(v.down, -1), to(v.right, 1), to(v.down, 1), to(v.right, -1)];
 }
+/** Shown beside the direction words and "a mirror image" until an anatomist has confirmed them. */
+export const FIT_NOTE = 'Directions and mirror image: from our own fit to the MRI, not yet confirmed by an anatomist.';
 /** the picture is a mirror image of the tissue */
 export const isMirrored = (f: SlabFrame): boolean => {
   const [x, y, z] = [f.dir.x, f.dir.y, f.dir.z];
@@ -48,5 +50,5 @@ export const isMirrored = (f: SlabFrame): boolean => {
 export function whereText(name: string, f: SlabFrame, all: Frames): string {
   const at = `${f.measured ? 'about' : 'roughly'} ${Math.round(f.mm)} mm behind the first slab at the front of the brain, of ${Math.round(all.length)} mm`;
   const mirror = isMirrored(f) ? 'The picture is a mirror image of the tissue, as it was stored. ' : '';
-  return `${name} lies ${at}. ${mirror}The words at its edges say which way is which in the brain.`;
+  return `${name} lies ${at}. ${mirror}The words at its edges say which way is which in the brain. ${FIT_NOTE}`;
 }

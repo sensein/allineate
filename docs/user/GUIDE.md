@@ -344,7 +344,8 @@ works, press **Try the example**: four structures in the hippocampus, two of the
 2. **Look.** The page goes to the structure. Drag to move, turn the wheel to go through the planes, and hold Ctrl while you turn it
    to zoom, down to single cells. Under the image are the stains (`S` for the next one), **Whole image** (`Z`), **Structure**
    (`F`, back to it) and the other cuts. When a structure is outlined on several planes, Page Up and Page Down go through them. `Space` hides the outlines. Hold the pointer on an outline to see its name. The words at the edges say which way is which in the brain,
-   and the line at the top how far the slab lies behind the front. On a tablet, two fingers move and zoom, one finger goes through the planes.
+   and the line at the top how far the slab lies behind the front. These directions, and the note that a picture is a mirror image, come from our own fit
+   to the MRI; an anatomist has not confirmed them yet. On a tablet, two fingers move and zoom, one finger goes through the planes.
 3. **Answer.** `R` says that name and outline are right and goes on. Or answer each question: `Y`, `W` (something else), `N`
    (not there) or `T` (can't tell) for the name, and `G` (good), `O` (off) or `L` (can't tell) for the outline. `U` says that you can't
    tell both, and goes on. For a group, such as the cells of a small area, `M` and `H` say "some of them".

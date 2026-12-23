@@ -3093,6 +3093,7 @@ function sidesOf(v, f, voxel) {
   const to = (step2, sign) => direction([0, 1, 2].map((i) => sign * AXES.reduce((s, a2, k) => s + step2[a2] * (voxel[k] ?? 1) * f.dir[a2][i], 0)));
   return [to(v.down, -1), to(v.right, 1), to(v.down, 1), to(v.right, -1)];
 }
+var FIT_NOTE = "Directions and mirror image: from our own fit to the MRI, not yet confirmed by an anatomist.";
 var isMirrored = (f) => {
   const [x, y, z] = [f.dir.x, f.dir.y, f.dir.z];
   return x[0] * (y[1] * z[2] - y[2] * z[1]) - y[0] * (x[1] * z[2] - x[2] * z[1]) + z[0] * (x[1] * y[2] - x[2] * y[1]) < 0;
@@ -3100,7 +3101,7 @@ var isMirrored = (f) => {
 function whereText(name, f, all) {
   const at = `${f.measured ? "about" : "roughly"} ${Math.round(f.mm)} mm behind the first slab at the front of the brain, of ${Math.round(all.length)} mm`;
   const mirror = isMirrored(f) ? "The picture is a mirror image of the tissue, as it was stored. " : "";
-  return `${name} lies ${at}. ${mirror}The words at its edges say which way is which in the brain.`;
+  return `${name} lies ${at}. ${mirror}The words at its edges say which way is which in the brain. ${FIT_NOTE}`;
 }
 
 // packages/app/src/structures/panel.ts
@@ -3249,6 +3250,7 @@ function installStructures(o) {
     answersFile
   );
   const where = h("p", { className: "note", id: "hw-set-where" });
+  const fitNote = h("p", { className: "note", id: "hw-set-fit", textContent: FIT_NOTE, hidden: true });
   const swatch = h("i", { className: "hw-swatch" });
   const q1 = h("h2", { id: "hw-q-name" });
   const term = h("p", { className: "note", id: "hw-set-term" });
@@ -3341,6 +3343,7 @@ function installStructures(o) {
     "div",
     { className: "hw-panel hw-set", dataset: { for: "review", area: "right" } },
     where,
+    fitNote,
     h("div", { className: "hw-q" }, swatch, q1),
     term,
     maker,
@@ -4384,6 +4387,7 @@ Cancel, and press "Save my answers" to keep them.`
     const lies = w ? ` · ${w.f.measured ? "" : "about "}${Math.round(w.f.mm)} of ${Math.round(w.all.length)} mm from the front of the brain` + (isMirrored(w.f) ? ", a mirror image" : "") : "";
     where.textContent = canShow(im) ? `${ids.includes(s.id) ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ` : ""}${p.title}, ${im.title}${lies}` : `${im.title}: this image can not be shown yet.`;
     where.title = w ? whereText(im.title, w.f, w.all) : "";
+    fitNote.hidden = !w || !canShow(im);
     swatch.style.background = s.color;
     q1.textContent = nameQuestion(s);
     const twin = twinOf(s);
