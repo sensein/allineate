@@ -17,9 +17,9 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: VIEW });
-const problems = [], checks = [];
+const problems = [], checks = [], BUSY = /^too many virtual volume requests/;
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const k = problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`) - 1; if (r.status() === 503) r.text().then((t) => { problems[k] = /^too many virtual volume requests/.test(t) ? null : `${problems[k]} (${t.slice(0, 200)})`; }, () => {}); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
+  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const why = r.headers()['x-reason'] || ''; if (!BUSY.test(why)) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}${why && ` (${why})`}`); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others
 watch(page, '');
 // virtual-volume requests of the page in flight (Neuroglancer's chunk requests through the service worker)
 let inflight = 0;
@@ -74,7 +74,7 @@ const areaOk = (L) => L && Math.abs(L.inside - area(L.vertices)) <= perim(L.vert
 // a box of the painted layer as Neuroglancer fetches it (info + chunk through the service worker); box in local level voxels z0,y0,x0,z1,y1,x1
 const fetchBox = (fr, box, task = 'regions') => fr.evaluate(async ([b, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
-  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
   const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
   const r = await get(`${base}/0/${b[2] + vo[0]}-${b[5] + vo[0]}_${b[1] + vo[1]}-${b[4] + vo[1]}_${b[0] + vo[2]}-${b[3] + vo[2]}`);
   if (!r.ok) return { error: r.status + ' ' + (await r.text()).slice(0, 200) };
@@ -361,6 +361,6 @@ const probe = await frame.evaluate(async ([L, gr, fz, eps]) => {
 check(`painted voxels sit exactly on the label grid on a strip with a fractional origin (${EPS} voxel)`, probe.out.every(([n, x]) => (x || 0) === (/ in$/.test(n) ? 5 : 0)),
   `fractional origin (z, y, x) ${frac.map((v) => v.toFixed(3))} label voxels; ${JSON.stringify(probe.out)}`);
 check('the fractional origin is large enough here for the probe to see a shift', Math.max(...frac.map(Math.abs)) > EPS, frac.map((v) => v.toFixed(3)).join(', '));
-const real = problems.filter((m) => m && !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));                 // zarr v2 / v3 metadata probes answer 404 by design
+const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));                 // zarr v2 / v3 metadata probes answer 404 by design
 check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
 await done();

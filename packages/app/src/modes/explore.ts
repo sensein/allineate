@@ -107,8 +107,10 @@ export type ExploreState = 'browse' | 'view';
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
-  /** where the viewing layout holds the channel manager (#18), below the channel boxes; the page moves it in */
+  /** where the viewing layout holds the channel manager (#18); the page moves it in */
   chanSlot: HTMLElement;
+  /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
+  ticks: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -450,20 +452,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
   const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
   const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
-  const chanHead = h(
-    'div',
-    {},
-    h('h4', {}, 'Channels'),
-    h(
-      'p',
-      { className: 'note' },
-      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
-    ),
-  );
   const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
@@ -483,8 +475,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     vTitle,
     vImages,
     vNote,
-    chanHead,
-    chans,
     chanSlot,
     h('h4', {}, 'Sample'),
     vMeta,
@@ -1088,7 +1078,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ];
     vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chanHead.hidden = chans.hidden = !!primary.entry; // one image, one layer
+    chans.hidden = !!primary.entry; // one image, one layer
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h('dd', { className: 'note' }, 'Loading…'));
     void sidecar(primary.sidecar).then((j) => {
@@ -1134,7 +1124,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chanHead.hidden = chans.hidden = false;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1225,6 +1215,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
