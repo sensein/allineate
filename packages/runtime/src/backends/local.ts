@@ -105,8 +105,13 @@ class Volumes {
           const s = new Slab(src.ids);
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
-          const join = src.virtual && src.joined ? await this.joins.of(s) : null;
-          return join ? s.joined(join) : s;
+          const join =
+            src.virtual && src.joined
+              ? await this.joins.of(s).catch((e: Error) => {
+                  throw new Error(`the corrected places of the strips could not be read (${e.message}); reload the page`);
+                })
+              : null;
+          return join ? s.joined(join, true) : s;
         }
         const z = new Zarr(src.ids[0]!);
         await z.init();

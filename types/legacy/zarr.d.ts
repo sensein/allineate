@@ -65,6 +65,9 @@ interface EvenValues {
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 /** What Slab.joined asks of a StripJoin (packages/core/src/join.ts) */
 export interface StripPlaces {
+  /** the strips with a known place, from top to bottom */
+  order: readonly number[];
+  stripAt(level: number, y: number): number;
   shift(i: number, level: number, y: number): [number, number, number];
   share(i: number, level: number, y: number): number;
   gain(i: number, level: number, y: number, even: boolean): number;
@@ -82,8 +85,9 @@ export class Slab implements VolumeLike {
   lacks: string[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
-  /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even() */
-  joined(join: StripPlaces): Slab;
+  /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even().
+   *  `own`: every voxel as stored in one strip, not mixed and without the change of brightness (models and Python) */
+  joined(join: StripPlaces, own?: boolean): Slab;
   /** the box as 16-bit counts, what the viewer shows */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
   /** the seam correction, set only once every pair was estimated */
