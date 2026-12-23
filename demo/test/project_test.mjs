@@ -208,7 +208,7 @@ await press(A.page, '#hw-sub'); await A.page.waitForFunction(() => window.__shel
 await drag(sq(cx, cy, 20)); await edits(2);
 await press(A.page, '#hw-add'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'add', null, { timeout: 5000 });
 // a click-placed polygon with a free-text label (ontology search off: no network), then an open line with the class label
-await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
+await A.page.click('#trace-label-q'); await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
 await press(A.page, '#hw-rail button[data-tool="polygon"]');
 for (const [dx, dy] of [[100, -50], [160, -50], [160, 10]]) await A.page.mouse.click(cx + dx, cy + dy);
 await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing === 3, null, { timeout: 5000 }).catch(() => null);
