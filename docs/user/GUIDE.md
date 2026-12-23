@@ -267,18 +267,21 @@ a plane navigator below and the annotation panel on the right.
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The plane menu at the bottom of the tool rail chooses the plane to draw on: `xy`, `xz` or `yz`.
 - The navigator under the viewer moves one plane (‹ ›) or ten planes (« »), or jumps with the slider.
-- **Brush**, **Erase**, **Fill** and **Point** are shown but not built yet.
+- **Keys:** `V` pan, `D` freehand, `P` polygon, `L` line, `E` edit. **Keys ?** at the bottom of the tool rail, or the key `?`, lists
+  them all.
+- **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
+  corners of a polygon. The points stay on the tissue.
 
 **Choose the label first.** A shape gets the label that is current when you draw it.
 
-- **Label set** chooses what you label: *regions* (the default), *tissue* or *layers*.
+- **Set** chooses what you label: *regions* (the default), *tissue* or *layers*.
 - **Class** is the class of the label set, with a number key for each (for regions: `1` cortex, `2` white matter,
   `3` background, `4` unknown, `5` ignore). The class sets the color of the fill.
-- **Label** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
-  **Ontologies** (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
-  Enter for the first suggestion. Anything else you type becomes a free-text label. A term is stored with its id (for
+- **Find a label, or type your own** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
+  it (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
+  Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
   example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
-  to the class name, and **Relabel selected shape** gives the current label to the shape chosen with **Edit**.
+  to the class name, and **Relabel** in the list gives the current label to the chosen shape.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
@@ -286,10 +289,11 @@ a plane navigator below and the annotation panel on the right.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
-While you draw, the view keeps its panels: the Space key does nothing, and a point on the button in the corner of the view
-is a point of your shape. To see several panels, press that button when no shape is begun.
+While you draw, the view keeps its panels, and a point on the button in the corner of the view is a point of your shape. To see
+several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
+takes a few seconds, because Python is loaded for it.
 
-**Edit a shape.** Choose **Edit**, then click a shape on its own plane. Drag a vertex to move it, press on an edge to add
+**Edit a shape.** Choose **Edit**. The shape that is marked in the list is selected; click another one on its own plane to change that. Drag a vertex to move it, press on an edge to add
 one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
 **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes vertices, and **Open / close** turns a
 polygon into a line and back. Each edit is one undo step.
@@ -316,7 +320,7 @@ are too thick, undo them all and zoom in, or save your work and use **Clear**. T
 such as `z 1129 (1120 to 1151)`. After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
-**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Blind** hides model results, Python layers
+**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
 and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
 **Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
 
