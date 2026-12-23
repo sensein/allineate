@@ -387,6 +387,15 @@ describe('names', () => {
   });
 });
 
+describe('demo/collections/index.json', () => {
+  it('the views of the front page name slabs that the page can open', () => {
+    const text = fs.readFileSync(new URL('../../../demo/collections/index.json', import.meta.url), 'utf8');
+    const ids = [...text.matchAll(/virtual\/slab\/([^"/|]+)/g)].map((m) => m[1]!);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const v of ids) expect(checkSlabId(v), v.slice(-4)).not.toBeNull();
+  });
+});
+
 describe('demo/joins.json', () => {
   const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL('../../../demo/' + f, import.meta.url), 'utf8'));
   const t = checkJoins(read('joins.json'));
