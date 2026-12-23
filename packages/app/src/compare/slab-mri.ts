@@ -71,13 +71,14 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
   const own = slab.stains[at.stain];
   // all stains of an acquisition share the space of their files, so another one will do
   const by = own?.slab_from_mri_um ? at.stain : Object.keys(slab.stains).find((s) => slab.stains[s]!.slab_from_mri_um);
-  if (!by)
-    return {
-      no: `${slab.warn ?? 'The MRI cannot be shown for this slab'}${slab.warn ? ' Its place in the MRI is not known.' : `: ${own?.no ?? Object.values(slab.stains)[0]?.no ?? 'its place is not known'}.`}`,
-    };
+  if (!by) {
+    const why = own?.no ?? Object.values(slab.stains)[0]?.no ?? 'its place is not known';
+    return { no: slab.warn ? `${slab.warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+  }
   const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out } = slab.stains[by]!;
   const text = [
-    `MRI, cut in this plane. Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
+    'MRI, cut in this plane.',
+    `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
     ...(slab.doubt ? [`This slab ${slab.doubt}.`] : []),
     ...(out?.length ? [`${list(out)} elsewhere.`] : []),
   ].join(' ');

@@ -632,7 +632,8 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-what { color:#eee; background:rgba(20,21,26,.8); font:12px/1.45 system-ui, sans-serif; }
 .hwv-what.ask { inset:0; margin:auto; width:fit-content; height:fit-content; max-width:min(80%, 34em); padding:14px 16px; pointer-events:auto; }
 .hwv-what.ask { font-size:14px; border:1px solid #e0a040; color:#ffd9a0; background:#1b1c22; }
-.hwv-what button { display:block; margin:10px 0 0; padding:5px 12px; font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; border-radius:6px; cursor:pointer; }
+.hwv-what button { display:block; margin:10px 0 0; padding:5px 12px; font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
+.hwv-what button { border-radius:6px; cursor:pointer; }
 .hwv-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
 .hwv-scale i { display:block; height:4px; background:#fff; }
 .hwv-none { position:absolute; inset:0; margin:auto; width:fit-content; height:fit-content; max-width:80%; }
