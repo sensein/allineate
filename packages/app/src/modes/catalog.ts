@@ -5,6 +5,20 @@
 // sidecar itself (S3) for the details. Everything read from the API, the catalog or a sidecar is checked here, so the DOM
 // code only ever sees plain strings and numbers.
 
+import type { Dataset, Entry } from '../entries.js';
+
+/** the dataset that the page has built in; license and citation as the archive gives them, the authors shortened */
+export const BUILT_IN: Dataset = {
+  id: '000108',
+  name: 'Light sheet imaging of the human brain',
+  entries: '',
+  license: 'CC-BY-4.0',
+  citations: [
+    'Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. ' +
+      'https://dandiarchive.org/dandiset/000108/draft',
+  ],
+};
+
 /** One (subject, sample, stain) slab, as the catalog lists it. */
 export interface CatalogSlab {
   sub: string;
@@ -21,6 +35,8 @@ export interface CatalogSlab {
   region: string | null;
   /** zarr ids of its strips that have no metadata (.zattrs) on S3: incomplete uploads, left out of thumbnails and views */
   broken: string[];
+  /** an image of another dataset (entries.ts); left out for the built-in one */
+  entry?: Entry;
 }
 export interface Catalog {
   dandiset: string;
@@ -32,7 +48,9 @@ export interface Catalog {
 }
 /** A sample: one slab of tissue from one subject, with every stain imaged on it. */
 export interface Sample {
+  /** unique over the datasets */
   key: string;
+  dataset: string;
   sub: string;
   sample: string;
   /** its stains, primary stains first (YO, NN, LEC), then alphabetical */
@@ -45,6 +63,7 @@ export interface Sample {
   date: string;
 }
 export interface Filters {
+  dataset?: string;
   sub?: string;
   stain?: string;
   /** a region the catalog states, or NO_REGION */
@@ -54,7 +73,18 @@ export interface Filters {
 }
 
 export const PRIMARY_STAINS = ['YO', 'NN', 'LEC'];
-export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'NeuN', LEC: 'vessels' };
+export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels' };
+/** other words for the stains above, so that an image whose file name says "stain-NN" stands with them, however its entry puts it */
+export const STAIN_WORDS: Record<string, readonly string[]> = {
+  YO: ['nuclei', 'YOYO-1'],
+  NN: ['neurons', 'NeuN'],
+  LEC: ['vessels', 'blood vessels', 'lectin'],
+};
+const stainOf = (e: Entry): string => {
+  const said = e.facts.contrast ?? '';
+  const file = /_stain-([A-Za-z0-9]+)/.exec(e.path)?.[1] ?? '';
+  return STAIN_WORDS[file]?.includes(said) ? file : said;
+};
 export const NO_REGION = '(not stated)';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -107,6 +137,8 @@ export function parseCatalog(json: unknown): Catalog & { dropped: number } {
 /** `20210919h18m20s55` -> `2021-09-19` ('' if it is not a session label). */
 export const sessionDate = (s: string): string => (/^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '');
 
+/** the built-in dataset first */
+export const datasetOrder = (a: string, b: string): number => Number(b === BUILT_IN.id) - Number(a === BUILT_IN.id) || a.localeCompare(b);
 /** the BICCN dashboard's subject first, as the shell does */
 export const subjectOrder = (a: string, b: string): number => {
   const rank = (s: string) => (s === 'MITU01' ? '' : s);
@@ -129,11 +161,38 @@ export function parsePositions(json: unknown): Positions {
   return out;
 }
 
+/** The images of other datasets as rows of the list. */
+export const slabsOfEntries = (entries: readonly Entry[]): CatalogSlab[] =>
+  entries.map((entry) => ({
+    sub: entry.subject,
+    sample: entry.sample,
+    stain: stainOf(entry),
+    sessions: [],
+    strips: 0,
+    bytes: 0,
+    sidecar: null,
+    voxel: null,
+    region: entry.region,
+    broken: [],
+    entry,
+  }));
+/** whether this page can open it */
+export const canOpen = (s: CatalogSlab): boolean => !s.entry || 'assets' in s.entry.open;
+
+/**
+ * The piece of tissue that a sample name stands for. In sub-U01hm15x the archive writes the stain into it ("mEhm11206x15R2_YO"): the
+ * images of one slab then stand together. To open an image, the name as the archive has it (CatalogSlab.sample) is used.
+ */
+export const tissueOf = (sample: string, stain: string): string =>
+  stain && sample.length > stain.length + 1 && sample.toLowerCase().endsWith(`_${stain.toLowerCase()}`)
+    ? sample.slice(0, -stain.length - 1)
+    : sample;
+
 /** Group slabs into samples (subject, sample), primary subjects and stains first, samples in numeric order. */
 export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
   const by = new Map<string, CatalogSlab[]>();
   for (const s of slabs) {
-    const k = `${s.sub}/${s.sample}`;
+    const k = `${s.entry ? `${s.entry.dataset}:` : ''}${s.sub}/${tissueOf(s.sample, s.stain)}`;
     const list = by.get(k);
     if (list) list.push(s);
     else by.set(k, [s]);
@@ -143,13 +202,14 @@ export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
     list.sort((a, b) => stainOrder(a.stain, b.stain));
     const first = list[0]!;
     const dates = list
-      .flatMap((s) => s.sessions.map(sessionDate))
+      .flatMap((s) => (s.entry ? [s.entry.date] : s.sessions.map(sessionDate)))
       .filter(Boolean)
       .sort();
     out.push({
       key,
+      dataset: first.entry?.dataset ?? BUILT_IN.id,
       sub: first.sub,
-      sample: first.sample,
+      sample: tissueOf(first.sample, first.stain),
       stains: list,
       region: list.find((s) => s.region)?.region ?? null,
       bytes: list.reduce((a, s) => a + s.bytes, 0),
@@ -159,7 +219,7 @@ export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
     });
   }
   return out.sort((a, b) => {
-    const s = subjectOrder(a.sub, b.sub);
+    const s = datasetOrder(a.dataset, b.dataset) || subjectOrder(a.sub, b.sub);
     if (s) return s;
     const na = Number(a.sample);
     const nb = Number(b.sample);
@@ -170,7 +230,7 @@ export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
 /** The values each filter can take, from the samples. */
 export function filterOptions(samples: readonly Sample[]): { subs: string[]; stains: string[]; regions: string[] } {
   const subs = [...new Set(samples.map((s) => s.sub))];
-  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].sort(stainOrder);
+  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].filter(Boolean).sort(stainOrder);
   const regions = [...new Set(samples.map((s) => s.region ?? NO_REGION))].sort((a, b) =>
     a === NO_REGION ? 1 : b === NO_REGION ? -1 : a.localeCompare(b),
   );
@@ -181,22 +241,26 @@ export function filterSamples(samples: readonly Sample[], f: Filters): Sample[] 
   const text = (f.text ?? '').trim().toLowerCase();
   return samples.filter(
     (s) =>
+      (!f.dataset || s.dataset === f.dataset) &&
       (!f.sub || s.sub === f.sub) &&
       (!f.stain || s.stains.some((x) => x.stain === f.stain)) &&
       (!f.region || (s.region ?? NO_REGION) === f.region) &&
-      (!text || `${s.sub} ${s.sample}`.toLowerCase().includes(text)),
+      (!text || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? x.sample)].join(' ').toLowerCase().includes(text)),
   );
 }
 
 /** The stain a sample opens with: the stain filter's, else the first primary stain it has. */
 export function openStain(s: Sample, wanted?: string): CatalogSlab {
-  return s.stains.find((x) => x.stain === wanted) ?? s.stains[0]!;
+  const can = s.stains.filter(canOpen);
+  const of = can.length ? can : s.stains;
+  return of.find((x) => x.stain === wanted) ?? of[0]!;
 }
 
 /** The other stains imaged in the same acquisition (session) as `primary`: they share its strips, so they overlay as channels. */
 export function channelsWith(s: Sample, primary: CatalogSlab): CatalogSlab[] {
   const ses = primary.sessions[0];
-  return s.stains.filter((x) => x !== primary && ses !== undefined && x.sessions.includes(ses));
+  // the viewer finds the others by the same sample name
+  return s.stains.filter((x) => x !== primary && x.sample === primary.sample && ses !== undefined && x.sessions.includes(ses));
 }
 
 export function formatBytes(n: number): string {
