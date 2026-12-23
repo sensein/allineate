@@ -51,16 +51,21 @@
   #trace-label-results button:hover, #trace-label-results button:focus { background:var(--line); }
   .label-badge { font-size:10px; padding:0 4px; border-radius:3px; background:var(--line); color:var(--muted); flex:none; }
   .label-term { font-size:11px; color:var(--muted); margin-left:auto; flex:none; }
-  #regions-list { list-style:none; margin:4px 0; padding:0; max-height:320px; overflow-y:auto; }
-  #regions-list li { border-top:1px solid var(--line); padding:4px 0; }
-  #regions-list li[data-hidden="1"] .region-go { opacity:.5; }
-  #regions-list .region-go { display:block; width:100%; text-align:left; margin:0; padding:2px 4px; border:0; background:transparent; color:var(--ink); cursor:pointer; }
-  #regions-list .region-go:hover, #regions-list .region-go:focus { background:var(--line); }
-  #regions-list .region-meta { display:block; font-size:11px; color:var(--muted); }
-  #regions-list .region-tools { display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:2px; }
-  #regions-list .region-tools button { margin:0; padding:1px 6px; font-size:12px; }
-  #regions-list .region-tools label { display:inline-flex; gap:2px; align-items:center; margin:0; font-size:12px; }
-  #regions-list input[type="color"] { width:28px; height:20px; padding:0; border:0; background:transparent; }
+  #regions-list { list-style:none; margin:2px 0 0; padding:0; max-height:36vh; overflow-y:auto; }
+  #regions-list li { display:flex; flex-wrap:wrap; align-items:center; gap:0 6px; padding:1px 4px; border:1px solid transparent; border-radius:5px; }
+  #regions-list li:hover { background:color-mix(in srgb, var(--line) 60%, transparent); } #regions-list li[data-hidden="1"] .region-go { opacity:.5; }
+  #regions-list li[aria-current] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  #regions-list button { width:auto; margin:0; }
+  #regions-list .region-go { flex:1 1 0; min-width:0; display:flex; align-items:baseline; gap:6px; min-height:26px; padding:2px 0; border:0; background:transparent; color:var(--ink); text-align:left; cursor:pointer; }
+  #regions-list .region-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #regions-list li[aria-current] .region-label { font-weight:600; }
+  #regions-list .region-meta { flex:none; max-width:60%; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #regions-list .region-saved { flex:none; width:10px; font-size:10px; color:#b8640a; text-align:center; }
+  #regions-list .region-shown { flex:none; width:15px; height:15px; margin:0; } #regions-list .region-delete { flex:none; width:24px; height:24px; padding:0; border:0; background:transparent; color:var(--muted); font-size:17px; line-height:1; } #regions-list .region-delete:is(:hover, :focus-visible) { color:#d33; }
+  #regions-list .region-tools { flex:0 0 100%; display:none; flex-wrap:wrap; gap:4px 6px; align-items:center; padding:0 0 4px 24px; } #regions-list li[aria-current] .region-tools { display:flex; }
+  #regions-list .region-tools button { padding:2px 8px; font-size:12px; } #regions-list .region-more { flex:1 1 100%; font-size:11.5px; color:var(--muted); } #regions-list .region-name { flex:1; min-width:0; }
+  #regions-list input[type="color"] { flex:none; width:18px; height:18px; padding:0; border:0; background:transparent; }
+  #regions-find { display:flex; gap:6px; margin:2px 0 4px; } #regions-find[hidden] { display:none; } #regions-find input { flex:1 1 0; min-width:0; } #regions-find select { flex:none; width:auto; }
+  #regions-count { margin:2px 0; } #regions-count:empty { display:none; } #regions-n { color:var(--muted); font-weight:400; margin-left:4px; }
   #evenctl { position:relative; display:flex; align-items:center; gap:6px; flex:none; } #evenctl label.check { margin:0; white-space:nowrap; }
   #evenctl #evenstate { width:auto; margin:0; padding:2px 8px; font-size:12px; color:var(--muted); white-space:nowrap; } #evenstate:empty { visibility:hidden; }
   #evenctl #evenstate[data-state="even"], #evenctl #evenstate[data-state="some"] { color:var(--accent); } #evenctl #evenstate[data-state="wait"] { color:#d9822b; }
@@ -197,12 +202,10 @@
       <button id="trace-export">Export labels (JSON)</button> <label for="trace-load" style="display:inline">Load labels</label> <input id="trace-load" type="file" accept=".json,application/json">
       <p class="note" id="trace-status"></p>
     </details>
-    <details id="regionspanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Regions</summary>
-      <p class="note">Every traced shape in this view. Click a row to go to its plane; show or hide it, recolor its outline, relabel it with the current label, rename it (free text) or delete it. Hiding is for this view only: exports and links keep every shape.</p>
-      <label for="regions-filter">Filter by label</label><input id="regions-filter" type="search" autocomplete="off" spellcheck="false" placeholder="label text or term">
-      <label for="regions-plane">Planes</label><select id="regions-plane"><option value="all" selected>all planes</option><option value="here">this plane (through the current position)</option></select>
+    <details id="regionspanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600" title="Every shape in this view. Click a row to go to it."><span>Annotations <span id="regions-n"></span></span></summary>
+      <div id="regions-find"><input id="regions-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Find a label" aria-label="Find a label"><select id="regions-plane" aria-label="Planes"><option value="all" selected>all planes</option><option value="here">this plane</option></select></div>
       <p class="note" id="regions-count"></p>
-      <ul id="regions-list" aria-label="regions"></ul>
+      <ul id="regions-list" aria-label="annotations"></ul>
     </details>
     <details id="pypanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Python on this view</summary>
       <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy; voxels without data (strip padding, outside the strips of a slab) are NaN there and <code>v.valid</code> is False, so compute on <code>v.data[v.valid]</code> (the <code>ng.util</code> helpers skip them; <code>v.filled()</code> for scipy). Older code that calls <code>v.data.std()</code>, percentiles or scipy filters on <code>v.data</code> gets NaN: switch it to <code>v.data[v.valid]</code> or <code>v.filled()</code>. <code>ng.segmentation()</code> (0 on no data) / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link reviews it before it runs (docs/user/PYTHON-REVIEW.md).</p>
