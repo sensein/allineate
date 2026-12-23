@@ -1,0 +1,98 @@
+// Grouping, order, sections, gaps and neighbors (issue #272).
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { arrange, gapsOf, inContrast, inOrder, neighbor, sectionsOf, withAssumedPositions, type Placed } from '../src/arrange.js';
+
+const item = (section: string | undefined, contrast: string, position?: number, props: Record<string, string> = {}): Placed => ({
+  id: `${props.subject ?? ''}${section}${contrast}`,
+  path: `${props.subject ?? ''}/${section}_${contrast}.png`,
+  props,
+  facts: { section, contrast, position, ...(position === undefined ? {} : { from: 'measured' as const }) },
+});
+const ids = (l: readonly Placed[]) => l.map((t) => `${t.facts.section}${t.facts.contrast}`).join(' ');
+
+describe('order', () => {
+  it('goes along the cut by position, not by number, and by number where no position is known', () => {
+    const measured = [item('57', 'NN', 50), item('53', 'NN', 60), item('10', 'NN', 10)];
+    expect(ids(inOrder(measured, 'position'))).toBe('10NN 57NN 53NN');
+    expect(ids(inOrder([item('10', 'NN'), item('9', 'NN')], 'position'))).toBe('9NN 10NN');
+  });
+  it('never mixes the positions of two subjects', () => {
+    const l = [item('1', 'a', 50, { subject: 'B' }), item('2', 'a', 10, { subject: 'A' }), item('3', 'a', 90, { subject: 'A' })];
+    expect(ids(inOrder(l, 'position'))).toBe('2a 3a 1a');
+    expect(ids(inOrder(l, 'position', { subject: (a, b) => (a < b ? 1 : -1) }))).toBe('1a 2a 3a');
+  });
+  it('orders by any property, along the cut within the same value; items without it come last', () => {
+    const l = [
+      item('3', 'a', 3, { date: '2021-02' }),
+      item('2', 'a', 2),
+      item('4', 'a', 4, { date: '2021-01' }),
+      item('1', 'a', 1, { date: '2021-02' }),
+    ];
+    expect(ids(inOrder(l, 'date'))).toBe('4a 1a 3a 2a');
+  });
+  it('gives a section without a position a place between its numbered neighbors, as assumed', () => {
+    const [, , c] = withAssumedPositions([item('10', 'a', 100), item('14', 'a', 500), item('11', 'a')]);
+    expect(c!.facts).toMatchObject({ position: 200, from: 'assumed' });
+    const none = [item('10', 'a'), item('11', 'a')];
+    expect(withAssumedPositions(none)).toEqual(none);
+  });
+});
+
+describe('groups', () => {
+  const l = [item('1', 'NN', 1), item('1', 'YO', 1), item('2', 'NN', 2), item(undefined, 'NN')];
+  it('one group without grouping; two levels; what has no value stands last', () => {
+    expect(arrange(l, { group: [], order: 'position' })).toHaveLength(1);
+    const g = arrange(l, { group: ['contrast', 'section', 'date'], order: 'position' });
+    expect(g.map((x) => [x.value, x.items.length, x.groups.map((y) => y.value)])).toEqual([
+      ['NN', 3, ['1', '2', undefined]],
+      ['YO', 1, ['1']],
+    ]);
+  });
+  it('puts groups in the order it is given', () => {
+    expect(arrange(l, { group: ['contrast'], order: 'position' }, { contrast: (a) => (a === 'YO' ? -1 : 1) }).map((x) => x.value)).toEqual([
+      'YO',
+      'NN',
+    ]);
+  });
+});
+
+describe('sections', () => {
+  const l = [item('1', 'NN', 0), item('1', 'YO', 0), item('2', 'YO', 100), item('3', 'NN', 200), item('6', 'NN', 510)];
+  it('images of one section stand together; an image of an unknown section stands alone', () => {
+    expect(sectionsOf([...l, item(undefined, 'a'), item(undefined, 'b')]).map((s) => s.items.length)).toEqual([2, 1, 1, 1, 1, 1]);
+    const s = sectionsOf(l)[0]!;
+    expect([inContrast(s, 'YO')?.id, inContrast(s, 'LEC')]).toEqual([l[1]!.id, undefined]);
+  });
+  it('a gap is a distance along the cut; numbers count only where no position is known, and say so', () => {
+    expect([...gapsOf(sectionsOf(l)).values()]).toEqual([{ missing: 2, by: 'position' }]);
+    expect([...gapsOf(sectionsOf([item('1', 'a'), item('2', 'a'), item('6', 'a')])).values()]).toEqual([{ missing: 3, by: 'number' }]);
+    // a number that is left out where the next section follows directly is no gap
+    expect(gapsOf(sectionsOf([item('1', 'a', 0), item('2', 'a', 100), item('6', 'a', 200)])).size).toBe(0);
+  });
+  it('the next and the previous one, and none past the ends', () => {
+    expect([neighbor([1, 2, 3], (x) => x === 2, 1), neighbor([1, 2, 3], (x) => x === 1, -1), neighbor([1, 2], (x) => x === 9, 1)]).toEqual([
+      3,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
+describe('demo/positions.json', () => {
+  it('has the measured order of the slabs of MITU01', () => {
+    const p = (
+      JSON.parse(readFileSync(new URL('../../../demo/positions.json', import.meta.url), 'utf8')) as {
+        subjects: Record<string, Record<string, [number, string]>>;
+      }
+    ).subjects.MITU01!;
+    const order = sectionsOf(Object.entries(p).map(([s, [um]]) => item(s, 'YO', um)));
+    const n = order.map((s) => s.section);
+    expect(n.slice(0, 3)).toEqual(['6', '8', '9']);
+    expect(n.slice(n.indexOf('57') - 1, n.indexOf('57') + 2)).toEqual(['50', '57', '53']);
+    const gaps = gapsOf(order);
+    expect(gaps.get('/147')).toMatchObject({ by: 'position' });
+    expect(gaps.get('/147')!.missing).toBeGreaterThan(15);
+    expect(gaps.get('/9')).toBeUndefined();
+  });
+});

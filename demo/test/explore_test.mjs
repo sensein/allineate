@@ -156,6 +156,19 @@ const maxHits = Math.max(0, ...blobHits.values());
 check('each sidecar is requested at most once (cached for the session)', blobHits.size > 0 && maxHits === 1
   && await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('hw-explore-v1:sidecar:'))), `${blobHits.size} sidecars, max ${maxHits} requests each`);
 
+// groups, order and gaps (issue #272)
+const list_ = () => page.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.classList.contains('hw-ex-group') ? `# ${e.textContent}` : `${e.dataset.sub}/${e.dataset.sample}/${e.dataset.stain}`)));
+await pick('#hw-ex-sub', 'MITU01'); let ls_ = await list_(); const at_ = (s) => ls_.findIndex((x) => x.startsWith(`MITU01/${s}/`));
+check('along the brain: the measured order, not that of the numbers', at_('57') < at_('53') && at_('50') < at_('57') && at_('153') < at_('155') && at_('155') < at_('159') && at_('159') < at_('158'), `${ls_.slice(at_('50'), at_('50') + 4)}`);
+check('a gap in the tissue is said where it is', /^Gap: about \d+ sections missing$/.test(await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap')) && !(await page.$('#hw-ex-list li[data-sample="11"] .hw-ex-gap')), await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap'));
+await pick('#hw-ex-order', 'section'); ls_ = await list_(); check('by number, without gaps', at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')));
+await pick('#hw-ex-order', 'position'); await page.click('#hw-ex-clear'); check('the second group waits for the first', await page.isDisabled('#hw-ex-group2'));
+await pick('#hw-ex-group', 'contrast'); await pick('#hw-ex-group2', 'subject'); ls_ = await list_(); const heads = ls_.filter((x) => x[0] === '#');
+const nYO = expect((s) => s.stains.includes('YO')), nLEC = expect((s) => s.stains.includes('LEC'));
+check('grouped by stain, then subject: a sample stands under each of its stains', heads[0] === `# YO (nuclei) ${nYO} samples` && heads[1].startsWith('# MITU01 ') && heads.includes(`# LEC (vessels) ${nLEC} samples`) && ['YO', 'NN', 'LEC'].every((s) => ls_.includes(`MITU01/90/${s}`)), heads.slice(0, 5).join(' | ')); await shot('groups');
+check('the arrangement is part of the link', JSON.stringify(await page.evaluate(() => window.__modes.linkState().explore)) === '{"group":["contrast","subject"],"order":"position"}');
+await pick('#hw-ex-group', '');
+
 // 4. open MITU01 sample 90 with YO: the viewer loads it with NN and LEC as channels, and Explore shows the viewing layout
 await pick('#hw-ex-sub', 'MITU01');
 await pick('#hw-ex-stain', 'YO');
@@ -176,6 +189,11 @@ await page.check('#hw-ex-channels input[data-stain="NN"]');
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
 
+// next and previous along the list
+const now_ = () => page.evaluate(() => { const c = window.__shell.current; return c && `${c.at.sample} ${c.at.stain}`; }), stepTo = async (f, want) => { await f(); return until((w) => { const c = window.__shell.current, h = window.__shell.hook(); return !!c && `${c.at.sample} ${c.at.stain}` === w && !!(h && h.ready && h.core); }, want, 60000); };
+check('Next opens the next sample of the list, with the same stain', await stepTo(() => page.click('#hw-ex-next'), '91 YO'), await now_()); await page.evaluate(() => document.activeElement.blur());
+check('... and the key K goes back', await stepTo(() => page.keyboard.press('k'), '90 YO'), await now_());
+await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3, null, 10000);
 // the left panel: full, thumbnails only, closed (issue #272)
 const wide = () => page.evaluate(() => ({ w: document.body.dataset.hwList, main: Math.round(document.querySelector('main').getBoundingClientRect().width), ng: Math.round(document.getElementById('ng').contentWindow.innerWidth) }));
 const full = await wide(); await page.focus('#hw-list-less'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); const slim = await wide();

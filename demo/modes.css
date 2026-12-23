@@ -158,6 +158,10 @@ body[data-hw-mode="explore"] #hw-explore { display:flex; flex-direction:column; 
 .hw-ex-cap { display:none; }
 .hw-ex-card[aria-current] .hw-ex-thumb { box-shadow:0 0 0 2px var(--accent); } .hw-ex-card[aria-current] .hw-ex-name { color:var(--accent); }
 body:not([data-hw-list="thumbs"]) #hw-ex-none { display:none; }
+/* groups and gaps (#272) */
+.hw-ex-group { position:sticky; top:0; z-index:1; padding:5px 2px; background:var(--panel); border-bottom:1px solid var(--line); } .hw-ex-group[data-depth="1"] { top:28px; padding-left:12px; font-size:12px; z-index:0; }
+.hw-ex-card:has(> .hw-ex-gap) { flex-wrap:wrap; } .hw-ex-gap { flex:0 0 100%; border:1px dashed var(--line); border-radius:4px; padding:2px 8px; text-align:center; font-size:11.5px; }
+body[data-hw-list="thumbs"] .hw-ex-gap { margin-bottom:6px; padding:2px; font-size:10.5px; } body[data-hw-list="thumbs"] .hw-ex-group { font-size:11.5px; padding:4px; } body[data-hw-list="thumbs"] .hw-ex-group .note { display:none; }
 /* its left panel at three widths (#272): full, thumbnails only, closed; the handle stays */
 .hw-list-split { display:none; grid-area:split; }
 body[data-hw-mode="explore"] .hw-list-split { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-width:0; background:linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat, var(--panel); }

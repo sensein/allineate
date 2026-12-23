@@ -321,6 +321,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let notice: HTMLElement | null = null;
   const explore = buildExplore({
     shell,
+    arrangement: session.explore,
+    onArrange: (a) => {
+      session.explore = a;
+    },
     catalogUrl: new URL('catalog.json', o.css).href,
     setLayersVisible: (names, on) => {
       const v = viewer();
@@ -1497,6 +1501,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'explore' && k === 't' && !e.shiftKey) {
       used = true;
       if (!e.repeat) setListWidth(nextListWidth(listWidth));
+    } else if (session.mode === 'explore' && (k === 'j' || k === 'k') && !e.shiftKey) {
+      used = true;
+      if (!e.repeat) explore.go(k === 'j' ? 1 : -1);
     } else if (k === 'i' && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
