@@ -94,7 +94,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const className = (c) => CLASS_NAMES[c] || String(c);
   const isClass = (c) => c in CLASS_NAMES;
   const labelFor = (spec) => (opt.label && opt.label.source !== 'list' ? { ...opt.label, class: spec.cls } : listLabel(spec.task, spec.cls, className(spec.cls)));
-  const note = (t) => { status = t; say(t); };
+  // Two texts for one message: `t` for the log (status), with counts and levels, and `plain` for the person, shown on the image (told). kind:
+  // 'hint' stays while a shape is drawn, 'error' longer than the rest
+  let told = { n: 0, text: '', kind: '' };
+  const sentence = (t) => { const x = t.replace(/^trace( error)?: /, ''); return x.charAt(0).toUpperCase() + x.slice(1) + (/[.!?)]$/.test(x) ? '' : '.'); };
+  const note = (t, plain = sentence(t), kind = '') => { status = t; say(t); told = { n: told.n + 1, text: plain, kind }; heard(); };
+  const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
   const NOTHING_THERE = (why) => `nothing can be drawn on this plane, because its image is not there: ${why}`;
 
   // ---- the label grid: one pyramid level of the image volume, fixed by the first stroke (or a loaded document)
@@ -218,7 +223,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   // ---- one shape (points on a plane, in the order of `idx`: global by default) -> a vector shape, filled when closed with fill on
   let failWhy = '';
-  const fail = (msg) => { failWhy = msg.replace(/^trace: /, ''); note(msg); return null; };
+  const TOO_SMALL = 'Too small to keep. Zoom in, or draw it larger.';
+  const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } }
   async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
     failWhy = '';
@@ -226,9 +232,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const image = redraw ? null : imageOnScreen(), onImage = image ? { image } : {};
     const g = await ensureGrid(redraw), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
     const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
-    if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`);
+    if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`, TOO_SMALL);
     if (vertices.length > MAX_VERTICES) return fail(`trace: ${what} has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
-    if (index < 0 || index >= g.shape[ai]) { lastTry = { axis, index, kind, idx: idx || dimIdx(), names: names(), p0: points[0], display: core.displayDimensionIndices() }; return fail('trace: the plane is outside the volume'); }
+    if (index < 0 || index >= g.shape[ai]) { lastTry = { axis, index, kind, idx: idx || dimIdx(), names: names(), p0: points[0], display: core.displayDimensionIndices() }; return fail('trace: the plane is outside the volume', 'Nothing is kept here: this plane is outside the image.'); }
     const why = quiet ? null : unreadable(axis, index); if (why) return fail(NOTHING_THERE(why));
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
@@ -245,13 +251,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
       r = await pyFill(vertices, shape2, spacing, simplifyUm, smo);
       for (const v of r.mask) n += v ? 1 : 0;
-      if (!n) return fail('trace: the outline encloses no voxel centre');
+      if (!n) return fail('trace: the outline encloses no voxel centre', TOO_SMALL);
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}), ...onImage } }, r);
       changed = changedVoxels(store.edits, e);                                   // voxels whose label the shape changes; n: voxels inside the outline
     } else {
       // no fill: the vertices on the same 0.1-voxel grid as a filled outline's; a freehand line is simplified as a freehand outline is
       const vs = roundVertices(kind === 'line' && simplify > 0 ? simplifyOpen(vertices, simplify) : vertices);
-      if (vs.length < minVertices(kind)) return fail(`trace: ${what} too short`);
+      if (vs.length < minVertices(kind)) return fail(`trace: ${what} too short`, TOO_SMALL);
       const params = meta.params || { ...(kind === 'line' && simplify > 0 ? { simplify_vox: simplify } : {}), ...onImage };
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
     }
@@ -264,7 +270,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (refresh) refreshLayers();
     if (!quiet) note(filled ? `trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${className(spec.cls)} on plane ${axis} ${planeOf(s)} `
       + `(${changed === n ? '' : `${n} inside the outline; `}level ${g.level}, ${store.edits.length} edits)`
-      : `trace: ${kind} of ${s.vertices.length} vertices (${className(spec.cls)}, no fill) on plane ${axis} ${planeOf(s)} (level ${g.level}, ${store.edits.length} edits)`);
+      : `trace: ${kind} of ${s.vertices.length} vertices (${className(spec.cls)}, no fill) on plane ${axis} ${planeOf(s)} (level ${g.level}, ${store.edits.length} edits)`,
+      `${filled && spec.mode !== 'add' ? 'Erased' : 'Added'}: ${named(s.label)}, plane ${axis} ${planeOf(s)}.${filled && !changed ? ' It changes no label here.' : ''}`);
     return e;
   }
 
@@ -284,20 +291,23 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     line.setAttribute('fill', !isClosedKind(kind) ? 'none' : sub ? 'rgba(255,60,60,.15)' : color + '26'); line.setAttribute('stroke', sub ? '#ff3c3c' : color); line.setAttribute('stroke-width', '1.5');
     svg.append(line); document.body.append(svg); return { svg, line, r };
   }
-  /** the outline of a shape that is being filled stays on the image, at its place when the image is moved or zoomed */
+  const local = (ev) => `${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`;
+  const render = (d = drawing) => d.ov.line.setAttribute('points', [...d.scr, ...(d.hover && d.clicks ? [d.hover] : drawing !== d && isClosedKind(d.kind) ? [d.scr[0]] : [])].join(' '));
+  // The points of an outline that is placed by clicks, or is being filled, follow the image when it is moved or zoomed
   function follow(d) {
     if (!d.ov.svg.isConnected) return;
-    const r = d.panel.element.getBoundingClientRect(); Object.assign(d.ov.svg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', display: planeIn(d.panel, d.axis) === d.plane ? '' : 'none' });
-    d.ov.line.setAttribute('points', [...d.pts, ...(isClosedKind(d.kind) ? [d.pts[0]] : [])].map((g) => { const [x, y] = clientOf(d.panel, g); return `${(x - r.left).toFixed(1)},${(y - r.top).toFixed(1)}`; }).join(' '));
+    if (drawing !== d || d.clicks) {
+      const r = d.panel.element.getBoundingClientRect(); d.ov.r = r; Object.assign(d.ov.svg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      d.scr = d.pts.map((g) => { const [x, y] = clientOf(d.panel, g); return `${(x - r.left).toFixed(1)},${(y - r.top).toFixed(1)}`; });
+      d.ov.svg.style.display = planeIn(d.panel, d.axis) === d.plane ? '' : 'none'; render(d);
+    }
     requestAnimationFrame(() => follow(d));
   }
-  const local = (ev) => `${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`;
-  const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
   // A shape belongs to the plane it began on. While one is drawn, or dragged in Edit, the page does not go to another plane (the wheel and
   // the keys here, the page's own buttons through api.hold), and a point is taken only while that plane is shown.
   const planeIn = (panel, axis) => Math.floor(panel.position()[dimIdx()[axis]] ?? NaN);   // with images side by side each panel has its own
   const HOLD = 'finish the shape first (Enter), or cancel it (Esc)';
-  const hold = (what = 'plane') => { if (!drawing && !drag) return false; note(`trace: the ${what} stays while you draw: ${HOLD}`); return true; };
+  const hold = (what = 'plane') => { if (!drawing && !drag) return false; note(`trace: the ${what} stays while you draw: ${HOLD}`, `The ${what} stays while you draw. Finish the shape first (Enter), or cancel it (Esc).`, 'hint'); return true; };
   const offPlane = () => { if (planeIn(drawing.panel, drawing.axis) === drawing.plane) return false; note(`trace: the shape began on another plane: no point is added here. Go back to it, or cancel the shape (Esc)`); return true; };
   window.addEventListener('wheel', (ev) => { if ((drawing || drag) && !ev.ctrlKey && !ev.metaKey && slicePanelAt(ev.target)) { stop(ev); hold(); } }, { capture: true, passive: false });
   function addPoint(ev) {
@@ -312,23 +322,35 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
   let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
-  const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
+  const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`, 'Click to add points. Enter finishes, Backspace removes the last point, Esc cancels.', 'hint');
   function finish() {
     const d = drawing; drawing = null; d.hover = null; d.id = shapeId(); d.created = new Date().toISOString(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
-    making.push(d); if (!sel) pick(d.id, true); else heard(); requestAnimationFrame(() => follow(d));
-    const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)'), 700);
-    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed('shape', failWhy); }, (e) => { failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e)); })
+    making.push(d); if (!sel) pick(d.id, true); else heard(); if (!d.clicks) requestAnimationFrame(() => follow(d));   // its outline stays until the filled shape is there
+    const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)', 'Filling the shape. The first one takes a few seconds.', 'hint'), 700);
+    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed('shape', failWhy); }, (e) => { failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e), `The shape could not be filled: ${pyWhy(e)}.`, 'error'); })
       .finally(() => { clearTimeout(slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); if (chosen === d.id && !store.shapeEdit(d.id)) pick(null); else heard(); }));
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
+  // Space held, or the middle button: the image moves, with any tool, also while a shape is being placed. The drag is Neuroglancer's own; the
+  // middle button is given to it as the left one.
+  let hand = false, lent = false;
+  const handStyle = document.createElement('style'); handStyle.textContent = '.trace-hand * { cursor:grab !important; }'; document.head.append(handStyle);
+  const setHand = (on) => { hand = on; document.body.classList.toggle('trace-hand', on); };
+  window.addEventListener('keyup', (ev) => { if (ev.key === ' ' && hand) { stop(ev); setHand(false); } }, true);
+  window.addEventListener('blur', () => setHand(false));
+  const lend = (type, ev, on) => { lent = type === 'mousedown'; on.dispatchEvent(new (type === 'mousedown' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, view: window, clientX: ev.clientX, clientY: ev.clientY, button: 0, buttons: type === 'mousedown' ? 1 : 0 })); };
+  let middle = false;
+  window.addEventListener('pointerup', (ev) => { if (middle && ev.button === 1) { middle = false; lend('pointerup', ev, document); } }, true);
   window.addEventListener('mousedown', (ev) => {
-    pressed = false;
+    pressed = false; if (lent) { lent = false; return; }
+    if (ev.button === 1 && slicePanelAt(ev.target)) { stop(ev); middle = true; lend('mousedown', ev, ev.target); return; }
+    if (hand) return;
     if (!opt.on || onButton(ev) || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
     if (drawing && drawing.clicks) {                                             // placing vertices by clicks
       if (!panel) return; stop(ev); pressed = true;
       if (panel.element !== drawing.panel.element) { note('trace: place the vertices on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
       if (offPlane()) return;
-      if (drawing.kind === 'polygon' && drawing.pts.length >= 3 && Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y) <= CLOSE_PX) { finish(); return; }
+      if (drawing.kind === 'polygon' && drawing.pts.length >= 3) { const [x, y] = clientOf(panel, drawing.pts[0]); if (Math.hypot(ev.clientX - x, ev.clientY - y) <= CLOSE_PX) { finish(); return; } }
       addPoint(ev); return;
     }
     if (!panel) return;
@@ -339,11 +361,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
     drawing = { panel, axis, kind, plane: planeIn(panel, axis), clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
       spec: { task: opt.task, cls: opt.cls, mode: opt.mode } };
-    addPoint(ev); if (drawing.clicks) placing(kind);
+    addPoint(ev); if (drawing.clicks) { placing(kind); follow(drawing); }
     if (document.hasFocus && !document.hasFocus()) window.focus();             // Enter / Backspace / Esc must reach this frame (the press itself is cancelled)
   }, true);
   /** the last point of a shape that is placed by clicks; the first one ends it */
-  const takeBack = () => { if (drawing.pts.length < 2) return cancel('cancelled'); drawing.pts.pop(); drawing.scr.pop(); render(); note(`trace: removed the last vertex (${drawing.pts.length} left)`); };
+  const takeBack = () => { if (drawing.pts.length < 2) return cancel('cancelled'); drawing.pts.pop(); drawing.scr.pop(); render(); note(`trace: removed the last vertex (${drawing.pts.length} left)`, 'The last point is gone. Click to go on, Enter finishes.', 'hint'); };
   const cancel = (why) => { if (drawing) { endDrawing(); note('trace: ' + why); } };
   window.addEventListener('mousemove', (ev) => {
     if (!drawing) return;
@@ -357,36 +379,36 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (drawing.clicks) return;                                                  // vertices are placed on press
     addPoint(ev);
     if (drawing.kind === 'line' && drawing.moved < CLICK_PX) {                    // a click with the line tool: place the line's vertices by clicks
-      drawing.clicks = true; drawing.pts.length = 1; drawing.scr.length = 1; render(); placing('line'); return;
+      drawing.clicks = true; drawing.pts.length = 1; drawing.scr.length = 1; render(); placing('line'); follow(drawing); return;
     }
     finish();
   }, true);
   window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
   const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
+  /** a key for the shape that is being drawn: finish, take back a point, or cancel. False when it means nothing now. The page passes on its own keys */
+  function draftPress(key) {
+    if (!drawing) return false;
+    const act = drawing.clicks ? draftKey(key, drawing.kind, drawing.pts.length) : key === 'Escape' ? 'cancel' : null; if (!act) return false;
+    if (act === 'finish') finish(); else if (act === 'cancel') cancel('cancelled');
+    else if (act === 'pop') takeBack();
+    else note(`trace: a ${drawing.kind} needs at least ${minVertices(drawing.kind)} vertices`);
+    return true;
+  }
   window.addEventListener('keydown', (ev) => {
     if (opt.on && ev.key === ' ' && !typing(ev) && !onButton(ev)) {              // in Neuroglancer, Space changes one panel to four: the next shape would land elsewhere (#285)
-      stop(ev); note('trace: Space does not change the panels while you draw; use the button in the corner of the view'); return;
+      stop(ev); setHand(true); return;
     }
     if ((drawing || drag) && (ev.key === 'PageUp' || ev.key === 'PageDown') && !typing(ev)) { stop(ev); hold(); return; }
     if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
+      if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected', 'Nothing is selected.'); return; }
       if (ev.key === 'Delete' || ev.key === 'Backspace') {                       // a chosen vertex; the whole shape only with Shift (or the button)
         stop(ev); const id = sel.id, v = sel.vertex;
-        if (!ev.shiftKey && v === null) { note('trace: no vertex chosen; Shift+Delete (or the Delete shape button) deletes the whole shape'); return; }
-        editShape(id, ev.shiftKey ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e)));
+        if (!ev.shiftKey && v === null) { note('trace: no vertex chosen; Shift+Delete (or the Delete shape button) deletes the whole shape', 'No point is chosen. Shift + Delete deletes the whole shape.'); return; }
+        editShape(id, ev.shiftKey ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
         return;
       }
     }
-    if (drawing && !typing(ev)) {                                                // keys typed in a form field are the field's
-      const act = drawing.clicks ? draftKey(ev.key, drawing.kind, drawing.pts.length) : ev.key === 'Escape' ? 'cancel' : null;
-      if (act) {
-        stop(ev);
-        if (act === 'finish') finish(); else if (act === 'cancel') cancel('cancelled');
-        else if (act === 'pop') takeBack();
-        else note(`trace: a ${drawing.kind} needs at least ${minVertices(drawing.kind)} vertices`);
-        return;
-      }
-    }
+    if (!typing(ev) && draftPress(ev.key)) { stop(ev); return; }                 // keys typed in a form field are the field's
     if (!opt.on || !(ev.ctrlKey || ev.metaKey) || typing(ev)) return;
     const k = ev.key.toLowerCase(); if (k === 'z' && !ev.shiftKey) { stop(ev); api.undo(); } else if (k === 'y' || (k === 'z' && ev.shiftKey)) { stop(ev); api.redo(); }
   }, true);
@@ -468,9 +490,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     let s = cur && cur.shape, h = s && sel.panel && sel.panel.element === panel.element && showsPlane(panel, s) ? hitShape(panel, s, p) : null, fresh = false;
     if (!h) {
       const pick = pickShape(panel, p);
-      if (!pick) { if (sel) { select(null); note('trace: nothing selected'); } return; }   // the press is Neuroglancer's (pan)
+      if (!pick) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }   // the press is Neuroglancer's (pan)
       s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
-      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`);
+      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or press on the outline to add one.`);
     }
     stop(ev);
     const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
@@ -498,7 +520,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       : d.moved < (d.kind === 'move' ? DRAG_PX : 1) ? null
       : d.kind === 'vertex' ? { op: 'move', i: d.i, v: d.draft[d.i] }
       : { op: 'translate', d: [d.draft[0][0] - d.vertices[0][0], d.draft[0][1] - d.vertices[0][1]] };
-    if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e)));
+    if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
   }, true);
   window.addEventListener('dblclick', (ev) => {
     if (!sel || !opt.on || opt.tool !== 'edit') return;
@@ -518,13 +540,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const s = e.shape, g = grid, what = OP_WORDS[op && op.op] || 'edited';
     if (op.op === 'remove') {
       store.remove(e.id); if (chosen === id) select(null); refreshLayers();
-      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on plane ${s.axis} ${planeOf(s)} (${store.shapes.length} shapes left)`); return last;
+      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on plane ${s.axis} ${planeOf(s)} (${store.shapes.length} shapes left)`, `Deleted: ${named(s.label)}, plane ${s.axis} ${planeOf(s)}. Undo brings it back.`); return last;
     }
     if (op.op === 'color') {                                                     // the outline's color (regions list, #149); the fill keeps its class color
       const color = op.color === null ? null : shapeColor(op.color); if (op.color !== null && !color) throw new Error('a color is #rrggbb');
       const shape = { ...s }; if (color) shape.color = color; else delete shape.color;
       store.replace(e.id, { ...e, id: store.newId(), shape }); refreshLayers();
-      last = { op: 'color', sid: id, color }; note(`trace: recolored the ${s.kind} on plane ${s.axis} ${planeOf(s)}`); return last;
+      last = { op: 'color', sid: id, color }; note(`trace: recolored the ${s.kind} on plane ${s.axis} ${planeOf(s)}`, 'New color.'); return last;
     }
     if (op.op === 'label') {                                                     // relabel (#148, #149): a list item also sets the class, and so the fill value
       const lab = sanitizeLabel(op.label, isClass); if (!lab) throw new Error('not a label the label schema accepts');
@@ -532,7 +554,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const cls = lab.source === 'list' ? lab.class : s.cls, label = { ...lab, class: cls };
       const edit = { ...e, id: store.newId(), shape: { ...s, cls, label }, ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) };
       store.replace(e.id, edit); refreshLayers();
-      last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on plane ${s.axis} ${planeOf(s)} (a ${label.source} label, class ${className(cls)})`); return last;
+      last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on plane ${s.axis} ${planeOf(s)} (a ${label.source} label, class ${className(cls)})`, `The label is now ${named(label)}.`); return last;
     }
     const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
     if (r0.vertices.length > MAX_VERTICES) throw new Error(`the shape would have more than ${MAX_VERTICES} vertices`);
@@ -555,7 +577,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     store.replace(e.id, edit); refreshLayers();
     if (sel && sel.id === id && sel.vertex !== null && sel.vertex >= edit.shape.vertices.length) sel.vertex = null;
     last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
-    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`);
+    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, sentence(what));
     return last;
   }
 
@@ -718,7 +740,6 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
 
   let outlined = { list: [] };
-  const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
   /** what an undo or redo did, by name: the shape may be on another plane, and then this line is all that shows it */
   function whatChanged(was, now, what) {
     const by = (list) => new Map(list.map((e) => [e.shape ? e.shape.id : e.id, e])), a = by(was), b = by(now);
@@ -727,25 +748,29 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       ...tell([...b].filter(([k, e]) => a.has(k) && a.get(k) !== e).map(([, e]) => e), (n) => (what === 'undo' ? `${n ? 'are' : 'is'} as before the last change` : `${n ? 'are' : 'is'} changed again`))].join('; ');
   }
   function step(what) {
-    if (drag) { note(`trace: finish the change first (release the button), then ${what}`); return false; }
+    if (drag) { note(`trace: finish the change first (release the button), then ${what}`, `Release the button first, then ${what}.`); return false; }
     if (drawing) {                                                               // in the middle of a shape: the last point, never an older shape
-      if (what === 'undo' && drawing.clicks) takeBack(); else note(`trace: finish the shape first (Enter), or cancel it (Esc), then ${what}`);
+      if (what === 'undo' && drawing.clicks) takeBack(); else note(`trace: finish the shape first (Enter), or cancel it (Esc), then ${what}`, `Finish the shape first (Enter), or cancel it (Esc). Then ${what}.`, 'hint');
       return false;
     }
-    if (making.length || refills) { note(`trace: wait until the last shape is filled, then ${what}`); return false; }
-    const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`); return false; }
+    if (making.length || refills) { note(`trace: wait until the last shape is filled, then ${what}`, `The last shape is still being filled. Then ${what}.`); return false; }
+    const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`, `Nothing to ${what}.`); return false; }
     refreshLayers(); note(`trace: ${what}: ${whatChanged(was, store.edits, what)}`); return true;
   }
+  const TOOL_HINT = { pan: 'Drag to move the image.', edit: 'Click a shape to change it.', polygon: 'Click the corners. Enter finishes.', line: 'Drag a line, or click its points.', freehand: 'Drag around a region.' };
   const api = {
+    get told() { return told; },
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks); }, get canRedo() { return store.canRedo; },
-    set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && !fresh && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
-      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
+    set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why */
     hold,
+    /** Space is held (pressed in the page around): a drag moves the image */
+    hand: setHand, draftPress,
     undo() { return step('undo'); }, redo() { return step('redo'); },
     thickness,
-    clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
+    clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
