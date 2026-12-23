@@ -115,6 +115,68 @@ describe('volumes', () => {
     expect(r.size).toEqual([7, 6, 5]);
     expect(r.notes.join()).toMatch(/turned in space/);
   });
+  // an image with a system of its own, and a transform from there into another space
+  const into = (name: string, affine: number[][] | null) => ({
+    type: affine ? 'affine' : 'identity',
+    ...(affine ? { affine } : {}),
+    input: { name: 'physical' },
+    output: { name },
+  });
+  const own = (s: number[]) => ({ ...scale(...s), input: { path: '0' }, output: { name: 'physical' } });
+  it('0.6: pixels are measured in the own system of the image, not in the space it is put into', async () => {
+    const cyx = [{ name: 'c', type: 'channel' }, ...um('y', 'x')];
+    const slide = (name: string, affine: number[][] | null) =>
+      v3(
+        {
+          coordinateSystems: ['physical', name].map((q) => ({ name: q, axes: cyx })),
+          datasets: sets([own([1, 0.438748, 0.438748])], [own([1, 0.877496, 0.877496])]),
+          coordinateTransformations: [into(name, affine)],
+        },
+        [arr3([3, 400, 600], { data_type: 'uint8' }), arr3([3, 200, 300], { data_type: 'uint8' })],
+        '0.6',
+      );
+    const turn = (k: number) => [[1, 0, 0, 0], [0, 1 + k, -0.0017, 389.1], [0, 0.0015, 1 - k, 526.3]]; // prettier-ignore
+    const r = await read(slide('dark 1', turn(0.001)));
+    expect(r.voxel).toEqual([null, 0.438748, 0.438748]);
+    expect(r.part).toMatchObject({ names: ["c'", 'y', 'x'], axes: ['c', 'y', 'x'], shift: [0.5, 0.5, 0.5] });
+    expect(r.part.levels[1]!.factor).toEqual([1, 2, 2]);
+    expect(r.notes.join()).toMatch(/lies in another space/);
+    expect((await read(slide('dark 1', null))).notes.join()).not.toMatch(/space/);
+    // a piece that lies turned by 90 degrees in the other image: still its own rows and columns
+    const quarter = await read(slide('dark 1', [[1, 0, 0, 0], [0, 0.01, -1, 900], [0, 1, 0.01, 20]])); // prettier-ignore
+    expect([quarter.part.axes, quarter.size, quarter.voxel[2]]).toEqual([['c', 'y', 'x'], [1, 400, 600], 0.438748]);
+    const three = { a: slide('dark 1', turn(0.001)), b: slide('dark 2', turn(-0.002)), e: slide('dark 3', null) };
+    const files = ['a', 'b', 'e'].map((c) => file(c));
+    const all = await openOmeZarrs(files, from(three));
+    expect(all.opened.info).toMatchObject({ shape: 'sections', size: [3, 400, 600], voxel: [null, 0.438748, 0.438748] });
+    expect(all.opened.info.planes!.some((p) => p.pixel)).toBe(false);
+  });
+  it('0.6: an axis swap into another space keeps the view along its axes, and the sizes of the own voxels', async () => {
+    const swap = [[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0]]; // prettier-ignore
+    const swapped = (unit: string | undefined, affine = swap) =>
+      v3(
+        {
+          coordinateSystems: [
+            { name: 'physical', axes: ['z', 'y', 'x'].map((q) => space(q, unit)) },
+            { name: 'scanner', axes: ['z', 'y', 'x'].map((q) => space(q, 'millimeter')) },
+          ],
+          datasets: sets([own([0.1, 0.2, 0.3])]),
+          coordinateTransformations: [into('scanner', affine)],
+        },
+        [arr3([114, 80, 132])],
+        '0.6',
+      );
+    const r = await read(swapped('millimeter'));
+    expect([r.part.axes, r.voxel, r.size]).toEqual([
+      ['x', 'z', 'y'],
+      [200, 300, 100],
+      [80, 132, 114],
+    ]);
+    expect(r.notes.join()).toMatch(/turned in space/);
+    // no unit of its own: the space it is put into says it, with its scale
+    const s = await read(swapped(undefined, swap.map((q) => q.map((x) => 2 * x)))); // prettier-ignore
+    expect(s.voxel).toEqual([400, 600, 200]);
+  });
   it('0.4 in Zarr v2, x first, another scale for all levels', async () => {
     const r = await read({
       '.zattrs': {
