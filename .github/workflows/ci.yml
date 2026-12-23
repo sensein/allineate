@@ -398,6 +398,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_zarr_test.mjs
+      - name: The MRI beside the stains of a slab (issue #306 - known points in a made-up MRI, warnings, link, drawing; about two minutes)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/slab_mri_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

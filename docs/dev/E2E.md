@@ -118,7 +118,7 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~11 min |
 | 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane | ~12 min |
-| 8 | open_zarr, explore; room for the next long test | ~6 min |
+| 8 | open_zarr, explore, slab_mri; room for the next long test | ~8.5 min |
 
 The longest shard, runtime, sets the length of a run: about 15 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
