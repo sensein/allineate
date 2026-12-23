@@ -215,7 +215,7 @@ function mriFor(p, at) {
     };
   const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out } = slab.stains[by];
   const text = [
-    `MRI, cut in this plane. Fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
+    `MRI, cut in this plane. Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
     ...slab.doubt ? [`This slab ${slab.doubt}.`] : [],
     ...out?.length ? [`${list2(out)} elsewhere.`] : []
   ].join(" ");

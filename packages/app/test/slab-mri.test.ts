@@ -65,7 +65,7 @@ describe('the MRI in the space of a slab', () => {
   });
   it('says how sure its place is', () => {
     expect((mriFor(places, at('99', 'NN')) as Beside).text).toMatch(
-      /^MRI, cut in this plane\. Fitted by software, about [\d.]+ mm off, not checked\.$/,
+      /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\.$/,
     );
     expect((mriFor(places, at('32', 'NN')) as Beside).text).toContain('This slab may be section 31.');
     expect((mriFor(places, at('28', 'NN')) as Beside).text).toContain('Strip 10 lies elsewhere.');
