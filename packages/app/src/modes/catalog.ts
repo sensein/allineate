@@ -107,6 +107,28 @@ export function parseCatalog(json: unknown): Catalog & { dropped: number } {
 /** `20210919h18m20s55` -> `2021-09-19` ('' if it is not a session label). */
 export const sessionDate = (s: string): string => (/^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '');
 
+/** the BICCN dashboard's subject first, as the shell does */
+export const subjectOrder = (a: string, b: string): number => {
+  const rank = (s: string) => (s === 'MITU01' ? '' : s);
+  return rank(a).localeCompare(rank(b));
+};
+/** um along the cut and how it is known, by subject and sample (demo/positions.json, scripts/build_positions.py) */
+export type Positions = Record<string, Record<string, [number, 'measured' | 'assumed']>>;
+export function parsePositions(json: unknown): Positions {
+  const out: Positions = {};
+  const subjects = (json as { subjects?: unknown } | null)?.subjects;
+  if (!subjects || typeof subjects !== 'object') return out;
+  for (const [sub, list] of Object.entries(subjects as Record<string, unknown>)) {
+    if (!ID.test(sub) || !list || typeof list !== 'object') continue;
+    const rows = Object.entries(list as Record<string, unknown>).filter(
+      (r): r is [string, [number, 'measured' | 'assumed']] =>
+        ID.test(r[0]) && Array.isArray(r[1]) && finite(r[1][0]) && (r[1][1] === 'measured' || r[1][1] === 'assumed'),
+    );
+    out[sub] = Object.fromEntries(rows);
+  }
+  return out;
+}
+
 /** Group slabs into samples (subject, sample), primary subjects and stains first, samples in numeric order. */
 export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
   const by = new Map<string, CatalogSlab[]>();
@@ -136,9 +158,8 @@ export function samplesOf(slabs: readonly CatalogSlab[]): Sample[] {
       date: dates[0] ?? '',
     });
   }
-  const subRank = (s: string) => (s === 'MITU01' ? '' : s); // the BICCN dashboard's subject first, as the shell does
   return out.sort((a, b) => {
-    const s = subRank(a.sub).localeCompare(subRank(b.sub));
+    const s = subjectOrder(a.sub, b.sub);
     if (s) return s;
     const na = Number(a.sample);
     const nb = Number(b.sample);
