@@ -1,0 +1,177 @@
+// The entries of Explore for datasets other than the built-in one (issues #289, #272): what they look like, and the one check of their
+// files. A new dataset needs no code: a line in demo/collections/index.json, and a file with its entries next to it.
+//
+// index.json: { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
+//   "citation": "as the archive gives it" } ] }. A dataset whose images lie in another one has that one's citation in "cite_also": [ "..." ]
+// (also read from the front page's object "front"). Other fields belong to the front page. A line without "entries" has no list here.
+//
+// <dandiset>.json: { "v": 1, "dataset": "001278", "version": "draft", "entries": [ ... ] }. An entry is ONE image: one section or
+// volume in one stain. Images with the same dataset, subject and sample (or section, without a sample) become one card.
+//   { "id": "unique in the file, best the asset id",
+//     "name": "what the card says; optional",
+//     "path": "path in the dandiset",
+//     "props": { "subject": "M1", "sample": "...", "region": "...", "date": "YYYY-MM-DD" },        all but the subject optional
+//     "facts": { "section": "12", "contrast": "Nissl", "position": 4800, "from": "measured" },     Facts (facts.ts): only what is
+//                                              known; position in um along the cut; from: measured, stated or assumed
+//     "thumb": "001278/12.jpg",                                      a small picture next to the file; optional
+//     "open": { "assets": [ { "asset": "<asset id>", "dandiset": "001278", "version": "draft" } ] } }
+// Several assets are the planes of one stack, in order; a volume stands alone. When this app cannot open the image yet:
+//     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
+//
+// The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
+import { bidsProperties } from './bids.js';
+import type { Facts } from './facts.js';
+import type { SpecAsset } from './image-spec.js';
+
+export interface Dataset {
+  id: string;
+  name: string;
+  /** the file with its entries, next to index.json; '' for the built-in dataset */
+  entries: string;
+  license: string;
+  /** all that must be cited, the dataset itself first */
+  citations: string[];
+}
+export type EntryOpen = { assets: SpecAsset[] } | { neuroglancer: string; why: string };
+export interface Entry {
+  dataset: string;
+  id: string;
+  name: string;
+  path: string;
+  subject: string;
+  /** the sample, else the section, else the name: what a card stands for */
+  sample: string;
+  region: string | null;
+  date: string;
+  facts: Facts;
+  /** relative to index.json */
+  thumb: string | null;
+  open: EntryOpen;
+}
+
+/** where links to Neuroglancer may go */
+const NEUROGLANCER = 'https://neuroglancer-demo.appspot.com';
+const MAX = 20000;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const DANDISET = /^\d{6}$/;
+const VERSION = /^(draft|\d+\.\d+\.\d+)$/;
+/** a file next to index.json: no way out of its folder */
+const FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+type Obj = Record<string, unknown>;
+const obj = (x: unknown): Obj => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Obj) : {});
+/** a text in one line; numbers count as text, so that a section can be written as 12 */
+const text = (x: unknown, n: number): string =>
+  typeof x === 'string' || typeof x === 'number' ? String(x).replace(/\s+/g, ' ').trim().slice(0, n) : '';
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x.slice(0, MAX) : []);
+
+export function parseIndex(json: unknown): Dataset[] {
+  const o = obj(json);
+  const seen = new Set<string>();
+  return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
+    const id = text(d.id, 40);
+    const entries = d.entries === undefined ? '' : text(d.entries, 200);
+    const file = FILE.test(entries) && entries.endsWith('.json');
+    if (!DANDISET.test(id) || seen.has(id) || (d.entries !== undefined && !file)) return [];
+    seen.add(id);
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4000)).filter(Boolean);
+    return [
+      {
+        id,
+        name: text(d.name, 120) || `DANDI:${id}`,
+        entries,
+        license: text(d.license, 80),
+        citations: [...new Set(citations)].slice(0, 10),
+      },
+    ];
+  });
+}
+
+function parseOpen(x: unknown, dataset: string, version: string): EntryOpen | null {
+  const o = obj(x);
+  if (Array.isArray(o.assets)) {
+    const assets = o.assets.map(obj).map((a): SpecAsset | null => {
+      const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dataset, text(a.version, 40) || version];
+      return UUID.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+    });
+    return assets.length && assets.every((a) => a) ? { assets: assets as SpecAsset[] } : null;
+  }
+  try {
+    const u = new URL(typeof o.neuroglancer === 'string' ? o.neuroglancer : '');
+    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text(o.why, 200) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The entries of one dataset's file; `dropped`: how many did not check out. Throws when it is not such a file. */
+export function parseEntries(json: unknown, dataset: string): { entries: Entry[]; dropped: number } {
+  const o = obj(json);
+  if (o.v !== 1 || o.dataset !== dataset) throw new Error(`the entries of ${dataset} are not in the form this page reads`);
+  const version = VERSION.test(text(o.version, 40)) ? text(o.version, 40) : 'draft';
+  const rows = list(o.entries);
+  const seen = new Set<string>();
+  const entries = rows.map(obj).flatMap((e): Entry[] => {
+    const [p, f] = [obj(e.props), obj(e.facts)];
+    const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1000), text(e.name, 120)];
+    const [section, contrast] = [text(f.section, 80), text(f.contrast, 80)];
+    const sample = text(p.sample, 80) || section || name || path.slice(path.lastIndexOf('/') + 1);
+    const open = parseOpen(e.open, dataset, version);
+    if (!id || seen.has(id) || !subject || !sample || !open) return [];
+    seen.add(id);
+    const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
+    const from = f.from === 'measured' || f.from === 'stated' || f.from === 'assumed' ? f.from : undefined;
+    const facts: Facts = {
+      ...(section ? { section } : {}),
+      ...(contrast ? { contrast } : {}),
+      ...(typeof f.position === 'number' && Number.isFinite(f.position) ? { position: f.position } : {}),
+      ...(from ? { from } : {}),
+    };
+    return [
+      {
+        ...{ dataset, id, name, path, subject, sample, facts, open },
+        region: text(p.region, 80) || null,
+        date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : '',
+        thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null,
+      },
+    ];
+  });
+  return { entries, dropped: rows.length - entries.length };
+}
+
+/** What the lists of the site say about these assets, one by one; undefined for those they do not have. `base`: the folder of index.json. */
+export async function listedFacts(base: string, assets: readonly string[]): Promise<(Facts | undefined)[]> {
+  const get = async (file: string): Promise<unknown> => {
+    const r = await fetch(new URL(file, base).href);
+    return r.ok ? r.json() : null;
+  };
+  const found = new Map<string, Facts>();
+  try {
+    const all = await Promise.all(
+      parseIndex(await get('index.json'))
+        .filter((d) => d.entries)
+        .map(async (d) => parseEntries(await get(d.entries), d.id).entries)
+        .map((p) => p.catch(() => [])),
+    );
+    for (const e of all.flat()) if ('assets' in e.open && e.open.assets.length === 1) found.set(e.open.assets[0]!.asset, e.facts);
+  } catch {
+    /* no lists: nothing is said */
+  }
+  return assets.map((a) => found.get(a));
+}
+
+/**
+ * What the file name of an entry says otherwise: its stain, or the number of its section. For the test of the lists (entries.test.ts),
+ * so that a wrong line is seen before people annotate the wrong image. `same`: other words for a stain, by the word in the file name.
+ */
+export function differsFromName(e: Entry, same: Record<string, readonly string[]> = {}): string[] {
+  const own = bidsProperties(e.path);
+  const stain = /_(?:stain|ce)-/.test(e.path) ? String(own.contrast) : '';
+  const said = e.facts.contrast ?? '';
+  const out: string[] = [];
+  if (stain && said && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
+    out.push(`contrast ${said}, file ${stain}`);
+  const number = (x: unknown) => /^\D*0*(\d+)$/.exec(String(x ?? ''))?.[1];
+  const [a, b] = [number(e.facts.section), number(own.sample)];
+  if (a !== undefined && b !== undefined && a !== b) out.push(`section ${a}, file ${b}`);
+  return out;
+}
