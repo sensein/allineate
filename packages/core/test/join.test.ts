@@ -8,6 +8,7 @@ import {
   Joins,
   checkJoins,
   checkSlabId,
+  copiesIn,
   imageSource,
   joinOf,
   parseSlabId,
@@ -182,7 +183,23 @@ describe('strips that can not be joined', () => {
     const p: Vec3 = [30, STEP + 200, 100];
     expect(j.voxelAt(p)).toMatchObject({ chunk: 2, voxel: joinOf(s, table(), assetsOf('NN'))!.voxelAt(p).voxel });
     const mid = joinOf(s, without(2), assetsOf('NN'))!;
+    const none = table((e) => Object.assign(e.stains.NN!, { copies: [[1, 'YO'], [2, 'YO'], [3, 'YO']], strips: [], seams: [] })); // prettier-ignore
+    expect([joinOf(s, none, assetsOf('NN')), copiesIn(s, none, assetsOf('NN')).length]).toEqual([null, 3]);
     expect([mid.unknown, mid.strips.map((q) => q.chunk)]).toEqual([[], [1, 3]]);
+  });
+  it('a strip can have a voxel height of its own', async () => {
+    const k = 4 / 3.8;
+    const s = await slabOf(imaged('NN'));
+    const j = joinOf(
+      s,
+      table((e) => (e.stains.NN!.strips[1] = [2, ...place('NN', 1), 3.8])),
+      assetsOf('NN'),
+    )!;
+    const [a, b] = [j.voxelAt([30, 600, 100]), j.voxelAt([30, 800, 100])];
+    expect([a.chunk, b.chunk]).toEqual([2, 2]);
+    expect(b.voxel[1] - a.voxel[1]).toBeCloseTo(200 * k, -0.5);
+    expect(Math.abs(j.pageOf(b.strip, b.voxel)[1] - 800)).toBeLessThan(2);
+    expect(j.trueOf(1, [0, 100, 0])![1] - j.trueOf(1, [0, 0, 0])![1]).toBeCloseTo(380, 6);
   });
   it('a seam that could not be measured is named', async () => {
     const j = await joinFor(
@@ -383,12 +400,13 @@ describe('demo/joins.json', () => {
       for (const [st, s] of Object.entries(e.stains)) {
         const rows = known.get(`${k}/${st}`)!;
         expect(rows, `${k} ${st}`).toBeTruthy();
+        if (!s.strips.length) continue; // copies of another stain only
         expect(s.strips.every((r) => rows.some((a) => a.chunk === r[0]))).toBe(true);
         for (const r of s.seams) expect(r[2] > 900 && r[2] <= 2048, `${k} ${st} ${r[0]}`).toBe(true);
         // the places on the page: as many strips as the table has, one after the other
         const members = rows.map((a) => {
           const r = s.strips.find((q) => q[0] === a.chunk);
-          return { levels: [{ tr: r ? r.slice(1, 4) : [0, 0, 0], sp: [2.56, 3.625, 2.56], shape: [2048, 2048, 30000] }] };
+          return { levels: [{ tr: r ? [r[1], r[2], r[3]] : [0, 0, 0], sp: [2.56, 3.625, 2.56], shape: [2048, 2048, 30000] }] };
         });
         const j = joinOf({ ids: rows.map((a) => a.zarr), members }, t, list)!;
         expect(

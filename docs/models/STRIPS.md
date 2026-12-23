@@ -39,7 +39,7 @@ With **even illumination** switched on, the page also joins the strips:
 
 Not repaired, and said on the page:
 
-- **A copy of another stain.** The file of strip 2 of YO in sample 12 (session of 16 March 2022) holds LEC. The joined view leaves it out.
+- **Copies of another stain.** A few files hold a copy of another stain, such as strip 2 of LEC in sample 12 (session of 16 March 2022), which is a copy of YO. The joined view leaves them out.
 - **Joints that were not measured.** 98 joints use the usual step of the image. 81 joints in 27 images are not known; the page names them.
 - **Turned images.** Their strips cannot meet exactly: about 40 µm remain at each joint.
 - **Images that are not in the table** keep the stated places. The table has 153 acquisitions with 393 images.
@@ -123,7 +123,7 @@ For each acquisition (`subject/session/sample`):
   - `h`: voxel height, µm
   - `turned`: the image is turned a little against the others
   - `copies`: `[number, stain]`, strips whose file is a copy of another stain
-  - `strips`: `[number, z, y, x]`, true place, µm. Its z goes with the voxel depth in the file
+  - `strips`: `[number, z, y, x]`, true place, µm, and a fifth number where the voxel height of this strip is another one. Its z goes with the voxel depth in the file
   - `seams`: `[upper strip, lower strip, cut, how, light stored, light even]`
     - `cut`: row of the upper strip where the lower one takes over
     - `how`: 1 measured, 2 the usual step of the image, 0 not known
