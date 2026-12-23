@@ -168,7 +168,7 @@ body[data-hw-mode="review"][data-hw-review="set"] #hw-set-below { display:flex; 
 .hw-group2 { display:flex; align-items:center; gap:6px; } #hw-set-below input[type=range] { width:110px; } #hw-set-plane-at { width:120px !important; } .hw-num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .hw-slide { display:flex; align-items:center; gap:5px; font-size:12px; } .hw-slide input { width:70px !important; }
 #hw-set-made { border-color:#d9822b; color:#d9822b; }
-body[data-hw-mode="review"][data-hw-review="set"] :is(#hw-top #copy, #hw-project, #open-data) { display:none; }
+body[data-hw-mode="review"][data-hw-review="set"] :is(#hw-top #copy, #hw-project, #open-data, #planebar) { display:none !important; }
 #hw-set-card { display:none; grid-area:main; z-index:20; align-self:stretch; justify-self:stretch; overflow:auto; background:color-mix(in srgb, var(--bg) 82%, transparent); padding:24px; }
 body[data-hw-mode="review"] #hw-set-card:not([hidden]) { display:flex; }
 .hw-card-body { margin:auto; width:min(560px, 100%); background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 32px rgba(0,0,0,.3); padding:22px 26px; }
