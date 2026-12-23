@@ -156,8 +156,13 @@ function page(f: Featured | null): HTMLElement {
         h(
           'ul',
           { className: 'f-state' },
-          h('li', {}, h('b', {}, 'Works today: '), 'zooming, comparing stains, outlining by hand, saving a project.'),
-          h('li', {}, h('b', {}, 'Being built: '), 'aligning, trained models, expert review. The models now in the app are experimental.'),
+          h('li', {}, h('b', {}, 'Works today: '), 'zooming, comparing stains, aligning two images by hand, outlining, saving a project.'),
+          h(
+            'li',
+            {},
+            h('b', {}, 'Being built: '),
+            'expert review, automatic alignment, trained models. The models now in the app are experimental.',
+          ),
         ),
       ),
       f ? zoom(f) : '',
