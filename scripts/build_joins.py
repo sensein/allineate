@@ -13,7 +13,7 @@ For each acquisition, one stain whose stated places are in order gives the page'
 stated, up to one shift for the whole slab. All other stains follow by their true places. So tissue that the fit puts together lies together on the
 page (tests/test_strip_places.py checks it for every slab).
 
-    python3 scripts/build_joins.py --version 3.3 <list>/strip_corrections.tsv <measured>/part*.jsonl [<brightness>/b*.jsonl] demo/joins.json
+    python3 scripts/build_joins.py --version 3.4 <list>/strip_corrections.tsv <measured>/part*.jsonl [<brightness>/b*.jsonl] demo/joins.json
 """
 import collections
 import csv
@@ -60,7 +60,9 @@ def light(blocks, which):
     """log of the mean brightness, lower against upper strip. The mean, because a blurred strip has dimmer cells and a brighter
     background than a sharp one, but the same mean."""
     w = np.array([0.15, 0.225, 0.25, 0.225, 0.12, 0.03])  # the parts of the voxels around the percentiles 5, 25, 50, 75, 95, 99
-    d = [np.log(np.dot(np.exp(b[which][1]), w) / np.dot(np.exp(b[which][0]), w)) for b in blocks if b[which]]
+    both = np.array([[np.log(np.dot(np.exp(v), w)) for v in b[which]] for b in blocks if b[which]]).reshape(-1, 2)
+    # the brightest blocks: in dark ones the difference is that of the background
+    d = [b - a for a, b in both if a + b > both.sum(1).max() - 2]
     return round(float(np.clip(np.median(d), -2, 2)), 3) + 0.0 if d else 0.0
 
 
