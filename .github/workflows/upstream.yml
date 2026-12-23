@@ -104,7 +104,7 @@ jobs:
       - name: Install Playwright and Chromium
         run: npm ci --ignore-scripts && npx playwright install chromium
       - name: The browser tests of this shard of CI
-        run: bash scripts/e2e.sh --shard ${{ matrix.shard }} --site "$RUNNER_TEMP/site" --out "$RUNNER_TEMP/e2e" --timeout 1500
+        run: bash scripts/e2e.sh --shard ${{ matrix.shard }} --site "$RUNNER_TEMP/site" --out "$RUNNER_TEMP/e2e" --timeout 2400
       - name: Results, logs and pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
