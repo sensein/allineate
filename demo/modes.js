@@ -2851,6 +2851,14 @@ function installStructures(o) {
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
   const toMade = h("button", { type: "button", id: "hw-set-made", hidden: true, onclick: () => goMade() }, "To the outlined plane");
+  const levelText = h("span", { className: "hw-num", id: "hw-set-level" });
+  const levels = h(
+    "span",
+    { className: "hw-group2", id: "hw-set-levels", title: "This structure is outlined on several planes (Page Up, Page Down)" },
+    h("button", { type: "button", "aria-label": "Previous outlined plane", onclick: () => stepOutlined(-1) }, "‹"),
+    levelText,
+    h("button", { type: "button", "aria-label": "Next outlined plane", onclick: () => stepOutlined(1) }, "›")
+  );
   const planes = h(
     "div",
     { className: "hw-group2" },
@@ -2862,7 +2870,8 @@ function installStructures(o) {
     planeAt,
     h("button", { type: "button", title: "Next plane (or turn the wheel)", "aria-label": "Next plane", onclick: () => stepPlane(1) }, "›"),
     planeText,
-    toMade
+    toMade,
+    levels
   );
   const zoomBtn = (id, text2, hint, f, key2 = "") => h("button", { type: "button", id, title: hint, onclick: f }, text2, key2 ? " " : null, key2 ? h("kbd", {}, key2) : null);
   const zooms = h(
@@ -3254,8 +3263,12 @@ function installStructures(o) {
   const madeShape = (s) => {
     const p = placeOf(s);
     const at = depthOf(p, p.axis);
-    const all = shapesOf(s).filter((q) => q.axis === p.axis);
-    return (all.length ? all : shapesOf(s)).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
+    const all = shapesOf(s);
+    const same = all.filter((q) => q.axis === p.axis);
+    const points = (q) => q.rings.reduce((n, r) => n + r.length, 0);
+    const most = Math.max(...all.map(points));
+    const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
+    return (good.length ? good : all).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
   };
   async function lookAt(what) {
     const s = byIdOf(chosen);
@@ -3303,6 +3316,21 @@ function installStructures(o) {
     const n = isFlat() ? 1 : Math.max(1, Math.round(perPx / unitOf(v.normal)));
     toPlane(Math.floor(v.mid[v.normal]) + d * n + 0.5);
   };
+  const outlinedPlanes = (s) => {
+    const axis = madeShape(s).axis;
+    const all = shapesOf(s).filter((q) => q.axis === axis).map((q) => q.at).sort((a2, b) => a2 - b);
+    return all.filter((z, i) => !i || z - all[i - 1] > 0.5);
+  };
+  function stepOutlined(d) {
+    const s = byIdOf(chosen);
+    const v = overlay?.o.view();
+    if (!s || !v?.normal || !ready) return;
+    const all = outlinedPlanes(s);
+    if (v.normal !== madeShape(s).axis || all.length < 2) return stepPlane(d);
+    const now2 = v.mid[v.normal];
+    const to = d > 0 ? all.find((z) => z > now2 + 0.5) : all.findLast((z) => z < now2 - 0.5);
+    if (to !== void 0) toPlane(to);
+  }
   const goMade = () => {
     const s = byIdOf(chosen);
     if (s) toPlane(madeShape(s).at);
@@ -3685,7 +3713,11 @@ function installStructures(o) {
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a2 && !isFlat() && imageOf(s).unit === "um";
     planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
-    toMade.hidden = place === "on";
+    const level = a2 === m.axis ? outlinedPlanes(s) : [];
+    levels.hidden = level.length < 2;
+    const near = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
+    levelText.textContent = `outlined plane ${near + 1} of ${level.length}`;
+    toMade.hidden = place === "on" || level.length > 1;
     toMade.textContent = place === "near" ? `Outlined ${um ? mm(away) : `${Math.round(away)} planes`} from here: go there` : `The outline is ${um ? mm(away) : `${Math.round(away)} planes`} away: go there`;
     outlines.replaceChildren(outlinesOn ? "Outlines on " : "Outlines off ", h("kbd", {}, "Space"));
     outlines.setAttribute("aria-pressed", String(outlinesOn));
@@ -3714,6 +3746,7 @@ function installStructures(o) {
     else if (k === "j") step2(1);
     else if (k === "k") step2(-1);
     else if (k === " " && !onButton) toggleOutlines();
+    else if (k === "pagedown" || k === "pageup") stepOutlined(k === "pagedown" ? 1 : -1);
     else if (k === "enter" && !onButton) goNext();
     else return false;
     return true;

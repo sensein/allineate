@@ -283,7 +283,7 @@ works, press **Try the example**: four structures in the hippocampus, two of the
 1. Read the first screen, type your name, and press **Start**.
 2. **Look.** The page goes to the structure. Drag to move, turn the wheel to go through the planes, and hold Ctrl while you turn it
    to zoom, down to single cells. Under the image are the stains (`S` for the next one), **Whole image** (`Z`), **Structure**
-   (`F`, back to it) and the other cuts. `Space` hides the outlines. Hold the pointer on an outline to see its name.
+   (`F`, back to it) and the other cuts. When a structure is outlined on several planes, Page Up and Page Down go through them. `Space` hides the outlines. Hold the pointer on an outline to see its name.
 3. **Answer.** `R` says that name and outline are right and goes on. Or answer each question: `Y`, `W` (something else) or `N`
    (not there) for the name, and **Yes** or `O` (off) for the outline. `U` says that you can't tell.
 4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A comment is
