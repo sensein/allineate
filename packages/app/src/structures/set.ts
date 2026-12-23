@@ -126,7 +126,9 @@ export interface ReadSet {
 }
 
 const COLORS = ['#ffb000', '#4dc3ff', '#ff6a4d', '#7ddc5a', '#e78bff', '#ffe14d', '#5ef0c8', '#ff8fb3', '#9db4ff', '#d6a36a'];
-const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+const ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+/** an id is a key of maps here and in the file: not a name that every object has, such as `constructor` */
+const ID = { test: (s: string) => ID_TEXT.test(s) && !(s in {}) };
 const NAME = /^[A-Za-z0-9]{1,40}$/;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type Obj = Record<string, unknown>;
@@ -253,6 +255,11 @@ export function readReviewSet(text: string): ReadSet {
     } else if (kind === 'files') {
       try {
         const spec = readSpec(o.spec);
+        const differs = base.voxel.some((v, i) => {
+          const w = spec.voxel[i] ?? null;
+          return v === null || w === null ? v !== w : Math.abs(v / w - 1) > 0.005;
+        });
+        if (differs) bad(`${w}.voxel`, 'not the voxel size that its `spec` gives');
         images[id] = { ...base, kind, spec };
       } catch (e) {
         bad(`${w}.spec`, e instanceof Error ? e.message : String(e));
@@ -414,6 +421,37 @@ export const upTurn = (p: Pick<Place, 'axis' | 'up'>): [number, number, number, 
 /** the version of the outline that is on screen: the last one */
 export const shownVersion = (s: Structure): OutlineVersion => s.versions[s.versions.length - 1]!;
 
+/** what the page has opened for a slab: the strips per stain (`leftOut`: strips that the page does not use), and the voxel size */
+export interface OpenedSlab {
+  dandiset: string;
+  subject: string;
+  session: string;
+  sample: string;
+  strips: Record<string, string[]>;
+  leftOut: string[];
+  voxel: number[];
+}
+/**
+ * Why the slab on screen is not the one of the set, or null. The outlines count from the corner of the joined slab, so another strip, another
+ * session or another voxel size puts them in the wrong place without anybody noticing.
+ */
+export function wrongSlab(im: SlabImage, o: OpenedSlab): string | null {
+  if (im.dandiset !== o.dandiset) return `it is of dandiset ${im.dandiset}, and this page has slabs of ${o.dandiset}`;
+  for (const k of ['subject', 'sample', 'session'] as const) if (im[k] !== o[k]) return `there is no ${k} ${im[k]}`;
+  const size = im.voxel.map((v, i) => Math.abs((v ?? 0) / (o.voxel[i] ?? 1) - 1));
+  if (size.some((d) => !(d <= 0.005)))
+    return `the set gives a voxel of ${im.voxel.join(' x ')} um, the slab has ${o.voxel.map((v) => +v.toFixed(4)).join(' x ')} um`;
+  for (const [stain, ids] of Object.entries(im.stains)) {
+    const on = o.strips[stain];
+    if (!on) return `it has no stain ${stain}`;
+    const other = on.filter((id) => !ids.includes(id));
+    const gone = ids.filter((id) => !on.includes(id) && !o.leftOut.includes(id));
+    const how = [other.length && `${other.length} more here`, gone.length && `${gone.length} not here`].filter(Boolean).join(', ');
+    if (how) return `the strips of ${stain} are not the ones of the set (${how})`;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- the question
 
 /** a name that stands alone: a code or something with a number or letter (CA1, layer IV, cortical layers II and III) */
@@ -435,11 +473,18 @@ export const outlineQuestion = (s: Pick<Structure, 'coverage' | 'versions'>): st
     : shownVersion(s as Structure).shapes.every((q) => !q.closed)
       ? 'Is the line in the right place?'
       : 'Is the outline right?';
+/** how exact an outline has to be */
+export const outlineRule = (s: Pick<Structure, 'coverage' | 'versions'>): string => {
+  const line = shownVersion(s as Structure).shapes.every((q) => !q.closed);
+  const what = s.coverage === 'sample' ? 'each follows its border' : line ? 'it runs along the border' : 'it follows the border';
+  return `Right means: ${what} on this plane, give or take the width of the line. Straight ends at the edge of the drawn area do not count.`;
+};
 
 // ---------------------------------------------------------------- the answers
 
-export const NAME_ANSWERS = ['right', 'wrong', 'not there', "can't tell"] as const;
-export const OUTLINE_ANSWERS = ['right', 'off', "can't tell"] as const;
+/** `some`: for groups, where only some of the outlined ones are what the name says, or are outlined right */
+export const NAME_ANSWERS = ['right', 'some', 'wrong', 'not there', "can't tell"] as const;
+export const OUTLINE_ANSWERS = ['right', 'some', 'off', "can't tell"] as const;
 export type NameAnswer = (typeof NAME_ANSWERS)[number];
 export type OutlineAnswer = (typeof OUTLINE_ANSWERS)[number];
 /** what was on screen when the person answered, in the unit of the image */
@@ -453,6 +498,8 @@ export interface SeenView extends Depth {
   values?: string;
   /** false: the picture was still getting sharper */
   loaded?: boolean;
+  /** false: the outlines were hidden */
+  outlines?: boolean;
 }
 export interface Answer {
   structure: string;
@@ -461,7 +508,10 @@ export interface Answer {
   correct_label: ShapeLabel | null;
   comment: string;
   shown: { version: number; label: ShapeLabel };
+  /** when the name or the outline was answered last; empty before the first of them */
   at: string;
+  /** when anything of this was changed last, a comment included */
+  changed: string;
   seconds: number;
   view: SeenView | null;
   /** the maker's notes had been shown when this was answered */
@@ -473,21 +523,23 @@ export interface Answers {
   started: string;
   /** by structure id */
   by: Record<string, Answer>;
-  /** structures whose notes the person has seen */
-  notesSeen: string[];
+  /** the structures whose notes the person has opened, and when */
+  notesSeen: Record<string, string>;
 }
-export const newAnswers = (now: string, reviewer = ''): Answers => ({ reviewer, started: now, by: {}, notesSeen: [] });
+export const newAnswers = (now: string, reviewer = ''): Answers => ({ reviewer, started: now, by: {}, notesSeen: {} });
 
 /** both questions are answered; "not there" answers the second one too */
 export const isDone = (a: Answer | undefined): boolean => !!a && a.name !== null && (a.name === 'not there' || a.outline !== null);
 
 export type AnswerPatch = Partial<Pick<Answer, 'name' | 'outline' | 'correct_label' | 'comment'>>;
 /**
- * The answers with one structure changed. A finished answer that is changed after the maker's notes were seen is kept in `earlier`, so
- * that what the person thought before is not lost.
+ * The answers with one structure changed. Only an answer about the name or the outline sets `at` and `view`: a comment written later says
+ * nothing about what was on the screen at the answer. A finished answer that is changed is kept in `earlier`, so that it leaves a trace, and
+ * what the person thought before the maker's notes is not lost.
  */
 export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: string; view: SeenView | null; seconds: number }): Answers {
-  const was = Object.hasOwn(a.by, s.id) ? a.by[s.id] : undefined;
+  const was = a.by[s.id];
+  const judged = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
   const next: Answer = {
     structure: s.id,
     name: was?.name ?? null,
@@ -496,22 +548,30 @@ export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: 
     comment: was?.comment ?? '',
     ...patch,
     shown: { version: shownVersion(s).version, label: s.label },
-    at: at.now,
+    at: judged ? at.now : (was?.at ?? ''),
+    changed: at.now,
     seconds: Math.round((was?.seconds ?? 0) + at.seconds),
-    view: at.view ?? was?.view ?? null,
+    view: judged ? at.view : (was?.view ?? null),
   };
   if (next.name === 'not there') next.outline = null;
   if (next.name === 'right') next.correct_label = null;
-  const seen = a.notesSeen.includes(s.id);
-  if (seen) next.after_notes = true;
+  if (s.id in a.notesSeen) next.after_notes = true;
   const earlier = [...(was?.earlier ?? [])];
-  if (was && isDone(was) && seen && !was.after_notes) {
+  if (was && isDone(was) && (was.name !== next.name || was.outline !== next.outline)) {
     const old = { ...was };
     delete old.earlier;
     earlier.push(old);
   }
-  if (earlier.length) next.earlier = earlier;
+  if (earlier.length) next.earlier = earlier.slice(-50);
   return { ...a, by: { ...a.by, [s.id]: next } };
+}
+/** Two copies of the answers of one person, from two tabs or a file: of each structure the one that was changed last. */
+export function mergeAnswers(a: Answers, b: Answers): Answers {
+  const by = { ...a.by };
+  for (const [id, x] of Object.entries(b.by)) if (!by[id] || x.changed > by[id]!.changed) by[id] = x;
+  const notesSeen = { ...b.notesSeen };
+  for (const [id, t] of Object.entries(a.notesSeen)) if (!notesSeen[id] || t < notesSeen[id]!) notesSeen[id] = t;
+  return { reviewer: a.reviewer || b.reviewer, started: b.started && b.started < a.started ? b.started : a.started, by, notesSeen };
 }
 
 export interface Progress {
@@ -535,8 +595,19 @@ export function nextOpen(ids: readonly string[], a: Answers, id: string | null):
   );
 }
 
+/** what the page itself adds: its version, and for each image that was opened what it consisted of */
+export interface PageFacts {
+  app: string;
+  images: Record<string, { strips?: Record<string, string[]>; voxel: (number | null)[] }>;
+}
 /** The file to send back. */
-export function exportAnswers(set: ReviewSet, sha256: string, a: Answers, saved: string): string {
+export function exportAnswers(
+  set: ReviewSet,
+  sha256: string,
+  a: Answers,
+  saved: string,
+  page: PageFacts = { app: 'allineate', images: {} },
+): string {
   const order = set.structures.map((s) => s.id);
   return (
     JSON.stringify(
@@ -547,7 +618,8 @@ export function exportAnswers(set: ReviewSet, sha256: string, a: Answers, saved:
         reviewer: a.reviewer.trim() || 'anonymous',
         started: a.started,
         saved,
-        app: 'allineate',
+        app: page.app,
+        images: page.images,
         answers: order
           .filter((id) => a.by[id] && (isDone(a.by[id]) || a.by[id]!.comment || a.by[id]!.name || a.by[id]!.outline))
           .map((id) => a.by[id]),
@@ -590,6 +662,7 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
         label: sanitizeLabel(shown.label) ?? known.get(v.structure)!.label,
       },
       at: s(v.at, 60),
+      changed: s(v.changed, 60) || s(v.at, 60),
       seconds: isNum(v.seconds) ? v.seconds : 0,
       view:
         view && c && AXES.includes(view.axis as Axis)
@@ -602,6 +675,7 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
               stains: Array.isArray(view.stains) ? view.stains.filter((q): q is string => typeof q === 'string').slice(0, 50) : [],
               ...(typeof view.values === 'string' ? { values: view.values.slice(0, 20) } : {}),
               ...(typeof view.loaded === 'boolean' ? { loaded: view.loaded } : {}),
+              ...(typeof view.outlines === 'boolean' ? { outlines: view.outlines } : {}),
             }
           : null,
       ...(v.after_notes === true ? { after_notes: true as const } : {}),
@@ -616,7 +690,8 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
     by[a.structure] = a;
   }
   const reviewer = s(j.reviewer, 200);
-  const notesSeen = (Array.isArray(j.notes_seen) ? j.notes_seen : []).filter((q): q is string => typeof q === 'string' && known.has(q));
+  const notesSeen: Answers['notesSeen'] = {};
+  for (const [id, t] of Object.entries(isObj(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(t, 60);
   return { reviewer: reviewer === 'anonymous' ? '' : reviewer, started: s(j.started, 60), by, notesSeen };
 }
 

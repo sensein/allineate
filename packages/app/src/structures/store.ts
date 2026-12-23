@@ -1,10 +1,8 @@
 // The review sets a person opened and their answers, in this browser (IndexedDB), so that a reload or a break loses nothing. Each is
-// kept under the SHA-256 of the set's file.
+// kept under the SHA-256 of the set's file: the set once, and the answers after each change.
 export interface KeptReview {
   sha256: string;
   title: string;
-  /** the text of the set */
-  set: string;
   /** the answers as in the file to send back */
   answers: string;
   total: number;
@@ -13,38 +11,82 @@ export interface KeptReview {
   saved: boolean;
   at: number;
 }
-const STORE = 'reviews';
+const SETS = 'sets';
+const REVIEWS = 'reviews';
 const KEEP = 30;
 
 const open = (): Promise<IDBDatabase> =>
   new Promise((res, rej) => {
-    const r = indexedDB.open('allineate-reviews', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'sha256' });
-    r.onsuccess = () => res(r.result);
+    const r = indexedDB.open('allineate-reviews', 2);
+    r.onupgradeneeded = () => {
+      const have = r.result.objectStoreNames;
+      if (!have.contains(REVIEWS)) r.result.createObjectStore(REVIEWS, { keyPath: 'sha256' });
+      if (!have.contains(SETS)) r.result.createObjectStore(SETS, { keyPath: 'sha256' });
+      // version 1 held the text of the set with the answers
+      const old = r.transaction!.objectStore(REVIEWS).getAll();
+      old.onsuccess = () => {
+        for (const q of old.result as { sha256: string; set?: string }[])
+          if (typeof q.set === 'string') r.transaction!.objectStore(SETS).put({ sha256: q.sha256, text: q.set });
+      };
+    };
+    r.onsuccess = () => {
+      // another tab with a later page: let it have the store
+      r.result.onversionchange = () => r.result.close();
+      res(r.result);
+    };
+    r.onblocked = () => rej(new Error('the store is in use'));
     r.onerror = () => rej(r.error ?? new Error('IndexedDB'));
   });
-async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
-      const t = db.transaction(STORE, mode);
-      const r = f(t.objectStore(STORE));
-      t.oncomplete = () => res(r.result);
-      t.onerror = t.onabort = () => rej(t.error ?? r.error ?? new Error('IndexedDB'));
+      const t = db.transaction(stores, mode);
+      const result = f(t);
+      t.oncomplete = () => res(result());
+      t.onerror = t.onabort = () => rej(t.error ?? new Error('IndexedDB'));
     });
   } finally {
     db.close();
   }
 }
+const got =
+  <T>(r: IDBRequest<T>) =>
+  () =>
+    r.result;
 /** the latest first; none when the browser keeps nothing */
 export const keptReviews = async (): Promise<KeptReview[]> =>
-  (await run('readonly', (s) => s.getAll() as IDBRequest<KeptReview[]>).catch(() => [])).sort((a, b) => b.at - a.at);
+  (await run('readonly', [REVIEWS], (t) => got(t.objectStore(REVIEWS).getAll() as IDBRequest<KeptReview[]>)).catch(() => [])).sort(
+    (a, b) => b.at - a.at,
+  );
 export const keptReview = (sha256: string): Promise<KeptReview | undefined> =>
-  run('readonly', (s) => s.get(sha256) as IDBRequest<KeptReview | undefined>).catch(() => undefined);
-export async function keepReview(r: KeptReview): Promise<void> {
-  await run('readwrite', (s) => s.put(r));
-}
+  run('readonly', [REVIEWS], (t) => got(t.objectStore(REVIEWS).get(sha256) as IDBRequest<KeptReview | undefined>)).catch(() => undefined);
+export const keptSet = async (sha256: string): Promise<string | undefined> =>
+  (
+    await run('readonly', [SETS], (t) => got(t.objectStore(SETS).get(sha256) as IDBRequest<{ text: string } | undefined>)).catch(
+      () => undefined,
+    )
+  )?.text;
+/** The text of a set, once. */
+export const keepSet = (sha256: string, text: string): Promise<unknown> =>
+  run('readwrite', [SETS], (t) => got(t.objectStore(SETS).put({ sha256, text })));
+/**
+ * Keep the answers. `merge` gets what the store holds now (another tab may have written it) and gives what to write, in one transaction, so
+ * that nothing falls between.
+ */
+export const keepReview = (sha256: string, merge: (now: KeptReview | undefined) => KeptReview): Promise<unknown> =>
+  run('readwrite', [REVIEWS], (t) => {
+    const s = t.objectStore(REVIEWS);
+    const r = s.get(sha256) as IDBRequest<KeptReview | undefined>;
+    r.onsuccess = () => s.put(merge(r.result));
+    return () => undefined;
+  });
 /** Old reviews go when there are many, but never one with answers that were not saved to a file. */
 export async function tidyReviews(): Promise<void> {
-  for (const r of (await keptReviews()).slice(KEEP)) if (r.saved || !r.done) await run('readwrite', (s) => s.delete(r.sha256));
+  for (const r of (await keptReviews()).slice(KEEP))
+    if (r.saved || !r.done)
+      await run('readwrite', [REVIEWS, SETS], (t) => {
+        t.objectStore(REVIEWS).delete(r.sha256);
+        return got(t.objectStore(SETS).delete(r.sha256));
+      });
 }

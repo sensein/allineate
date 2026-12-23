@@ -20,6 +20,7 @@ export const ALLOWED_HOSTS = {
   '*.hf.co': 'the CDN hosts the huggingface.co weight downloads redirect to (in the connect-src of the CSP, packages/core/src/csp.ts)',
   'www.ebi.ac.uk':
     'ontology term lookup for annotation labels (EBI Ontology Lookup Service, OLS4; read only, from the shell, in its connect-src; issue #148)',
+  'dandiarchive.org': 'text only: how to cite the built-in dataset, in the list of Explore',
   'api.dandiarchive.org':
     "Explore's live listing of DANDI 000108 (asset paths, sizes, ids; read only, from the shell, in its connect-src; issue #150)",
   'www.w3.org': 'the SVG XML namespace',

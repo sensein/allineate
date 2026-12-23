@@ -6,6 +6,7 @@ import {
   answer,
   exportAnswers,
   isDone,
+  mergeAnswers,
   LIMITS,
   nameQuestion,
   newAnswers,
@@ -19,10 +20,15 @@ import {
   shownVersion,
   unpackSet,
   withArticle,
+  wrongSlab,
+  outlineRule,
+  type OpenedSlab,
+  type SlabImage,
   upTurn,
   type SeenView,
 } from '../src/structures/set.js';
-import { readTerms, searchTerms } from '../src/structures/terms.js';
+import { readTerms, searchTerms, typos } from '../src/structures/terms.js';
+import { direction, isMirrored, readFrames, sidesOf, whereText } from '../src/structures/where.js';
 
 const EXAMPLE = readFileSync(new URL('../../../demo/reviews/example.json', import.meta.url), 'utf8');
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -69,6 +75,7 @@ describe('a review set', () => {
     ['an address in place of a zarr id', () => changed((j) => (j.images.slab105.stains.YO[0] = 'https://example.org/x')), 'zarr ids'],
     ['a sample that is not a name', () => changed((j) => (j.images.slab105.sample = '../x')), 'letters and digits'],
     ['a color that is style', () => changed((j) => (j.structures[0].color = 'url(x)')), 'color'],
+    ['a name that every object has as an id', () => changed((j) => (j.structures[0].id = 'constructor')), 'not an id'],
     ['a prototype as an image', () => changed((j) => (j.places[0].image = 'constructor')), 'no image "constructor"'],
     ['infinite numbers', () => readReviewSet(EXAMPLE.replace('"position":2834.7', '"position":1e999')), 'needs a `position`'],
     ['no points', () => changed((j) => (j.structures[0].versions[0].shapes[0].rings = [[[1, 1]]])), 'fewer than 3 points'],
@@ -105,6 +112,60 @@ describe('a review set', () => {
   });
 });
 
+describe('the slab on screen', () => {
+  const im = readReviewSet(EXAMPLE).set!.images.slab105 as SlabImage;
+  const { YO, NN, LEC } = im.stains as { YO: string[]; NN: string[]; LEC: string[] };
+  const on = (o: Partial<OpenedSlab> = {}): OpenedSlab => ({
+    dandiset: '000108',
+    subject: 'MITU01',
+    session: im.session,
+    sample: '105',
+    strips: { YO, NN, LEC },
+    leftOut: [],
+    voxel: [2.563, 3.625, 2.563],
+    ...o,
+  });
+  it('is the one of the set', () => expect(wrongSlab(im, on())).toBeNull());
+  it('may leave out strips that the page knows and does not use', () => {
+    expect(wrongSlab(im, on({ strips: { YO: YO.slice(1), NN, LEC }, leftOut: [YO[0]!] }))).toBeNull();
+  });
+  it.each([
+    ['another dandiset', im, { dandiset: '000109' }, 'dandiset'],
+    ['another session', im, { session: '20200101' }, 'session'],
+    ['a voxel ten times as large', { ...im, voxel: [25.63, 36.25, 25.63] } as SlabImage, {}, 'voxel'],
+    ['strips that are made up', { ...im, stains: { YO: ['00000000-0000-0000-0000-000000000000'] } } as SlabImage, {}, 'strips of YO'],
+    ['a strip more on screen', { ...im, stains: { YO: YO.slice(1) } } as SlabImage, {}, '1 more here'],
+    ['a stain that is not there', im, { strips: { YO, NN } }, 'no stain LEC'],
+  ])('is not: %s', (_, set, o, why) => expect(wrongSlab(set, on(o))).toContain(why));
+});
+
+describe('where a slab lies', () => {
+  const all = readFrames(JSON.parse(readFileSync(new URL('../../../demo/slab-frames.json', import.meta.url), 'utf8'))).MITU01!;
+  const f = all.slabs['105']!;
+  it('gives directions in words, two when they are nearly as strong', () => {
+    expect(direction([0.1, 0.99, 0])).toBe('anterior');
+    expect(direction([-0.7, 0, -0.71])).toBe('inferior, left');
+  });
+  it('names the sides of the panel, and follows a turned view', () => {
+    const v = {
+      width: 1,
+      height: 1,
+      mid: { z: 0, y: 0, x: 0 },
+      right: { z: 0, y: 0, x: 1 },
+      down: { z: 0, y: 1, x: 0 },
+      normal: 'z' as const,
+    };
+    const [top, right, bottom, left] = sidesOf(v, f, [2.5, 3.6, 2.5]);
+    expect([top, right, bottom, left]).toEqual(['left', 'inferior', 'right', 'superior']);
+    const turned = { ...v, down: { z: 0, y: -1, x: 0 } };
+    expect(sidesOf(turned, f, [2.5, 3.6, 2.5])[0]).toBe('right');
+  });
+  it('says that the stored slabs are mirror images, and how far back they lie', () => {
+    expect(Object.values(all.slabs).every(isMirrored)).toBe(true);
+    expect(whereText('Slab 105', f, all)).toMatch(/^Slab 105 lies about 9\d mm behind .* mirror image/);
+  });
+});
+
 describe('which way is up', () => {
   it('turns the view about the axis across the screen, and only for an axis that grows upward', () => {
     expect(upTurn({ axis: 'y', up: '+z' })).toEqual([1, 0, 0, 0]);
@@ -138,6 +199,8 @@ describe('the question', () => {
     const s = readReviewSet(EXAMPLE).set!.structures[0]!;
     expect(nameQuestion(s)).toBe('Is this the dentate gyrus granule cell layer?');
     expect(outlineQuestion(s)).toBe('Is the outline right?');
+    expect(outlineRule(s)).toContain('it follows the border on this plane');
+    expect(outlineRule({ ...s, coverage: 'sample' })).toContain('each follows its border');
     expect(outlineQuestion({ ...s, coverage: 'sample' })).toBe('Are the outlined ones right?');
     const open = { ...s, versions: [{ version: 1, shapes: [{ ...shownVersion(s).shapes[0]!, closed: false }] }] };
     expect(outlineQuestion(open)).toBe('Is the line in the right place?');
@@ -166,16 +229,37 @@ describe('answers', () => {
     expect(isDone(a.by.polymorphic)).toBe(true);
     expect(progress(set, a, () => true)).toEqual({ total: 4, done: 2, blocked: 0 });
   });
-  it('keeps what was answered before the notes were seen', () => {
+  it('keeps every finished answer that was changed, and says which came after the notes', () => {
     let a = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t1'));
     a = answer(a, s0, { outline: 'off' }, at('t2'));
-    expect(a.by.granule!.earlier).toBeUndefined();
-    a = { ...a, notesSeen: ['granule'] };
+    expect(a.by.granule!.earlier).toHaveLength(1);
+    a = { ...a, notesSeen: { granule: 't2b' } };
     a = answer(a, s0, { name: 'wrong' }, at('t3'));
     a = answer(a, s0, { comment: 'x' }, at('t4'));
     expect(a.by.granule).toMatchObject({ name: 'wrong', after_notes: true });
-    expect(a.by.granule!.earlier).toHaveLength(1);
-    expect(a.by.granule!.earlier![0]).toMatchObject({ name: 'right', outline: 'off', at: 't2' });
+    expect(a.by.granule!.earlier!.map((q) => [q.name, q.outline, q.at, q.after_notes])).toEqual([
+      ['right', 'right', 't1', undefined],
+      ['right', 'off', 't2', undefined],
+    ]);
+  });
+  it('a comment or a name typed later leaves the view and the time of the answer as they were', () => {
+    let a = answer(newAnswers('t0'), s0, { name: 'wrong', outline: 'off' }, at('t1'));
+    const moved = { now: 't2', seconds: 1, view: { ...VIEW, position: 9, stains: ['NN'] } };
+    a = answer(a, s0, { comment: 'too far medial' }, moved);
+    a = answer(a, s0, { correct_label: { source: 'text', text: 'hilus' } }, { ...moved, now: 't3' });
+    expect(a.by.granule).toMatchObject({ at: 't1', changed: 't3', view: VIEW, comment: 'too far medial' });
+    const only = answer(newAnswers('t0'), s0, { comment: 'x' }, moved).by.granule!;
+    expect([only.at, only.view]).toEqual(['', null]);
+  });
+  it('joins the answers of two tabs: of each structure the later one', () => {
+    const one = answer(answer(newAnswers('t0', 'Ann'), s0, { name: 'right' }, at('t1')), s1, { name: 'wrong' }, at('t5'));
+    const two = answer(answer(newAnswers('t0'), s0, { name: "can't tell" }, at('t3')), s1, { name: 'right' }, at('t2'));
+    for (const m of [mergeAnswers(one, two), mergeAnswers(two, one)]) {
+      expect([m.by.granule!.name, m.by.polymorphic!.name, m.reviewer]).toEqual(["can't tell", 'wrong', 'Ann']);
+    }
+    // a comment is a change too, whatever the time of the answer
+    const later = answer(one, s0, { comment: 'x' }, at('t9'));
+    expect(mergeAnswers(two, later).by.granule!.comment).toBe('x');
   });
   it('goes to the next one without an answer, and says when there is none', () => {
     const ids = ['a', 'b', 'c'];
@@ -189,7 +273,7 @@ describe('answers', () => {
   it('comes back from the file, for this very set only', async () => {
     const sha = await sha256Of(EXAMPLE);
     let a = answer(
-      { ...newAnswers('t0', 'Ann'), notesSeen: ['granule'] },
+      { ...newAnswers('t0', 'Ann'), notesSeen: { granule: 't0b' } },
       s0,
       { name: 'wrong', outline: 'right', comment: '<b>x</b>' },
       at('t1'),
@@ -245,6 +329,41 @@ describe('terms', () => {
     expect(names('pu')[0]).toBe('putamen');
     expect(names('cornu')).toEqual(['CA1 field of hippocampus']);
     expect(names('x')).toEqual([]);
+  });
+  const more = readTerms({
+    v: 1,
+    id: 'homba',
+    prefix: 'HOMBA',
+    iri: 'https://purl.brain-bican.org/ontology/HOMBA_',
+    version: '1',
+    terms: [
+      ['1', 'layer 4 of LG', 'LG4', [], -1],
+      ['2', 'layer 4 (granular cell layer) of NCx', 'L4', [], -1],
+      ['3', "layer 4a of NCx (Brodmann's IVCa)", 'L4a', [], 1],
+      ['4', "layer 4b of NCx (Brodmann's IVCb)", 'L4b', [], 1],
+      ['5', 'lateral geniculate nucleus', 'LG', [], -1],
+      ['6', 'subthalamic nucleus', 'STH', [], -1],
+      ['7', 'basal nucleus of Meynert', 'BNM', [], -1],
+      ['8', 'claustrum', 'Cla', [], -1],
+    ],
+  });
+  const first = (q: string) => searchTerms([more], q)[0]?.label.text;
+  it.each([
+    ['LGN', 'lateral geniculate nucleus'],
+    ['STN', 'subthalamic nucleus'],
+    ['nucleus basalis of Meynert', 'basal nucleus of Meynert'],
+    ['layer 4', 'layer 4 (granular cell layer) of NCx'],
+    ['layer IV', 'layer 4 (granular cell layer) of NCx'],
+    ['4Cb', "layer 4b of NCx (Brodmann's IVCb)"],
+    ['4Cβ', "layer 4b of NCx (Brodmann's IVCb)"],
+    ['claustrm', 'claustrum'],
+    ['clasutrum', 'claustrum'],
+    ['subthalmic nucelus', 'subthalamic nucleus'],
+  ])('finds %s', (q, name) => expect(first(q)).toBe(name));
+  it('finds both parts of layer 4C', () => expect(searchTerms([more], 'layer 4C').map((h) => h.abbreviation)).toEqual(['L4a', 'L4b']));
+  it('does not take any word for a typing mistake', () => {
+    expect(first('putamen')).toBeUndefined();
+    expect([typos('abcd', 'abdc', 2), typos('abcd', 'abc', 2), typos('a', 'xyz', 1)]).toEqual([1, 1, 2]);
   });
   it('gives a label record of the schema, with the version of the list', () => {
     const h = searchTerms([list], 'dorsal claustrum')[0]!;

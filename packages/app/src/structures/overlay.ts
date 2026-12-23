@@ -113,6 +113,8 @@ export interface Overlay {
   /** what to draw; the chosen structure stands out */
   set(shapes: readonly DrawnShape[], chosen: string | null): void;
   show(on: boolean): void;
+  /** words for the four sides of a panel (top, right, bottom, left), or null */
+  sides(f: ((v: PanelView) => [string, string, string, string] | null) | null): void;
   /** the first cross-section panel */
   view(): PanelView | null;
   redraw(): void;
@@ -122,6 +124,7 @@ export function createOverlay(viewer: OverlayViewer, doc: Document): Overlay {
   let shapes: { s: DrawnShape; path: Path2D; box: { min: Pair; max: Pair } }[] = [];
   let chosen: string | null = null;
   let on = true;
+  let sides: ((v: PanelView) => [string, string, string, string] | null) | null = null;
   const made = new Map<HTMLElement, HTMLCanvasElement>();
   const win = doc.defaultView as (Window & typeof globalThis) | null;
   const panels = () => [...viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 50);
@@ -148,8 +151,28 @@ export function createOverlay(viewer: OverlayViewer, doc: Document): Overlay {
     const g = c.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h);
-    if (!on || !v.normal) return;
     g.setTransform(k, 0, 0, k, 0, 0);
+    const words = sides?.(v);
+    if (words) {
+      g.font = '600 12px system-ui, sans-serif';
+      g.lineJoin = 'round';
+      g.textBaseline = 'middle';
+      const at: [number, number, CanvasTextAlign][] = [
+        [v.width / 2, 14, 'center'],
+        [v.width - 8, v.height / 2, 'right'],
+        [v.width / 2, v.height - 14, 'center'],
+        [8, v.height / 2, 'left'],
+      ];
+      words.forEach((w, i) => {
+        g.textAlign = at[i]![2];
+        g.lineWidth = 4;
+        g.strokeStyle = 'rgba(0,0,0,.75)';
+        g.strokeText(w, at[i]![0], at[i]![1]);
+        g.fillStyle = '#fff';
+        g.fillText(w, at[i]![0], at[i]![1]);
+      });
+    }
+    if (!on || !v.normal) return;
     g.lineJoin = 'round';
     for (const first of [false, true])
       for (const { s, path, box } of shapes) {
@@ -276,6 +299,10 @@ export function createOverlay(viewer: OverlayViewer, doc: Document): Overlay {
     },
     show(v) {
       on = v;
+      redraw();
+    },
+    sides(f) {
+      sides = f;
       redraw();
     },
     view() {

@@ -312,6 +312,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_data_test.mjs
+      - name: Explore with several datasets (made-up entries - filter in a link, Neuroglancer links, opening, next and previous; about a minute)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/explore_datasets_test.mjs
       - name: A folder on the computer (list, sections and contrasts, stack, project, the folder input; about two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -398,6 +402,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/csp_test.mjs
+      - name: JPEG XL in Zarr v3 (made-up stores, every pixel, the browser's decoder and the WebAssembly one, under the policy; issue #242)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/jpegxl_test.mjs
       - name: Shape editing (select, drag / insert / delete vertices, move, simplify, open / close, delete; the fill follows, one undo step each, reload keeps the edits; issue #147)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

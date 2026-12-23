@@ -264,6 +264,7 @@ def upstream(tmp_path):
         (work / ".gitignore").write_text("node_modules/\n")
         (work / "src/annotation.ts").write_text("annotation\n")
         (work / "src/eval.ts").write_text("eval\n")
+        (work / "src/codec.ts").write_text("codec\n")
         _git("add", "-A", cwd=work)
         _git("commit", "-q", "-m", name, cwd=work)
         shas.append(_git("rev-parse", "HEAD", cwd=work))
@@ -283,6 +284,7 @@ def root(tmp_path):
     patches = root / "scripts/neuroglancer"
     (patches / "annotation-to-json.patch").write_text(_patch("src/annotation.ts", "annotation", "annotation patched"))
     (patches / "no-eval.patch").write_text(_patch("src/eval.ts", "eval", "eval patched"))
+    (patches / "zarr3-jpegxl.patch").write_text(_patch("src/codec.ts", "codec", "codec patched"))
     (patches / "numcodecs-no-eval.patch").write_text(_patch("node_modules/numcodecs/blosc.js", "blosc", "blosc patched"))
     (patches / "no_eval_test.mjs").write_text("")
     (root / "scripts/check_ng_eval.mjs").write_text("")
@@ -399,7 +401,7 @@ def test_build_script_fails_when_the_tree_is_not_clean_after_checkout(tmp_path, 
 
 
 @needs_git_bash
-@pytest.mark.parametrize("patch", ["annotation-to-json.patch", "no-eval.patch", "numcodecs-no-eval.patch"])
+@pytest.mark.parametrize("patch", ["annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "numcodecs-no-eval.patch"])
 def test_build_script_stops_when_a_patch_does_not_apply(tmp_path, upstream, root, patch):
     (root / "scripts/neuroglancer" / patch).write_text(_patch("src/eval.ts", "not what upstream has", "x"))
     r, calls, _ = _run(tmp_path, upstream, root, upstream["A"])

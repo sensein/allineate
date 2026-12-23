@@ -11,10 +11,12 @@ import {
   answer,
   exportAnswers,
   isDone,
+  mergeAnswers,
   nameQuestion,
   newAnswers,
   nextOpen,
   outlineQuestion,
+  outlineRule,
   packSet,
   progress,
   readAnswers,
@@ -27,7 +29,9 @@ import {
   type Answers,
   type Axis,
   type NameAnswer,
+  type OpenedSlab,
   type OutlineAnswer,
+  type PageFacts,
   type Pair,
   type Place,
   type ReviewImage,
@@ -35,9 +39,11 @@ import {
   type SeenView,
   type Structure,
   upTurn,
+  wrongSlab,
 } from './set.js';
-import { keepReview, keptReview, keptReviews, tidyReviews, type KeptReview } from './store.js';
+import { keepReview, keepSet, keptReview, keptReviews, keptSet, tidyReviews, type KeptReview } from './store.js';
 import { loadTerms, searchTerms, type TermList } from './terms.js';
+import { isMirrored, readFrames, sidesOf, whereText, type Frames, type SlabFrame } from './where.js';
 
 interface CurrentLike {
   ids: string[];
@@ -54,6 +60,8 @@ export interface ReviewShell {
   openImage?(spec: unknown): Promise<unknown>;
   readonly current: CurrentLike | null;
   readonly imageShown?: string | null;
+  /** the slab on screen as a set names one; null while it is not there */
+  readonly openedSlab?: OpenedSlab | null;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike & OverlayViewer;
@@ -78,6 +86,8 @@ export interface StructuresApi {
   readonly right: HTMLElement;
   readonly below: HTMLElement;
   readonly card: HTMLElement;
+  /** over the image while there is nothing to judge yet */
+  readonly sign: HTMLElement;
   /** what Review shows above its queue while no set is open */
   readonly entry: HTMLElement;
   readonly open: boolean;
@@ -87,6 +97,8 @@ export interface StructuresApi {
   openText(text: string, sha256?: string): Promise<boolean>;
   setActive(on: boolean): void;
   key(e: KeyboardEvent): boolean;
+  /** save the answers to a file (Ctrl + S) */
+  save(): void;
   tick(): void;
   /** for tests */
   readonly state: { set: ReviewSet | null; sha256: string; answers: Answers | null; chosen: string | null; ready: boolean };
@@ -99,11 +111,12 @@ const DOWN: Record<Axis, Axis> = { z: 'y', y: 'z', x: 'y' };
 const STAIN_NAMES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels', NPY: 'NPY', SST: 'SST', CR: 'calretinin' };
 const NAME_TEXT: Record<NameAnswer, string> = {
   right: 'Yes',
+  some: 'Some of them',
   wrong: 'No, something else',
   'not there': 'Not there',
   "can't tell": "Can't tell",
 };
-const OUTLINE_TEXT: Record<OutlineAnswer, string> = { right: 'Yes', off: 'No, off', "can't tell": "Can't tell" };
+const OUTLINE_TEXT: Record<OutlineAnswer, string> = { right: 'Yes', some: 'Some of them', off: 'No, off', "can't tell": "Can't tell" };
 const ORIGIN_TEXT = { drawn: 'drawn', tool: 'made with a tool', atlas: 'carried over from an atlas', model: 'made by a model' } as const;
 const MAKER_TEXT = { person: 'a person', software: 'software', atlas: 'an atlas' } as const;
 
@@ -138,6 +151,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   let active = false;
   let started = false; // the first screen was left
   let ready = false; // the image of the chosen structure is on screen, at its place
+  let picture = false; // and a first picture of it is there: only then can it be judged
+  let late = false; // it took too long: the person can answer all the same
   let goes = 0; // only the latest choice may move the view
   let saved = true; // the answers are in a file
   let kept = true; // this browser keeps them
@@ -149,11 +164,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   let lists: TermList[] | null = null;
   let overlay: { of: unknown; o: Overlay } | null = null;
   let windowsOf = ''; // the image whose brightness was set from the file
+  /** images that are not what the set says, and why: their structures are left out */
+  const refused = new Map<ReviewImage, string>();
+  const showing = (im: ReviewImage) => canShow(im) && !refused.has(im);
+  const facts: PageFacts = { app: 'allineate', images: {} };
+  let frames: Record<string, Frames> = {};
+  const canAnswer = () => ready && picture;
 
   const placeOf = (s: Structure): Place => set!.places.find((p) => p.id === s.place)!;
   const imageOf = (s: Structure): ReviewImage => set!.images[placeOf(s).image]!;
   const byIdOf = (id: string | null) => set?.structures.find((s) => s.id === id) ?? null;
-  const showable = () => set!.structures.filter((s) => canShow(imageOf(s))).map((s) => s.id);
+  const showable = () => set!.structures.filter((s) => showing(imageOf(s))).map((s) => s.id);
   const now = () => new Date().toISOString();
 
   // ------------------------------------------------------------ the entry in Review
@@ -185,7 +206,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         .map((r) =>
           h(
             'button',
-            { type: 'button', className: 'hw-set-again', dataset: { sha: r.sha256 }, onclick: () => void openText(r.set, r.sha256) },
+            { type: 'button', className: 'hw-set-again', dataset: { sha: r.sha256 }, onclick: () => void openKept(r.sha256) },
             r.title,
             h('span', { className: 'hw-badge' }, `${r.done} of ${r.total}`),
           ),
@@ -197,7 +218,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const title = h('h3', { id: 'hw-set-title' });
   const count = h('p', { className: 'note', id: 'hw-set-count' });
   const bar = h('progress', { id: 'hw-set-bar', max: 1, value: 0 });
-  const save = h('button', { type: 'button', id: 'hw-set-save', onclick: () => saveFile() }, 'Save my answers');
+  const save = h('button', { type: 'button', id: 'hw-set-save', onclick: () => void saveFile() }, 'Save my answers');
   const saveNote = h('p', { className: 'note', id: 'hw-set-kept' });
   const list = h('div', { id: 'hw-set-list' });
   const more = h(
@@ -209,6 +230,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     h('button', { type: 'button', id: 'hw-set-load', onclick: () => answersFile.click() }, 'Load answers from a file'),
     h('button', { type: 'button', id: 'hw-set-close', onclick: () => close() }, 'Close this review'),
   );
+  let answersSaid = '';
   const answersFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'hw-set-answers' });
   answersFile.onchange = async () => {
     const f = answersFile.files?.[0];
@@ -216,11 +238,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!f || !set) return;
     try {
       const a = readAnswers(await f.text(), set, sha);
-      const n = Object.keys(answers?.by ?? {}).length;
-      if (n && !window.confirm(`The file has ${Object.keys(a.by).length} answers. They replace the ${n} answers of this review.`)) return;
-      answers = a;
-      saved = true;
-      reviewer.value = a.reviewer;
+      const before = Object.keys(answers?.by ?? {}).length;
+      answers = answers ? mergeAnswers(answers, a) : a;
+      saved = false;
+      if (answers.reviewer) reviewer.value = answers.reviewer;
+      const fresh = Object.keys(answers.by).length - before;
+      answersSaid = `${Object.keys(a.by).length} answers were read, ${fresh} of them new. Of each structure the later answer counts.`;
       await keep();
       render();
     } catch (e) {
@@ -249,9 +272,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const nameRow = h('div', { className: 'hw-answers', role: 'group', 'aria-labelledby': 'hw-q-name' });
   for (const [k, key] of [
     ['right', 'Y'],
+    ['some', 'M'],
     ['wrong', 'W'],
     ['not there', 'N'],
-    ["can't tell", ''],
+    ["can't tell", 'T'],
   ] as [NameAnswer, string][]) {
     const b = h(
       'button',
@@ -266,9 +290,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const outlineBtns = new Map<OutlineAnswer, HTMLButtonElement>();
   const outlineRow = h('div', { className: 'hw-answers', role: 'group', 'aria-labelledby': 'hw-q-outline' });
   for (const [k, key] of [
-    ['right', ''],
+    ['right', 'G'],
+    ['some', 'H'],
     ['off', 'O'],
-    ["can't tell", ''],
+    ["can't tell", 'L'],
   ] as [OutlineAnswer, string][]) {
     const b = h(
       'button',
@@ -320,11 +345,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const back = h('button', { type: 'button', id: 'hw-set-prev', onclick: () => step(-1) }, '‹ Back ', h('kbd', {}, 'K'));
   const next = h('button', { type: 'button', id: 'hw-set-next', onclick: () => goNext() }, 'Next › ', h('kbd', {}, '⏎'));
   const maker = h('p', { className: 'note', id: 'hw-set-maker' });
+  const rule = h('p', { className: 'note', id: 'hw-set-rule' });
   const notesText = h('div', {});
   const notes = h('details', { id: 'hw-set-notes', hidden: true }, h('summary', {}, "The maker's notes"), notesText);
   notes.addEventListener('toggle', () => {
-    if (!notes.open || !answers || !chosen || answers.notesSeen.includes(chosen)) return;
-    answers = { ...answers, notesSeen: [...answers.notesSeen, chosen] };
+    if (!notes.open || !answers || !chosen || chosen in answers.notesSeen) return;
+    answers = { ...answers, notesSeen: { ...answers.notesSeen, [chosen]: now() } };
     void keep();
   });
   const right = h(
@@ -339,6 +365,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     nameRow,
     nameBox,
     q2,
+    rule,
     outlineRow,
     unsure,
     h('label', { htmlFor: 'hw-set-comment' }, 'Comment (optional)'),
@@ -474,7 +501,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return;
     }
     if (!set || !answers) return;
-    const p = progress(set, answers, canShow);
+    const p = progress(set, answers, showing);
     if (kind === 'end') {
       cardBody.replaceChildren(
         h('h1', {}, `All ${p.total} structures are answered. Thank you!`),
@@ -483,7 +510,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         h(
           'div',
           { className: 'hw-row' },
-          h('button', { type: 'button', id: 'hw-card-save', className: 'hw-main', onclick: () => saveFile() }, 'Save my answers'),
+          h('button', { type: 'button', id: 'hw-card-save', className: 'hw-main', onclick: () => void saveFile() }, 'Save my answers'),
           h('button', { type: 'button', id: 'hw-card-shut', onclick: () => (card.hidden = true) }, 'Look at them again'),
         ),
       );
@@ -515,15 +542,20 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       h(
         'dl',
         { className: 'hw-keys' },
-        ...(
-          [
-            ['Drag', 'move the image'],
-            ['Wheel', 'go through the planes'],
-            ['Ctrl + wheel', 'zoom, down to single cells'],
-            ['S', 'next stain'],
-            ['Space', 'hide and show the outlines'],
-            ['R', 'name and outline are right, next'],
-          ] as const
+        ...(window.matchMedia('(pointer: coarse)').matches
+          ? ([
+              ['Two fingers', 'move and zoom the image'],
+              ['One finger', 'up and down: go through the planes'],
+              ['Buttons', 'under the image: stains, outlines, zoom'],
+            ] as const)
+          : ([
+              ['Drag', 'move the image'],
+              ['Wheel', 'go through the planes'],
+              ['Ctrl + wheel', 'zoom, down to single cells'],
+              ['S', 'next stain'],
+              ['Space', 'hide and show the outlines'],
+              ['R', 'name and outline are right, next'],
+            ] as const)
         ).flatMap(([k, t]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, t)]),
       ),
       h(
@@ -533,7 +565,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           `Made by: ${makers.map((m) => `${m.name}${m.version ? ` ${m.version}` : ''} (${MAKER_TEXT[m.kind]})${m.note ? `. ${m.note}` : ''}`).join('; ')}.`,
           set.note ?? '',
           p.blocked
-            ? `${p.blocked} structure${p.blocked === 1 ? ' is' : 's are'} in images that this page can not show yet. You can leave them out.`
+            ? `${p.blocked} structure${p.blocked === 1 ? ' is' : 's are'} in images that this page can not show. You can leave them out.`
             : '',
           'The file also records when you answered, how long you looked at each structure, and what was on the screen.',
           set.license ? `License: ${set.license}.` : '',
@@ -553,27 +585,57 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!chosen) firstOne();
   }
 
-  const firstOne = () => void choose(nextOpen(showable(), answers!, null) ?? showable()[0] ?? null);
+  const firstId = () => nextOpen(showable(), answers!, null) ?? showable()[0] ?? null;
+  const firstOne = () => void choose(firstId());
 
   // ------------------------------------------------------------ opening and keeping
   const complain = (problems: string[]) => {
     showCard('wrong', problems);
     entrySay.textContent = problems[0] ?? '';
   };
+  /** the address says what a reload opens: a set of this site by its name, a link as it is; for a file, the browser knows which one it was */
+  function address(name: string | null) {
+    const u = new URL(location.href);
+    u.search = name ? `?review=${name}` : '?app=review';
+    u.hash = '';
+    history.replaceState(history.state, '', u);
+  }
+  /** answers that nothing keeps are not dropped without a question */
+  const mayDrop = (): boolean => {
+    const n = set && answers && !kept && !saved ? Object.keys(answers.by).length : 0;
+    return (
+      !n ||
+      window.confirm(
+        `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?\n\nCancel, and press "Save my answers" to keep them.`,
+      )
+    );
+  };
+  window.addEventListener('beforeunload', (e) => {
+    if (!set || !answers || kept || saved || !Object.keys(answers.by).length) return;
+    e.preventDefault();
+    e.returnValue = true;
+  });
   async function openFile(f: File) {
     if (f.size > 25e6) return complain(['The file is larger than 25 MB.']);
     const bytes = await f.arrayBuffer();
     const d = await crypto.subtle.digest('SHA-256', bytes);
-    await openText(new TextDecoder().decode(bytes), [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''));
+    const sum = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (await openText(new TextDecoder().decode(bytes), sum)) address(null);
   }
   async function openNamed(name: string) {
     try {
       const r = await fetch(new URL(`reviews/${name}.json`, o.base));
       if (!r.ok) throw new Error(`this site has no review set "${name}"`);
-      await openText(await r.text());
+      if (await openText(await r.text())) address(name);
     } catch (e) {
       complain([e instanceof Error ? e.message : String(e)]);
     }
+  }
+  async function openKept(sum: string) {
+    const text = await keptSet(sum);
+    if (text === undefined)
+      return complain(['This browser does not hold the set any more. Open its file again: your answers are still here.']);
+    if (await openText(text, sum)) address(null);
   }
   async function openText(text: string, sum?: string): Promise<boolean> {
     const { set: read, problems } = readReviewSet(text);
@@ -581,15 +643,23 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       complain(problems);
       return false;
     }
+    flushComment();
+    if (!mayDrop()) return false;
+    await writing;
     const hash = sum ?? (await sha256Of(text));
     const old = await keptReview(hash);
-    [set, setText, sha] = [read, text, hash];
+    goes++;
+    [set, sha] = [read, hash];
+    setText = text;
     answers = newAnswers(now(), reviewer.value.trim());
     saved = true;
+    facts.images = {};
+    refused.clear();
     if (old) {
       try {
         answers = readAnswers(old.answers, read, hash);
         saved = old.saved;
+        facts.images = (JSON.parse(old.answers) as { images?: PageFacts['images'] }).images ?? {};
         if (answers.reviewer) reviewer.value = answers.reviewer;
       } catch {
         /* nothing usable was kept */
@@ -597,8 +667,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     chosen = null;
     started = false;
-    ready = false;
-    goes++;
+    ready = picture = false;
+    windowsOf = '';
+    answersSaid = '';
     switchedOff.clear();
     entrySay.textContent = '';
     try {
@@ -606,38 +677,85 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     } catch {
       /* private mode */
     }
+    kept = await keepSet(hash, text).then(
+      () => true,
+      () => false,
+    );
     await keep();
     void tidyReviews().catch(() => {});
     o.onChange(true);
     render();
     showCard('start');
-    firstOne(); // the image loads while the person reads
+    // the image loads while the person reads; a folder on the computer is asked for at Start
+    const first = firstId();
+    const im = first && imageOf(byIdOf(first)!);
+    if (!(im && im.kind === 'files' && 'path' in im.spec.files[0]!)) firstOne();
     return true;
   }
   let writing: Promise<unknown> = Promise.resolve();
+  let busy = false;
+  let more_ = false;
+  /**
+   * Keep the answers in this browser. What another tab wrote in the meantime is joined, structure by structure, and shown here too. Calls
+   * that come while one is written are one more write.
+   */
   function keep(): Promise<unknown> {
+    if (busy) {
+      more_ = true;
+      return writing;
+    }
     if (!set || !answers) return writing;
-    const p = progress(set, answers, canShow);
-    const r: KeptReview = {
-      sha256: sha,
-      title: set.title,
-      set: setText,
-      answers: exportAnswers(set, sha, answers, now()),
-      total: p.total,
-      done: p.done,
-      saved,
-      at: Date.now(),
+    const [id, of] = [sha, set];
+    busy = true;
+    const write = async () => {
+      do {
+        more_ = false;
+        if (sha !== id || !answers) break;
+        try {
+          await keepReview(id, (now_): KeptReview => {
+            let all = answers!;
+            if (now_)
+              try {
+                all = mergeAnswers(answers!, readAnswers(now_.answers, of, id));
+              } catch {
+                /* not readable: written over */
+              }
+            const news = JSON.stringify(all.by) !== JSON.stringify(answers!.by);
+            if (news) {
+              answers = all;
+              saved = false;
+              renderList();
+              if (!right.contains(document.activeElement)) renderRight();
+            }
+            const p = progress(of, all, showing);
+            return {
+              sha256: id,
+              title: of.title,
+              answers: exportAnswers(of, id, all, now(), facts),
+              total: p.total,
+              done: p.done,
+              saved,
+              at: Date.now(),
+            };
+          });
+          kept = true;
+        } catch {
+          kept = false;
+        }
+      } while (more_);
+      busy = false;
+      renderSaved();
     };
-    writing = writing
-      .then(() => keepReview(r))
-      .then(
-        () => (kept = true),
-        () => (kept = false),
-      )
-      .then(renderSaved);
+    writing = write();
     return writing;
   }
+  // another tab may have gone on with this review
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && set) void keep();
+  });
   function close() {
+    flushComment();
+    if (!mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -651,14 +769,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     } catch {
       /* private mode */
     }
+    address(null);
+    sign.hidden = true;
     o.onChange(false);
-    void renderKept();
+    void writing.then(renderKept);
   }
-  function saveFile() {
+  async function saveFile() {
     if (!set || !answers) return;
     flushComment();
+    await keep(); // with what another tab answered
+    if (!set || !answers) return;
     const who = (answers.reviewer || 'answers').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
-    download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now()), 'application/json');
+    download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), 'application/json');
     saved = true;
     void keep();
   }
@@ -678,6 +800,64 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
 
   // ------------------------------------------------------------ the image
+  const signText = h('p', { role: 'status' });
+  const signBtn = h('button', { type: 'button', id: 'hw-sign-again', onclick: () => tryAgain() }, 'Try again');
+  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, signBtn);
+  let failed = '';
+  function tryAgain() {
+    const s = byIdOf(chosen);
+    if (!s) return;
+    refused.delete(imageOf(s));
+    ready = false;
+    failed = '';
+    void choose(s.id, true);
+  }
+  function renderSign() {
+    const s = byIdOf(chosen);
+    const why = s && refused.get(imageOf(s));
+    const text =
+      !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s))
+        ? ''
+        : why
+          ? `This is not the image of the set: ${why}. Its structures are left out.`
+          : failed || 'Loading the picture...';
+    sign.hidden = !text;
+    signBtn.hidden = !why && !failed;
+    if (signText.textContent !== text) signText.textContent = text;
+  }
+  /** a first picture of the image is there, at any sharpness */
+  const pictured = (): boolean => {
+    try {
+      const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
+      type Part = { layerChunkProgressInfo?: { numVisibleChunksAvailable: number } };
+      const all = (o.core()?.viewer.layerManager?.managedLayers ?? []) as unknown as {
+        name: string;
+        visible: boolean;
+        layer?: { renderLayers?: Part[] } | null;
+      }[];
+      return all.some(
+        (m) =>
+          m.visible &&
+          on.has(m.name) &&
+          (m.layer?.renderLayers ?? []).some((p) => (p.layerChunkProgressInfo?.numVisibleChunksAvailable ?? 0) > 0),
+      );
+    } catch {
+      return false;
+    }
+  };
+  /** where the slab on screen lies in the brain, when that is known */
+  const frameNow = (): { f: SlabFrame; all: Frames } | null => {
+    const s = byIdOf(chosen);
+    const im = s && imageOf(s);
+    if (!im || im.kind !== 'slab') return null;
+    const all = Object.hasOwn(frames, im.subject) ? frames[im.subject]! : null;
+    const f = all && Object.hasOwn(all.slabs, im.sample) ? all.slabs[im.sample]! : null;
+    return all && f && f.session === im.session ? { f, all } : null;
+  };
+  const applySides = () => {
+    const w = active && ready ? frameNow() : null;
+    overlay?.o.sides(w ? (v) => sidesOf(v, w.f, shell.current?.sp ?? [1, 1, 1]) : null);
+  };
   const unitOf = (a: Axis): number => {
     const im = byIdOf(chosen) && imageOf(byIdOf(chosen)!);
     return im && im.unit === 'um' ? (shell.current?.sp[AXES.indexOf(a)] ?? 1) : 1;
@@ -689,7 +869,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const [u, v] = IN_PLANE[q.axis].map(unitOf) as Pair;
       return {
         structure: s.id,
-        name: s.label.text,
+        name: [s.label.text, twinOf(s)].filter(Boolean).join(', '),
         color: s.color,
         axis: q.axis,
         at: depthOf(q, q.axis),
@@ -705,6 +885,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const shown = set!.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || (others && q.place === s.place)));
     overlay.o.set(shown.flatMap(shapesOf), s.id);
     overlay.o.show(active && outlinesOn);
+    applySides();
   }
   /** the viewer without its own panel of controls and without the cross at its middle, while a review is on screen */
   let hushed: { of: unknown; panel: boolean; lines: boolean } | null = null;
@@ -734,28 +915,37 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  async function choose(id: string | null) {
+  async function choose(id: string | null, again = false) {
     const s = byIdOf(id);
     if (!s || !set) return;
     flushComment();
     const me = ++goes;
     const was = byIdOf(chosen);
-    if (chosen !== id) [clock, clockAt] = [0, 0];
+    if (chosen !== id) {
+      [clock, clockAt] = [0, 0];
+      picture = false;
+    }
+    late = false;
+    failed = '';
     chosen = s.id;
     const im = imageOf(s);
-    ready = ready && !!was && imageOf(was) === im && isShown(im, shell.current);
+    ready = ready && !again && !!was && imageOf(was) === im && isShown(im, shell.current);
     notes.open = false;
     render();
     (list.querySelector('[aria-current]') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
-    if (!canShow(im)) return;
-    if (!isShown(im, shell.current)) {
+    if (!showing(im)) return;
+    const fail = (e: unknown) => {
+      if (me !== goes) return;
+      failed = `The image could not be opened: ${e instanceof Error ? e.message : e}.`;
+      renderSign();
+    };
+    if (again || !isShown(im, shell.current)) {
       try {
         const got = await openImage(im, placeOf(s).stain, shell);
         if (me !== goes) return;
         if (!got) throw new Error('it was not opened');
       } catch (e) {
-        if (me === goes) where.textContent = `The image could not be opened: ${e instanceof Error ? e.message : e}`;
-        return;
+        return fail(e);
       }
     }
     for (let k = 0; k < 1200; k++) {
@@ -765,16 +955,35 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       await wait(100);
     }
     const c = o.core();
-    if (!c || me !== goes) return;
+    if (me !== goes) return;
+    if (!c) return fail('the viewer did not start');
+    if (im.kind === 'slab') {
+      // the slab that opened must be the one of the set: the outlines count from its corner
+      const got = shell.openedSlab;
+      const why = got ? wrongSlab(im, got) : 'the page can not say which slab is on the screen';
+      if (why) {
+        refused.set(im, why);
+        ready = false;
+        render();
+        void keep();
+        return;
+      }
+      facts.images[placeOf(s).image] = {
+        strips: Object.fromEntries(Object.entries(got!.strips).filter(([st]) => Object.hasOwn(im.stains, st))),
+        voxel: got!.voxel,
+      };
+    } else facts.images[placeOf(s).image] = { voxel: [...im.voxel] };
     o.keysInFrame();
     if (overlay?.of !== c.viewer) {
       overlay?.o.dispose();
       overlay = { of: c.viewer, o: createOverlay(c.viewer, (byId<HTMLIFrameElement>('ng')?.contentDocument ?? document) as Document) };
+      windowsOf = '';
     }
+    // each structure starts in the stain of its place, whatever the last one was looked at in
+    const st = placeOf(s).stain;
+    if (st && im.kind === 'slab' && was !== s) showStain(st);
     if (windowsOf !== placeOf(s).id + sha) {
       windowsOf = placeOf(s).id + sha;
-      const st = placeOf(s).stain;
-      if (st && was && placeOf(was).id !== s.place) showStain(st);
       for (const [stain, [lo, hi]] of Object.entries(placeOf(s).windows)) {
         const l = shell.current?.channels?.find((q) => q.stain === stain)?.layer;
         // the shader of a slab works on log(value + 1)
@@ -786,6 +995,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     await lookAt('structure');
     if (me !== goes) return;
     drawOutlines();
+    render();
+    // no answer before there is something to see: two frames for the new view to be asked for, then its first part
+    await wait(120);
+    for (let k = 0; k < 250 && !pictured(); k++) {
+      if (me !== goes) return;
+      await wait(100);
+    }
+    if (me !== goes) return;
+    late = !pictured();
+    picture = true;
     render();
   }
   /** move so that `field` (height and width, in voxels of the two axes of the plane) fits into the first panel */
@@ -842,10 +1061,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const [a, b] = IN_PLANE[axis].map((k) => shell.current?.shape[AXES.indexOf(k)] ?? 1) as Pair;
       return frame(axis, null, [a / 2, b / 2], [a * 1.05, b * 1.05]);
     }
-    if (viewAxis() !== m.axis) {
+    // the panels are built a moment after the layout is set, and a viewer that has just started may still set its own
+    for (let k = 0; k < 50 && viewAxis() !== m.axis; k++) {
       setLayout(c.viewer, LAYOUT_OF[m.axis]);
       await wait(60);
     }
+    if (!byIdOf(chosen) || chosen !== s.id) return;
     turn(p);
     const [u, v] = IN_PLANE[p.axis].map(unitOf) as Pair;
     const place = { center: [p.center[0] / u, p.center[1] / v] as Pair, field: [p.field[0] / u, p.field[1] / v] as Pair };
@@ -870,7 +1091,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (i < 0) return;
     pos[i] = Math.max(0.5, Math.min(n - 0.5, v));
     setCamera(c.viewer, pos);
-    renderBelow();
+    setTimeout(renderBelow, 60); // the panel follows with its next picture
   };
   /** one plane; from far away as many as a pixel is wide, so that the picture changes */
   const stepPlane = (d: number) => {
@@ -951,7 +1172,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const s = byIdOf(chosen);
     const v = overlay?.o.view();
     const cur = shell.current;
-    if (!s || !v || !v.normal || !cur || !ready) return null;
+    if (!s || !v || !v.normal || !cur || !canAnswer()) return null;
     const a = v.normal;
     const [p, q] = IN_PLANE[a];
     const im = imageOf(s);
@@ -967,17 +1188,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       stains: im.kind === 'slab' ? stainsOn() : [],
       ...(shell.imageShown ? { values: shell.imageShown } : {}),
       loaded: sharp(),
+      outlines: outlinesOn && !switchedOff.has(s.id),
     };
   }
   const tickClock = () => {
     const t = performance.now();
-    if (active && started && ready && card.hidden && document.visibilityState === 'visible' && clockAt)
+    if (active && started && canAnswer() && card.hidden && document.visibilityState === 'visible' && clockAt)
       clock += Math.min(t - clockAt, 2000);
     clockAt = t;
   };
   function put(patch: AnswerPatch) {
     const s = byIdOf(chosen);
-    if (!s || !answers || !canShow(imageOf(s))) return;
+    if (!s || !answers || !showing(imageOf(s))) return;
     tickClock();
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000 });
     clock = 0;
@@ -985,7 +1207,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     void keep();
   }
   function say(patch: AnswerPatch) {
-    if (!ready) return;
+    if (!canAnswer()) return;
     put(patch);
     render();
     if (patch.name === 'wrong') search.focus();
@@ -999,14 +1221,14 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     showCard('end');
   }
   function sayRight() {
-    if (!ready) return;
+    if (!canAnswer()) return;
     say({ name: 'right', outline: 'right' });
     soon();
   }
   /** what is answered already stays */
   function sayUnsure() {
     const s = byIdOf(chosen);
-    if (!s || !ready) return;
+    if (!s || !canAnswer()) return;
     const a = answers!.by[s.id];
     const none = isDone(a);
     say({
@@ -1018,6 +1240,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   /** to the next one, after the person has seen the answer appear */
   function soon() {
     const at = chosen;
+    // a button that was pressed keeps no focus: Space or Enter on the next structure would press it again
+    (right.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null)?.blur();
     setTimeout(() => {
       if (chosen === at) goNext();
     }, 260);
@@ -1028,21 +1252,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const to = ids[i + d];
     if (to) void choose(to);
   }
-  let commentTimer: ReturnType<typeof setTimeout> | undefined;
   let commentFor: string | null = null;
   comment.oninput = () => {
     commentFor = chosen;
-    clearTimeout(commentTimer);
-    commentTimer = setTimeout(flushComment, 500);
+    flushComment(); // each letter: a reload loses nothing
   };
   function flushComment() {
-    clearTimeout(commentTimer);
     if (commentFor === null || commentFor !== chosen || !answers) return;
     commentFor = null;
     const text = comment.value.trim();
     if (text !== (answers.by[chosen]?.comment ?? '')) {
       put({ comment: text });
-      renderList();
     }
   }
   window.addEventListener('pagehide', flushComment);
@@ -1112,13 +1332,19 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   });
 
   // ------------------------------------------------------------ drawing the page
+  // a click with the mouse leaves the keys to the image: Space and Enter must not press the button again
+  for (const box of [left, right, below, card, sign])
+    box.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (b && e.detail > 0 && document.activeElement === b) b.blur();
+    });
   const badge = (a: Answer | undefined): [string, string] => {
     if (!a || (!a.name && !a.outline)) return a?.comment ? ['comment', 'part'] : ['', ''];
     if (!isDone(a)) return ['half answered', 'part'];
     if (a.name === 'not there') return ['not there', 'no'];
     const parts = [
-      a.name === 'wrong' ? 'other name' : a.name === "can't tell" ? 'name ?' : '',
-      a.outline === 'off' ? 'outline off' : a.outline === "can't tell" ? 'outline ?' : '',
+      a.name === 'wrong' ? 'other name' : a.name === 'some' ? 'some' : a.name === "can't tell" ? 'name ?' : '',
+      a.outline === 'off' ? 'outline off' : a.outline === 'some' ? 'some outlines' : a.outline === "can't tell" ? 'outline ?' : '',
     ].filter(Boolean);
     return parts.length ? [parts.join(', '), a.name === 'wrong' || a.outline === 'off' ? 'no' : 'unsure'] : ['right', 'yes'];
   };
@@ -1132,35 +1358,36 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           : 'Your answers will be kept in this browser.'
         : 'Your answers are kept in this browser. Save the file to send them.'
       : 'This browser keeps nothing. Save the file before you close the page.';
+    if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle('hw-warn', !kept);
   }
-  function renderList() {
-    if (!set || !answers) return;
-    const p = progress(set, answers, canShow);
-    title.textContent = set.title;
-    count.textContent = `${p.done} of ${p.total} answered`;
-    [bar.max, bar.value] = [Math.max(1, p.total), p.done];
-    const at = list.scrollTop;
-    const groups = set.places.map((pl) => {
+  /** the rows of the list, built once per set: a row that is replaced under the pointer would lose the click */
+  let rows: { of: string; by: Map<string, { go: HTMLButtonElement; badge: HTMLElement; on: HTMLInputElement }> } = {
+    of: '',
+    by: new Map(),
+  };
+  function buildList() {
+    const by: typeof rows.by = new Map();
+    const groups = set!.places.map((pl) => {
       const mine = set!.structures.filter((s) => s.place === pl.id);
       if (!mine.length) return null;
       const im = set!.images[pl.image]!;
-      const ok = canShow(im);
+      const ok = showing(im);
+      const why = refused.get(im);
       return h(
         'section',
         {},
         h('h4', {}, pl.title, h('small', {}, im.title)),
-        ok ? null : h('p', { className: 'note' }, 'This image can not be shown yet.'),
+        ok ? null : h('p', { className: 'note' }, why ? `Not the image of the set: ${why}.` : 'This image can not be shown yet.'),
         h(
           'ul',
           {},
           ...mine.map((s) => {
-            const [text, kind] = badge(answers!.by[s.id]);
+            const twin = twinOf(s);
             const on = h('input', {
               type: 'checkbox',
-              checked: !switchedOff.has(s.id),
               title: 'Show its outline',
-              'aria-label': `Show the outline of ${s.label.text}`,
+              'aria-label': `Show the outline of ${s.label.text}${twin ? `, ${twin}` : ''}`,
               disabled: !ok,
             });
             on.onchange = () => {
@@ -1168,21 +1395,39 @@ export function installStructures(o: StructuresOptions): StructuresApi {
               else switchedOff.add(s.id);
               drawOutlines();
             };
+            const mark = h('span', { className: 'hw-badge' });
             const go = h(
               'button',
-              { type: 'button', dataset: { id: s.id, answer: kind }, disabled: !ok, onclick: () => (begun(), void choose(s.id)) },
+              { type: 'button', dataset: { id: s.id }, disabled: !ok, onclick: () => (begun(), void choose(s.id)) },
               h('i', { className: 'hw-swatch', style: `background:${s.color}` }),
-              h('span', {}, s.label.text),
-              text ? h('span', { className: 'hw-badge' }, text) : null,
+              h('span', {}, s.label.text, twin ? h('small', {}, ` ${twin}`) : null),
+              mark,
             );
-            if (s.id === chosen) go.setAttribute('aria-current', 'true');
+            by.set(s.id, { go, badge: mark, on });
             return h('li', {}, on, go);
           }),
         ),
       );
     });
     list.replaceChildren(...groups.filter((g) => g !== null));
-    list.scrollTop = at;
+    list.scrollTop = 0;
+    rows = { of: `${sha} ${refused.size}`, by };
+  }
+  function renderList() {
+    if (!set || !answers) return;
+    if (rows.of !== `${sha} ${refused.size}`) buildList();
+    const p = progress(set, answers, showing);
+    title.textContent = set.title;
+    count.textContent = `${p.done} of ${p.total} answered`;
+    [bar.max, bar.value] = [Math.max(1, p.total), p.done];
+    for (const [id, { go, badge: mark, on }] of rows.by) {
+      const [text, kind] = badge(answers.by[id]);
+      if (mark.textContent !== text) mark.textContent = text;
+      go.dataset.answer = kind;
+      if (id === chosen) go.setAttribute('aria-current', 'true');
+      else go.removeAttribute('aria-current');
+      on.checked = !switchedOff.has(id);
+    }
     renderSaved();
   }
   const begun = () => {
@@ -1191,9 +1436,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       card.hidden = true;
     }
   };
+  /** "1 of 2" when a place has several structures with one name */
+  function twinOf(s: Structure): string {
+    const all = set!.structures.filter((q) => q.place === s.place && q.label.text === s.label.text);
+    return all.length > 1 ? `${all.indexOf(s) + 1} of ${all.length}` : '';
+  }
+  const coverageText = (s: Structure) =>
+    s.coverage === 'sample' ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ''}` : (s.coverage_note ?? '');
   function renderRight() {
+    renderSign();
+    const can = canAnswer();
     const s = byIdOf(chosen);
-    right.classList.toggle('hw-wait', !ready);
+    right.classList.toggle('hw-wait', !can);
     if (!s || !set || !answers) {
       right.classList.add('hw-none');
       return;
@@ -1203,28 +1457,33 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const ids = showable();
     const a = answers.by[s.id];
     const im = imageOf(s);
+    const w = frameNow();
+    const lies = w
+      ? ` · ${w.f.measured ? '' : 'about '}${Math.round(w.f.mm)} of ${Math.round(w.all.length)} mm from the front of the brain` +
+        (isMirrored(w.f) ? ', a mirror image' : '')
+      : '';
     where.textContent = canShow(im)
-      ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ${p.title}, ${im.title}${ready ? '' : ' · opening the image...'}`
+      ? `${ids.includes(s.id) ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ` : ''}${p.title}, ${im.title}${lies}`
       : `${im.title}: this image can not be shown yet.`;
+    where.title = w ? whereText(im.title, w.f, w.all) : '';
     swatch.style.background = s.color;
     q1.textContent = nameQuestion(s);
-    term.textContent = [
-      s.label.term,
-      s.coverage === 'sample' && `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ''}`,
-      p.look_at,
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const twin = twinOf(s);
+    term.textContent = [s.label.term, twin && `${twin} with this name here`, coverageText(s), p.look_at].filter(Boolean).join(' · ');
     q2.textContent = outlineQuestion(s);
+    rule.textContent = outlineRule(s);
+    const group = s.coverage === 'sample';
+    for (const b of [nameBtns.get('some')!, outlineBtns.get('some')!]) b.hidden = !group;
+    comment.placeholder = group ? 'For example: about a third are not nuclei' : 'For example: more likely the putamen, because ...';
     const m = set.makers[s.maker]!;
     maker.textContent = `By ${MAKER_TEXT[m.kind]}: ${m.name}${m.version ? ` ${m.version}` : ''}, ${ORIGIN_TEXT[s.origin]}.`;
     for (const [k, b] of nameBtns) b.setAttribute('aria-pressed', String(a?.name === k));
     for (const [k, b] of outlineBtns) {
       b.setAttribute('aria-pressed', String(a?.outline === k));
-      b.disabled = !ready || a?.name === 'not there';
+      b.disabled = !can || a?.name === 'not there';
     }
     q2.classList.toggle('hw-off', a?.name === 'not there');
-    for (const b of [both, unsure, ...nameBtns.values()]) b.disabled = !ready;
+    for (const b of [both, unsure, ...nameBtns.values()]) b.disabled = !can;
     both.setAttribute('aria-pressed', String(a?.name === 'right' && a.outline === 'right'));
     nameBox.hidden = a?.name !== 'wrong' && a?.name !== 'not there';
     (nameBox.querySelector('label') as HTMLElement).textContent =
@@ -1251,7 +1510,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a?.comment ?? '';
-    comment.disabled = !ready;
+    comment.disabled = !can;
     back.disabled = ids.indexOf(s.id) <= 0;
     // what the maker thought stays away until both questions are answered
     const hid = set.hidden[s.id];
@@ -1284,7 +1543,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const place = a === m.axis ? onPlane(m, v.mid[a]) : 'on';
     const away = a === m.axis ? Math.abs(v.mid[a] - m.at) * unitOf(a) : 0;
     const lay = o.core()?.viewer.layout.toJSON();
-    const key = JSON.stringify([s.id, all, on, a, n, z, place, lay, outlinesOn, isFlat()]);
+    const key = JSON.stringify([s.id, shell.current?.at?.sample, all, on, a, n, z, place, lay, outlinesOn, isFlat()]);
     if (key === belowKey) return;
     belowKey = key;
     stains.hidden = !slab || all.length < 2;
@@ -1334,15 +1593,26 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!set) return false;
     if (!card.hidden) return false;
     const k = e.key.toLowerCase();
-    const onButton = (e.target as HTMLElement | null)?.tagName === 'BUTTON';
-    if (e.repeat && !['j', 'k'].includes(k)) return ['r', 'u', 'y', 'w', 'n', 'o', 's', 'z', 'f', ' '].includes(k);
+    // Space and Enter press a button only for a person who went to it with the keyboard
+    const at = e.target as HTMLElement | null;
+    const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(':focus-visible');
+    const s = byIdOf(chosen);
+    const group = s?.coverage === 'sample';
+    if (e.repeat && !['j', 'k'].includes(k))
+      return ['r', 'u', 'y', 'm', 'w', 'n', 't', 'g', 'h', 'o', 'l', 's', 'z', 'f', ' ', 'enter'].includes(k);
     if (k === 'r') sayRight();
     else if (k === 'u') sayUnsure();
     else if (k === 'y') say({ name: 'right' });
     else if (k === 'w') say({ name: 'wrong' });
     else if (k === 'n') say({ name: 'not there' });
-    else if (k === 'o') say({ outline: 'off' });
-    else if (k === 's') nextStain();
+    else if (k === 't') say({ name: "can't tell" });
+    else if (k === 'm') {
+      if (group) say({ name: 'some' });
+    } else if (k === 'g' || k === 'h' || k === 'o' || k === 'l') {
+      // "not there" has no outline to judge
+      const what = ({ g: 'right', h: 'some', o: 'off', l: "can't tell" } as const)[k];
+      if ((k !== 'h' || group) && (!s || answers?.by[s.id]?.name !== 'not there')) say({ outline: what });
+    } else if (k === 's') nextStain();
     else if (k === 'z') void lookAt('all');
     else if (k === 'f') void lookAt('structure');
     else if (k === 'j') step(1);
@@ -1376,12 +1646,29 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   };
   document.addEventListener('drop', drop, true);
   void renderKept();
+  void fetch(new URL('version.json', o.base))
+    .then((q) => (q.ok ? q.json() : null))
+    .then((v: { commit?: unknown } | null) => {
+      if (v && typeof v.commit === 'string' && /^[0-9a-f]{7,40}$/.test(v.commit)) facts.app = `allineate ${v.commit.slice(0, 12)}`;
+    })
+    .catch(() => {});
+  void fetch(new URL('slab-frames.json', o.base))
+    .then((q) => (q.ok ? q.json() : null))
+    .then((v) => {
+      frames = readFrames(v);
+      if (set && chosen) {
+        applySides();
+        renderRight();
+      }
+    })
+    .catch(() => {});
 
   return {
     left,
     right,
     below,
     card,
+    sign,
     entry,
     get open() {
       return !!set;
@@ -1397,32 +1684,40 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         }
         return;
       }
-      const r = again ? await keptReview(again) : undefined;
-      if (r) await openText(r.set, r.sha256);
+      const text = again ? await keptSet(again) : undefined;
+      if (text !== undefined) await openText(text, again!);
     },
     openText,
     setActive(v) {
       if (v === active) return;
       active = v;
       overlay?.o.show(active && outlinesOn);
+      applySides();
       if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)!), shell.current)) void choose(chosen);
       if (active) return;
       flushComment();
       quiet(false);
     },
     key,
+    save: () => void saveFile(),
     tick() {
       if (!set) return;
       tickClock();
       if (active) {
         quiet(true);
         renderBelow();
-        const text = ready && !sharp() ? 'The image is getting sharper...' : '';
+        renderSign();
+        const text =
+          !ready || sharp()
+            ? ''
+            : late
+              ? 'The picture is slow to come. The file says that you answered without all of it.'
+              : 'The image is getting sharper...';
         if (loading.textContent !== text) loading.textContent = text;
       }
     },
     get state() {
-      return { set, sha256: sha, answers, chosen, ready };
+      return { set, sha256: sha, answers, chosen, ready: canAnswer() };
     },
   };
 }
