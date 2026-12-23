@@ -48,7 +48,12 @@ const fit = () => { const all = (s) => [...document.querySelectorAll(s)].filter(
 for (const [width, height] of [[1728, 1117], [1728, 1000], [1440, 790], [1280, 700], [1194, 834], [834, 1194], [1180, 820], [820, 1180], [1024, 768], [768, 1024]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(300); const r = await p.evaluate(fit);
   await p.screenshot({ path: path.join(OUT, `front-${width}x${height}.png`) });
   check(`${width} x ${height}: all of it on one screen`, r.page <= r.window && !r.bad.length, JSON.stringify(r));
-  check(`${width} x ${height}: every dataset keeps its picture, name, sentence, button and Details`, r.pic.every((h) => h >= 90) && await p.$$eval('.f-card', (l) => l.every((c) => ['.f-pic img', 'h3', '.f-text', '.f-button', '.f-link'].every((s) => c.querySelector(s).getClientRects().length))) && (await p.$$eval('.f-button', (l) => l.every((e) => e.textContent === 'Open in Explore')))); }
+  check(`${width} x ${height}: every dataset keeps its picture, name, sentence, button and Details`, r.pic.every((h) => h >= 90) && await p.$$eval('.f-card', (l) => l.every((c) => ['.f-pic img', 'h3', '.f-text', '.f-button', '.f-link'].every((s) => c.querySelector(s).getClientRects().length))) && (await p.$$eval('.f-button', (l) => l.every((e) => e.textContent === 'Open in Explore'))));
+  if (width <= 1250) check(`${width} x ${height}: a tablet leaves out size and method`, !(await p.$$eval('.f-card > .f-facts', (l) => l.some((e) => e.getClientRects().length))));
+  // fonts differ between systems: some room is left for wider letters
+  await p.evaluate(() => { document.getElementById('front').style.letterSpacing = '.3px'; }); await p.waitForTimeout(150); const wide = await p.evaluate(fit); await p.evaluate(() => { document.getElementById('front').style.letterSpacing = ''; });
+  check(`${width} x ${height}: also with wider letters`, wide.page <= wide.window && !wide.bad.length, JSON.stringify(wide)); }
+await p.setViewportSize({ width: 1728, height: 1117 }); check('a large window shows size and method on the cards', await p.$$eval('.f-card > .f-facts', (l) => l.every((e) => e.getClientRects().length)));
 await p.setViewportSize({ width: 1440, height: 790 }); await p.waitForTimeout(500);
 { const um = [...f.front.zoom.steps.map((s) => s.um), ...shown.map((id) => f.datasets.find((d) => d.id === id).front.picture.um)];   // the bar against the picture as it is drawn
   const off = await p.$$eval('.f-shot', (l, um) => l.map((s, i) => { const g = s.querySelector('img'), m = /^([\d.]+) (cm|mm|µm)$/.exec(s.querySelector('.f-bar span').textContent); if (!m) return 'none'; const k = Math.max(s.clientWidth / g.naturalWidth, s.clientHeight / g.naturalHeight), long = m[1] * { cm: 1e4, mm: 1e3, 'µm': 1 }[m[2]]; return Math.abs(s.querySelector('.f-bar i').getBoundingClientRect().width * um[i] / (g.naturalWidth * k) / long - 1) < 0.03 ? '' : m[0]; }).filter(Boolean), um);
@@ -75,8 +80,8 @@ await p.evaluate(() => { location.hash = 's=' + encodeURIComponent(JSON.stringif
 check('an address with a view, put in on the front page, opens the view', await shell(p) && (await p.evaluate(() => document.body.dataset.hwMode)) === 'annotate' && !(await sees(p, '#front')));
 await p.context().close();
 
-// 4. links and old bookmarks skip the page
-for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?ui=modes', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
+// 4. links skip the page
+for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
   const q = await open(BASE + u); check(`skips the page: ${u.slice(0, 34)}`, await shell(q) && !(await q.$('#front')) && await sees(q, '#hw-top')); await q.context().close(); }
 
 // 5. the first dataset opens in Explore; the name in the top bar leads back

@@ -4,8 +4,7 @@
 const TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
 
 /**
- * The bare address shows the front page. Any other one names something to open (a view, a sample, a dandiset, a mode) and goes to the
- * app as before, old bookmarks with names we no longer know included.
+ * The bare address shows the front page. Any other one names something to open (a view, a sample, a dandiset, a mode) and goes to the app.
  */
 export function wantsFront(at: { search: string; hash: string }): boolean {
   if (at.hash.replace(/^#/, '')) return false;

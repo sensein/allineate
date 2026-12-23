@@ -1,6 +1,6 @@
 /* The front page (issue #289, packages/app/src/front). Colors come from index.html. Sizes of text are in rem, so that a larger text size of
    the browser counts; the page may then scroll. From 821 px of width on, everything fits on one screen: the pictures take the room that the
-   text leaves, and a low window drops, in this order: the facts on the cards, the caption of the zoom row, the second line of the text. */
+   text leaves, and some text goes when there is less room (at the end of this file). */
 [data-page="front"] body > :not(#front, dialog[open]) { display:none; }
 [data-page="app"] #front { display:none; }
 [data-page="front"], [data-page="front"] body { height:auto; }
@@ -76,10 +76,13 @@ a.hw-brand { color:inherit; text-decoration:none; } a.hw-brand:hover { text-deco
   .f-card > :not(.f-pic) { grid-column:2; margin-right:0 !important; } #front .f-card > h3 { padding-top:10px; }
   .f-pic { grid-area:1 / 1 / span 4; } #front .f-go { grid-row:4; align-self:end; margin-bottom:10px !important; }
 }
-/* what a low window drops, in this order */
-@media (min-width:761px) and (max-height:930px), (min-width:761px) and (max-width:1100px) and (max-height:1100px) { .f-card > .f-facts { display:none; } }
-@media (min-width:761px) and (max-height:860px) { .f-zoom figcaption { display:none; } #front main { gap:10px; } }
-@media (min-width:761px) and (max-height:740px) { .f-second { display:none; } }
+/* what goes when there is less room, in this order: size and method on the cards (always gone on tablets and phones; "Details" has them),
+   the caption of the zoom row, the second line of the text */
+@media (max-width:1250px), (max-height:930px) { .f-card > .f-facts { display:none; } }
+@media (min-width:761px) and (max-height:860px), (min-width:761px) and (max-width:1100px) and (max-height:1100px) { .f-zoom figcaption { display:none; } #front main { gap:10px; } }
+@media (min-width:761px) and (max-height:740px), (min-width:761px) and (max-width:1100px) and (max-height:1100px) { .f-second { display:none; } }
+/* a small tablet held upright: more room for the text of the cards */
+@media (min-width:761px) and (max-width:1100px) and (min-height:1000px) and (max-height:1100px) { .f-card { grid-template-columns:1fr 2fr; } }
 /* three narrow cards: the link to the list is in "Details" */
 @media (min-width:761px) and (max-width:1250px) and (max-height:999px) { .f-browse { display:none; } }
 @media (min-width:761px) and (max-width:1100px) { .f-ways { flex-basis:270px; } }
