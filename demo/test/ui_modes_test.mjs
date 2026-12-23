@@ -73,7 +73,7 @@ check('Annotate: one x-y panel, layer panel hidden, frame not reloaded', (await 
 check('Annotate: palette, stroke, reference, blind, plane navigator shown; model menu and Python hidden',
   await visible('#hw-palette .hw-cls') && await visible('#hw-add') && await visible('#hw-blind') && await visible('#hw-planenav') && await visible('#trace-undo')
   && !(await visible('#model')) && !(await visible('#pycode')));
-check('Annotate: the planned tools are shown disabled with a hint', await page.$$eval('#hw-rail button[disabled]', (b) => b.length === 4 && b.every((x) => /planned \(#21\)/.test(x.title))));
+check('Annotate: only tools that work are shown, each with its key in its tip', await page.$$eval('#hw-rail button[data-tool]', (b) => b.length === 5 && b.every((x) => !x.disabled && /\([VDPLE]\)/.test(x.title))));
 check('Annotate: freehand is on (trace mode)', await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000));
 check('Annotate: the label picker (#148) and the regions list (#149) are in its panel, About in the top bar',
   await visible('#trace-label-q') && await visible('#trace-label-current') && await visible('#regionspanel #regions-list') && await visible('#bn-about')
@@ -133,7 +133,7 @@ v = await view(frame);
 const row = v.layout && v.layout.type === 'row' && v.layout.children.length === 2 ? v.layout.children : null;
 check('Compare: two layer groups side by side, each with layers, linked to the root', !!row && row.every((g) => g.type === 'viewer' && g.layers.length > 0 && !g.position && !g.crossSectionScale), JSON.stringify(v.layout).slice(0, 300));
 check('Compare: frame not reloaded, position and zoom kept', v.marker === 42 && near(v.position, vBase.position) && Math.abs(v.scale - vBase.scale) < 1e-6);
-check('Compare: "run both" and "disagreement" are marked TODO', await page.$$eval('.hw-cmp-actions button[disabled]', (b) => b.length === 2 && b.every((x) => /TODO\(#19/.test(x.title))));
+check('Compare: no button for what is not built', await page.$$eval('.hw-cmp-actions button[disabled]', (b) => b.length === 0));
 await shot('compare');
 const aboutCompare = await visible('#bn-about');
 // unlink position: the groups carry their own position; relink: shared again

@@ -48,7 +48,7 @@ body.hw-modes[data-hw-mode="explore"][data-hw-explore="view"] #app { grid-templa
 body.hw-modes[data-hw-mode="explore"][data-hw-list="thumbs"] #app { grid-template-columns:148px 28px minmax(0,1fr); }
 body.hw-modes[data-hw-mode="explore"][data-hw-list="closed"] #app { grid-template-columns:0 28px minmax(0,1fr); }
 body.hw-modes[data-hw-mode="annotate"] #app { grid-template-columns:64px minmax(0,1fr) 300px; grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"rail main right" "rail below right"; }
-body.hw-modes[data-hw-mode="compare"] #app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"above" "main" "below"; }
+body.hw-modes[data-hw-mode="compare"] #app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); grid-template-areas:"above" "main"; }
 body.hw-modes[data-hw-mode="review"] #app { grid-template-columns:240px minmax(0,1fr) 300px; grid-template-areas:"left main right"; }
 /* Workbench: the Python pane beside the viewer (#218), at its stored width (--hw-py-w, set by the divider) or 40%. The viewer keeps
    320 px at any window width, also with a stale stored width: between 821 and ~924 px that leaves the pane under its usual 300 px
@@ -88,7 +88,7 @@ body[data-hw-mode="annotate"] #hw-rail { display:flex; }
 #hw-rail button[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
 #hw-rail .hw-grow { flex:1; }
 #hw-rail select { padding:3px 2px; font-size:11px; }
-.hw-cls { display:flex; align-items:center; gap:7px; margin:2px 0; padding:4px 6px; text-align:left; border-color:transparent; background:transparent; }
+.hw-cls { display:flex; align-items:center; gap:7px; margin:0; padding:2px 6px; text-align:left; border-color:transparent; background:transparent; }
 .hw-cls[aria-selected="true"] { background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:var(--accent); }
 .hw-cls span { flex:1; } .hw-swatch { width:12px; height:12px; border-radius:3px; flex:none; }
 #hw-planenav { display:none; align-items:center; gap:8px; padding:5px 12px; }
@@ -96,6 +96,19 @@ body[data-hw-mode="annotate"] #hw-planenav { display:flex; }
 #hw-planenav button { width:auto; margin:0; padding:2px 9px; }
 #hw-planenav input[type=range] { flex:1; }
 #hw-back-review { margin:0 0 8px; }
+/* the panel is short: labels beside their controls, explanations in tips and where they are needed */
+.hw-panel[data-for="annotate"][data-area="right"] { padding-top:4px; } .hw-panel[data-for="annotate"] .hw-sec { padding:4px 0 6px; } .hw-panel[data-for="annotate"] .hw-row button { padding:4px 4px; margin:2px 0; } .hw-panel[data-for="annotate"] .check { margin:3px 0; }
+label[for="trace-task"] { float:left; margin:6px 8px 0 0 !important; } .hw-panel #trace-task { width:auto; min-width:60%; margin:2px 0 3px; padding:3px 6px; }
+label[for="trace-label-q"], label[for="trace-label-ont"] { position:absolute; width:1px; height:1px; margin:0 !important; overflow:hidden; clip-path:inset(50%); }
+#hw-pick-label { position:relative; margin-top:4px; } .hw-panel :is(#trace-label-q, #trace-annotator) { width:100%; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:4px 7px; }
+#hw-pick-found { position:absolute; left:0; right:0; top:calc(100% + 3px); z-index:5; padding:6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); box-shadow:0 6px 24px rgba(0,0,0,.25); } #hw-pick-label:not(:focus-within) #hw-pick-found { display:none; } .hw-panel :is(#trace-label-current, #trace-label-status) { margin:3px 0; } #hw-pick-found #trace-label-results { border:0; margin:0 0 4px; } .hw-panel #trace-label-reset { width:auto; margin:0; padding:2px 8px; } #trace-label-reset:disabled { display:none; }
+#hw-stroke > * { flex:1 1 auto; white-space:nowrap; }
+#hw-keys-open { padding:4px 0 !important; }
+#hw-keys { width:min(720px, 94vw); max-height:90vh; overflow:auto; box-sizing:border-box; padding:14px 18px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); columns:2; column-gap:28px; } #hw-keys::backdrop { background:rgba(0,0,0,.45); }
+#hw-keys header { column-span:all; display:flex; align-items:center; justify-content:space-between; } #hw-keys h2 { margin:0; font-size:16px; } #hw-keys header button { width:auto; margin:0; } #hw-keys section { break-inside:avoid; } #hw-keys h3 { margin:12px 0 4px; font-size:12.5px; }
+#hw-keys dl { display:grid; grid-template-columns:auto 1fr; gap:5px 10px; margin:0; } #hw-keys dt { text-align:right; } #hw-keys dd { margin:0; } #hw-keys kbd { white-space:nowrap; }
+@media (max-width:620px) { #hw-keys { columns:1; } }
+.hw-ng-panel { width:auto !important; }
 #hw-ref label.check { margin:2px 0; } #hw-ref span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #hw-ref p { margin:2px 0; }
 /* on the image: one label plane takes in many image planes */
 #hw-coarse { position:absolute; left:50%; transform:translateX(-50%); top:40px; z-index:6; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; width:min(600px, calc(100% - 24px)); box-sizing:border-box; padding:8px 12px; border:1px solid #e0a040; border-radius:8px; background:rgba(20,21,26,.95); color:#ffe3b8; font-size:13px; line-height:1.4; }
@@ -109,7 +122,6 @@ body[data-hw-mode="compare"] .hw-panel[data-area="above"] { display:grid; grid-t
 .hw-cmp-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:520px; }
 .hw-cmp-actions button { width:auto; margin:0; }
 .hw-links { display:flex; gap:10px; align-items:center; }
-.hw-panel[data-for="compare"][data-area="below"] p { margin:0; }
 
 /* Review */
 #hw-queue { list-style:none; margin:8px 0 0; padding:0; }

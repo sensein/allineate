@@ -57,7 +57,8 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
     layout: 'xy',
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: false, layer: name }, // its panel is closed: the page has the brightness (Channels), and the image has the room
+    // Neuroglancer's own panel (program code, a second set of sliders) starts closed: the page has a button for it
+    selectedLayer: { visible: false, layer: name },
     layers: [
       {
         type: 'image',
