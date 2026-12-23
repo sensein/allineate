@@ -3599,6 +3599,7 @@ Cancel, and press "Save my answers" to keep them.`
     const hash = sum ?? await sha256Of(text3);
     const old = await keptReview(hash);
     goes++;
+    card.hidden = true;
     [set, sha] = [read, hash];
     setText = text3;
     answers = newAnswers(now(), reviewer.value.trim());
@@ -3614,6 +3615,14 @@ Cancel, and press "Save my answers" to keep them.`
       } catch {
       }
     }
+    const notes_ = noteKeys(hash);
+    for (const k of notes_)
+      try {
+        answers = mergeAnswers(answers, readAnswers(localStorage.getItem(k) ?? "", read, hash));
+        saved = false;
+      } catch {
+      }
+    pendingIds.clear();
     chosen = null;
     started = false;
     ready = picture = false;
@@ -3630,6 +3639,7 @@ Cancel, and press "Save my answers" to keep them.`
       () => false
     );
     await keep();
+    if (kept2) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {
     });
     o.onChange(true);
@@ -3640,6 +3650,30 @@ Cancel, and press "Save my answers" to keep them.`
     if (!(im && im.kind === "files" && "path" in im.spec.files[0])) firstOne();
     return true;
   }
+  const NOTE = "hw-review-note:";
+  const tab = Math.random().toString(36).slice(2, 10);
+  const pendingIds = /* @__PURE__ */ new Set();
+  function note() {
+    if (!set || !answers) return;
+    const by2 = Object.fromEntries([...pendingIds].filter((id) => answers.by[id]).map((id) => [id, answers.by[id]]));
+    try {
+      localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by: by2 }, now()));
+    } catch {
+    }
+  }
+  const dropNote = (k) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+    }
+  };
+  const noteKeys = (id) => {
+    try {
+      return Object.keys(localStorage).filter((k) => k.startsWith(`${NOTE}${id}:`));
+    } catch {
+      return [];
+    }
+  };
   let writing = Promise.resolve();
   let busy = false;
   let more_ = false;
@@ -3655,6 +3689,7 @@ Cancel, and press "Save my answers" to keep them.`
       do {
         more_ = false;
         if (sha !== id || !answers) break;
+        const goingIn = new Map([...pendingIds].map((q) => [q, answers.by[q]]));
         try {
           await keepReview(id, (now_) => {
             let all = answers;
@@ -3682,6 +3717,8 @@ Cancel, and press "Save my answers" to keep them.`
             };
           });
           kept2 = true;
+          for (const [q, a2] of goingIn) if (sha === id && answers?.by[q] === a2) pendingIds.delete(q);
+          if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
           kept2 = false;
         }
@@ -4102,6 +4139,8 @@ Cancel, and press "Save my answers" to keep them.`
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3 });
     clock = 0;
     saved = false;
+    pendingIds.add(s.id);
+    note();
     void keep();
   }
   function say(patch) {

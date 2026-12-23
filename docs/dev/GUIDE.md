@@ -89,6 +89,7 @@ the checkout. The recipe is "Dev loop" in [ARCHITECTURE.md](ARCHITECTURE.md#dev-
 | `demo/py/hwseg/*.py` | `src/hwseg/` | `scripts/sync_browser_py.sh` (`assemble_pages.sh` runs it too) |
 | `demo/catalog.json` | the DANDI API and the sidecars | `python3 scripts/build_catalog.py demo/catalog.json --built YYYY-MM-DD` |
 | `terms/*.json` (in the assembled site only) | the ontologies in `scripts/terms.lock.json` | `scripts/build_terms.py` (`assemble_pages.sh` runs it) |
+| `demo/positions.json`, `demo/slab-frames.json` | `docs/models/runs/stack/slabs.json` | `python3 scripts/build_positions.py demo/positions.json demo/slab-frames.json` |
 | `demo/assets.json` | the DANDI API (metadata only) | `python scripts/build_asset_index.py demo/assets.json` |
 
 Commit generated files together with their sources. CI fails when the modules or the status page are out of date.

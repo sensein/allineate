@@ -649,6 +649,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const hash = sum ?? (await sha256Of(text));
     const old = await keptReview(hash);
     goes++;
+    card.hidden = true; // the first screen of the set before must not start this one
     [set, sha] = [read, hash];
     setText = text;
     answers = newAnswers(now(), reviewer.value.trim());
@@ -665,6 +666,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         /* nothing usable was kept */
       }
     }
+    const notes_ = noteKeys(hash);
+    for (const k of notes_)
+      try {
+        answers = mergeAnswers(answers, readAnswers(localStorage.getItem(k) ?? '', read, hash));
+        saved = false;
+      } catch {
+        /* not a note that can be read */
+      }
+    pendingIds.clear();
     chosen = null;
     started = false;
     ready = picture = false;
@@ -682,6 +692,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       () => false,
     );
     await keep();
+    // what the notes held is in the store now
+    if (kept) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {});
     o.onChange(true);
     render();
@@ -692,6 +704,34 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!(im && im.kind === 'files' && 'path' in im.spec.files[0]!)) firstOne();
     return true;
   }
+  // The store writes a moment later, and a busy page can be reloaded before that. So each change also goes into a small note that is written
+  // at once (localStorage), with the answers that the store does not hold yet. Opening the set reads the notes of all tabs.
+  const NOTE = 'hw-review-note:';
+  const tab = Math.random().toString(36).slice(2, 10);
+  const pendingIds = new Set<string>();
+  function note() {
+    if (!set || !answers) return;
+    const by = Object.fromEntries([...pendingIds].filter((id) => answers!.by[id]).map((id) => [id, answers!.by[id]!]));
+    try {
+      localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by }, now()));
+    } catch {
+      /* private mode or full: the store is still there */
+    }
+  }
+  const dropNote = (k: string) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* private mode */
+    }
+  };
+  const noteKeys = (id: string): string[] => {
+    try {
+      return Object.keys(localStorage).filter((k) => k.startsWith(`${NOTE}${id}:`));
+    } catch {
+      return [];
+    }
+  };
   let writing: Promise<unknown> = Promise.resolve();
   let busy = false;
   let more_ = false;
@@ -711,6 +751,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       do {
         more_ = false;
         if (sha !== id || !answers) break;
+        const goingIn = new Map([...pendingIds].map((q) => [q, answers!.by[q]]));
         try {
           await keepReview(id, (now_): KeptReview => {
             let all = answers!;
@@ -739,6 +780,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             };
           });
           kept = true;
+          for (const [q, a] of goingIn) if (sha === id && answers?.by[q] === a) pendingIds.delete(q);
+          if (sha === id && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
         } catch {
           kept = false;
         }
@@ -1204,6 +1247,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000 });
     clock = 0;
     saved = false;
+    pendingIds.add(s.id);
+    note();
     void keep();
   }
   function say(patch: AnswerPatch) {

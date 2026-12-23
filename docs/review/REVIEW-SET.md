@@ -56,6 +56,11 @@ Nobody changes a set after it was sent: the answers name the SHA-256 of its file
   `note` neutral: they are shown at once.
 - **Unknown keys** are ignored.
 
+**The slab must be the one of the set.** When a slab opens, the page compares dandiset, subject, session, sample, voxel size (within 0.5%)
+and the strips of each stain. Strips that the archive lists and the page leaves out may stand in the set. If something differs, the page
+says what, and the structures of that slab can not be answered: the outlines count from the corner of the joined slab, so they would lie
+in the wrong place.
+
 **What is checked.** A set comes from somebody else. All of it is shown as text. Images are named by ids of the archive, so a set
 can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,000 points per structure, 1,000,000 in all.
 
@@ -69,20 +74,24 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 ```json
 { "schema": "allineate.review-answers", "schema_version": "1.0.0",
   "set": { "id": "pilot-8", "set_version": 1, "title": "...", "sha256": "..." },
-  "reviewer": "name typed by the person", "started": "...", "saved": "...", "app": "allineate",
+  "reviewer": "name typed by the person", "started": "...", "saved": "...", "app": "allineate <commit>",
+  "images": { "slab105": { "strips": { "YO": ["<zarr id>"] }, "voxel": [2.563, 3.625, 2.563] } },
   "answers": [ { "structure": "4-9", "name": "right", "outline": "off", "correct_label": null, "comment": "too far medial",
-      "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z", "seconds": 34,
+      "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z", "changed": "2026-12-23T10:01:00Z", "seconds": 34,
       "view": { "image": "slab105", "axis": "z", "position": 2834.7, "center": [16253, 81147], "unit_per_pixel": 12, "stains": ["YO"],
-                "values": "even", "loaded": true },
+                "values": "even", "loaded": true, "outlines": true },
       "earlier": [] } ],
-  "open": ["ids without an answer"], "notes_seen": ["ids whose notes were opened"] }
+  "open": ["ids without an answer"], "notes_seen": { "4-9": "2026-12-23T10:02:00Z" } }
 ```
 
-- **`name`** is `right`, `wrong`, `not there` or `can't tell`. **`outline`** is `right`, `off`, `can't tell`, or null after
-  "not there". They are two questions: a person can be sure of one and not of the other.
+- **`name`** is `right`, `some`, `wrong`, `not there` or `can't tell`. **`outline`** is `right`, `some`, `off`, `can't tell`, or null
+  after "not there". `some` is for structures with `coverage` `sample`: some of the outlined ones. They are two questions: a person can be sure of one and not of the other.
 - **`correct_label`** is a term from a list, with the version of the list, or free text. It can stand with `wrong` and `not there`.
-- **`view`** is what was on the screen at the answer. `loaded` is false when the picture was still getting sharper.
-- **`earlier`** keeps an answer that was changed after the person had opened the maker's notes. The new one has `after_notes`.
+- **`view`** and **`at`** belong to the last answer about name or outline. A comment or a name typed later changes `changed` only. `loaded`
+  is false when the picture was still getting sharper, `outlines` is false when they were hidden.
+- **`images`** says what each image consisted of on the screen, and **`app`** which version of the page it was.
+- **`earlier`** keeps every finished answer that was changed. An answer given after the person had opened the maker's notes has
+  `after_notes`. `notes_seen` says when they were opened.
 - **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good
   it is.
 - The maker's notes are not in this file. The name of the person is as typed, and not checked.
