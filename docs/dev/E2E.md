@@ -89,7 +89,8 @@ without editing the script. Each test gets these variables, and the rest of the 
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
@@ -118,7 +119,7 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~11 min |
 | 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane | ~12 min |
-| 8 | open_zarr, explore, zoom_out; room for the next long test | ~6 min |
+| 8 | open_zarr, front, explore, zoom_out; room for the next long test | ~8 min |
 
 The longest shard, runtime, sets the length of a run: about 15 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
