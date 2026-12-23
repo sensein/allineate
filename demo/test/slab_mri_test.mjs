@@ -75,7 +75,7 @@ try {
   await page.waitForSelector('#set-mri', { timeout: 30000 }); const own = () => page.evaluate(() => { const s = window.__shell.hook().viewState(); return JSON.stringify(s.layers.map((l) => [l.name, l.visible !== false])); }), before = await own();
   check('nothing of the MRI is read before it is asked for', asked === 0, String(asked));
   await page.click('#set-mri'); await on(page, 2); check('the MRI stands beside the stains', await loaded(page) && await names(page) === 'MRI | YO,NN,LEC', await names(page));
-  check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Fitted by software, about [\d.]+ mm off, not checked\.$/.test(await words(page)), await words(page));
+  check('it says what it is and how sure its place is', /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\.$/.test(await words(page)), await words(page));
   let p = await points(page, '99', 'NN'); check('known points: every number is that of the voxel the fit gives', p.right >= 25 && !p.wrong.length, JSON.stringify(p));
   await page.evaluate(() => { const c = window.__shell.hook().core; c.moveTo({ z: c.position()[c.dimensionNames().indexOf('z')] + 500 }); c.viewer.navigationState.zoomFactor.value /= 3; }); await page.waitForTimeout(1500); await loaded(page);
   p = await points(page, '99', 'NN'); check('and 1.3 mm deeper and closer', p.right >= 20 && !p.wrong.length, JSON.stringify(p));
