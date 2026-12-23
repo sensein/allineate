@@ -87,6 +87,7 @@ body[data-hw-mode="annotate"] #hw-rail { display:flex; }
 #hw-rail button { margin:0; padding:7px 0; font-size:11px; }
 #hw-rail button[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
 #hw-rail .hw-grow { flex:1; }
+@media (pointer:coarse) { :is(#hw-rail, #hw-stroke, #hw-planenav) button { min-height:44px; } }
 #hw-rail select { padding:3px 2px; font-size:11px; }
 .hw-cls { display:flex; align-items:center; gap:7px; margin:0; padding:2px 6px; text-align:left; border-color:transparent; background:transparent; }
 .hw-cls[aria-selected="true"] { background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:var(--accent); }
@@ -216,6 +217,8 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
    already show and hide each one, so the manager's own stain boxes (which add and remove channels) are left out */
 #hw-ex-chanslot #chanpanel { margin-top:8px; border-top:1px solid var(--line); }
 #hw-explore-view:has(#hw-ex-channels > label + label) #hw-ex-chanslot :is(#ch-stains, .ch-intro) { display:none; }
+/* a sample that came with a link has one box above and all its stains in the manager: one row of boxes, the manager's */
+#hw-explore-view:has(#ch-stains label + label):not(:has(#hw-ex-channels > label + label)) #hw-ex-channels { display:none; }
 
 /* Compare (#151): what it is for, presets, and the empty state */
 #hw-cmp-explain, .hw-presets-wrap, #hw-cmp-empty { grid-column:1 / -1; margin:0; }

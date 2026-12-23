@@ -315,14 +315,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const xy = local(ev), last = drawing.scr[drawing.scr.length - 1];
     if (drawing.clicks && last) { const [lx, ly] = last.split(',').map(Number), [x, y] = xy.split(',').map(Number); if (Math.hypot(x - lx, y - ly) <= DUP_PX) return; }   // the second press of a double-click
     drawing.pts.push(pointerGlobal(drawing.panel, ev.clientX, ev.clientY)); drawing.scr.push(xy);
-    drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render();
+    drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render(); if (drawing.clicks) heard();
   }
   const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
   // Neuroglancer's buttons on a panel (its corner changes the layout) keep their own clicks while no shape is being placed (#285)
   const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
+  /** how far a press may miss: a finger covers more than the mouse points at. fingers(): one finger works the tools here (Annotate) */
+  let reach = 1, fingers = () => false, penSaid = false;
   let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
-  const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`, 'Click to add points. Enter finishes, Backspace removes the last point, Esc cancels.', 'hint');
+  const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`, reach > 1 ? `Tap to add points.${kind === 'polygon' ? ' A tap on the first point' : ' A double tap'} finishes.` : 'Click to add points. Enter finishes, Backspace removes the last point, Esc cancels.', 'hint');
   function finish() {
     const d = drawing; drawing = null; d.hover = null; d.id = shapeId(); d.created = new Date().toISOString(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
     making.push(d); if (!sel) pick(d.id, true); else heard(); if (!d.clicks) requestAnimationFrame(() => follow(d));   // its outline stays until the filled shape is there
@@ -350,7 +352,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (!panel) return; stop(ev); pressed = true;
       if (panel.element !== drawing.panel.element) { note('trace: place the vertices on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
       if (offPlane()) return;
-      if (drawing.kind === 'polygon' && drawing.pts.length >= 3) { const [x, y] = clientOf(panel, drawing.pts[0]); if (Math.hypot(ev.clientX - x, ev.clientY - y) <= CLOSE_PX) { finish(); return; } }
+      if (drawing.kind === 'polygon' && drawing.pts.length >= 3) { const [x, y] = clientOf(panel, drawing.pts[0]); if (Math.hypot(ev.clientX - x, ev.clientY - y) <= CLOSE_PX * reach) { finish(); return; } }
       addPoint(ev); return;
     }
     if (!panel) return;
@@ -436,10 +438,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const toPlane = (panel, axis, x, y) => globalToPlane(pointerGlobal(panel, x, y), axis, dimIdx(), grid.off, grid.f);
   function hitShape(panel, s, p) {
     const pts = toClient(panel, s), v = nearestVertex(pts, p);
-    if (v.d <= VERTEX_PX) return { part: 'vertex', i: v.i, d: v.d };
+    if (v.d <= VERTEX_PX * reach) return { part: 'vertex', i: v.i, d: v.d };
     const e = nearestEdge(pts, s.closed, p);
-    if (e.d <= EDGE_PX) return { part: 'edge', i: e.i, at: e.at, d: e.d };
-    if (s.closed && pointInPolygon(pts, p)) return { part: 'inside', area: polygonArea(pts), d: Infinity };
+    const inside = s.closed && pointInPolygon(pts, p);
+    if (e.d <= EDGE_PX * (inside ? Math.min(reach, 1.5) : reach)) return { part: 'edge', i: e.i, at: e.at, d: e.d };   // a finger inside a small shape moves the shape
+    if (inside) return { part: 'inside', area: polygonArea(pts), d: Infinity };
     return null;
   }
   // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
@@ -479,7 +482,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const pts = toClient(panel, s, vs), line = editOv.firstChild, closed = s.closed && pts.length > 2, dots = edits ? pts : [];
       line.setAttribute('points', [...pts, ...(closed ? [pts[0]] : [])].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
       while (editOv.childNodes.length - 1 > dots.length) editOv.lastChild.remove();
-      while (editOv.childNodes.length - 1 < dots.length) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', '4'); c.setAttribute('stroke', '#00343a'); c.setAttribute('stroke-width', '1'); editOv.append(c); }
+      while (editOv.childNodes.length - 1 < dots.length) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', reach > 2 ? '8' : '4'); c.setAttribute('stroke', '#00343a'); c.setAttribute('stroke-width', '1'); editOv.append(c); }
       dots.forEach(([x, y], i) => { const c = editOv.childNodes[i + 1]; c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('fill', i === sel.vertex ? '#ff3c3c' : '#ffffff'); });
     }
     editRaf = requestAnimationFrame(drawSelection);
@@ -771,11 +774,19 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     hold,
     /** Space is held (pressed in the page around): a drag moves the image */
     hand: setHand, draftPress,
+    /** what a finger does at a place of the image (touch-ui.js) */
+    set fingers(f) { fingers = f; },
+    touchOn(target) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
+    reach(kind) { const was = reach > 1; reach = kind === 'touch' ? 3 : kind === 'pen' ? 1.5 : 1; if (drawing && drawing.clicks && was !== reach > 1) placing(drawing.kind); },
+    /** said once: a finger does not draw for a while after a pen */
+    afterPen() { if (!penSaid) note(status, 'You use a pen, so a finger moves the image. It draws again a minute after the pen.', 'hint'); penSaid = true; },
+    /** give up a stroke or a drag that began; points that were placed stay */
+    drop() { if (drawing && !drawing.clicks) endDrawing(); drag = null; },
     undo() { return step('undo'); }, redo() { return step('redo'); },
     thickness,
     clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
-    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, linkNote, lastTry, rebuildLog }),
+    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(drawing.kind)), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
