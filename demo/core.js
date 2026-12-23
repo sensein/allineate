@@ -10,6 +10,12 @@ function viewKey(state, ignoreLayer = () => false) {
   return JSON.stringify([state.position, state.crossSectionScale, state.layout, names]);
 }
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
+function xPerPixel(state, zoom = state.crossSectionScale ?? 1) {
+  const d = state.dimensions ?? {};
+  const shown = Array.isArray(state.displayDimensions) ? state.displayDimensions : ["x", "y", "z"];
+  const sides = shown.flatMap((k) => d[k]?.[0] ? [d[k][0]] : []);
+  return sides.length && d.x?.[0] ? zoom * Math.min(...sides) / d.x[0] : zoom;
+}
 
 // packages/core/src/source.ts
 var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
@@ -399,9 +405,11 @@ function restampSegSources(layers, stamp, only = null) {
   });
   return { layers: out, n };
 }
-function imageSource(layers) {
+function imageSource(layers, opened) {
   const L = (layers ?? []).find((l) => l.type === "image");
   if (!L) throw new Error("no image layer");
+  const own = opened?.(L.source);
+  if (own) return { ids: [own], virtual: true, seams: false };
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
     const file = v && v.which === "vol" ? parseFileVolumeAddress(v.id) : null;
@@ -538,6 +546,242 @@ function wholeChunk(info, s, box, data) {
         out.set(src.subarray(from, from + w * b), ((c * cz + z) * cy + y) * cx * b);
       }
   return out;
+}
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
+var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
+var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
+function partSource(p, voxel, z, apart) {
+  const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
+  const input = [];
+  const output = [];
+  const shift = [];
+  p.axes.forEach((a, i) => {
+    const d = a === "c" || a === "rest" ? [1, ""] : dims[a];
+    input.push([p.names[i], d]);
+    output.push([a === "c" ? apart ? CHANNEL : "c^" : a === "rest" ? `d${i}'` : a, d]);
+    shift.push(p.shift[i] + (a === "z" ? z : 0));
+  });
+  const flat = !p.axes.includes("z");
+  if (flat) {
+    input.push([PAD, dims.z]);
+    output.push(["z", dims.z]);
+    shift.push(z);
+  }
+  const n = shift.length;
+  return {
+    url: `zarr://${p.url}`,
+    transform: {
+      ...flat ? { sourceRank: n - 1 } : {},
+      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j))),
+      outputDimensions: Object.fromEntries(output),
+      inputDimensions: Object.fromEntries(input)
+    },
+    enableDefaultSubsources: false,
+    subsources: { default: true }
+  };
+}
+var PAD = "plane";
+var CHANNEL = "c'";
+function zarrLayerSource(v) {
+  const s = (v.zarr ?? []).map((p, i) => partSource(p, v.voxel, i, !!v.apart));
+  return s.length === 1 ? s[0] : s;
+}
+function zarrPlace(v, c = 0) {
+  const at2 = /* @__PURE__ */ new Map();
+  for (const p of v.zarr ?? [])
+    p.axes.forEach((a, i) => {
+      if (a === "rest") at2.set(`d${i}'`, 0.5);
+      else if (a === "c" && v.apart) at2.set(CHANNEL, c + 0.5);
+    });
+  return at2.size ? { localDimensions: Object.fromEntries([...at2].map(([k]) => [k, [1, ""]])), localPosition: [...at2.values()] } : {};
+}
+function namePadding(source) {
+  for (const s of Array.isArray(source) ? source : [source]) {
+    const t = s?.transform;
+    if (!t || typeof t.sourceRank !== "number" || !t.inputDimensions) continue;
+    const all = Object.entries(t.inputDimensions);
+    const isNumber = ([k]) => /^\d+$/.test(k);
+    if (all.some(isNumber))
+      t.inputDimensions = Object.fromEntries([
+        ...all.filter((e) => !isNumber(e)),
+        ...all.filter(isNumber).map(([k, d]) => [`${PAD}${k}`, d])
+      ]);
+  }
+}
+function imageLevels(v) {
+  if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
+  return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
+}
+function zarrIdsOf(source) {
+  const list = Array.isArray(source) ? source : [source];
+  const ids = list.map((s) => {
+    const url = typeof s === "string" ? s : s?.url;
+    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+  });
+  return ids.length && ids.every((x) => x !== null) ? ids : null;
+}
+var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
+
+// packages/core/src/chunkvalues.ts
+function spreadChunks(g, most) {
+  const n = g.size.map((s, d) => Math.max(1, Math.ceil(s / g.chunk[d])));
+  let all = [[]];
+  g.axes.forEach((a, d) => {
+    const at2 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
+    const step2 = Math.max(1, Math.ceil(at2.length / (4 * most)));
+    all = all.flatMap((p) => at2.filter((_, i) => i % step2 === step2 >> 1 || at2.length === 1).map((i) => [...p, i]));
+  });
+  const step = Math.max(1, all.length / most);
+  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step)]);
+}
+function pickValues(data, dims, at2, g, channels, most = 4096) {
+  const rank = g.axes.length;
+  const inside = g.size.map((s, d) => Math.min(dims[d], s - at2[d] * g.chunk[d]));
+  const stride = [];
+  for (let d = 0, k = 1; d < rank; k *= dims[d], d++) stride.push(k);
+  const c = g.axes.indexOf("c");
+  const space = g.axes.flatMap((a, d) => a === "c" || a === "rest" ? [] : [d]);
+  const total = space.reduce((n, d) => n * Math.max(0, inside[d]), 1);
+  const step = Math.max(1, Math.floor(total / most)) | 1;
+  return Array.from({ length: channels }, (_, ch) => {
+    const out = [];
+    for (let i = 0; i < total; i += step) {
+      let rest = i;
+      let q = c < 0 ? 0 : ch * stride[c];
+      for (const d of space) {
+        q += rest % inside[d] * stride[d];
+        rest = Math.floor(rest / inside[d]);
+      }
+      out.push(Number(data[q]));
+    }
+    return out;
+  });
+}
+function valueWindow(values) {
+  let v = Float64Array.from(values.filter((x) => Number.isFinite(x))).sort();
+  if (!v.length) return null;
+  const some = v.filter((x) => x !== 0);
+  if (some.length && v.length - some.length > 0.02 * v.length) v = some;
+  const at2 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  const [lo, hi] = [at2(2e-3), at2(0.998)];
+  if (hi > lo) return [lo, hi];
+  const [a, b] = [v[0], v[v.length - 1]];
+  return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
+}
+function coarse(m, axes) {
+  const scales = m.getSources({
+    displayRank: 3,
+    multiscaleToViewTransform: new Float32Array(3 * m.rank),
+    modelChannelDimensionIndices: []
+  })[0];
+  if (!scales?.length) return null;
+  const grids = scales.map(({ chunkSource: source, chunkToMultiscaleTransform: t }) => {
+    const r = m.rank;
+    const order = Array.from({ length: r }, (_, d) => Array.from({ length: r }, (_2, i) => i).find((i) => t[d * (r + 1) + i] !== 0) ?? d);
+    const grid = {
+      axes: order.map((i) => axes[i] ?? "rest"),
+      size: Array.from(source.spec.upperVoxelBound),
+      chunk: Array.from(source.spec.chunkDataSize)
+    };
+    const x = grid.axes.indexOf("x");
+    return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]))) };
+  });
+  const wide = ({ grid: g }) => Math.max(...g.axes.map((a, d) => a === "x" || a === "y" ? g.size[d] : 0));
+  let k = grids.length - 1;
+  while (k > 0 && wide(grids[k]) < 64) k--;
+  return { ...grids[k], factor: grids[k].pixel / grids[0].pixel };
+}
+var sources = (l) => [...l?.layer?.dataSources ?? []];
+var images = (l) => sources(l).map(
+  (d) => [...d.loadState?.subsources ?? []].find((q) => q.subsourceEntry.subsource.volume)?.subsourceEntry.subsource.volume
+);
+function sourceProblem(l) {
+  for (const d of sources(l)) if (d.loadState?.error) return d.loadState.error.message ?? "not known";
+  return null;
+}
+var openParts = (l) => images(l).filter(Boolean).length;
+async function valueWindows(l, axes, channels, o = {}) {
+  const all = images(l);
+  const parts = o.part !== void 0 ? [o.part] : spreadChunks({ axes: ["x"], size: [all.length], chunk: [1] }, 8).map((p) => p[0]);
+  const most = Math.max(1, Math.floor((o.chunks ?? 48) / parts.length));
+  const values = Array.from({ length: channels }, () => []);
+  let failed = null;
+  let read = 0;
+  await Promise.all(
+    parts.map(async (i) => {
+      const at2 = all[i] && coarse(all[i], axes[i] ?? []);
+      if (!at2) return;
+      const { source, grid } = at2;
+      const cAt = grid.axes.indexOf("c");
+      const each = cAt < 0 ? channels : grid.chunk[cAt];
+      const groups = Math.ceil(channels / each);
+      await Promise.all(
+        spreadChunks(grid, Math.max(1, Math.floor(most / groups))).flatMap(
+          (q) => Array.from({ length: groups }, async (_, k) => {
+            const p = q.map((i2, d) => d === cAt ? k : i2);
+            try {
+              const got = await source.fetchChunk(
+                Float32Array.from(p),
+                (c) => c.data ? pickValues(c.data, c.chunkDataSize, p, grid, Math.min(each, channels - k * each)) : null,
+                // null: a chunk that is not stored
+                o.signal ? { signal: o.signal } : {}
+              );
+              read++;
+              got?.forEach((v, c) => values[k * each + c].push(...v));
+            } catch (e) {
+              failed ??= e;
+            }
+          })
+        )
+      );
+    })
+  );
+  if (!read && failed) throw failed;
+  return values.map(valueWindow);
+}
+function partLoading(l, part) {
+  const m = images(l)[part];
+  const p = m && [...(l?.layer).renderLayers ?? []].find((r) => r.multiscaleSource === m)?.layerChunkProgressInfo;
+  return !!p && p.numVisibleChunksNeeded > 0 && !p.numVisibleChunksAvailable;
+}
+var SMALL_CHUNKS = 256;
+async function planeOf(l, axes, part, channels) {
+  const m = images(l)[part];
+  const at2 = m && coarse(m, axes[part] ?? []);
+  if (!m || !at2) throw new Error("the image is not open");
+  const { source, grid: g, factor } = at2;
+  const [x, y, c] = ["x", "y", "c"].map((a) => g.axes.indexOf(a));
+  const [w, h] = [g.size[x], g.size[y]];
+  const n = g.size.map((s, d) => d === x || d === y || d === c ? Math.ceil(s / g.chunk[d]) : 1);
+  if (n.reduce((a, b) => a * b, 1) > SMALL_CHUNKS) throw new Error("the image has no small version of itself");
+  const data = new Float32Array(w * h * channels);
+  let all = [[]];
+  for (const k of n) all = all.flatMap((p) => Array.from({ length: k }, (_, i) => [...p, i]));
+  await Promise.all(
+    all.map(
+      (p) => source.fetchChunk(
+        Float32Array.from(p),
+        (q) => {
+          if (!q.data) return;
+          const dims = Array.from(q.chunkDataSize);
+          const stride = dims.map((_, d) => dims.slice(0, d).reduce((a, b) => a * b, 1));
+          const [x0, y0] = [p[x] * g.chunk[x], p[y] * g.chunk[y]];
+          for (let k = 0; k < (c < 0 ? 1 : dims[c]); k++) {
+            const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k;
+            if (ch >= channels) break;
+            for (let j = 0; j < Math.min(dims[y], h - y0); j++)
+              for (let i = 0; i < Math.min(dims[x], w - x0); i++)
+                data[(ch * h + y0 + j) * w + x0 + i] = Number(q.data[i * stride[x] + j * stride[y] + (c < 0 ? 0 : k * stride[c])]);
+          }
+        },
+        {}
+      )
+    )
+  );
+  return { data, w, h, channels, factor };
 }
 
 // packages/core/src/protocol.ts
@@ -988,9 +1232,9 @@ function viewsLayout(n, layers, tall = false) {
 function imageReady(slice, isImage) {
   slice.isReady();
   const all = slice.visibleLayers;
-  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
-  if (!images.size) return false;
-  slice.visibleLayers = images;
+  const images2 = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images2.size) return false;
+  slice.visibleLayers = images2;
   try {
     return slice.isReady();
   } finally {
@@ -1087,7 +1331,11 @@ function createViewerCore(viewer) {
     } catch {
     }
   };
-  const state = () => viewer.state.toJSON();
+  const state = () => {
+    const s = viewer.state.toJSON();
+    for (const l of s.layers ?? []) if (l.type === "image") namePadding(l.source);
+    return s;
+  };
   const layers = () => cloneState(state().layers ?? []);
   let urls = null;
   disposers.push(viewer.state.changed.add(() => urls = null));
@@ -1351,15 +1599,15 @@ void main() {
   u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);
   emitGrayscale(pow(u, gamma));
 }`;
-var ZARR_URL = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
-var um = (v) => v * 1e-6;
+var ZARR_URL2 = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
+var um2 = (v) => v * 1e-6;
 var at = (a, i) => a?.[i] ?? 0;
 function ngState(ids, L0, view, exposure = null) {
   const sp = L0.sp;
   const off = L0.off;
   const name = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
   return {
-    dimensions: { t: [1, "s"], z: [um(at(sp, 0)), "m"], y: [um(at(sp, 1)), "m"], x: [um(at(sp, 2)), "m"] },
+    dimensions: { t: [1, "s"], z: [um2(at(sp, 0)), "m"], y: [um2(at(sp, 1)), "m"], x: [um2(at(sp, 2)), "m"] },
     position: [
       0,
       view.z + at(off, 0) / at(sp, 0),
@@ -1376,7 +1624,7 @@ function ngState(ids, L0, view, exposure = null) {
       {
         type: "image",
         name,
-        source: ids.length > 1 ? ids.map(ZARR_URL) : ZARR_URL(ids[0] ?? ""),
+        source: ids.length > 1 ? ids.map(ZARR_URL2) : ZARR_URL2(ids[0] ?? ""),
         tab: "rendering",
         shader: NG_SHADER,
         shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {}
@@ -1389,7 +1637,7 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
   const sp = L0.sp;
   const name = `slab (${ids.length} strips, stitched)`;
   return {
-    dimensions: { x: [um(at(sp, 2)), "m"], y: [um(at(sp, 1)), "m"], z: [um(at(sp, 0)), "m"] },
+    dimensions: { x: [um2(at(sp, 2)), "m"], y: [um2(at(sp, 1)), "m"], z: [um2(at(sp, 0)), "m"] },
     position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
     crossSectionScale: view.p / at(sp, 2),
     layout: "xy",
@@ -1429,19 +1677,26 @@ function fileShader(channels, rgb) {
     "}"
   ].join("\n");
 }
+var APART_SHADER = `#uicontrol invlerp value
+#uicontrol vec3 color color(default="#ffffff")
+void main() {
+  emitRGB(color * value());
+}`;
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
-var isFileShader = (s) => [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
+var isFileShader = (s) => [FILE_RGB_SHADER, APART_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
   (p) => squashed(p) === squashed(s)
 );
 function fileNgState(v, url, panel, windows = null) {
-  const dim = (u) => u === null ? [1, ""] : [um(u), "m"];
+  const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
+  const step = Math.min(...v.voxel.slice(v.shape === "volume" ? 0 : 1).map((u) => u ?? 1));
+  const extent = v.size.map((s, a) => s * (v.voxel[a] ?? 1) / step);
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const controls = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? ["#ff0000", "#00ff00", "#0000ff"] : CHANNEL_COLORS;
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
   if (!v.rgb && n > 1)
     v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
       if (windows) controls[`value${i}`] = range(i);
@@ -1452,14 +1707,32 @@ function fileNgState(v, url, panel, windows = null) {
     // sections shown one at a time have no third axis on screen, and no scale bar for it
     displayDimensions: v.shape === "volume" ? ["x", "y", "z"] : ["x", "y"],
     position: [nx / 2, ny / 2, v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5],
-    crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
+    // Neuroglancer's zoom counts the smallest voxel side on display
+    crossSectionScale: Math.max(extent[2] / Math.max(panel.width, 300), extent[1] / Math.max(panel.height, 300)) * 1.05,
+    // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
+    ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...extent) * 1.3 } : {},
     layout: "xy",
     showDefaultAnnotations: false,
-    layers: [
+    layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: apartName(i),
+      source: zarrLayerSource(v),
+      ...zarrPlace(v, i),
+      tab: "rendering",
+      opacity: 1,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, v.dtype === "uint16" ? 65535 : 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    })) : [
       {
         type: "image",
         name: "image",
-        source: n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
+        source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
+        // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+        ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
         tab: "rendering",
         shader: fileShader(n, v.rgb),
         ...Object.keys(controls).length ? { shaderControls: controls } : {}
@@ -1467,6 +1740,8 @@ function fileNgState(v, url, panel, windows = null) {
     ]
   };
 }
+var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 
 // packages/core/src/csp.ts
@@ -1507,10 +1782,10 @@ var WORKER = {
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
-  return Object.entries(policy).map(([directive, sources]) => {
+  return Object.entries(policy).map(([directive, sources2]) => {
     if (!/^[a-z-]+$/.test(directive)) throw new Error(`csp: bad directive name ${directive}`);
-    for (const s of sources) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
-    return [directive, ...sources].join(" ");
+    for (const s of sources2) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
+    return [directive, ...sources2].join(" ");
   }).join("; ");
 }
 function metaPolicy(policy) {
@@ -1649,6 +1924,8 @@ var STATE_LIMITS = {
   layers: 100,
   nameChars: 200,
   sourcesPerLayer: 16,
+  /** slides of one stack (OME-Zarr) */
+  slides: 500,
   urlChars: 131072,
   annotationsPerLayer: 5e4,
   /** annotations of all layers together */
@@ -2086,7 +2363,8 @@ function classifySource(url, ctx) {
   }
   if (u.hostname === DANDI_HOST && transport === "https" && (fmt === null || ZARR_FORMATS.has(fmt))) {
     const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
-    if (z && UUID.test(z[1]) && ctx.zarrIds.has(z[1]) && !u.search && !u.hash) return { kind: "zarr", id: z[1], url };
+    if (z && UUID.test(z[1]) && (ctx.zarrIds.has(z[1]) || ctx.openZarrs?.has(z[1])) && !u.search && !u.hash)
+      return { kind: "zarr", id: z[1], url };
     return { kind: "host", host: u.host, url, note: "not a DANDI zarr this site lists" };
   }
   if (isLocalNetworkHost(u.hostname) && !isLocalNetworkHost(new URL(ctx.site).hostname))
@@ -2163,14 +2441,15 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const list = l.source === void 0 ? [] : Array.isArray(l.source) ? l.source : [l.source];
-    if (list.length > limits.sourcesPerLayer) {
+    const slides = type === "image" && !!ctx.openZarrs && list.length <= limits.slides && !!zarrIdsOf(list)?.every((id) => ctx.openZarrs.has(id));
+    if (list.length > limits.sourcesPerLayer && !slides) {
       refuse(`${list.length} sources (limit ${limits.sourcesPerLayer})`);
       continue;
     }
     const why = [];
     const need = [];
     const runs = [];
-    const sources = list.map((s) => {
+    const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
       if (obj) {
         for (const k of Object.keys(obj))
@@ -2215,7 +2494,7 @@ function sanitizeState(state, ctx) {
       else continue;
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
-    if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources : sources[0];
+    if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -2354,6 +2633,7 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
 export {
+  APART_SHADER,
   AheadView,
   BUILTIN_KINDS,
   CACHE_POLICY,
@@ -2398,7 +2678,9 @@ export {
   VolumeError,
   VolumeHost,
   WORKER,
-  ZARR_URL,
+  ZARR_BASE,
+  ZARR_URL2 as ZARR_URL,
+  apartName,
   assembleLabels,
   axisIndex,
   boxVoxels,
@@ -2433,6 +2715,7 @@ export {
   headerPolicy,
   headersFor,
   identityText,
+  imageLevels,
   imageReady,
   imageSource,
   inViewerSpace,
@@ -2451,10 +2734,12 @@ export {
   lookFrom,
   metaPolicy,
   metaTags,
+  namePadding,
   newPageToken,
   ngState,
   ngStateVirtual,
   onnxTileRule,
+  openParts,
   padRange,
   parseChunkPath,
   parseFileVolumeAddress,
@@ -2462,11 +2747,15 @@ export {
   parseSlabId,
   parseVirtualPath,
   parseZarrPath,
+  partLoading,
   patchLayerSpec,
   permuteSpace,
   pickOwner,
+  pickValues,
   planeLevels,
+  planeOf,
   precisionsOf,
+  readsImage,
   refillGroups,
   registerVolumeWorker,
   registryMap,
@@ -2490,10 +2779,14 @@ export {
   slabProvider,
   slabVolumeId,
   slicePanels,
+  sourceProblem,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
+  spreadChunks,
   upsertLayer,
+  valueWindow,
+  valueWindows,
   viewKey,
   viewsLayout,
   virtualRequestOf,
@@ -2511,9 +2804,14 @@ export {
   withPageToken,
   withSlabValues,
   workerHeaders,
+  xPerPixel,
   zarrArray,
   zarrAttrs,
   zarrChunkBox,
   zarrChunkBytes,
+  zarrIdOf,
+  zarrIdsOf,
+  zarrLayerSource,
+  zarrPlace,
   zarrSourceUrl
 };

@@ -1,10 +1,10 @@
 // "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
 // images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
-import type { Collection, CollectionItem, FileRef, PlaneInfo, VolumeInfo } from '@hwseg/core';
-import { Reader, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
+import { zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
+import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { assetOf, DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -41,10 +41,14 @@ export interface OpenDataOptions {
   /** put the image on screen; resolves once it is there, null when the person stayed with the view before */
   show(image: ShownImage): Promise<unknown>;
   log(message: string, kind?: 'info' | 'error'): void;
+  /** asked when an opening starts; the answer says later whether it is still the newest one of the page (a slab, a link and a project count too) */
+  turn?(): () => boolean;
   /** asks before what the person typed is dropped; true: go on */
   ask?(why: string, what: string[]): Promise<boolean | null>;
   worker?: () => Worker;
   get?: Get;
+  /** reads the metadata of an OME-Zarr */
+  fetch?: typeof fetch;
   /** facts beside the archive (demo/open-data.json); by default read from the site */
   known?: () => Promise<unknown>;
 }
@@ -58,7 +62,30 @@ const mb = (n: number) =>
 const inputOf = (f: FileRef) => ({ name: f.name, size: f.size, url: f.url! });
 /** largest files that get a small picture: from the archive (they are loaded for it), and from the computer */
 const THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 200e6 };
+const isZarr = (f: FileRef): boolean => f.url !== undefined && zarrIdOf(f.url) !== null;
+/** files of the archive that are loaded whole: from this many bytes on the page says what it costs before it starts, and above the other it refuses */
+const WHOLE = { say: 20e6, most: 500e6 };
+const ZARR_LOADS = 'OME-Zarr loads only what is on the screen.';
+/** what loading these files of the archive costs, in words; empty when that is little */
+export function costText(files: readonly FileRef[]): string {
+  const whole = files.filter((f) => !f.local && !isZarr(f));
+  const n = whole.reduce((s, f) => s + f.size, 0);
+  if (n < WHOLE.say) return '';
+  return whole.length === 1
+    ? `This file is ${mb(n)} and is loaded as a whole. ${ZARR_LOADS}`
+    : `These ${whole.length} files are ${mb(n)} together. Each is loaded as a whole when it is shown. ${ZARR_LOADS}`;
+}
+function refuseTooLarge(files: readonly FileRef[]): void {
+  const large = files.find((f) => !isZarr(f) && f.size > WHOLE.most);
+  if (large)
+    throw new ReadError(
+      `${large.name} is ${mb(large.size)}. TIFF, PNG and JPEG images are loaded as a whole, and more than ${mb(WHOLE.most)} is too much for ` +
+        `a normal laptop. ${ZARR_LOADS}`,
+    );
+}
 type Item = CollectionItem & { size?: number };
+/** an opened image, as the dialog uses it */
+type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'>;
 
 /** The answers of the panel about an image. */
 export interface Said {
@@ -74,7 +101,17 @@ export function installOpenData(o: OpenDataOptions) {
   const reader = new Reader(start);
   const thumbs = new Reader(start); // its own worker: a large image being opened does not hold up the list
   const checker = new Reader(start);
-  let handle: ImageHandle | null = null;
+  let handle: Opened | null = null;
+  const zarrJson = archiveJson(o.fetch);
+  /** opens the files of the archive: images are read here, OME-Zarrs by the viewer (only their metadata are read here) */
+  async function openFiles(files: FileRef[], options: ImageSpec['options'] = {}): Promise<Opened> {
+    const zarrs = files.filter(isZarr).length;
+    refuseTooLarge(files);
+    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot stand in one stack: open them apart');
+    const z = await openOmeZarrs(files, zarrJson);
+    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {} };
+  }
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
     .then(readKnown)
@@ -138,8 +175,10 @@ export function installOpenData(o: OpenDataOptions) {
       im.close();
     }
   }
-  const thumbnail = (i: DandiItem, px: number, signal?: AbortSignal) =>
-    picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  const thumbnail = async (i: DandiItem, px: number, signal?: AbortSignal) => {
+    if (i.kind === 'zarr') throw new Error('OME-Zarr images have no small picture yet');
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  };
   let checking: (text: string) => void = () => {};
   const tools = {
     fingerprint: (f: File) => checker.fingerprint(f),
@@ -317,7 +356,7 @@ export function installOpenData(o: OpenDataOptions) {
           (info.license ? `. License: ${info.license}` : ''),
       );
       if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG or JPEG images${c.under ? ` in ${c.under}` : ''}. OME-Zarr and NIfTI come later.`, true);
+        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
     }
@@ -677,11 +716,13 @@ export function installOpenData(o: OpenDataOptions) {
 
   // ------------------------------------------------------------ what the files say, and what the person is asked
   /** reads the headers of the picked images, asks what is missing, and shows the image */
-  async function examine(list: readonly CollectionItem[]) {
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true)) {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
-    checking = (t) => !mine.signal.aborted && tell(t);
+    // what the person opened in the meantime stays: an image that comes late is dropped
+    const late = () => mine.signal.aborted || !newest();
+    checking = (t) => !late() && tell(t);
     tell(list.length > 1 ? `Reading the headers of ${list.length} files…` : `Reading ${list[0]!.name}…`);
     try {
       const c = collection;
@@ -692,10 +733,15 @@ export function installOpenData(o: OpenDataOptions) {
             planes: [],
             voxel: [null, null, null] as VolumeInfo['voxel'],
           };
-      if (mine.signal.aborted) return;
+      if (late()) return;
       const local = 'local' in r ? r.local : undefined;
-      const im = await reader.open(local ? [...local] : r.files.map(inputOf), { known: r.files });
-      if (mine.signal.aborted) return im.close();
+      if (!local) refuseTooLarge(r.files);
+      const cost = local ? '' : costText(r.files);
+      if (cost && !(await agreed(cost))) return tell('');
+      if (late()) return;
+      if (cost) tell('Loading…');
+      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      if (late()) return im.close();
       const { voxel: v } = im.info;
       // the file itself first, then its side file
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
@@ -729,28 +775,31 @@ export function installOpenData(o: OpenDataOptions) {
       const info = describe(im.info, { voxel, planes });
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = 'thickness' in r ? r.thickness : undefined;
+      const sized = (voxel[1] !== null && voxel[2] !== null) || (!!info.planes?.length && info.planes.every((p) => p.pixel !== undefined));
+      // slides that say their pixel size open at once, as separate sections: the distance between them can be given later
+      const slides = !!info.zarr && info.shape === 'sections';
       const complete =
-        voxel[1] !== null &&
-        voxel[2] !== null &&
-        (info.size[0] === 1 || (voxel[0] !== null && !im.opened.shapeUnknown)) &&
+        sized &&
+        (info.size[0] === 1 || slides || (voxel[1] !== null && voxel[2] !== null && voxel[0] !== null && !im.opened.shapeUnknown)) &&
         !im.opened.series &&
         !im.opened.times;
       handle?.close();
       handle = im;
       if (c) madeOf.set(info.id, { list: listKey, ids: list.map((i) => i.id) });
-      if (complete) return void (await put(info, r.files, local));
+      if (complete) return void (await put(info, r.files, local, late));
       tell('');
       ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
-        await put(describe(info, answer), r.files, local);
+        await put(describe(info, answer), r.files, local, late);
       });
     } catch (e) {
       const c = collection;
-      if (!mine.signal.aborted) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
+      if (!late()) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[]) {
+  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    if (late()) return;
     dlg.close();
     await o.show({ info, files, windows, ...(local ? { local } : {}) });
   }
@@ -764,6 +813,28 @@ export function installOpenData(o: OpenDataOptions) {
     const a = answered;
     answered = null;
     a?.(null);
+  }
+  /** says what the images cost to load; true: go on */
+  function agreed(cost: string): Promise<boolean> {
+    return new Promise((res) => {
+      tell('');
+      const ok = h('button', { type: 'button', id: 'od-load', className: 'od-primary' }, 'Load');
+      ok.onclick = () => {
+        answered = null;
+        leaveAbout();
+        res(true);
+      };
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h('p', { id: 'od-cost' }, cost),
+        h('div', { className: 'od-row' }, ok, h('button', { type: 'button', id: 'od-back', onclick: () => leaveAbout() }, 'Back')),
+      );
+      dlg.classList.add('od-asking');
+      about.hidden = false;
+      answered = () => res(false);
+      if (!dlg.open) dlg.showModal();
+      ok.focus();
+    });
   }
   /** The panel about an image: the pixel size first. `known`: what the panel is filled with. */
   function ask(
@@ -918,7 +989,7 @@ export function installOpenData(o: OpenDataOptions) {
   }
 
   async function shownFrom(s: ImageSpec, files: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
-    const im = await reader.open(local ? [...local] : files.map(inputOf), { ...s.options, known: files });
+    const im: Opened = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
     if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
@@ -1061,6 +1132,30 @@ export function installOpenData(o: OpenDataOptions) {
         const p = info.planes?.[from.ids.length === info.size[0] ? z : 0];
         if (f.section === p?.section && f.contrast === p?.contrast && f.position === p?.position) unkept.delete(id);
       });
+    },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about each.
+     * The dialog appears only when something is missing or fails. When something else is opened before the images are there, that stays.
+     */
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+      const a = assets[0];
+      const newest = o.turn?.() ?? (() => true);
+      if (!a || !(await mayReplace())) return;
+      const mine = begin();
+      const late = () => mine.signal.aborted || !newest();
+      try {
+        const own = await Promise.all(assets.map(async (x) => (await assetOf(x.asset, get)).item));
+        const one = a.dandiset && assets.every((x) => x.dandiset === a.dandiset && x.version === a.version);
+        if (one) collection = new DandiCollection(await dandisetInfo(a.dandiset, a.version || undefined, get), '', get, thumbnail);
+        if (late()) return;
+        own.forEach((i, k) => facts[k] && said.set(i.id, facts[k]));
+        await examine(own, newest);
+      } catch (e) {
+        if (late()) return;
+        tell(String((e as Error).message ?? e), true);
+      }
+      if (!newest()) return;
+      if (say.className === 'od-bad' || !about.hidden) if (!dlg.open) dlg.showModal();
     },
     /** for tests: the readers' answers without the dialog */
     examine,

@@ -1,0 +1,243 @@
+// The metadata of OME-Zarrs (issue #242): what each version states about axes, sizes and places, and what is refused. The values, and that
+// Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
+import { describe, expect, it } from 'vitest';
+import { fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
+import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson } from '../src/omezarr.js';
+
+const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
+const URL_ = (c: string) => `https://dandiarchive.s3.amazonaws.com/zarr/${ID(c)}/`;
+type Json = Record<string, unknown>;
+const space = (name: string, unit?: string) => ({ name, type: 'space', ...(unit ? { unit } : {}) });
+const um = (...n: string[]) => n.map((x) => space(x, 'micrometer'));
+const scale = (...s: number[]) => ({ type: 'scale', scale: s });
+const move = (...t: number[]) => ({ type: 'translation', translation: t });
+const arr3 = (shape: number[], o: Json = {}) => ({
+  zarr_format: 3,
+  node_type: 'array',
+  shape,
+  data_type: 'uint16',
+  chunk_grid: { name: 'regular', configuration: { chunk_shape: shape } },
+  codecs: [{ name: 'bytes' }, { name: 'zstd' }],
+  ...o,
+});
+const arr2 = (shape: number[], o: Json = {}) => ({
+  zarr_format: 2,
+  shape,
+  chunks: shape,
+  dtype: '<u2',
+  compressor: { id: 'blosc' },
+  filters: null,
+  ...o,
+});
+const v3 = (ms: Json, arrays: Json[], version = '0.5', ome: Json = {}): Json => ({
+  'zarr.json': { zarr_format: 3, node_type: 'group', attributes: { ome: { version, multiscales: [ms], ...ome } } },
+  ...Object.fromEntries(arrays.map((a, i) => [`${i}/zarr.json`, a])),
+});
+const sets = (...t: unknown[][]) => t.map((coordinateTransformations, i) => ({ path: String(i), coordinateTransformations }));
+/** answers for several stores, by the letter of their id */
+const from =
+  (stores: Record<string, Json>): GetJson =>
+  async (url) => {
+    for (const [c, s] of Object.entries(stores)) if (url.startsWith(URL_(c))) return s[url.slice(URL_(c).length)] ?? null;
+    return null;
+  };
+const read = (s: Json) => readOmeZarr({ name: 'x.ome.zarr', url: URL_('a') }, from({ a: s }));
+const file = (c: string, name = `${c}.ome.zarr`): FileRef => ({ name, size: 10, digest: `dandi-zarr:${c.repeat(32)}-1--10`, url: URL_(c) });
+
+describe('volumes', () => {
+  it('0.5: sizes in micrometers, levels whose factor is not whole, and the place of the first voxel', async () => {
+    const r = await read(
+      v3(
+        {
+          axes: um('z', 'y', 'x'),
+          datasets: sets([scale(7.888, 7.888, 7.888), move(0, 0, 0)], [scale(15.776, 15.7737, 15.7737), move(3.944, 3.94287, 3.94287)]),
+        },
+        [arr3([7526, 6985, 6985]), arr3([3763, 3493, 3493])],
+      ),
+    );
+    expect(r).toMatchObject({
+      size: [7526, 6985, 6985],
+      voxel: [7.888, 7.888, 7.888],
+      dtype: 'uint16',
+      notes: [],
+      rgb: false,
+      apart: false,
+    });
+    expect(r.part.levels[1]!.factor[0]).toBeCloseTo(2, 9);
+    expect(r.part.levels[1]!.factor[2]).toBeCloseTo(1.999709, 5);
+    // voxel 0 has its middle at 0 in the file: its corner is half a voxel before
+    expect(r.part.shift).toEqual([0.5, 0.5, 0.5]);
+    const half = await read(v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(2, 2, 2), move(1, 1, 5)]) }, [arr3([9, 9, 9])]));
+    expect(half.part.shift).toEqual([0, 0, -2]);
+  });
+  it('0.6: a sequence into a named system, five axes, floats, millimeters', async () => {
+    const step = (s: number, t: number) => [
+      {
+        type: 'sequence',
+        input: { path: '0' },
+        output: { name: 'physical' },
+        transformations: [scale(1, 1, s, s, s), move(0, 0, t, t, t)],
+      },
+    ];
+    const r = await read(
+      v3(
+        {
+          coordinateSystems: [
+            {
+              name: 'physical',
+              axes: [
+                { name: 't', type: 'time', unit: 'second' },
+                { name: 'c', type: 'channel' },
+                ...['z', 'y', 'x'].map((n) => space(n, 'millimeter')),
+              ],
+            },
+          ],
+          datasets: sets(step(0.12, -94), step(0.24, -93.94)),
+        },
+        [arr3([1, 1, 40, 30, 20], { data_type: 'float32' }), arr3([1, 1, 20, 15, 10], { data_type: 'float32' })],
+        '0.6',
+      ),
+    );
+    expect(r).toMatchObject({ size: [40, 30, 20], voxel: [120, 120, 120], dtype: 'float32', notes: [], channels: [{ name: 'gray' }] });
+    expect(r.part).toMatchObject({
+      names: ['t', "c'", 'z', 'y', 'x'],
+      axes: ['rest', 'rest', 'z', 'y', 'x'],
+      shift: [0.5, 0.5, 0.5, 0.5, 0.5],
+    });
+  });
+  it('0.6: an image turned in space is shown along its own rows, with the size of its own voxels', async () => {
+    const affine = { type: 'affine', input: { path: '0' }, output: { name: 'p' }, affine: [[0, 0, 3, 1], [0, 2, 0, 1], [-1, 0, 0, 1]] }; // prettier-ignore
+    const r = await read(
+      v3({ coordinateSystems: [{ name: 'p', axes: um('z', 'y', 'x') }], datasets: sets([affine]) }, [arr3([5, 6, 7])], '0.6'),
+    );
+    expect(r.part.axes).toEqual(['x', 'y', 'z']);
+    expect(r.voxel).toEqual([3, 2, 1]);
+    expect(r.size).toEqual([7, 6, 5]);
+    expect(r.notes.join()).toMatch(/turned in space/);
+  });
+  it('0.4 in Zarr v2, x first, another scale for all levels', async () => {
+    const r = await read({
+      '.zattrs': {
+        multiscales: [
+          {
+            version: '0.4',
+            axes: um('x', 'y', 'z'),
+            datasets: sets([scale(1, 1, 2)], [scale(2, 2, 4)]),
+            coordinateTransformations: [scale(3, 3, 3)],
+          },
+        ],
+      },
+      '0/.zarray': arr2([30, 20, 10]),
+      '1/.zarray': arr2([15, 10, 5]),
+    });
+    expect(r).toMatchObject({ format: 'OME-Zarr 0.4 (Zarr v2)', size: [10, 20, 30], voxel: [6, 3, 3], notes: [] });
+    expect(r.part.axes).toEqual(['x', 'y', 'z']);
+  });
+});
+
+describe('what cannot be opened says why', () => {
+  const ok = (a: Json = {}, ms: Json = {}, version = '0.5') =>
+    v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]), ...ms }, [arr3([4, 5, 6], a)], version);
+  it.each([
+    ['nothing there', {}, /no Zarr metadata/],
+    ['values of 64 bits', ok({ data_type: 'float64' }), /stored as float64/],
+    ['a codec', ok({ codecs: [{ name: 'bytes' }, { name: 'zfpy' }] }), /compressed with "zfpy"/],
+    [
+      'a codec in a shard',
+      ok({ codecs: [{ name: 'sharding_indexed', configuration: { chunk_shape: [4, 5, 6], codecs: [{ name: 'lz77' }] } }] }),
+      /"lz77"/,
+    ],
+    ['a version', ok({}, {}, '0.9'), /OME-Zarr 0\.9/],
+    ['a unit', ok({}, { axes: [space('z', 'cubit'), ...um('y', 'x')] }), /"cubit"/],
+    ['a scale of 0', ok({}, { datasets: sets([scale(1, 0, 1)]) }), /above 0/],
+    ['no axes', ok({}, { axes: undefined }), /does not name its axes/],
+    ['a path outside', ok({}, { datasets: [{ path: '../../x', coordinateTransformations: [scale(1, 1, 1)] }] }), /path of a level/],
+    ['a size', ok({ shape: [4, 5, 1e12] }), /too large/],
+    ['a size that is no number', ok({ shape: [4, 5, '6'] }), /no size/],
+    [
+      'the wrong order',
+      v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(2, 2, 2)], [scale(1, 1, 1)]) }, [arr3([4, 4, 4]), arr3([8, 8, 8])]),
+      /not the finest/,
+    ],
+    ['a plate', { 'zarr.json': { attributes: { ome: { version: '0.5', plate: {} } } } }, /plate of wells/],
+  ])('%s', async (_, store, why) => {
+    await expect(read(store as Json)).rejects.toThrow(why);
+    await expect(read(store as Json)).rejects.toThrow(/^x\.ome\.zarr: /);
+  });
+  it('only the archive is read', async () => {
+    await expect(readOmeZarr({ name: 'x', url: 'https://example.org/x.zarr/' }, async () => ({}))).rejects.toThrow(/DANDI archive/);
+    const asked: string[] = [];
+    const get = archiveJson(async (u) => (asked.push(String(u)), new Response('{"a":1}')), []);
+    await expect(get('https://example.org/zarr.json')).rejects.toThrow(/DANDI archive/);
+    await expect(get(`${URL_('a')}../../x/zarr.json`)).rejects.toThrow(/DANDI archive/);
+    expect(await get(`${URL_('a')}0/zarr.json`)).toEqual({ a: 1 });
+    expect(asked).toEqual([`${URL_('a')}0/zarr.json`]);
+    expect(await archiveJson(async () => new Response('', { status: 404 }), [])(`${URL_('a')}zarr.json`)).toBeNull();
+    await expect(archiveJson(async () => new Response('', { status: 503 }), [])(`${URL_('a')}zarr.json`)).rejects.toThrow(
+      /did not answer \(HTTP 503\)/,
+    );
+    await expect(archiveJson(async () => new Response('{', { status: 200 }), [])(`${URL_('a')}zarr.json`)).rejects.toThrow(/damaged/);
+  });
+});
+
+describe('slides', () => {
+  const C = { name: 'c', type: 'channel' };
+  const slide = (h: number, w: number, px: number, chunk = 3, o: Json = {}) =>
+    v3({ axes: [C, ...um('y', 'x')], datasets: sets([scale(1, px, px)]) }, [
+      arr3([3, h, w], {
+        data_type: 'uint8',
+        chunk_grid: { name: 'regular', configuration: { chunk_shape: [chunk, 64, 64] } },
+        codecs: [{ name: 'jpegxl' }],
+        ...o,
+      }),
+    ]);
+  it('one: a plane in color, one voxel thick', async () => {
+    const { opened } = await openOmeZarrs([file('a')], from({ a: slide(480, 640, 0.5) }));
+    expect(opened.info).toMatchObject({ shape: 'plane', rgb: true, size: [1, 480, 640], voxel: [null, 0.5, 0.5] });
+    const s = zarrLayerSource(opened.info) as { transform: Record<string, unknown> };
+    expect(s.transform.sourceRank).toBe(3);
+    expect(Object.keys(s.transform.outputDimensions as object)).toEqual(['c^', 'y', 'x', 'z']);
+    expect(s.transform.outputDimensions).toMatchObject({ x: [0.5e-6, 'm'], z: [1, ''] });
+  });
+  it('several: a plane each, with their own sizes when they differ', async () => {
+    const get = from({ a: slide(480, 640, 0.5), b: slide(240, 320, 1) });
+    const { opened, levels } = await openOmeZarrs([file('a'), file('b')], get);
+    expect(opened.info).toMatchObject({
+      shape: 'sections',
+      size: [2, 480, 640],
+      voxel: [null, null, null],
+      planes: [
+        { pixel: 0.5, size: [480, 640] },
+        { pixel: 1, size: [240, 320] },
+      ],
+    });
+    expect(levels[0]!.factor).toEqual([1, 1, 1]);
+    const s = zarrLayerSource(opened.info) as unknown as { transform: { matrix: number[][] } }[];
+    expect(s.map((q) => q.transform.matrix[3]![4])).toEqual([0, 1]);
+    // the same files in another order are another image; the same again is the same
+    const again = async (f: FileRef[]) => (await openOmeZarrs(f, get)).opened.info.id;
+    expect(await again([file('a'), file('b')])).toBe(opened.info.id);
+    expect(await again([file('b'), file('a')])).not.toBe(opened.info.id);
+    expect(opened.info.id).toMatch(/^f[0-9a-f]{64}$/);
+  });
+  it('channels apart: a layer each, at its channel', async () => {
+    const { opened } = await openOmeZarrs([file('a')], from({ a: slide(480, 640, 0.5, 1) }));
+    expect(opened.info).toMatchObject({ rgb: true, apart: true });
+    const st = fileNgState(opened.info, '', { width: 900, height: 700 });
+    expect(st.layers.map((l) => (l as { localPosition?: number[] }).localPosition)).toEqual([[0.5], [1.5], [2.5]]);
+    expect(st.layers.map((l) => (l.shaderControls as { color: string }).color)).toEqual(['#ff0000', '#00ff00', '#0000ff']);
+  });
+  it('what does not fit together is refused', async () => {
+    const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
+    await expect(openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: block }))).rejects.toThrow(
+      /b\.ome\.zarr is a volume of 40 planes/,
+    );
+    await expect(
+      openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: slide(4, 5, 1, 3, { data_type: 'uint16' }) })),
+    ).rejects.toThrow(/uint16, of the other uint8/);
+  });
+  it('levels of one image are those of its file', async () => {
+    const { opened } = await openOmeZarrs([file('a')], from({ a: slide(480, 640, 0.5) }));
+    expect(imageLevels(opened.info)).toEqual([{ shape: [1, 480, 640], factor: [1, 1, 1], sp: [1, 0.5, 0.5] }]);
+  });
+});

@@ -21,7 +21,7 @@
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt, rescaleLabels } from './trace.js';
-import { levelFactor } from './core.js';
+import { levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -97,7 +97,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function ensureGrid() {
     const j = core.state(), src = imageSource(j);
     if (grid) { if (grid.asset !== src.ids.join('+')) throw new Error('these labels belong to another volume: clear them (or reload the page) first'); return grid; }
-    const d = j.dimensions || {}, s = await openSource(src), umPerPx = (j.crossSectionScale || 1) * (d.x && d.x[1] === '' ? 1 : ((d.x && d.x[0]) || 1e-6) * 1e6);   // an axis without a unit counts pixels
+    const d = j.dimensions || {}, s = await openSource(src), umPerPx = (s.z.file ? xPerPixel(j) : j.crossSectionScale || 1) * (d.x && d.x[1] === '' ? 1 : ((d.x && d.x[0]) || 1e-6) * 1e6);   // an axis without a unit counts pixels
     
     let lv = 0; for (let l = 0; l <= s.z.top; l++) if (s.z.levels[l].sp[2] <= umPerPx) lv = l;      // about one voxel per screen pixel, as ng.read() picks
     grid = await makeGrid(lv, src); return grid;

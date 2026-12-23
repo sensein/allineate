@@ -1,0 +1,478 @@
+// The metadata of an OME-Zarr (issue #242): 0.4 in Zarr v2, 0.5 and 0.6 in Zarr v3. Neuroglancer reads the values, so this gives only the
+// description of the image and where each level lies (core/zarrimage.ts). It follows Neuroglancer's reading of the same files at the
+// pinned commit (src/datasource/zarr/ome.ts): a file it would refuse is refused here in words. Everything in the files is untrusted:
+// numbers are checked, names are cut. `get` is injected, so tests need no network.
+import {
+  identityText,
+  zarrIdOf,
+  type DataType,
+  type FileRef,
+  type PlaneInfo,
+  type VolumeInfo,
+  type VolumeLevel,
+  imageLevels,
+  type ZarrAxis,
+  type ZarrPart,
+} from '@hwseg/core';
+import type { OpenedInfo } from './image.js';
+import { UNEVEN } from './planes.js';
+import { READ_LIMITS, ReadError } from './types.js';
+
+/** JSON at an address, or null when there is nothing */
+export type GetJson = (url: string) => Promise<unknown>;
+type Obj = Record<string, unknown>;
+const obj = (x: unknown): Obj => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Obj) : {});
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+const text = (x: unknown, n = 80): string => (typeof x === 'string' ? x.slice(0, n) : '');
+const numbers = (x: unknown, n: number): number[] | null =>
+  Array.isArray(x) && x.length === n && x.every((v) => typeof v === 'number' && Number.isFinite(v)) ? (x as number[]) : null;
+
+export const ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500 } as const;
+const VERSIONS = { 2: ['0.4', '0.5-dev'], 3: ['0.4', '0.5-dev', '0.5', '0.6.dev1', '0.6.dev3', '0.6'] } as const;
+
+const PREFIX: [string, number][] = [
+  ['yotta', 24], ['zetta', 21], ['exa', 18], ['peta', 15], ['tera', 12], ['giga', 9], ['mega', 6], ['kilo', 3], ['hecto', 2], ['deca', 1],
+  ['', 0], ['deci', -1], ['centi', -2], ['milli', -3], ['micro', -6], ['nano', -9], ['pico', -12], ['femto', -15], ['atto', -18],
+  ['zepto', -21], ['yocto', -24],
+]; // prettier-ignore
+/** um per unit of length */
+const UM = new Map<string, number>([
+  ...PREFIX.map(([p, e]): [string, number] => [`${p}meter`, 10 ** (e + 6)]),
+  ['angstrom', 1e-4],
+  ['inch', 25400],
+  ['foot', 304800],
+  ['yard', 914400],
+]);
+
+// ---- small matrices: rows of n + 1 numbers, the last one the shift
+type Matrix = number[][];
+const eye = (n: number): Matrix => Array.from({ length: n }, (_, i) => Array.from({ length: n + 1 }, (_, j) => +(i === j)));
+/** first `b`, then `a` */
+const after = (a: Matrix, b: Matrix): Matrix =>
+  a.map((r) => {
+    const n = r.length - 1;
+    return Array.from({ length: n + 1 }, (_, j) => r.slice(0, n).reduce((s, v, k) => s + v * b[k]![j]!, j === n ? r[n]! : 0));
+  });
+
+function transform(x: unknown, n: number, bad: (why: string) => never, inner = false): Matrix {
+  const t = obj(x);
+  const m = eye(n);
+  switch (t.type) {
+    case 'identity':
+      return m;
+    case 'scale': {
+      const v = numbers(t.scale, n);
+      if (!v || v.some((s) => !(s > 0))) return bad('a scale is not a list of numbers above 0');
+      v.forEach((s, i) => (m[i]![i] = s));
+      return m;
+    }
+    case 'translation': {
+      const v = numbers(t.translation, n) ?? bad('a translation is not a list of numbers');
+      v.forEach((s, i) => (m[i]![n] = s));
+      return m;
+    }
+    case 'rotation':
+    case 'affine': {
+      const wide = t.type === 'affine' ? n + 1 : n;
+      const rows = list(t[t.type]).map((r) => numbers(r, wide));
+      if (rows.length !== n || rows.some((r) => !r)) return bad(`its ${t.type} is not a matrix`);
+      return rows.map((r) => (wide === n ? [...r!, 0] : r!));
+    }
+    case 'mapAxis': {
+      const v = numbers(t.mapAxis, n);
+      if (!v || new Set(v).size !== n || v.some((i) => !Number.isInteger(i) || i < 0 || i >= n))
+        return bad('its order of axes is not clear');
+      return v.map((k) => eye(n)[k]!);
+    }
+    case 'sequence':
+      if (inner) return bad('a sequence of transforms stands in another one');
+      return transforms(t.transformations, n, bad, true);
+    default:
+      return bad(`it uses the transform "${text(t.type, 40) || 'without a type'}"`);
+  }
+}
+const transforms = (x: unknown, n: number, bad: (why: string) => never, inner = false): Matrix =>
+  list(x).reduce<Matrix>((m, t) => after(transform(t, n, bad, inner), m), eye(n));
+
+interface AxisInfo {
+  name: string;
+  kind: ZarrAxis;
+  /** um per unit; null: no unit */
+  um: number | null;
+  viewer: string;
+}
+function readAxes(x: unknown, bad: (why: string) => never): AxisInfo[] {
+  const all = list(x).map((q) => ({ name: text(obj(q).name), type: text(obj(q).type), unit: obj(q).unit }));
+  if (!all.length || all.length > ZARR_LIMITS.rank) return bad('it does not name its axes');
+  if (new Set(all.map((a) => a.name)).size !== all.length || all.some((a) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(a.name)))
+    return bad('its axes have names this page cannot use');
+  const space = all.filter((a) => a.type === 'space' || (!a.type && /^[xyz]$/i.test(a.name)));
+  if (space.length < 2 || space.length > 3) return bad(`it has ${space.length} axes in space, not 2 or 3`);
+  // by name; axes with other names stand in the usual order: the last one across, the one before it down
+  const named = space.every((a) => /^[xyz]$/i.test(a.name)) && space.some((a) => /x/i.test(a.name)) && space.some((a) => /y/i.test(a.name));
+  const kinds = (['z', 'y', 'x'] as const).slice(3 - space.length);
+  const channel = all.find((a) => a.type === 'channel') ?? all.find((a) => !a.type && /^c$/i.test(a.name));
+  return all.map((a) => {
+    const i = space.indexOf(a);
+    const kind: ZarrAxis = i >= 0 ? (named ? (a.name.toLowerCase() as 'x' | 'y' | 'z') : kinds[i]!) : a === channel ? 'c' : 'rest';
+    let um: number | null = null;
+    if (i >= 0 && a.unit !== undefined && a.unit !== null) {
+      um = UM.get(String(a.unit)) ?? null;
+      if (um === null) return bad(`it gives sizes in "${text(a.unit, 30)}", which the viewer does not know`);
+    }
+    return { name: a.name, kind, um, viewer: a.type === 'channel' ? `${a.name}'` : a.name };
+  });
+}
+
+// ---- the arrays
+const TYPES: Record<string, DataType> = {
+  u1: 'uint8',
+  i1: 'int8',
+  u2: 'uint16',
+  i2: 'int16',
+  u4: 'uint32',
+  i4: 'int32',
+  u8: 'uint64',
+  f4: 'float32',
+};
+const V2_NAMES: Record<string, string> = { b1: 'bool', i8: 'int64', f8: 'float64', f2: 'float16', c8: 'complex64' };
+const CODECS = ['bytes', 'blosc', 'gzip', 'zstd', 'crc32c', 'transpose', 'sharding_indexed', 'jpegxl', 'imagecodecs_jpegxl'];
+const COMPRESSORS = ['blosc', 'gzip', 'zlib', 'zstd'];
+interface ArrayInfo {
+  shape: number[];
+  /** the part that is read at once */
+  chunk: number[];
+  dtype: DataType;
+}
+function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
+  const a = obj(x);
+  const bad = (why: string): never => {
+    throw new ReadError(`${name}: ${why}`);
+  };
+  const shape = list(a.shape) as number[];
+  if (!shape.length || shape.length > ZARR_LIMITS.rank || !shape.every((n) => Number.isSafeInteger(n) && n > 0))
+    return bad('a level has no size');
+  if (shape.some((n) => n > ZARR_LIMITS.size)) return bad(`a level is ${Math.max(...shape)} pixels long: too large for this page`);
+  const stored = (type: string): never =>
+    bad(
+      `its values are stored as ${type || 'a type this page does not know'}; the viewer shows whole numbers of 8, 16 and 32 bits and 32-bit floats`,
+    );
+  let chunk: unknown;
+  let dtype: DataType;
+  if (v === 2) {
+    const t = text(a.dtype, 20).replace(/^[<>|=]/, '');
+    dtype = TYPES[t] ?? stored(V2_NAMES[t] ?? t);
+    chunk = a.chunks;
+    const c = a.compressor === null || a.compressor === undefined ? null : text(obj(a.compressor).id, 40);
+    if (c !== null && !COMPRESSORS.includes(c)) return bad(`it is compressed with "${c}", which this page cannot read`);
+    if (list(a.filters).length) return bad(`it uses the filter "${text(obj(list(a.filters)[0]).id, 40)}", which this page cannot read`);
+  } else {
+    const t = text(a.data_type, 40);
+    dtype = Object.values(TYPES).find((d) => d === t) ?? stored(t);
+    const grid = obj(a.chunk_grid);
+    if (grid.name !== 'regular') return bad('its parts have different sizes, which this page cannot read');
+    chunk = obj(grid.configuration).chunk_shape;
+    const look = (codecs: unknown): void => {
+      for (const c of list(codecs)) {
+        const q = typeof c === 'string' ? { name: c } : obj(c);
+        const id = text(q.name, 60);
+        if (!CODECS.includes(id)) return bad(`it is compressed with "${id}", which this page cannot read`);
+        if (id === 'sharding_indexed') {
+          chunk = obj(obj(c).configuration).chunk_shape;
+          look(obj(obj(c).configuration).codecs);
+        }
+      }
+    };
+    look(a.codecs);
+  }
+  const parts = numbers(chunk, shape.length);
+  if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad('the size of its parts is not clear');
+  return { shape, chunk: parts, dtype };
+}
+
+const COLOR = ['ff0000', '00ff00', '0000ff'];
+type One = Pick<VolumeInfo, 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | 'voxel' | 'notes'> & {
+  part: ZarrPart;
+  apart: boolean;
+  window: ([number, number] | null)[];
+};
+
+/** One OME-Zarr, from its metadata. */
+export async function readOmeZarr(ref: { name: string; url: string }, get: GetJson): Promise<One> {
+  const { name } = ref;
+  const bad = (why: string): never => {
+    throw new ReadError(`${name}: ${why}`);
+  };
+  const zarr = zarrIdOf(ref.url);
+  if (!zarr) return bad('only OME-Zarrs of the DANDI archive are read');
+  const notes: string[] = [];
+  /** the attributes of a group, and the version of Zarr */
+  const group = async (url: string): Promise<{ v: 2 | 3; attrs: Obj; array: boolean } | null> => {
+    const [three, attrs, two] = await Promise.all(['zarr.json', '.zattrs', '.zarray'].map((f) => get(url + f)));
+    if (three && attrs) return bad('it holds the metadata of Zarr v2 and of v3, and the viewer does not choose between them');
+    if (three) return { v: 3, attrs: obj(obj(three).attributes), array: obj(three).node_type === 'array' };
+    return attrs || two ? { v: 2, attrs: obj(attrs), array: !!two } : null;
+  };
+  let url = ref.url.endsWith('/') ? ref.url : `${ref.url}/`;
+  let root = await group(url);
+  if (!root) return bad('it has no Zarr metadata at its top');
+  let ome = obj(root.attrs.ome ?? root.attrs);
+  if (ome.plate) return bad('it is a plate of wells, which this page cannot open yet');
+  if (!list(ome.multiscales).length && (root.attrs['bioformats2raw.layout'] ?? ome['bioformats2raw.layout']) !== undefined) {
+    url += '0/';
+    root = (await group(url)) ?? bad('its first image is missing');
+    ome = obj(root.attrs.ome ?? root.attrs);
+    notes.push('The file can hold several images: the first one is shown.');
+  }
+  const { v } = root;
+  const many = list(ome.multiscales);
+  const ms = obj(many[0]);
+  if (!many.length)
+    return bad(
+      root.array
+        ? 'it is a plain Zarr array: it does not say what its axes are or how large a pixel is'
+        : 'it is a Zarr, but not an OME-Zarr image',
+    );
+  if (many.length > 1) notes.push(`The file holds ${many.length} images: the first one is shown.`);
+  const version = text(ome.version ?? ms.version, 20);
+  if (!(VERSIONS[v] as readonly string[]).includes(version))
+    return bad(
+      version
+        ? `it is OME-Zarr ${version} in Zarr v${v}, which the viewer does not read (0.4, 0.5 and 0.6 are)`
+        : 'it does not say which version of OME-Zarr it is',
+    );
+
+  // the axes, and what stands after the transform of each level
+  const old = ['0.4', '0.5-dev', '0.5'].includes(version);
+  const systems = list(ms.coordinateSystems).map(obj);
+  const sets = list(ms.datasets).map(obj);
+  if (!sets.length || sets.length > ZARR_LIMITS.levels)
+    return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
+  const nameOf = (x: unknown): string => (typeof x === 'string' ? x : text(obj(x).name));
+  let then: unknown = ms.coordinateTransformations;
+  let axesJson: unknown = ms.axes;
+  if (systems.length) {
+    const own = nameOf(obj(list(sets[0]!.coordinateTransformations)[0]).output);
+    const next = list(then)
+      .map(obj)
+      .find((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes('labels'));
+    then = next ? [next] : [];
+    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad('its coordinate system is not described')).axes;
+  }
+  const stated = readAxes(axesJson, bad);
+  const n = stated.length;
+  const last = transforms(then, n, bad);
+  const arrays = await Promise.all(
+    sets.map(async (d) => {
+      const path = text(d.path, 200);
+      if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split('/').some((p) => /^\.+$/.test(p)))
+        return bad('the path of a level is not clear');
+      const a = (await get(`${url}${path}/${v === 3 ? 'zarr.json' : '.zarray'}`)) ?? bad(`its level ${path} is missing`);
+      return { ...readArray(a, v, name), m: after(last, transforms(d.coordinateTransformations, n, bad)) };
+    }),
+  );
+  const top = arrays[0]!;
+  if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
+  if (arrays.some((a) => a.dtype !== top.dtype)) return bad('its levels do not have the same type of values');
+
+  // which axis of space each dimension of the array runs along (a file can turn or reorder them)
+  const col = (m: Matrix, j: number) => m.map((r) => r[j]!);
+  const along = Array.from({ length: n }, (_, j) => {
+    const c = col(top.m, j).map(Math.abs);
+    return c.indexOf(Math.max(...c));
+  });
+  if (new Set(along).size !== n) return bad('its axes are turned so that none of them can be told apart');
+  const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
+  if (size0.some((s) => !(s > 0))) return bad('the size of its pixels is not clear');
+  const straight = along.every((i, j) => i === j && col(top.m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * size0[j]!));
+  if (old && !straight) return bad('it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow');
+  if (!straight || along.some((i, j) => top.m[i]![j]! < 0))
+    notes.push('The file also states how the image is turned in space. It is shown along its own rows and columns.');
+  const axes = along.map((i) => stated[i]!);
+
+  // each level on the pixels of the finest one: place = factor * (i + 0.5) + off, in its pixels
+  const levels = arrays.map((a) => {
+    const factor = Array.from({ length: n }, (_, j) => {
+      const [p, q] = [col(a.m, j), col(top.m, j)];
+      const f = p.reduce((s, v_, k) => s + v_ * q[k]!, 0) / size0[j]! ** 2;
+      if (p.some((v_, k) => Math.abs(v_ - f * q[k]!) > 1e-6 * size0[j]! * Math.max(1, f)))
+        return bad('its levels are turned against each other');
+      return f;
+    });
+    return { shape: a.shape, factor, t: col(a.m, n) };
+  });
+  // how far a coarser level stands from its place, in its own pixels. Many writers leave its offset of half a pixel out: that is less than
+  // half a pixel on screen when it shows
+  const off = straight
+    ? Math.max(
+        ...levels.flatMap((L) =>
+          axes.map((a, j) =>
+            a.kind === 'c' || a.kind === 'rest'
+              ? 0
+              : Math.abs((L.t[j]! - levels[0]!.t[j]!) / size0[j]! - (L.factor[j]! - 1) / 2) / L.factor[j]!,
+          ),
+        ),
+      )
+    : 0;
+  const dim = (k: ZarrAxis) => axes.findIndex((a) => a.kind === k);
+  const [z, y, x, c] = [dim('z'), dim('y'), dim('x'), dim('c')];
+  const zyx = [z, y, x] as const;
+  const out: ZarrPart['levels'] = levels.map((L) => ({
+    shape: zyx.map((d) => (d < 0 ? 1 : L.shape[d]!)) as [number, number, number],
+    factor: zyx.map((d) => (d < 0 ? 1 : L.factor[d]!)) as [number, number, number],
+  }));
+  if (out.some((L) => L.factor.some((f) => f < 0.999))) return bad('its first level is not the finest one');
+  if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a]! - out[0]!.shape[a]!) > 2.5 * L.factor[a]!)))
+    notes.push('The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.');
+  else if (off > 0.6) notes.push('The file puts its coarser levels beside the finest one: check outlines at full zoom.');
+  const voxel = zyx.map((d) => (d < 0 || axes[d]!.um === null ? null : +(size0[d]! * axes[d]!.um!).toPrecision(12))) as VolumeInfo['voxel'];
+  if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad('the size of its pixels is not possible');
+
+  // channels: in one layer when a part of the file holds all of them, else a layer each
+  const omero = list(obj(ome.omero).channels).map(obj);
+  const nc = c < 0 ? 1 : top.shape[c]!;
+  const colors = omero.map((q) => text(q.color, 6).toLowerCase());
+  const red = omero.length ? COLOR.every((k, i) => colors[i] === k) : top.dtype === 'uint8';
+  // a fourth channel that the file itself hides is the opacity of a color image
+  const rgb = red && (nc === 3 || (nc === 4 && (!omero.length || omero[3]?.active === false)));
+  const shown = rgb ? 3 : Math.min(nc, READ_LIMITS.channels);
+  const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
+  if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
+  axes.forEach((a, j) => {
+    if (a.kind === 'rest' && top.shape[j]! > 1) notes.push(`Only the first of its ${top.shape[j]} values of "${a.name}" is shown.`);
+  });
+  if (ome['image-label'] !== undefined) notes.push('This file holds labels (a number per structure). They are shown as gray values.');
+  const window = Array.from({ length: shown }, (_, i): [number, number] | null => {
+    const w = obj(omero[i]?.window);
+    const p = numbers([w.start, w.end], 2);
+    return p && p[1]! > p[0]! ? [p[0]!, p[1]!] : null;
+  });
+  return {
+    format: `OME-Zarr ${version} (Zarr v${v})`,
+    dtype: top.dtype,
+    channels: Array.from({ length: shown }, (_, i) => ({
+      name: text(omero[i]?.label) || (shown > 1 ? `channel ${i + 1}` : 'gray'),
+      ...(shown > 1 && !rgb && /^[0-9a-f]{6}$/.test(colors[i] ?? '') ? { color: `#${colors[i]}` } : {}),
+    })),
+    rgb,
+    apart,
+    size: out[0]!.shape,
+    voxel,
+    notes,
+    window,
+    part: {
+      zarr,
+      url,
+      names: stated.map((a) => a.viewer),
+      axes: axes.map((a) => (a.kind === 'c' && nc === 1 ? 'rest' : a.kind)),
+      // Neuroglancer keeps the stated place up to 0.5, and moves it into the layer's own transform from 0.6 on; both count from voxel centers
+      shift: Array.from({ length: n }, (_, j) => (old ? 0.5 - levels[0]!.t[j]! / size0[j]! : 0.5)),
+      levels: out,
+    },
+  };
+}
+
+export interface OpenedZarr {
+  opened: OpenedInfo;
+  levels: VolumeLevel[];
+  /** the brightness the file itself suggests, per channel */
+  windows: ([number, number] | null)[];
+}
+/** The image of one OME-Zarr, or of several slides as one stack. `files`: as the archive lists them, in the order to show. */
+export async function openOmeZarrs(
+  files: readonly FileRef[],
+  get: GetJson,
+  id: (text: string) => Promise<string> = sha256,
+): Promise<OpenedZarr> {
+  if (files.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const all = new Array<One>(files.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, files.length) }, async () => {
+      while (next < files.length) {
+        const i = next++;
+        all[i] = await readOmeZarr({ name: files[i]!.name, url: files[i]!.url ?? '' }, get);
+      }
+    }),
+  );
+  const a = all[0]!;
+  const one = all.length === 1;
+  all.forEach((q, i) => {
+    const say = (why: string) => {
+      throw new ReadError(`${files[i]!.name} and ${files[0]!.name} cannot stand in one stack: ${why}. Open them one by one`);
+    };
+    if (!one && q.size[0] > 1)
+      throw new ReadError(`${files[i]!.name} is a volume of ${q.size[0]} planes. A stack is made of single planes: open the volume alone`);
+    if (q.dtype !== a.dtype) say(`the values of one are ${q.dtype}, of the other ${a.dtype}`);
+    if (q.channels.length !== a.channels.length || q.rgb !== a.rgb) say('they do not have the same channels');
+  });
+  const size: [number, number, number] = one
+    ? a.size
+    : [all.length, Math.max(...all.map((q) => q.size[1])), Math.max(...all.map((q) => q.size[2]))];
+  const uneven = all.some((q) => q.size[1] !== size[1] || q.size[2] !== size[2]);
+  const near = (p: number | null, q: number | null) => p === q || (p !== null && q !== null && Math.abs(p - q) <= 1e-6 * p);
+  const same = all.every((q) => near(q.voxel[1], a.voxel[1]) && near(q.voxel[2], a.voxel[2]));
+  const voxel: VolumeInfo['voxel'] = one ? a.voxel : same ? [null, a.voxel[1], a.voxel[2]] : [null, null, null];
+  const planes = files.map((f, i): PlaneInfo => {
+    const [, py, px] = all[i]!.voxel;
+    return {
+      name: f.name,
+      ...(uneven ? { size: [all[i]!.size[1], all[i]!.size[2]] as [number, number] } : {}),
+      ...(!same && px !== null && py !== null && Math.abs(px - py) <= 1e-3 * px ? { pixel: px } : {}),
+    };
+  });
+  const formats = [...new Set(all.map((q) => q.format))];
+  const info: VolumeInfo = {
+    id: await id(identityText(files, {})),
+    name: one ? files[0]!.name : `${files[0]!.name} and ${files.length - 1} more`,
+    format: formats.join(', '),
+    shape: size[0] === 1 ? 'plane' : one ? 'volume' : 'sections',
+    dtype: a.dtype,
+    channels: a.channels,
+    rgb: a.rgb,
+    size,
+    voxel,
+    range: null,
+    files: [...files],
+    options: {},
+    notes: [...new Set([...all.flatMap((q) => q.notes), ...(uneven ? [UNEVEN] : [])])],
+    ...(size[0] === 1 || !one ? { planes } : {}),
+    zarr: all.map((q) => q.part),
+    ...(all.some((q) => q.apart) ? { apart: true } : {}),
+  };
+  return { opened: { info, ...(one ? {} : { shapeUnknown: true }) } as OpenedInfo, levels: imageLevels(info), windows: a.window };
+}
+async function sha256(s: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  return 'f' + Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** JSON of the archive's storage; null when it is not there. Only the archive is asked. */
+export const archiveJson =
+  (ask: typeof fetch = (...a) => fetch(...a), wait: readonly number[] = [300, 1200]): GetJson =>
+  async (url) => {
+    if (!zarrIdOf(url.slice(0, url.lastIndexOf('/') + 1))) throw new ReadError('only OME-Zarrs of the DANDI archive are read');
+    for (let t = 0; ; t++) {
+      let why: string;
+      try {
+        const r = await ask(url);
+        if (r.status === 404) return null;
+        if (r.ok) {
+          const s = await r.text();
+          if (s.length > ZARR_LIMITS.jsonBytes) throw new ReadError('the metadata of the Zarr are too large for this page');
+          try {
+            return JSON.parse(s) as unknown;
+          } catch {
+            throw new ReadError(`the metadata of the Zarr are damaged (${url.slice(url.lastIndexOf('/') + 1)})`);
+          }
+        }
+        why = `HTTP ${r.status}`;
+      } catch (e) {
+        if (e instanceof ReadError) throw e;
+        why = (e as Error).message;
+      }
+      if (t >= wait.length) throw new Error(`the archive did not answer (${why}); try again`);
+      await new Promise((r) => setTimeout(r, wait[t]));
+    }
+  };
