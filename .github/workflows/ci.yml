@@ -414,6 +414,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_test.mjs
+      - name: Views of a slab's stains (issue #306 - the right image under every name, sets, link, file, modes; about three minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/view_sets_test.mjs
       # -- CSP, JPEG XL, shape editing, regions list, fresh link, Python demos, side by side
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4

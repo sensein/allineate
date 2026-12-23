@@ -114,7 +114,7 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about | ~12 min |
 | 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp | ~12 min |
-| 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources | ~10.5 min |
+| 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets | ~14 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents | ~11.5 min |
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~11 min |
