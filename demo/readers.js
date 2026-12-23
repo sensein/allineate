@@ -78,6 +78,19 @@ var WORKER = {
 };
 
 // packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/readers/src/types.ts
@@ -131,7 +144,7 @@ var ImageHandle = class {
   window(z) {
     return this.reader.call({ op: "window", image: this.image, z });
   }
-  /** the plane on screen: it is decoded first */
+  /** the planes on screen, or soon, in the order they matter: they are decoded first */
   look(z) {
     void this.reader.call({ op: "look", image: this.image, z }).catch(() => {
     });
@@ -237,6 +250,8 @@ var FileVolumes = class {
   /** why the last read of a plane failed; `lasting`: the file is the reason, not the network */
   badPlanes = /* @__PURE__ */ new Map();
   looked = /* @__PURE__ */ new Map();
+  /** when the first part of a plane was asked for, and whether one has come */
+  first = /* @__PURE__ */ new Map();
   has(id) {
     return FILE_VOLUME_ID.test(id) && !!this.find(id);
   }
@@ -257,15 +272,20 @@ var FileVolumes = class {
     }
     return p;
   }
-  /** the plane of an image that is on screen: it is read before its neighbors */
+  /** the planes of an image that are on screen, or soon, in the order they matter: they are read before their neighbors */
   look(id, z) {
-    if (this.looked.get(id) === z) return;
+    if (this.looked.get(id)?.join() === z.join()) return;
     this.looked.set(id, z);
     void this.open.get(id)?.then(
       (h) => this.looked.get(id) === z && h.look(z),
       () => {
       }
     );
+  }
+  /** a plane is read for the first time, and no part of it has come for a moment */
+  loading(id, z) {
+    const f = this.first.get(`${id}/${z}`);
+    return !!f && !f.come && Date.now() - f.at > 300;
   }
   /** why a plane cannot be shown (`lasting`: and will not be, because of its file); null when nothing is known against it */
   problem(id, z) {
@@ -283,12 +303,17 @@ var FileVolumes = class {
       chunk: async (scale, box) => {
         const why = this.failed.get(id);
         if (why) throw new ReadError(why);
+        const key = `${id}/${box[4]}`;
+        const first = this.first.get(key) ?? { at: Date.now(), come: false };
+        this.first.set(key, first);
         const h = await this.handle(id);
         try {
           const v = await h.read(Number(scale.key), box);
+          first.come = true;
           this.badPlanes.get(id)?.delete(box[4]);
           return v;
         } catch (e) {
+          if (!first.come) this.first.delete(key);
           const bad = this.badPlanes.get(id) ?? /* @__PURE__ */ new Map();
           this.badPlanes.set(id, bad.set(box[4], { why: e.message, lasting: e instanceof ReadError }));
           if (await this.open.get(id)?.catch(() => null) !== h) this.failed.set(id, e.message);
