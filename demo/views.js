@@ -14,6 +14,9 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
@@ -384,7 +387,7 @@ var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
 var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID}$`);
-var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);
 
 // packages/app/src/facts.ts
 var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
@@ -814,6 +817,7 @@ function installViews(o) {
     ahead = [];
   }
   const bytes = (i) => {
+    if (info?.zarr) return 0;
     const im = images[i];
     const zoom = placeNow(views[active]).um / ((planes()[i]?.align?.scale ?? 1) * Math.min(...im.um));
     const pixels = im.w * im.h / 4 ** Math.max(0, Math.floor(Math.log2(zoom)));

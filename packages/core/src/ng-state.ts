@@ -2,6 +2,7 @@
 // program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
+import { zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { Exposure, ImageLayerSpec } from './layers.js';
 import type { ViewState } from './view.js';
 import { slabVolumeId, volumeUrl, type SlabValues } from './volumes.js';
@@ -133,10 +134,16 @@ export function fileShader(channels: number, rgb: boolean): string {
     '}',
   ].join('\n');
 }
+/** The shader of one channel that is a layer of its own, added to the others (VolumeInfo.apart). */
+export const APART_SHADER = `#uicontrol invlerp value
+#uicontrol vec3 color color(default="#ffffff")
+void main() {
+  emitRGB(color * value());
+}`;
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Whether a shader is one that fileShader() writes. */
 export const isFileShader = (s: string): boolean =>
-  [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
+  [FILE_RGB_SHADER, APART_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
     (p) => squashed(p) === squashed(s),
   );
 
@@ -146,7 +153,7 @@ export const isFileShader = (s: string): boolean =>
  * volume are shown one at a time (`xy`), never cut across.
  */
 export function fileNgState(
-  v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype'>,
+  v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype' | 'zarr' | 'apart'>,
   url: string,
   panel: { width: number; height: number },
   windows: readonly (readonly [number, number])[] | null = null,
@@ -155,11 +162,17 @@ export function fileNgState(
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
+  // the smallest voxel side on display, as Neuroglancer counts it: meters on an axis with a unit, 1 on an axis without
+  const side = v.voxel.map((u) => dim(u)[0]);
+  const step = Math.min(...side.slice(v.shape === 'volume' ? 0 : 1));
+  const extent = v.size.map((s, a) => (s * side[a]!) / step);
+  // an axis of unknown size says nothing about how large the volume is beside the others
+  const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
   const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
   const controls: Record<string, unknown> = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
   // three channels without colors of their own: red, green and blue, as the small pictures of the list
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? ['#ff0000', '#00ff00', '#0000ff'] : CHANNEL_COLORS;
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
   if (!v.rgb && n > 1)
     v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
       if (windows) controls[`value${i}`] = range(i);
@@ -170,19 +183,42 @@ export function fileNgState(
     // sections shown one at a time have no third axis on screen, and no scale bar for it
     displayDimensions: v.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y'],
     position: [nx / 2, ny / 2, v.shape === 'volume' ? Math.floor(nz / 2) + 0.5 : 0.5],
-    crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
+    // Neuroglancer's zoom counts the smallest voxel side on display
+    crossSectionScale: Math.max(extent[2]! / Math.max(panel.width, 300), extent[1]! / Math.max(panel.height, 300)) * 1.05,
+    // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
+    ...(v.shape === 'volume' && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {}),
     layout: 'xy',
     showDefaultAnnotations: false,
-    layers: [
-      {
-        type: 'image',
-        name: 'image',
-        source: n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
-        tab: 'rendering',
-        shader: fileShader(n, v.rgb),
-        ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
-      },
-    ],
+    layers: v.apart
+      ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+          type: 'image',
+          name: apartName(i),
+          source: zarrLayerSource(v),
+          ...zarrPlace(v, i),
+          tab: 'rendering',
+          opacity: 1,
+          ...(i ? { blend: 'additive' } : {}),
+          shader: APART_SHADER,
+          shaderControls: {
+            ...(v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {}),
+            color: v.rgb ? RGB_COLORS[i]! : (c.color ?? colors[i % colors.length]),
+          },
+        }))
+      : [
+          {
+            type: 'image',
+            name: 'image',
+            source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
+            // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+            ...(v.zarr ? { ...zarrPlace(v), opacity: 1 } : {}),
+            tab: 'rendering',
+            shader: fileShader(n, v.rgb),
+            ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
+          },
+        ],
   };
 }
+/** the layer of channel `i` when the channels are apart; the first one is the image to everything else */
+export const apartName = (i: number): string => (i ? `image, channel ${i + 1}` : 'image');
+const RGB_COLORS = ['#ff0000', '#00ff00', '#0000ff'];
 const CHANNEL_COLORS = ['#ffffff', '#ff40ff', '#40ff40', '#40a0ff', '#ffd040', '#ff6040', '#40ffff', '#a080ff'];

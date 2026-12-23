@@ -14,6 +14,7 @@ import {
 } from './layers.js';
 import { refillGroups } from './panels.js';
 import { cloneState, viewKey, type ViewState } from './view.js';
+import { namePadding } from './zarrimage.js';
 
 /** Neuroglancer's NullarySignal: add() returns a function that removes the handler. */
 export interface SignalLike {
@@ -248,7 +249,11 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       /* older builds */
     }
   };
-  const state = () => viewer.state.toJSON() as ViewState;
+  const state = () => {
+    const s = viewer.state.toJSON() as ViewState;
+    for (const l of s.layers ?? []) if (l.type === 'image') namePadding(l.source);
+    return s;
+  };
   const layers = () => cloneState(state().layers ?? []);
   let urls: string[] | null = null;
   disposers.push(viewer.state.changed.add(() => (urls = null)));

@@ -185,10 +185,15 @@ export interface ImageSource {
   joined?: true;
 }
 
-/** The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. */
-export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSource {
+/**
+ * The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. `opened`: the id of the
+ * image this page shows, when a source is that of an OME-Zarr from "Open data" (zarrimage.ts).
+ */
+export function imageSource(layers: readonly LayerSpec[] | undefined, opened?: (source: unknown) => string | null): ImageSource {
   const L = (layers ?? []).find((l) => l.type === 'image');
   if (!L) throw new Error('no image layer');
+  const own = opened?.(L.source);
+  if (own) return { ids: [own], virtual: true, seams: false };
   // our stitched slab, with or without a page token (the core's parser, so both URL forms mean the same here and everywhere)
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);

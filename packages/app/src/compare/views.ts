@@ -368,6 +368,7 @@ export function installViews(o: ViewsOptions) {
   }
   /** what stays in memory of an image for the zoom on screen: this level and the coarser ones (packages/readers drops the largest first) */
   const bytes = (i: number) => {
+    if (info?.zarr) return 0; // the viewer reads these in parts and keeps its own account
     const im = images[i]!;
     const zoom = placeNow(views[active]!).um / ((planes()[i]?.align?.scale ?? 1) * Math.min(...im.um));
     const pixels = (im.w * im.h) / 4 ** Math.max(0, Math.floor(Math.log2(zoom)));

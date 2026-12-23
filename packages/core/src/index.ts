@@ -9,6 +9,8 @@ export * from './volumes.js';
 export * from './join.js';
 export * from './source.js';
 export * from './zarrface.js';
+export * from './zarrimage.js';
+export * from './chunkvalues.js';
 export * from './collection.js';
 export * from './protocol.js';
 export * from './host.js';
