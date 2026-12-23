@@ -1188,6 +1188,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
+    planeSel.disabled = !!shell.viewSetOn; // the views of a set show the plane of the slab
     const p = planeInfo();
     if (!p) return;
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))

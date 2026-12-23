@@ -385,8 +385,9 @@ async function syncSets(mode = modeNow()) {
     c.channels.push(...more.filter((m) => !c.channels.some((q) => q.layer === m.layer.name)).map((m) => ({ stain: m.stain, layer: m.layer.name })));
     const b = isSlab(c) ? besideOf(c) : { list: [], has: {} };
     const fit = fitTo(viewSet, { stains: c.stains, ...b.has, ...near.has, ...foundOn(h), missing: { ...b.has.missing, ...near.has.missing } }, isSlab(c) ? c.at.stain : IMAGE); if (!fit.set) return setBar.say(fit.note);
-    viewSet = withoutPlaces(viewSet); let starts = true;
-    h.sets.onChange(() => { if (h.sets.on && !starts) viewSet = withoutPlaces(h.sets.set()); refreshSets(); });
+    // what this slab lacks comes back with the next one: the choice stays until the person changes what the views show
+    const chosen = viewSet = withoutPlaces(viewSet), shows = (s) => JSON.stringify(s.views.map((v) => v.show)), fitted = shows(fit.set); let starts = true;
+    h.sets.onChange(() => { if (h.sets.on && !starts) { const now = withoutPlaces(h.sets.set()), { layout: _, ...same } = chosen; viewSet = shows(now) !== fitted ? now : shows(chosen) === fitted ? now : { ...same, ...(now.layout ? { layout: now.layout } : {}) }; } refreshSets(); });
     h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, [...b.list, ...near.list]); starts = false; setBar.say(fit.note);
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
       for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });

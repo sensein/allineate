@@ -116,7 +116,7 @@ export interface ViewsInfo {
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** height of the line above each view */
-export const HEAD = 30;
+export const HEAD = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches ? 48 : 30;
 const CSS = `
 .hwv { position:fixed; overflow:hidden; pointer-events:none; z-index:20; box-sizing:border-box; }
 .hwv.many { border:2px solid transparent; }
@@ -139,7 +139,7 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-head :is(select, button) { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
 .hwv-head :is(select, button) { border-radius:5px; padding:1px 6px; max-width:100%; }
 .hwv-head select { font-weight:600; }
-.hwv-head button { cursor:pointer; }
+.hwv-head button { cursor:pointer; } @media (pointer:coarse) { .hwv-head :is(select, button) { min-width:44px; min-height:44px; } }
 .hwv-head :is(select, button):focus-visible { outline:2px solid #4da3ff; }
 .hwv-head .warn { color:#ffc56b; }
 .hwv-what { position:absolute; left:8px; top:6px; max-width:calc(100% - 16px); box-sizing:border-box; padding:2px 8px; border-radius:5px; }
