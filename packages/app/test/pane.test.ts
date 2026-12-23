@@ -8,9 +8,12 @@ import {
   VIEWER_MIN,
   clampPane,
   defaultPane,
+  nextListWidth,
   nudgePane,
+  parseListWidth,
   parsePane,
   serializePane,
+  stepListWidth,
 } from '../src/modes/pane.js';
 
 describe('pane state', () => {
@@ -64,5 +67,16 @@ describe('arrow keys on the handle', () => {
     expect(nudgePane(300, 'ArrowDown', true, true)).toBe(300 - PANE_BIG_STEP);
     expect(nudgePane(300, 'ArrowLeft', false, true)).toBeNull();
     expect(nudgePane(300, 'Enter', false, true)).toBeNull();
+  });
+});
+
+describe("Explore's left panel (issue #272)", () => {
+  it('starts as the full list, also with an unknown stored value', () => {
+    expect([null, '', 'wide', 'thumbs', 'closed'].map(parseListWidth)).toEqual(['list', 'list', 'list', 'thumbs', 'closed']);
+  });
+  it('the handle steps through the widths and stops at the ends; the key goes round', () => {
+    expect([stepListWidth('list', 1), stepListWidth('thumbs', 1), stepListWidth('closed', 1)]).toEqual(['thumbs', 'closed', 'closed']);
+    expect([stepListWidth('closed', -1), stepListWidth('thumbs', -1), stepListWidth('list', -1)]).toEqual(['thumbs', 'list', 'list']);
+    expect([nextListWidth('list'), nextListWidth('thumbs'), nextListWidth('closed')]).toEqual(['thumbs', 'closed', 'list']);
   });
 });
