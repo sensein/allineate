@@ -756,6 +756,17 @@ $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
 $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
+// The first save or export of shapes without a name asks for one: a shape by "anonymous" is worth less later. It may stay empty. False: do not save.
+let nameAsked = false;
+async function askName(t) {
+  if (nameAsked || traceOpts().annotator !== 'anonymous' || !t || !t.unsigned || !t.unsigned()) return true;
+  const d = $('who'); if (d.open) return false; d.returnValue = ''; $('who-name').value = ''; d.showModal(); $('who-name').focus();
+  await new Promise((r) => { d.onclose = r; }); if (d.returnValue !== 'save') return false;
+  nameAsked = true; const name = $('who-name').value.trim();
+  if (name) { $('trace-annotator').value = name; $('trace-annotator').onchange(); t.sign(name); }
+  return true;
+}
+$('who-cancel').onclick = () => $('who').close('');
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
@@ -763,8 +774,9 @@ $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all 
 // history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
-  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
+  if (!(await askName(t))) { banner.log('trace: export canceled'); return; }
+  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   let text = await t.exportJson(), omitted = text;
   const named = who !== 'anonymous';
@@ -923,6 +935,8 @@ function renderRegions(force = false) {
 }
 $('regions-filter').oninput = () => renderRegions(true);
 $('regions-plane').onchange = () => renderRegions(true);
+// the marked row stays on screen when the list gets lower (Edit, a smaller window)
+new ResizeObserver(() => { const li = $('regions-list').querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }).observe($('regions-list'));
 const listNow = () => { if ($('regionspanel').dataset.live === '1') renderRegions(); };
 setInterval(listNow, 500);
 // buttons for a shape that is placed point by point with a finger or a pen: there is no Enter, Backspace or Esc
@@ -1057,7 +1071,7 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 window.__shell = { toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.

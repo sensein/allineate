@@ -31,8 +31,10 @@ for (const [size, width, height, touch] of SIZES) {
   const rows = () => p.$$eval('#regions-list li', (l) => l.map((e) => { const r = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { on: e.getAttribute('aria-current') === 'true', seen: r.top >= b.top - 1 && r.bottom <= b.bottom + 1 }; }));
   await wait(() => document.querySelectorAll('#regions-list li').length === 3 && document.querySelector('#regions-list li:last-child').getAttribute('aria-current') === 'true');
   { const r = await rows(); check(`${size}: the shape that was just drawn is marked in the list, on screen`, r.length === 3 && r[2].on && r[2].seen && r.filter((x) => x.on).length === 1, JSON.stringify(r)); }
+  const high = () => p.$eval('#ng', (e) => e.getBoundingClientRect().height), drawn = await high();
   await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li:first-child .region-go'); await wait(() => document.querySelector('#regions-list li').getAttribute('aria-current') === 'true'); await sleep(300);
   { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-del-shape') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
+  check(`${size}: the image keeps its height in Edit`, await high() === drawn, `${drawn} ${await high()}`);
   await p.screenshot({ path: path.join(SHOTS, `annotate_${size}.png`) });
 
   // what opens under a button of the bar
@@ -40,6 +42,34 @@ for (const [size, width, height, touch] of SIZES) {
   await p.keyboard.press('Escape'); check(`${size}: Esc closes it and the button has the keyboard`, await p.isHidden('#hw-more-pop') && await p.evaluate(() => document.activeElement.id === 'hw-more'));
   await p.click('#hw-results'); await p.mouse.click(cx, cy + 90); await sleep(200); check(`${size}: a press on the image closes it`, await p.isHidden('#hw-results-pop') && await p.getAttribute('#hw-results', 'aria-expanded') === 'false');
   check(`${size}: Align has its place, and waits for a second image`, await p.isVisible('#hw-align') && await p.isDisabled('#hw-align') && /two or more images/.test(await p.getAttribute('#hw-align', 'title')));
+  // what is open closes first; the polygon that was begun stays
+  const placing = () => p.evaluate(() => window.__shell.hook().trace.info().placing);
+  await p.click('#hw-rail button[data-tool="polygon"]'); for (const [dx, dy] of [[-60, 90], [0, 90]]) { await p.mouse.click(cx + dx, cy + dy); await sleep(80); }
+  { const said = []; for (const id of ['hw-stains', 'hw-results', 'hw-more']) { await p.click(`#${id}`); await sleep(100); await p.keyboard.press('Escape'); await sleep(100); said.push(await p.isHidden(`#${id}-pop`), await placing()); }
+    check(`${size}: Esc closes what is open and keeps the polygon`, said.join() === 'true,2,true,2,true,2', said.join()); }
+  await p.click('#hw-results'); await p.focus('#hw-blind'); await p.keyboard.press('Tab'); await sleep(100); check(`${size}: what is open closes when the keyboard goes on`, await p.isHidden('#hw-results-pop') && await placing() === 2);
+  await p.click('#hw-results'); await p.check('#hw-blind'); const blind = await p.textContent('#hw-results'); await p.uncheck('#hw-blind'); check(`${size}: the button says that one labels blind`, /blind/.test(blind) && !/blind/.test(await p.textContent('#hw-results')), blind); await p.click('#hw-results');
+
+  // a window that is too small: a message; the page under it is as it was when there is room again
+  await p.setViewportSize({ width: 720, height: Math.max(height, 790) }); await sleep(400); check(`${size}: at half the width of a laptop Annotate works`, await p.isHidden('#hw-small'));
+  for (const [w, h] of [[390, 844], [844, 390]]) {
+    await p.setViewportSize({ width: w, height: h }); await sleep(400); const shown = await p.isVisible('#hw-small') && /needs a larger window/.test(await p.textContent('#hw-small')) && await p.isVisible('#hw-small-kept');
+    await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); await p.keyboard.press('Backspace'); await p.setViewportSize({ width, height }); await sleep(400);
+    const now = await p.evaluate(() => { const t = window.__shell.hook().trace; return [window.__modes.mode, t.shapes().length, t.info().placing, t.unsaved().count].join(); });
+    check(`${size}: too small at ${w}x${h}, and nothing is lost when there is room again`, shown && await p.isHidden('#hw-small') && now === 'annotate,3,2,3', now); }
+  await p.keyboard.press('Escape');
+
+  // the first save asks for a name, once
+  if (size === '1440x790') {
+    const author = () => p.evaluate(() => [...new Set(window.__shell.hook().trace.shapes().map((s) => s.author))].join()), files = []; p.on('download', (d) => files.push(d));
+    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.press('Escape'); await sleep(500); check('no file when the question is canceled', !files.length && await author() === 'anonymous');
+    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.type('AB'); await p.keyboard.press('Enter'); await wait(() => /^saved /.test(document.getElementById('proj-status').textContent)); await sleep(300);
+    check('the first save asks for a name and keeps it with the shapes', files.length === 1 && await author() === 'AB' && await p.isHidden('#hw-unsaved'), await author());
+    await p.keyboard.press('Control+z'); await p.keyboard.press('Control+Shift+z'); await sleep(300); check('undo does not take the name away', await author() === 'AB');
+    await p.click('#hw-save-project'); await sleep(2500); check('the next save does not ask', files.length === 2 && !(await p.isVisible('#who')), files.length);
+    await p.click('#hw-project'); check('the name and the label file are under Project', await p.inputValue('#trace-annotator') === 'AB' && await p.isVisible('#trace-export') && await p.isVisible('#trace-load')); await p.click('#hw-project');
+    await p.setViewportSize({ width: 390, height: 844 }); await sleep(400); await p.click('#hw-small-explore'); await sleep(600); check('the message leads to Explore', await p.evaluate(() => window.__modes.mode) === 'explore' && await p.isHidden('#hw-small'));
+  }
   await ctx.close();
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);

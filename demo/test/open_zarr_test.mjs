@@ -69,7 +69,7 @@ async function archive(ctx) {
 
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 async function fresh(at, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); const p = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
   p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); return p;
 }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `open_zarr_${name}.png`) });

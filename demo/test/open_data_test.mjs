@@ -71,7 +71,7 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 /** a new browser profile on the made-up archive; `at`: the address it opens */
 async function fresh(at, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); const p = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
   p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); return p;
 }
 const up = (p, name) => p.waitForFunction((n) => { const s = window.__shell, c = s && s.current, h = c && s.hook(); return c && c.image && (!n || c.image.name.includes(n)) && h && h.ready && h.trace && h.volumes; }, name, { timeout: 120000 });
