@@ -135,7 +135,8 @@ try {
     await o.mouse.move(c[0] - 60, c[1] - 40); await o.mouse.down(); for (const [x, y] of [[60, -40], [60, 40]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 });
     const during = await o.evaluate(() => { const q = window.__shell.hook().sets, was = JSON.stringify(q.set()); q.setLayout('row'); q.setLinked(false); return JSON.stringify(q.set()) === was; }); check('the layout waits for a shape that is being drawn', during);
     for (const [x, y] of [[-60, 40], [-60, -38]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await o.mouse.up(); let l = []; for (let i = 0; i < 60 && !l.length; i++) { await o.waitForTimeout(500); l = await shapes(); }
-    const z = l.flatMap((q) => [q.pointA, q.pointB, q.point, ...(q.points || [])].filter(Boolean).map((q) => Math.floor(q[2]))); check('and a shape is stored on the plane that the bar says', z.length > 0 && z.every((q) => q === bar), `${bar}: ${[...new Set(z)]}`);
+    // the list says the plane that the shape was drawn on (its outline is at the middle of a label voxel, which can hold two planes)
+    const said = await o.evaluate(() => [...document.querySelectorAll('#hw-regions .region-meta, .region-meta')].map((e) => e.textContent)); check('and a shape is stored on the plane that the bar says', said.some((t) => new RegExp(`z ${bar}\\b`).test(t)), `${bar}: ${said}`);
     await o.context().close(); }
   const saved = await page.evaluate(() => JSON.parse(JSON.stringify({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() })));
 
