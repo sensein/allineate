@@ -362,6 +362,19 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const p2 = pos.length ? await until(async () => { const s = await f.evaluate(() => window.__hwNg.viewState()); return s.position && Math.abs(s.position[pos.length - 1] - moved[pos.length - 1]) < 1e-6 ? s : null; }, 10000) : null;
     check('H: a merged state changes only what it names', !!p2 && JSON.stringify((p2.layers || []).map((l) => l.name)) === JSON.stringify(names),
       p2 ? `layers ${JSON.stringify((p2.layers || []).map((l) => l.name))}` : `position not changed (${JSON.stringify(pos)})`);
+    // two changes at once, the second a clean link: each is checked by itself, the second one once, and it is what stays
+    const hits2 = otherHits.length, tried2 = t.refusedOther.length, req2 = t.requests.length, seq = await f.evaluate(() => window.__hwNg.seq);
+    await f.evaluate(([a, b]) => { const own = location.hash; location.hash = a; location.hash = b; history.replaceState(null, '', own); },
+      [tampered, clean].map((s) => '#!' + encodeURIComponent(JSON.stringify(s))));
+    const saidSince = () => f.evaluate((n) => window.__hwNg.events.filter((e) => e.n > n && /link changed/.test(e.msg)).map((e) => e.msg), seq);
+    await until(async () => (await saidSince()).some((m) => /view restored/.test(m)), 90000);
+    await sleep(3000);
+    const m4 = await saidSince(), L4 = (await layers(f)).map((l) => l.name);
+    const asked4 = [...t.requests.slice(req2), ...t.refusedOther.slice(tried2)].filter((u) => /foreign\.example/.test(u)).length;
+    check('H: two changes at once: each is checked by itself, the second once, and the second stays',
+      m4.filter((m) => /view restored/.test(m)).length === 1 && /view restored/.test(m4.at(-1) || '') && m4.length <= 2 && (m4.length < 2 || /left out/.test(m4[0]))
+      && JSON.stringify(L4) === JSON.stringify(clean.layers.map((l) => l.name)) && otherHits.length === hits2 && t.refusedOther.length === tried2 && asked4 === 0,
+      `layers ${JSON.stringify(L4)}; ${m4.map((m) => m.slice(0, 60)).join(' | ')}; ${otherHits.length - hits2} requests to the other site, ${asked4} to the login host`);
     await t.page.screenshot({ path: `${OUT}/state_guard_H.png` });
   }
   await t.ctx.close();
