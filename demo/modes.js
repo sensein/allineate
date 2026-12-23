@@ -2147,7 +2147,25 @@ async function installModes(o) {
     copy.textContent = "Copy link";
     top.append(copy);
   }
-  top.append(project);
+  const unsavedN = h("span", { id: "hw-unsaved", hidden: true });
+  const save = h(
+    "button",
+    { type: "button", id: "hw-save-project", disabled: !projPanel, onclick: () => byId("proj-save")?.click() },
+    "Save ",
+    unsavedN
+  );
+  function renderSave() {
+    const n = shell.unsavedCount ?? 0;
+    const text2 = String(n);
+    if (unsavedN.textContent === text2 && save.title) return;
+    unsavedN.textContent = text2;
+    unsavedN.hidden = !n;
+    const what = n === 0 ? "Nothing new to save." : `${n} change${n === 1 ? " is" : "s are"} not saved.`;
+    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S). Options are under Project.`;
+    save.setAttribute("aria-label", n ? `Save, ${n} not saved` : "Save");
+  }
+  renderSave();
+  top.append(save, project);
   document.body.prepend(top);
   document.body.append(projPop);
   const panel = (mode, area, ...kids) => {
@@ -2355,28 +2373,12 @@ async function installModes(o) {
   adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-load"]);
   const annSec = section("Annotator", true);
   adopt(annSec, ["trace-annotator"]);
-  annSec.append(
-    h(
-      "div",
-      { className: "hw-row" },
-      h(
-        "button",
-        {
-          type: "button",
-          id: "hw-save-project",
-          disabled: !projPanel,
-          title: "Save a project file now: this view, its model runs and every traced label and shape (options under Project)",
-          onclick: () => byId("proj-save")?.click()
-        },
-        "Save to project"
-      )
-    )
-  );
   adopt(annSec, ["trace-export"]);
   panel(
     "annotate",
     "right",
     backToReview,
+    regions,
     labelSec,
     classSec,
     pickSec,
@@ -2385,7 +2387,6 @@ async function installModes(o) {
     refSec,
     chanSlot("annotate"),
     planeSec,
-    regions,
     advSec,
     annSec
   );
@@ -2644,12 +2645,12 @@ async function installModes(o) {
     pyHandle.textContent = stacked() ? pane.open ? "▾" : "▴" : pane.open ? "›" : "‹";
     pyHandle.title = `${pane.open ? "Collapse" : "Expand"} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
   }
-  function setPaneOpen(open, save = true) {
-    if (save) savedOpen = open;
+  function setPaneOpen(open, save2 = true) {
+    if (save2) savedOpen = open;
     if (pane.open === open) return;
     pane.open = open;
     applyPane();
-    if (save) savePane();
+    if (save2) savePane();
     ngResize();
   }
   function showPythonPane() {
@@ -3408,13 +3409,13 @@ async function installModes(o) {
     const k = e.key.toLowerCase();
     const x = shell.hook();
     const t = x?.views?.on && x.views.info().align ? null : x?.trace;
-    const save = k === "s" && !e.shiftKey && !!projPanel;
+    const save2 = k === "s" && !e.shiftKey && !!projPanel;
     const undo = k === "z" && !e.shiftKey;
     const redo = k === "y" && !e.shiftKey || k === "z" && e.shiftKey;
-    if (!save && !((undo || redo) && session.mode === "annotate" && t && !isTextField(e.target))) return;
+    if (!save2 && !((undo || redo) && session.mode === "annotate" && t && !isTextField(e.target))) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (save) {
+    if (save2) {
       if (!e.repeat && project.offsetParent) byId("proj-save")?.click();
     } else if (undo) t.undo?.();
     else t.redo?.();
@@ -3475,6 +3476,7 @@ async function installModes(o) {
     const image = cur?.at?.mode === "image" ? cur.at.name : void 0;
     dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     syncReview();
+    renderSave();
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c;
@@ -3534,6 +3536,13 @@ async function installModes(o) {
     },
     get unsavedReview() {
       return unsavedReview();
+    },
+    lookAlong: (axis) => {
+      const now = viewer() && getLayout(viewer());
+      const to = Object.keys(PLANE_AXIS).find((p) => PLANE_AXIS[p] === axis);
+      if (session.mode !== "annotate" || shell.ownsLayout || !to || typeof now !== "string" || !PLANE_AXIS[now] || now === to) return;
+      planeSel.value = to;
+      setPlane(to);
     },
     dropReview,
     notice: decoded.notice
