@@ -858,7 +858,7 @@ var ORDER_TEXT = {
   section: "sample number",
   date: "date of imaging"
 };
-var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} not here` : `${g.missing} number${g.missing === 1 ? "" : "s"} not here`;
+var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
   let samples = [];
   let shown = [];

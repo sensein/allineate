@@ -51,7 +51,7 @@ async function seen(x, y, z, scale, wait = 2500) {
 }
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
 for (const [name, voxel] of [['with a pixel size', [20, 0.5, 0.5]], ['without one', [null, null, null]]]) {
-  const im = await show(voxel); await sleep(4000);
+  const im = await show(voxel); await p.waitForFunction(() => { const d = window.__shell.hook().viewState().dimensions; return !!(d && d.x && d.y && d.z); }, null, { timeout: 60000 }); await sleep(4000);   // the axes come with the source, not with the state
   check(`${name}: three planes, coarser in the plane only`, im.size.join() === '3,1100,1500' && JSON.stringify(im.levels) === '[[1,1,1],[1,2,2]]', JSON.stringify(im));
   const dims = await p.evaluate(() => window.__shell.hook().viewState().dimensions); check(`${name}: ${voxel[2] ? 'micrometers' : 'no unit'} on the axes`, voxel[2] ? Math.abs(dims.x[0] - 0.5e-6) < 1e-12 && dims.z[1] === 'm' : dims.x.join() === '1,' && dims.z.join() === '1,', JSON.stringify(dims));
   const got = []; for (const [x, y, z, s] of [[300.4, 500.4, 0, 0.05], [299.6, 499.6, 0, 0.05], [300.4, 499.6, 1, 0.05], [301.5, 501.5, 1, 1.8], [298.5, 498.5, 2, 1.8], [298.5, 498.5, 1.45, 1.8], [298.5, 498.5, 0.55, 0.5]]) { const c = await seen(x, y, z, s); got.push([x, y, z, s, c, near(c, color(x, y, Math.round(z)))]); }
