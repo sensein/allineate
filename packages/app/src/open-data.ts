@@ -1166,7 +1166,14 @@ export function installOpenData(o: OpenDataOptions) {
         handle = im;
         const { voxel: v } = im.info;
         const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
-        await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files, undefined, late);
+        // measured sizes that the file does not say (open-data.json), such as the scale of the photos of the slabs
+        const ids = r.files.map((f) => f.dandi?.asset);
+        const k = voxel[2] === null ? knownPixel(await known, ids, im.info.planes) : null;
+        if (k && 'um' in k) [voxel[1], voxel[2]] = k.um;
+        if (late()) return;
+        const info = describe(im.info, { voxel, planes: withFacts(r.planes, facts) });
+        if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
+        await put(info, r.files, undefined, late);
       } catch (e) {
         if (!late()) throw e;
       }

@@ -71,6 +71,11 @@ and the page says so. The browser remembers the groups and the order.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
 **Opens in Neuroglancer**.
 
+**Photos of the slabs.** For 107 slabs of MITU01 the button **photo** opens the photo of the section on a ruled mat, next to the
+buttons of the stains. Draw on it as on any other image. It is shown upright, as the camera noted. For 103 photos the scale is known from
+the ruled mat under the slab; the others count pixels. For six numbers (57, 81, 150, 151, 165, 166) the slab and the photo show
+different sections, and the page says so.
+
 **Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
 on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
