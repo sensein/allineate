@@ -34,8 +34,11 @@ export function valueOf(t: Placed, key: string): string | number | undefined {
   if (key !== 'position' || typeof v !== 'string') return v;
   return v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined; // a position given as text
 }
-/** positions count along one block of tissue; those of two subjects have nothing to do with each other */
-export const blockOf = (t: Placed): string => String(t.props.subject ?? '');
+/** positions count along one block of tissue, a subject of a dataset; those of two have nothing to do with each other */
+export const blockOf = (t: Placed): string => `${t.props.dataset === undefined ? '' : `${t.props.dataset}:`}${t.props.subject ?? ''}`;
+const blockOrder = (a: Placed, b: Placed, compare: Record<string, Compare>): number =>
+  (compare.dataset ?? byName)(String(a.props.dataset ?? ''), String(b.props.dataset ?? '')) ||
+  (compare.subject ?? byName)(String(a.props.subject ?? ''), String(b.props.subject ?? ''));
 /** The number that a section's name stands for: 150 for "150", "150R2" and "slab 150". A name such as "112O6R2" is no number. */
 const numberOf = (section: string | number | undefined): number | undefined => {
   const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section ?? '').trim());
@@ -83,7 +86,7 @@ export function withAssumedPositions<T extends Placed>(items: readonly T[]): T[]
 
 /** Items in order: the blocks one after the other, each by `key`; what has no value comes last. */
 export function inOrder<T extends Placed>(items: readonly T[], key: string, compare: Record<string, Compare> = {}): T[] {
-  const blocks = [...by(items, blockOf)].sort(([a], [b]) => (compare.subject ?? byName)(a, b));
+  const blocks = [...by(items, blockOf)].sort(([, a], [, b]) => blockOrder(a[0]!, b[0]!, compare));
   return blocks.flatMap(([, list]) => {
     const full = list.map((t) => ({
       t,
@@ -109,9 +112,11 @@ export function arrange<T extends Placed>(items: readonly T[], a: Arrangement, c
     if (key === undefined) return [];
     const has = list.filter((t) => valueOf(t, key) !== undefined);
     const not = list.filter((t) => valueOf(t, key) === undefined);
-    const groups: Group<T>[] = [...by(has, (t) => String(valueOf(t, key)))]
-      .sort(([x], [y]) => (compare[key] ?? byName)(x, y))
-      .map(([value, l]) => ({ key, value, items: l, groups: split(l, rest) }));
+    // a subject belongs to its dataset: the same name in two datasets makes two groups
+    const value = (t: T) => String(valueOf(t, key));
+    const groups: Group<T>[] = [...by(has, key === 'subject' ? blockOf : value).values()]
+      .sort((x, y) => (key === 'subject' ? blockOrder(x[0]!, y[0]!, compare) : (compare[key] ?? byName)(value(x[0]!), value(y[0]!))))
+      .map((l) => ({ key, value: value(l[0]!), items: l, groups: split(l, rest) }));
     if (not.length) groups.push({ key, value: undefined, items: not, groups: split(not, rest) });
     return groups;
   };

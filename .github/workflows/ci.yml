@@ -312,6 +312,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_data_test.mjs
+      - name: Explore with several datasets (made-up entries - filter in a link, Neuroglancer links, opening, next and previous; about a minute)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/explore_datasets_test.mjs
       - name: A folder on the computer (list, sections and contrasts, stack, project, the folder input; about two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -166,7 +166,7 @@ const list_ = () => page.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.class
 await pick('#hw-ex-sub', 'MITU01'); let ls_ = await list_(); const at_ = (s) => ls_.findIndex((x) => x.startsWith(`MITU01/${s}/`));
 check('along the brain: the measured order, not that of the numbers', at_('57') < at_('53') && at_('50') < at_('57') && at_('153') < at_('155') && at_('155') < at_('159') && at_('159') < at_('158'), `${ls_.slice(at_('50'), at_('50') + 4)}`);
 check('a gap in the tissue is said where it is', /^Gap: about \d+ sections missing$/.test(await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap')) && !(await page.$('#hw-ex-list li[data-sample="11"] .hw-ex-gap')), await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap'));
-check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
+check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Six samples of MITU01 are placed by the samples beside them. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
 await pick('#hw-ex-order', 'section'); ls_ = await list_(); check('by number, without gaps', at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')));
 await pick('#hw-ex-order', 'position'); await page.click('#hw-ex-clear'); check('the second group waits for the first', await page.isDisabled('#hw-ex-group2'));
 await pick('#hw-ex-group', 'contrast'); await pick('#hw-ex-group2', 'subject'); ls_ = await list_(); const heads = ls_.filter((x) => x[0] === '#');
@@ -209,6 +209,10 @@ const order_ = await page.evaluate(() => [...document.querySelectorAll('#hw-ex-l
 for (let i = i147; i < iR2; i++) await page.keyboard.press('j'); const atR2 = await stepTo(async () => {}, '150R2 YO'); const lacksNote = await page.textContent('#hw-ex-said'); await shot('step'); await page.keyboard.press('j');
 check('a sample without the chosen stain shows another and says so; the next one has the chosen stain again', atR2 && /150R2 has no NN: YO is shown/.test(lacksNote) && await stepTo(async () => {}, `${order_[iR2 + 1]} NN`), `${lacksNote} then ${await now_()}`);
 await page.keyboard.press('k'); await stepTo(async () => {}, '150R2 YO'); await page.keyboard.press('k'); check('... and on the way back', await stepTo(async () => {}, `${order_[iR2 - 1]} NN`), await now_());
+// another stain chosen for the same sample: the walk goes on with it, not with the one before
+const here_ = (await now_()).split(' ')[0]; await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'LEC' }), here_); await stepTo(async () => {}, `${here_} LEC`); await page.waitForTimeout(500); await page.keyboard.press('k');
+check('a stain chosen elsewhere for the same sample is kept by the next step', await stepTo(async () => {}, `${order_[order_.indexOf(here_) - 1]} LEC`), await now_());
+await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(500);
 // a sample that cannot be shown does not end the walk
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
 await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);

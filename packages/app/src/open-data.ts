@@ -4,7 +4,7 @@
 import type { Collection, CollectionItem, FileRef, PlaneInfo, VolumeInfo } from '@hwseg/core';
 import { Reader, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get, assetOf, dandisetInfo } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -979,6 +979,7 @@ export function installOpenData(o: OpenDataOptions) {
     });
   }
 
+  let asked = 0;
   return {
     dialog: dlg,
     /** the dialog, with `text` looked up when given */
@@ -1014,6 +1015,23 @@ export function installOpenData(o: OpenDataOptions) {
         return askFolder(s);
       }
       return shownFrom(s, await filesOfSpec({ files: s.files as SpecAsset[] }, get));
+    },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so.
+     */
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+      const mine = ++asked;
+      const { dandiset, version } = assets[0]!;
+      const [set, ...own] = await Promise.all([dandisetInfo(dandiset, version, get), ...assets.map((a) => assetOf(a.asset, get))]);
+      const r = await new DandiCollection(set, '', get).resolve(own.map((g) => g.item));
+      const im = await reader.open(r.files.map(inputOf), { known: r.files });
+      if (mine !== asked) return im.close(); // another image was asked for meanwhile
+      handle?.close();
+      handle = im;
+      const { voxel: v } = im.info;
+      const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
+      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files);
     },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,

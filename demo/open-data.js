@@ -2150,6 +2150,7 @@ function installOpenData(o) {
       if (!dlg.open) dlg.showModal();
     });
   }
+  let asked = 0;
   return {
     dialog: dlg,
     /** the dialog, with `text` looked up when given */
@@ -2185,6 +2186,23 @@ function installOpenData(o) {
         return askFolder(s);
       }
       return shownFrom(s, await filesOfSpec({ files: s.files }, get));
+    },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so.
+     */
+    async openAssets(assets, facts2 = []) {
+      const mine = ++asked;
+      const { dandiset, version } = assets[0];
+      const [set, ...own] = await Promise.all([dandisetInfo(dandiset, version, get), ...assets.map((a) => assetOf(a.asset, get))]);
+      const r = await new DandiCollection(set, "", get).resolve(own.map((g) => g.item));
+      const im = await reader.open(r.files.map(inputOf), { known: r.files });
+      if (mine !== asked) return im.close();
+      handle?.close();
+      handle = im;
+      const { voxel: v } = im.info;
+      const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
+      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts2) }), r.files);
     },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,
