@@ -17,6 +17,7 @@ import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
+import { fitTo, installSetBar, readViewSet } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -178,8 +179,8 @@ function clearView(waiting) {
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
   for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
-  $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
-  document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); $('planebar').hidden = $('imagenote').hidden = true;
+  $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
+  document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); refreshSets(); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
   updateInfo(); return opens;
@@ -191,7 +192,7 @@ function choose(go = () => {}) {
 }
 
 /** the other stains of the acquisition (Explore, issue #150) as hidden image layers, each at its own place on the main stain's grid */
-async function hiddenStains(stains, at, sp, off, view, skip) {
+async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   // live: the open viewer they are added to (its page has its own addresses, as in channels-ui.js)
   const made = await Promise.all(stains.filter((st) => st !== at.stain).map(async (st) => {
     const ids = assets.filter((a) => a.sub === at.sub && a.sample === at.sample && a.stain === st && a.session === at.session && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
     if (!ids.length) return null;
@@ -200,7 +201,8 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
       if (!sameSpacing(L0.sp, sp, SP_TOL)) throw new Error(`voxel size ${L0.sp.join(' x ')} um, the main stain has ${sp.join(' x ')} um`);
       if (at.mode !== 'slab' || !swOk) return { stain: st, layer: { ...ngState(z.ids, { sp, off }, view, null).layers[0], name, visible: false } };   // Neuroglancer places each zarr itself
       const l = ngStateVirtual(z.ids, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
-      return { stain: st, layer: { ...l, source: transform ? { url: l.source, transform } : l.source, name, visible: false } };
+      const url = live ? live.volumes.slabUrl(z.ids, slabValues()) : l.source;
+      return { stain: st, layer: { ...l, source: transform ? { url, transform } : url, name, visible: false } };
     } catch (e) { banner.log(`${st} is left out: ${e.message}`, 'error'); return null; }
   }));
   return made.filter(Boolean);
@@ -242,7 +244,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false;
+    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; }
     updateInfo(); legend(); return current;
@@ -287,7 +289,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? '&window=auto' : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
+    current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info)); if (!stays && window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
     fillModels(); annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
@@ -316,7 +318,42 @@ async function startViews(h) {
   h.views.start(c.image, c.arrangement); modeViews(); bar.refresh();
 }
 /** Compare starts with two images; the views stay as they are in the other modes, so that one can draw in each */
-function modeViews(mode = window.__modes && window.__modes.mode) { const v = comparing(); if (!v) return; if (mode === 'compare' && v.info().views.length < 2) v.setCount(2); v.chrome(); }
+function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode); const v = comparing(); if (!v) return; if (mode === 'compare' && v.info().views.length < 2) v.setCount(2); v.chrome(); }
+// ---- view sets of a slab (issue #306): which stains stand in which view. The description and the control are view-sets.js, the views live in the
+// Neuroglancer page. The set stays when one goes to the next slab, and between Explore and Annotate; the other modes put it aside.
+let viewSet = null;                                                              // what the person picked; null: one view, as set in Channels
+const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
+const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab';
+/** the stains of the slab's acquisition; after a set has started, those that can be shown */
+const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
+let slabHas = null;                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = isSlab(current) ? { stains: stainsOf(current), first: current.at.stain } : null; const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
+  pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); } });
+function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
+const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show }) => ({ show })) };   // where views look by themselves is kept for this slab only
+/** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
+async function syncSets(mode = modeNow()) {
+  const h = hook(), c = current; refreshSets(); if (!h || !h.ready || !h.sets || !mode || !isSlab(c)) return;
+  if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
+  h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
+  if (c.setting) return; c.setting = true;
+  try {
+    const found = () => h.core.layers().filter((l) => l.type === 'image').map((l) => ({ stain: channels.stainOf(l), layer: l.name })), have = new Set(found().map((s) => s.stain));
+    const more = await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
+    if (current !== c || !viewSet || !SET_MODES.includes(modeNow())) return;
+    if (more.length) h.core.setLayers((cur) => { const i = cur.reduce((k, l, j) => (l.type === 'image' ? j + 1 : k), 0); cur.splice(i, 0, ...more.map((m) => m.layer)); return cur; });
+    const all = found(); c.stains = stainsOf(c).filter((st) => all.some((s) => s.stain === st));
+    c.channels.push(...more.filter((m) => !c.channels.some((q) => q.layer === m.layer.name)).map((m) => ({ stain: m.stain, layer: m.layer.name })));
+    const fit = fitTo(viewSet, { stains: c.stains }, c.at.stain); if (!fit.set) return setBar.say(fit.note);
+    // what this slab lacks comes back with the next one: the choice stays until the person changes what the views show
+    const chosen = viewSet = withoutPlaces(viewSet), shows = (s) => JSON.stringify(s.views.map((v) => v.show)), fitted = shows(fit.set); let starts = true;
+    h.sets.onChange(() => { if (h.sets.on && !starts) { const now = withoutPlaces(h.sets.set()), { layout: _, ...same } = chosen; viewSet = shows(now) !== fitted ? now : shows(chosen) === fitted ? now : { ...same, ...(now.layout ? { layout: now.layout } : {}) }; } refreshSets(); });
+    h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }); starts = false; setBar.say(fit.note);
+    h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
+      for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
+    for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
+  } catch (e) { banner.log('the views are not available: ' + e.message, 'error'); } finally { c.setting = false; refreshSets(); }
+}
 // the bar under an opened image: its plane (slider, buttons, Page Up and Page Down) and its pixel size
 let planeKey = '';
 /** the axis that the bar steps along: the one the view is square to; null for a view cut at an angle. Sections are always stepped by z. */
@@ -465,7 +502,7 @@ setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
   updateEpBadge(h.ep);
-  if (h.ready && h !== infoHook) { infoHook = h; startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); } }
@@ -496,7 +533,8 @@ const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightne
 const READING = 'reading…', EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
 let evenAgain = false;                                                          // the next look at the layers only asks again
 let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
-const slabLayers = (h) => h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => {
+const imagesShown = (h) => h.core.layers().filter((l) => l.type === 'image' && (h.sets && h.sets.on ? h.sets.shows(l.name) : l.visible !== false));   // a view set says itself what it shows (#306)
+const slabLayers = (h) => imagesShown(h).flatMap((l) => {
   const s = l.source, v = volumeIdOf(typeof s === 'string' ? s : (s && s.url) || ''), slab = v && v.which === 'slab' && parseSlabId(v.id);
   return slab ? [{ name: l.name, ...slab }] : [];
 });
@@ -540,7 +578,7 @@ async function updateEven(h) {
 const PLACE_TOL = 200, AXIS_TEXT = { x: 'along x', y: 'along y', z: 'in depth (z)' };   // um
 let placeKey = '';
 async function updatePlaces(h) {
-  const on = h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => JSON.stringify(l.source || '')), key = on.join('|');
+  const on = imagesShown(h).map((l) => JSON.stringify(l.source || '')), key = on.join('|');
   if (key === placeKey) return; placeKey = key;
   const stains = [];
   for (const s of on) {
@@ -602,7 +640,7 @@ document.addEventListener('pointerdown', (e) => { if (!$('evenctl').contains(e.t
 window.addEventListener('blur', () => { if (document.activeElement === $('ng')) showEven(false); });   // a click in the viewer's frame
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && current.image ? { image: specOf(current.image) } : {}), ...(comparing() ? { views: comparing().arrangement() } : {}), ...(viewSet && isSlab(current) ? { views: setsOn() ? hook().sets.set() : viewSet } : {}), even: $('even').checked, ...(placesNow ? { places: placesNow } : {}), alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 // What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
@@ -979,7 +1017,7 @@ function applyUi(ui, pick = {}) {
  * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js).
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
-  viewSource = source; editorOffers.clear(); applyUi(named(saved)); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views);
+  viewSource = source; editorOffers.clear(); applyUi(named(saved)); viewSet = readViewSet(saved.ui && saved.ui.views); if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
@@ -996,7 +1034,7 @@ function named(saved) {
   if (off.length) { nameNote = `The link or file names ${u.sub ?? at.sub} ${u.stain ?? at.stain} sample ${u.sample ?? at.sample}${strip(named_)}${off.includes('session') ? ` (${u.session})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
-const ui = shared && shared.ui || {};
+const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views);
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on for a new visit (#273). An address that names a view opens as stored unless it says otherwise: a link
 // with ui.even, or ?even=1 next to ?sample= or ?channels=.
@@ -1024,7 +1062,7 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
-window.__shell = { toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
