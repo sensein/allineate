@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * panel (shell.js). */
 export function modeAfterLoad(savedUi) {
   const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
-  return ['annotate', 'compare', 'review', 'workbench'].includes(app) ? app : 'annotate';
+  return ['annotate', 'review', 'workbench'].includes(app) ? app : 'annotate';
 }
 
 /**
