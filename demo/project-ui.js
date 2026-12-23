@@ -1,6 +1,6 @@
 // The project file in the page (issue #22): save this session as one file and load it back, with the button or by dropping
 // the file on the page. In the modes UI (packages/app/src/modes/ui.ts) these controls sit under the top bar's "Project" button,
-// and Annotate's "Save to project" presses "Save project". The format and every check of a file are
+// and Save beside it presses "Save project". The format and every check of a file are
 // packages/annotate/src/project.ts (built to project.js);
 // this module is the page glue. Loading never runs code: Python segmentation layers and the Python editor's code wait in the
 // review panel (demo/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
@@ -26,7 +26,7 @@ export function modeAfterLoad(savedUi) {
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, offerEditorCode, modes = () => null }) {
+export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, banner, assets, offerEditorCode, modes = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -75,6 +75,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
+    await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     const done = savePoint(h), { labels, said } = await labelsToSave(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
@@ -86,7 +87,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     done();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '';
-    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}`);
+    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
     return { name, bytes, report };
   }
 
