@@ -59,7 +59,7 @@ const lighter = (hex) => {
   while (bright() < 0.2) c = c.map((v) => v + (255 - v) * 0.1);
   return '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 };
-const LINE_COLORS = Object.fromEntries(Object.entries(COLORS).map(([c, hex]) => [c, lighter(hex)]));
+const LINE_COLORS = { ...Object.fromEntries(Object.entries(COLORS).map(([c, hex]) => [c, lighter(hex)])), 254: '#949494' };   // unknown: a gray that shows on black and on white
 export const outlineColor = (s) => s.color || LINE_COLORS[s.cls] || OUTLINE_COLOR;
 const OUTLINE_PROPS = [{ id: 'trace_axis', type: 'float32', default: -1 }, { id: 'trace_plane', type: 'float32', default: 0 }, { id: 'trace_half', type: 'float32', default: 0 },
   { id: 'trace_color', type: 'rgb', default: OUTLINE_COLOR }, { id: 'trace_hidden', type: 'float32', default: 0 }];
@@ -113,13 +113,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function thickness(axis = 'z') {
     const j = core.state(), src = imageSource(j), g = grid && !unused() ? grid : null, z = g ? g.z : (await openSource(src)).z, at = (l) => factorAt(levelFactor(z.levels, l), axis);
     const planes = at(g ? g.level : levelAt(z, j)), ai = AXIS_INDEX[axis]; let fine = 0; for (let l = 0; l <= z.top; l++) if (at(l) < COARSE) fine = l;
-    return { planes, coarse: planes >= COARSE && at(fine) < COARSE, um: z.file && z.file.voxel[ai] === null ? null : planes * z.levels[0].sp[ai], fixed: !!g, shapes: store.edits.length, scale: z.levels[fine].sp[2] * 1.05 / umPerUnit(j) };
+    return { planes, coarse: planes >= COARSE && at(fine) < COARSE, um: z.file && z.file.voxel[ai] === null ? null : planes * z.levels[0].sp[ai], fixed: !!g, shapes: store.edits.length, history: store.canUndo, scale: z.levels[fine].sp[2] * 1.05 / umPerUnit(j) };
   }
-  // The grid can be picked again while nothing is drawn in it and no undo step needs it: after the first shape was undone, say
-  let adding = 0; const unused = () => !store.edits.length && !store.canUndo && !adding;
+  // The grid can be picked again while nothing is drawn in it and no undo step needs it: after the first shape was undone, say. The new one
+  // (next) comes into use with the shape, not before: a stroke that is not kept leaves the shapes that redo would bring back.
+  let adding = 0, next = null; const unused = () => !store.edits.length && !store.canUndo && !adding;
   async function ensureGrid(redraw = false) {
     const j = core.state(), src = imageSource(j);
-    if (grid && !redraw && adding === 1 && !store.edits.length && !store.canUndo) { const s = await openSource(src), lv = levelAt(s.z, j); if (lv !== grid.level || grid.asset !== src.ids.join('+')) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = await makeGrid(lv, src); } }
+    if (next && !redraw) return next;
+    if (grid && !redraw && adding === 1 && !store.edits.length && !store.canUndo) { const s = await openSource(src), lv = levelAt(s.z, j); if (lv !== grid.level || grid.asset !== src.ids.join('+')) return (next = await makeGrid(lv, src)); }
     if (grid) { if (grid.asset !== src.ids.join('+')) throw new Error('these labels belong to another volume: clear them (or reload the page) first'); return grid; }
     const s = await openSource(src); grid = await makeGrid(levelAt(s.z, j), src); return grid;
   }
@@ -196,7 +198,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // ---- one shape (points on a plane, in the order of `idx`: global by default) -> a vector shape, filled when closed with fill on
   let failWhy = '';
   const fail = (msg) => { failWhy = msg.replace(/^trace: /, ''); note(msg); return null; };
-  async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { adding--; } }
+  async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } }
   async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
     failWhy = '';
     // which image the label was drawn on (#273), kept with the shape's parameters; a link's redrawn shapes keep what they say
@@ -232,6 +234,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const params = meta.params || { ...(kind === 'line' && simplify > 0 ? { simplify_vox: simplify } : {}), ...onImage };
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
     }
+    if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
+    if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = g; }
     store.add(e); const s = e.shape; if (!redraw) drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]]));
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
       ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
@@ -306,6 +310,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     addPoint(ev); if (drawing.clicks) placing(kind);
     if (document.hasFocus && !document.hasFocus()) window.focus();             // Enter / Backspace / Esc must reach this frame (the press itself is cancelled)
   }, true);
+  /** the last point of a shape that is placed by clicks; the first one ends it */
+  const takeBack = () => { if (drawing.pts.length < 2) return cancel('cancelled'); drawing.pts.pop(); drawing.scr.pop(); render(); note(`trace: removed the last vertex (${drawing.pts.length} left)`); };
   const cancel = (why) => { if (drawing) { endDrawing(); note('trace: ' + why); } };
   window.addEventListener('mousemove', (ev) => {
     if (!drawing) return;
@@ -344,7 +350,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (act) {
         stop(ev);
         if (act === 'finish') finish(); else if (act === 'cancel') cancel('cancelled');
-        else if (act === 'pop') { drawing.pts.pop(); drawing.scr.pop(); render(); note(`trace: removed the last vertex (${drawing.pts.length} left)`); }
+        else if (act === 'pop') takeBack();
         else note(`trace: a ${drawing.kind} needs at least ${minVertices(drawing.kind)} vertices`);
         return;
       }
@@ -634,7 +640,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
     if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
-    if (!grid || !store.edits.length) grid = await makeGrid(vol.level, src);
+    if (!grid || !store.edits.length) { const was = grid; grid = await makeGrid(vol.level, src); if (was && was.level !== grid.level) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } }   // undo steps of another grid do not fit
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
     // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
     const px = pixelAxes(grid);   // 1 um and a pixel of unknown size are both stored as 1
@@ -652,7 +658,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    const kept = !unsaved(); store.add(...edits); if (kept) saved = mark(); refreshLayers();
+    const kept = !unsaved(); store.addBase(...edits); if (kept) saved = mark(); refreshLayers();
     note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
   }
@@ -670,13 +676,26 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
 
   let outlined = { list: [] };
+  const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
+  /** what an undo or redo did, by name: the shape may be on another plane, and then this line is all that shows it */
+  function whatChanged(was, now, what) {
+    const by = (list) => new Map(list.map((e) => [e.shape ? e.shape.id : e.id, e])), a = by(was), b = by(now);
+    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} on plane ${s.axis} ${planeOf(s)}`} ${does(list.length > 1)}`]; };
+    return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),
+      ...tell([...b].filter(([k, e]) => a.has(k) && a.get(k) !== e).map(([, e]) => e), (n) => (what === 'undo' ? `${n ? 'are' : 'is'} as before the last change` : `${n ? 'are' : 'is'} changed again`))].join('; ');
+  }
   function step(what) {
+    if (drag) { note(`trace: finish the change first (release the button), then ${what}`); return false; }
+    if (drawing) {                                                               // in the middle of a shape: the last point, never an older shape
+      if (what === 'undo' && drawing.clicks) takeBack(); else note(`trace: finish the shape first (Enter), or cancel it (Esc), then ${what}`);
+      return false;
+    }
     if (filling) { note(`trace: wait until the last shape is filled, then ${what}`); return false; }
-    if (!store[what]()) { note(`trace: nothing to ${what}`); return false; }
-    refreshLayers(); note(`trace: ${what} (${store.edits.length} edits)`); return true;
+    const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`); return false; }
+    refreshLayers(); note(`trace: ${what}: ${whatChanged(was, store.edits, what)}`); return true;
   }
   const api = {
-    get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
+    get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks); }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
       if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
@@ -712,7 +731,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       return store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
         return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
-          color: outlineColor(s), hidden: hidden.has(s.id), here, plane: planeOf(s), planes: planesOf(s), ...(e.loaded ? { loaded: true } : {}) };
+          color: outlineColor(s), hidden: hidden.has(s.id), here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(e.loaded ? { loaded: true } : {}) };
       });
     },
     setHidden(id, on) {                                                          // hide or show a shape in this view (outline and fill); not an edit

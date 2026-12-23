@@ -788,7 +788,7 @@ function regionRow(r) {
   const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
   go.type = 'button'; go.className = 'region-go'; go.title = r.planes[0] === r.planes[1] ? 'Go to its plane' : `Go to its plane. The shape counts for the planes ${r.axis} ${r.planes.join(' to ')}`;
   badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
-  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane}${r.planes[1] - r.planes[0] > 6 ? ` (${r.planes.join(' to ')})` : ''}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
+  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane}${r.planes[1] - r.planes[0] > 6 || (!r.drawnHere && r.planes[1] > r.planes[0]) ? ` (${r.planes.join(' to ')})` : ''}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
   go.append(badge, ' ' + r.label.text, meta);
   go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
   const tools = document.createElement('div'); tools.className = 'region-tools';

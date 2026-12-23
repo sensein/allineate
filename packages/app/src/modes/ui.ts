@@ -88,6 +88,8 @@ interface Thickness {
   /** the first shape has fixed it */
   fixed: boolean;
   shapes: number;
+  /** undo could still bring shapes back */
+  history: boolean;
   /** the zoom at which a first shape gets thin planes */
   scale: number;
 }
@@ -1188,7 +1190,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // The first shape fixes how thick the label planes are, from the zoom (demo/trace-ui.js). Zoomed out, one of them takes in many
   // planes of the image, and shapes on planes nearby fall together: said on the image before the first shape, and while it is so.
-  let coarseOk = 0; // the thickness the person has accepted
+  let coarseOk = 0; // the thickness the person has accepted, for this tab
+  try {
+    coarseOk = Number(sessionStorage.getItem('hw-thick-planes')) || 0;
+  } catch {
+    /* private mode */
+  }
   async function checkThickness() {
     const t = shell.hook()?.trace;
     const drawing = currentTool !== 'pan' && currentTool !== 'edit' && !t?.info?.().drawing;
@@ -1224,9 +1231,22 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
           ? button('hw-coarse-zoom', 'Zoom in', zoom)
           : now.shapes
             ? button('hw-coarse-clear', 'Clear labels…', () => byId('trace-clear')?.click())
-            : button('hw-coarse-again', 'Start again', () => (t?.clear?.(), zoom())),
+            : button('hw-coarse-again', 'Start again', () => {
+                if (
+                  now.history &&
+                  !window.confirm('Start again with finer planes? Undo cannot bring back the shapes that you deleted then.')
+                )
+                  return;
+                t?.clear?.();
+                zoom();
+              }),
         button('hw-coarse-ok', 'Keep thick planes', () => {
           coarseOk = now.planes;
+          try {
+            sessionStorage.setItem('hw-thick-planes', String(coarseOk));
+          } catch {
+            /* private mode */
+          }
           coarseBox.hidden = true;
           byId('ng')?.focus();
         }),
@@ -1717,7 +1737,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       parkedHidden.clear(); // the old frame's layers
       presetShown.clear();
       parked = [];
-      coarseOk = 0;
       const names = new Set(c.layers().map((l) => l.name));
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
       if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
