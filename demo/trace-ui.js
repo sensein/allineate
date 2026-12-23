@@ -250,7 +250,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
     }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
-    if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = g; }
+    if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
     if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
     const s = e.shape; if (!redraw) drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]]));
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
