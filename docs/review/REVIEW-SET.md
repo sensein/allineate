@@ -1,0 +1,97 @@
+# Review sets and answers (`allineate.review-set` 1.0)
+
+A review set holds labeled structures for a person to judge in the full image (issue
+[#288](https://github.com/sensein/allineate/issues/288)). The page writes the answers to a second file. Both are JSON. How to
+use the page is in the [user guide](../user/GUIDE.md#8-review).
+
+| | |
+|---|---|
+| Reader, all checks, answers | `packages/app/src/structures/set.ts` |
+| Check a file | `node scripts/check_review_set.mjs FILE` (the checks of the page; names each problem with its place) |
+| Example | [demo/reviews/example.json](../../demo/reviews/example.json) |
+
+## The set
+
+Nobody changes a set after it was sent: the answers name the SHA-256 of its file. A new version is a new file with a higher
+`set_version`.
+
+```json
+{ "schema": "allineate.review-set", "schema_version": "1.0.0",
+  "id": "pilot-8", "set_version": 1, "title": "Eight places in four slabs", "created": "2026-12-23T00:00:00Z",
+  "license": "CC-BY-4.0", "note": "shown on the first screen",
+  "makers": { "m1": { "kind": "software", "name": "labeling program", "version": "0.1.0", "note": "" } },
+  "images": {
+    "slab105": { "kind": "slab", "title": "Slab 105", "dandiset": "000108", "subject": "MITU01", "session": "20211109h17m54s46",
+                 "sample": "105", "stains": { "YO": ["<zarr id of each strip>"], "NN": ["..."] }, "unit": "um",
+                 "voxel": [2.563, 3.625, 2.563] } },
+  "places": [ { "id": "4", "title": "Place 4", "image": "slab105", "stain": "YO", "axis": "z", "position": 2834.7,
+                "center": [16253, 81147], "field": [8700, 15100], "windows": { "YO": [55, 8100] }, "look_at": "neutral text" } ],
+  "structures": [ { "id": "4-9", "place": "4",
+      "label": { "source": "ontology", "text": "dentate gyrus granule cell layer", "term": "UBERON:0005381",
+                 "iri": "http://purl.obolibrary.org/obo/UBERON_0005381", "ontology": "uberon", "version": "2026-11-05" },
+      "maker": "m1", "origin": "drawn", "coverage": "whole", "color": "#ff6a4d",
+      "versions": [ { "version": 1, "made": "2026-12-22T00:00:00Z", "made_with": "",
+          "shapes": [ { "axis": "z", "position": 2834.7, "shown": [2424.6, 3244.8], "closed": true,
+                        "rings": [[[13000, 78000], [13100, 78200], [13300, 78100]]] } ] } ] } ],
+  "hidden": { "4-9": { "confidence": 0.6, "evidence": "why", "doubts": "what else", "other_names": ["CA3"] } } }
+```
+
+- **Numbers** are in the `unit` of the image: `um`, or `pixel` when its size is not known. They count from the corner of the first
+  voxel of level 0 (of the joined slab, for a slab). Axes are in the order z, y, x.
+- **`images`** have a `kind`:
+  - `slab`: a slab of DANDI:000108, by the zarr ids of its strips per stain.
+  - `files`: an image of a public dandiset or a folder. `spec` is what a copied allineate link holds in `ui.image`. A section has
+    `null` as the first `voxel` size when the distance between sections is not known.
+  - `zarr`: an OME-Zarr of a dandiset (`dandiset`, `path`, `zarr`). It is listed, and the page can not show it yet (#242).
+- **`places`** look along one `axis`. `center` and `field` (the size of the view) are the two other axes, in the order z, y, x. The
+  depth is a `position`, or for sections the number of a `plane`, from 0. `windows` give black and white per stain, in the values of
+  the image. `up` (`"+z"` or `"-z"` for a cut across y, else `"+y"` or `"-y"`) says which end of the upright axis is up; without it
+  the axis grows downward.
+- **`shapes`** lie on one plane. `rings` follow the even-odd rule, so a structure can have holes. An open line has `"closed": false`
+  and one ring. `shown` is the range of depths in which the outline may be shown, dashed, beside its own plane.
+- **`versions`** go up. The last one is shown.
+- **`label`** is a [label record](../labels/SCHEMA.md). **`origin`** is `drawn`, `tool`, `atlas` or `model`, and the page says it.
+- **`coverage`** is `whole`, or `sample` when only some of many are outlined (cells). The page then asks if the outlined ones are right.
+- **`hidden`** is what the maker thought. The page shows it only after both answers for that structure. Keep `title`, `look_at` and
+  `note` neutral: they are shown at once.
+- **Unknown keys** are ignored.
+
+**What is checked.** A set comes from somebody else. All of it is shown as text. Images are named by ids of the archive, so a set
+can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,000 points per structure, 1,000,000 in all.
+
+**Ways to give a set**
+- a file, opened in **Review** or dropped on the page;
+- a link, `#r=` and the packed set, when it is small (**More**, **Copy a link to this set**);
+- a file in `demo/reviews/`, for sets that belong to the site: `?review=example`.
+
+## The answers
+
+```json
+{ "schema": "allineate.review-answers", "schema_version": "1.0.0",
+  "set": { "id": "pilot-8", "set_version": 1, "title": "...", "sha256": "..." },
+  "reviewer": "name typed by the person", "started": "...", "saved": "...", "app": "allineate",
+  "answers": [ { "structure": "4-9", "name": "right", "outline": "off", "correct_label": null, "comment": "too far medial",
+      "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z", "seconds": 34,
+      "view": { "image": "slab105", "axis": "z", "position": 2834.7, "center": [16253, 81147], "unit_per_pixel": 12, "stains": ["YO"],
+                "values": "even", "loaded": true },
+      "earlier": [] } ],
+  "open": ["ids without an answer"], "notes_seen": ["ids whose notes were opened"] }
+```
+
+- **`name`** is `right`, `wrong`, `not there` or `can't tell`. **`outline`** is `right`, `off`, `can't tell`, or null after
+  "not there". They are two questions: a person can be sure of one and not of the other.
+- **`correct_label`** is a term from a list, with the version of the list, or free text. It can stand with `wrong` and `not there`.
+- **`view`** is what was on the screen at the answer. `loaded` is false when the picture was still getting sharper.
+- **`earlier`** keeps an answer that was changed after the person had opened the maker's notes. The new one has `after_notes`.
+- **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good
+  it is.
+- The maker's notes are not in this file. The name of the person is as typed, and not checked.
+
+Two people who answer the same set agree or not. That is agreement, never accuracy ([QA.md](../labels/QA.md)).
+
+## Lists of terms
+
+The search for a name uses lists of [HOMBA](https://brain-map.org/consortia/hmba/hmba-release-basal-ganglia) (Allen Institute, CC BY
+4.0) and of the nervous-system part of [Uberon](https://uberon.github.io) (CC BY 3.0). They are not in this repository:
+`scripts/build_terms.py` fetches the published files that `scripts/terms.lock.json` names by version and SHA-256, and writes
+`terms/*.json` into the assembled site. Without the network the site has no lists, and the page takes free text.

@@ -53,6 +53,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
+import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   COMPARE_EMPTY,
   COMPARE_EXPLAINER,
@@ -111,6 +112,7 @@ export interface SlabName {
   local?: boolean;
 }
 export interface ShellLike extends ExploreShell {
+  openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
@@ -134,6 +136,8 @@ export interface ModesApi {
   dropReview(): void;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
+  /** the review of labeled structures (#288) */
+  readonly structures: StructuresApi;
   /**
    * Show Workbench with the Python pane open (#218), without changing the open state the person stored: code the person put in
    * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
@@ -610,7 +614,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ),
   );
 
-  // ------------------------------------------------------------ Review
+  // ------------------------------------------------------------ Review: labeled structures (#288), in place of the queue while a set is open
+  const structures = installStructures({
+    shell: shell as unknown as ReviewShell,
+    core: () => core() as unknown as ReturnType<Parameters<typeof installStructures>[0]['core']>,
+    // the same listener as below, added once however often it is asked for
+    keysInFrame: () => byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true),
+    base: new URL('.', o.css).href,
+    search: o.search,
+    hash: location.hash,
+    onChange: (open) => {
+      document.body.dataset.hwReview = open ? 'set' : 'queue';
+      if (open && session.mode !== 'review') setMode('review');
+      ngResize();
+    },
+  });
+  app.append(structures.left, structures.right, structures.below, structures.card);
+  document.body.dataset.hwReview = structures.pending ? 'set' : 'queue';
+  if (structures.pending) session.mode = 'review';
+
+  // ------------------------------------------------------------ Review: the queue of views
   const qList = h('ol', { id: 'hw-queue' });
   const qProgress = h('p', { className: 'note', id: 'hw-progress' });
   const qSlab = h('p', { className: 'note', id: 'hw-queue-slab' });
@@ -618,7 +641,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   panel(
     'review',
     'left',
-    h('h3', {}, 'Queue'),
+    structures.entry,
+    h('h3', {}, 'Queue of views'),
     qProgress,
     h(
       'button',
@@ -982,6 +1006,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function render() {
     document.body.dataset.hwMode = session.mode;
     placeChannels();
+    structures.setActive(session.mode === 'review');
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
@@ -1531,6 +1556,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       else if (k === 'a' || k === 's') setStroke(k === 'a' ? 'add' : 'subtract');
       else if (k === 'm') flashReference();
       else used = false;
+    } else if (session.mode === 'review' && structures.open) {
+      used = structures.key(e);
     } else if (session.mode === 'review' && review.items.length) {
       const d = DECISION_KEYS[k];
       used = true;
@@ -1598,6 +1625,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       watchCompare();
       renderPresets();
     }
+    structures.tick();
     if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -1626,6 +1654,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     dropReview,
     notice: decoded.notice,
+    structures,
   };
   return api;
 }

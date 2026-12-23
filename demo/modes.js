@@ -87,17 +87,17 @@ function setControl(id, value) {
   }
   el.dispatchEvent(new Event("change"));
 }
-function section(title, open = true, ...kids) {
-  const d = h("details", { className: "hw-sec", open }, h("summary", {}, title), ...kids);
+function section(title, open2 = true, ...kids) {
+  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
   return d;
 }
-function download(name, text, type) {
-  const a = h("a", { download: name });
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+function download(name, text2, type) {
+  const a2 = h("a", { download: name });
+  a2.href = URL.createObjectURL(new Blob([text2], { type }));
+  document.body.append(a2);
+  a2.click();
+  a2.remove();
+  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
 }
 var isTyping = (t) => {
   const el = t;
@@ -114,10 +114,10 @@ var STAIN_NOTES = { YO: "nuclei", NN: "NeuN", LEC: "vessels" };
 var NO_REGION = "(not stated)";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var ID = /^[A-Za-z0-9._-]{1,64}$/;
-var stainOrder = (a, b) => {
-  const ia = PRIMARY_STAINS.indexOf(a);
+var stainOrder = (a2, b) => {
+  const ia = PRIMARY_STAINS.indexOf(a2);
   const ib = PRIMARY_STAINS.indexOf(b);
-  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a2.localeCompare(b);
 };
 var str = (v, re = ID) => typeof v === "string" && re.test(v) ? v : null;
 var finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -156,9 +156,9 @@ function parseCatalog(json) {
   };
 }
 var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
-var subjectOrder = (a, b) => {
+var subjectOrder = (a2, b) => {
   const rank = (s) => s === "MITU01" ? "" : s;
-  return rank(a).localeCompare(rank(b));
+  return rank(a2).localeCompare(rank(b));
 };
 function parsePositions(json) {
   const out = {};
@@ -183,7 +183,7 @@ function samplesOf(slabs) {
   }
   const out = [];
   for (const [key, list] of by2) {
-    list.sort((a, b) => stainOrder(a.stain, b.stain));
+    list.sort((a2, b) => stainOrder(a2.stain, b.stain));
     const first = list[0];
     const dates = list.flatMap((s) => s.sessions.map(sessionDate)).filter(Boolean).sort();
     out.push({
@@ -192,32 +192,32 @@ function samplesOf(slabs) {
       sample: first.sample,
       stains: list,
       region: list.find((s) => s.region)?.region ?? null,
-      bytes: list.reduce((a, s) => a + s.bytes, 0),
+      bytes: list.reduce((a2, s) => a2 + s.bytes, 0),
       strips: Math.max(...list.map((s) => s.strips)),
       voxel: list.find((s) => s.voxel)?.voxel ?? null,
       date: dates[0] ?? ""
     });
   }
-  return out.sort((a, b) => {
-    const s = subjectOrder(a.sub, b.sub);
+  return out.sort((a2, b) => {
+    const s = subjectOrder(a2.sub, b.sub);
     if (s) return s;
-    const na = Number(a.sample);
+    const na = Number(a2.sample);
     const nb = Number(b.sample);
-    return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : a.sample.localeCompare(b.sample, void 0, { numeric: true });
+    return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : a2.sample.localeCompare(b.sample, void 0, { numeric: true });
   });
 }
 function filterOptions(samples) {
   const subs = [...new Set(samples.map((s) => s.sub))];
   const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].sort(stainOrder);
   const regions = [...new Set(samples.map((s) => s.region ?? NO_REGION))].sort(
-    (a, b) => a === NO_REGION ? 1 : b === NO_REGION ? -1 : a.localeCompare(b)
+    (a2, b) => a2 === NO_REGION ? 1 : b === NO_REGION ? -1 : a2.localeCompare(b)
   );
   return { subs, stains, regions };
 }
 function filterSamples(samples, f) {
-  const text = (f.text ?? "").trim().toLowerCase();
+  const text2 = (f.text ?? "").trim().toLowerCase();
   return samples.filter(
-    (s) => (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text || `${s.sub} ${s.sample}`.toLowerCase().includes(text))
+    (s) => (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || `${s.sub} ${s.sample}`.toLowerCase().includes(text2))
   );
 }
 function openStain(s, wanted) {
@@ -264,12 +264,12 @@ function sidecarRows(json) {
   const rows = [];
   for (const [k, label] of SIDECAR_FIELDS) {
     const v = o[k];
-    let text = "";
-    if (typeof v === "string") text = v.slice(0, 120);
-    else if (finite(v)) text = k === "SliceThickness" ? `${v} ${unit}` : String(v);
+    let text2 = "";
+    if (typeof v === "string") text2 = v.slice(0, 120);
+    else if (finite(v)) text2 = k === "SliceThickness" ? `${v} ${unit}` : String(v);
     else if (Array.isArray(v) && v.length <= 4 && v.every(finite))
-      text = `${v.map((x) => +(+x).toFixed(3)).join(" x ")}${k === "PixelSize" || k === "FieldOfView" ? " " + unit : ""}`;
-    if (text) rows.push([label, text]);
+      text2 = `${v.map((x) => +(+x).toFixed(3)).join(" x ")}${k === "PixelSize" || k === "FieldOfView" ? " " + unit : ""}`;
+    if (text2) rows.push([label, text2]);
   }
   return rows;
 }
@@ -314,18 +314,18 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
   const byZarr = new Map(table.map((t) => [t.zarr, t]));
   const groups = /* @__PURE__ */ new Map();
   const others = /* @__PURE__ */ new Set();
-  for (const a of zarrs) {
-    if (!a.zarr) continue;
-    const t = byZarr.get(a.zarr);
+  for (const a2 of zarrs) {
+    if (!a2.zarr) continue;
+    const t = byZarr.get(a2.zarr);
     if (!t) {
-      const p = parseStripPath(a.path);
-      others.add(p ? `${p.sub}/${p.sample}/${p.stain}` : a.zarr);
+      const p = parseStripPath(a2.path);
+      others.add(p ? `${p.sub}/${p.sample}/${p.stain}` : a2.zarr);
       continue;
     }
     const k = `${t.sub}/${t.sample}/${t.stain}`;
     const list = groups.get(k);
-    if (list) list.push({ a, t });
-    else groups.set(k, [{ a, t }]);
+    if (list) list.push({ a: a2, t });
+    else groups.set(k, [{ a: a2, t }]);
   }
   const slabs = [];
   for (const k of [...groups.keys()].sort()) {
@@ -359,7 +359,7 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
 
 // packages/app/src/bids.ts
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-var byName = (a, b) => natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+var byName = (a2, b) => natural.compare(a2, b) || (a2 < b ? -1 : a2 > b ? 1 : 0);
 
 // packages/app/src/facts.ts
 var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
@@ -376,15 +376,15 @@ var TIES = {
 };
 function inStackOrder(items, key) {
   const keys = TIES[key] ?? [];
-  return [...items].sort((a, b) => {
+  return [...items].sort((a2, b) => {
     for (const k of keys) {
-      const [x, y] = [a.facts[k], b.facts[k]];
+      const [x, y] = [a2.facts[k], b.facts[k]];
       if (x === y) continue;
       if (x === void 0 || y === void 0) return x === void 0 ? 1 : -1;
       const d = typeof x === "number" && typeof y === "number" ? x - y : byName(String(x), String(y));
       if (d) return d;
     }
-    return byName(a.path, b.path);
+    return byName(a2.path, b.path);
   });
 }
 
@@ -422,7 +422,7 @@ function withAssumedPositions(items) {
     }
     known.set(
       block,
-      [...at].sort((a, b) => a[0] - b[0])
+      [...at].sort((a2, b) => a2[0] - b[0])
     );
   }
   return items.map((t) => {
@@ -431,12 +431,12 @@ function withAssumedPositions(items) {
     if (valueOf(t, "position") !== void 0 || n === void 0 || at.length < 2) return t;
     let i = at.findIndex(([m]) => m >= n);
     i = i < 0 ? at.length - 1 : Math.max(1, i);
-    const [a, b] = [at[i - 1], at[i]];
-    return { ...t, facts: { ...t.facts, position: a[1] + (n - a[0]) / (b[0] - a[0]) * (b[1] - a[1]), from: "assumed" } };
+    const [a2, b] = [at[i - 1], at[i]];
+    return { ...t, facts: { ...t.facts, position: a2[1] + (n - a2[0]) / (b[0] - a2[0]) * (b[1] - a2[1]), from: "assumed" } };
   });
 }
 function inOrder(items, key, compare = {}) {
-  const blocks = [...by(items, blockOf)].sort(([a], [b]) => (compare.subject ?? byName)(a, b));
+  const blocks = [...by(items, blockOf)].sort(([a2], [b]) => (compare.subject ?? byName)(a2, b));
   return blocks.flatMap(([, list]) => {
     const full = list.map((t) => ({
       t,
@@ -445,14 +445,14 @@ function inOrder(items, key, compare = {}) {
     }));
     if (FACTS.includes(key)) return inStackOrder(full, key).map((x) => x.t);
     const cmp = compare[key] ?? byName;
-    return inStackOrder(full, "position").map((x) => x.t).sort((a, b) => {
-      const [x, y] = [valueOf(a, key), valueOf(b, key)];
+    return inStackOrder(full, "position").map((x) => x.t).sort((a2, b) => {
+      const [x, y] = [valueOf(a2, key), valueOf(b, key)];
       if (x === void 0 || y === void 0) return x === y ? 0 : x === void 0 ? 1 : -1;
       return typeof x === "number" && typeof y === "number" ? x - y : cmp(String(x), String(y));
     });
   });
 }
-function arrange(items, a, compare = {}) {
+function arrange(items, a2, compare = {}) {
   const split = (list, keys2) => {
     const [key, ...rest] = keys2;
     if (key === void 0) return [];
@@ -462,8 +462,8 @@ function arrange(items, a, compare = {}) {
     if (not.length) groups.push({ key, value: void 0, items: not, groups: split(not, rest) });
     return groups;
   };
-  const all = inOrder(items, a.order, compare);
-  const keys = [...new Set(a.group)].slice(0, 2);
+  const all = inOrder(items, a2.order, compare);
+  const keys = [...new Set(a2.group)].slice(0, 2);
   return keys.length ? split(all, keys) : [{ key: "", value: "", items: all, groups: [] }];
 }
 var sectionKey = (t) => {
@@ -487,15 +487,15 @@ function gapsOf(sections) {
   const out = /* @__PURE__ */ new Map();
   for (const [, list] of by(sections, (s) => s.block)) {
     const pairs = list.slice(1).map((s, i) => [list[i], s]);
-    const steps = pairs.map(([a, b]) => a.position !== void 0 && b.position !== void 0 ? b.position - a.position : 0).filter((d) => d > 0).sort((a, b) => a - b);
+    const steps = pairs.map(([a2, b]) => a2.position !== void 0 && b.position !== void 0 ? b.position - a2.position : 0).filter((d) => d > 0).sort((a2, b) => a2 - b);
     const usual = steps[steps.length >> 1];
-    for (const [a, b] of pairs) {
+    for (const [a2, b] of pairs) {
       let gap;
       if (usual !== void 0) {
-        if (a.position !== void 0 && b.position !== void 0)
-          gap = { missing: Math.round((b.position - a.position) / usual) - 1, by: "position" };
+        if (a2.position !== void 0 && b.position !== void 0)
+          gap = { missing: Math.round((b.position - a2.position) / usual) - 1, by: "position" };
       } else {
-        const [x, y] = [numberOf(a.section), numberOf(b.section)];
+        const [x, y] = [numberOf(a2.section), numberOf(b.section)];
         if (x !== void 0 && y !== void 0) gap = { missing: y - x - 1, by: "number" };
       }
       if (gap && gap.missing > 0) out.set(b.key, gap);
@@ -522,7 +522,7 @@ var MODE_SPECS = {
   compare: { label: "Compare", hint: "Two linked views side by side", layout: "compare", ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: "Review",
-    hint: "Step through a queue of views and decide",
+    hint: "Judge labeled structures, or a queue of views",
     layout: "xy",
     ui: { showTopBar: false, showLayerPanel: false }
   },
@@ -605,16 +605,16 @@ var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 function defaultPairing(layers) {
-  const a = layers.filter((l) => !isResultLayer(l)).map((l) => l.name);
+  const a2 = layers.filter((l) => !isResultLayer(l)).map((l) => l.name);
   const b = layers.filter((l) => l.type === "image" || isResultLayer(l)).map((l) => l.name);
-  return { a, b };
+  return { a: a2, b };
 }
 function pairingFor(c, layers) {
   const names = layers.map((l) => l.name);
   const keep = (want) => names.filter((n) => want.includes(n));
-  let { a, b } = { a: keep(c.a), b: keep(c.b) };
-  if (!a.length && !b.length) ({ a, b } = defaultPairing(layers));
-  return { a, b };
+  let { a: a2, b } = { a: keep(c.a), b: keep(c.b) };
+  if (!a2.length && !b.length) ({ a: a2, b } = defaultPairing(layers));
+  return { a: a2, b };
 }
 var COMPARE_EXPLAINER = "Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. Pick a preset, or tick the layers of each side.";
 var COMPARE_EMPTY = "Run a model or draw an annotation to compare.";
@@ -672,7 +672,7 @@ function comparePresets(layers, channels = []) {
   ];
 }
 var compareIsEmpty = (layers, channels = []) => !comparePresets(layers, channels).some((p) => p.enabled);
-function compareLayout(a, b, link, cam) {
+function compareLayout(a2, b, link, cam) {
   const group = (layers) => {
     const g = { type: "viewer", layers: [...layers], layout: "xy" };
     if (!link.includes("position") && cam.position) g.position = { link: "unlinked", value: [...cam.position] };
@@ -682,9 +682,9 @@ function compareLayout(a, b, link, cam) {
       g.crossSectionOrientation = { link: "unlinked", value: [...cam.crossSectionOrientation] };
     return g;
   };
-  return { type: "row", children: [group(a), group(b)] };
+  return { type: "row", children: [group(a2), group(b)] };
 }
-var parkedLayers = (layers, a, b) => layers.map((l) => l.name).filter((n) => !a.includes(n) && !b.includes(n));
+var parkedLayers = (layers, a2, b) => layers.map((l) => l.name).filter((n) => !a2.includes(n) && !b.includes(n));
 var unpark = (p, parked) => ({
   a: p.a.filter((n) => !parked.includes(n)),
   b: p.b
@@ -804,8 +804,8 @@ function thumbnail(slab, card) {
     p = limited(key, async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? []).filter(
-        (a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr)
-      ).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+        (a2) => a2.sub === slab.sub && a2.sample === slab.sample && a2.stain === slab.stain && a2.session === ses && !slab.broken.includes(a2.zarr)
+      ).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
       await src.init();
@@ -829,7 +829,7 @@ function render(v, nx, ny) {
   const sample = [];
   const step2 = Math.max(1, Math.floor(v.length / 2e4));
   for (let i = 0; i < v.length; i += step2) if (v[i] > 0) sample.push(v[i]);
-  sample.sort((a, b) => a - b);
+  sample.sort((a2, b) => a2 - b);
   const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
   const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
   const c = h("canvas", { width: nx, height: ny });
@@ -884,7 +884,7 @@ function buildExplore(d) {
     maxLength: 64,
     oninput: () => setFilter("text", fText.value)
   });
-  const option = ([value, text]) => h("option", { value }, text);
+  const option = ([value, text2]) => h("option", { value }, text2);
   const orderNote = h("p", { className: "note", id: "hw-ex-order-note" });
   const group1 = select("hw-ex-group", "Group by", () => rearrange());
   const group2 = select("hw-ex-group2", "Then by", () => rearrange());
@@ -897,13 +897,13 @@ function buildExplore(d) {
     renderList();
   }
   function fillArrange() {
-    const [a = "", b = ""] = arrangement.group;
+    const [a2 = "", b = ""] = arrangement.group;
     const keys = (not) => EXPLORE_GROUPS.filter((k) => k !== not).map((k) => option([k, GROUP_TEXT[k]]));
     group1.s.replaceChildren(option(["", "nothing"]), ...keys(""));
-    group2.s.replaceChildren(option(["", "nothing"]), ...keys(a));
-    group1.s.value = a;
+    group2.s.replaceChildren(option(["", "nothing"]), ...keys(a2));
+    group1.s.value = a2;
     group2.s.value = b;
-    group2.s.disabled = !a;
+    group2.s.disabled = !a2;
     order.s.value = arrangement.order;
   }
   fillArrange();
@@ -1234,11 +1234,11 @@ function buildExplore(d) {
   const said = h("div", { id: "hw-ex-said", role: "status", hidden: true });
   document.body.append(said);
   let saidTimer;
-  function tell(text) {
+  function tell(text2) {
     clearTimeout(saidTimer);
-    said.textContent = text;
-    said.hidden = !text;
-    if (text) saidTimer = setTimeout(() => said.hidden = true, 6e3);
+    said.textContent = text2;
+    said.hidden = !text2;
+    if (text2) saidTimer = setTimeout(() => said.hidden = true, 6e3);
   }
   function go(by2) {
     if (!samples.length) {
@@ -1524,13 +1524,13 @@ var REASONS = ["missed regions", "false positives", "boundary off", "artifact", 
 var MAX_ITEMS = 1e3;
 var MAX_QUEUE_BYTES = 1 << 20;
 var emptyReview = () => ({ items: [], records: {}, i: 0, slab: null });
-var sameStrips = (a, b) => [...a.strips].sort().join() === [...b.strips].sort().join();
+var sameStrips = (a2, b) => [...a2.strips].sort().join() === [...b.strips].sort().join();
 var slabTitle = (s) => s.mode === "image" ? s.sub : `${s.sub} ${s.stain} sample ${s.sample}${s.mode === "strip" ? ", one strip" : ""}`;
 function rng(seed) {
-  let a = seed >>> 0;
+  let a2 = seed >>> 0;
   return () => {
-    a = a + 1831565813 >>> 0;
-    let t = a;
+    a2 = a2 + 1831565813 >>> 0;
+    let t = a2;
     t = Math.imul(t ^ t >>> 15, t | 1);
     t ^= t + Math.imul(t ^ t >>> 7, t | 61);
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
@@ -1567,9 +1567,9 @@ function readSlab(x) {
     strips
   };
 }
-function readQueue(text, dims) {
-  if (text.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
-  const j = JSON.parse(text);
+function readQueue(text2, dims) {
+  if (text2.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
+  const j = JSON.parse(text2);
   const list = Array.isArray(j) ? j : j && typeof j === "object" ? j.items : void 0;
   if (!Array.isArray(list) || !list.length) throw new Error('no items (expected {"items": [...]})');
   if (list.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
@@ -1656,6 +1656,2135 @@ function reviewCsv(s) {
     r.view.image ?? ""
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+}
+
+// packages/annotate/src/trace.ts
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str2 = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str2(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str2(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API2 = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
+var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var IS_UUID = new RegExp(`^${UUID2}$`);
+var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID2}$`);
+
+// packages/app/src/image-spec.ts
+var SPEC_FILES = 5e3;
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var size2 = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
+var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
+var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
+function readLocal(f) {
+  const o = isObj(f) ? f : {};
+  const { path, size: bytes, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+}
+function readSpec(x) {
+  const bad = (why) => {
+    throw new Error(`the image is not described in a way this page reads (${why})`);
+  };
+  if (!isObj(x) || x.v !== 1) return bad("version");
+  if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
+  if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
+  const local = isObj(x.files[0]) && "path" in x.files[0];
+  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
+  const assets2 = (own ? [] : x.files).map((f) => {
+    const o = isObj(f) ? f : {};
+    if (typeof o.asset !== "string" || !UUID3.test(o.asset)) return bad("an asset id");
+    const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
+    const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
+    return { asset: o.asset, dandiset, version };
+  });
+  const p = isObj(x.options) ? x.options : {};
+  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
+  const options = {
+    ...p.reverse === true ? { reverse: true } : {},
+    ...count(p.series) ? { series: count(p.series) } : {},
+    ...count(p.time) ? { time: count(p.time) } : {}
+  };
+  const v = Array.isArray(x.voxel) ? x.voxel : [];
+  const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
+    const o = isObj(q) ? q : {};
+    const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
+    return { section: text(o.section, 80), contrast: text(o.contrast, 80), position: num(o.position), error: num(o.error), from };
+  }) : void 0;
+  return {
+    v: 1,
+    id: x.id,
+    files: own ?? assets2,
+    ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
+    options,
+    voxel: [size2(v[0]), size2(v[1]), size2(v[2])],
+    shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
+    ...planes ? { planes } : {}
+  };
+}
+
+// packages/app/src/structures/set.ts
+var SET_SCHEMA = "allineate.review-set";
+var ANSWERS_SCHEMA = "allineate.review-answers";
+var VERSION = "1.0.0";
+var LIMITS = {
+  bytes: 25e6,
+  structures: 2e3,
+  places: 2e3,
+  images: 2e3,
+  versions: 50,
+  shapes: 2e4,
+  points: 2e5,
+  allPoints: 1e6
+};
+var AXES = ["z", "y", "x"];
+var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
+var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
+var ID2 = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+var NAME = /^[A-Za-z0-9]{1,40}$/;
+var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var isObj2 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
+function readReviewSet(text2) {
+  const problems = [];
+  const bad = (where, what) => {
+    if (problems.length < 50) problems.push(`${where}: ${what}`);
+    return void 0;
+  };
+  const end = () => ({ set: null, problems });
+  if (text2.length > LIMITS.bytes) return bad("file", `larger than ${LIMITS.bytes / 1e6} MB`), end();
+  let j;
+  try {
+    j = JSON.parse(text2);
+  } catch (e) {
+    return bad("file", `not JSON (${e instanceof Error ? e.message : e})`), end();
+  }
+  if (!isObj2(j) || j.schema !== SET_SCHEMA) return bad("schema", `not a review set (it says "${SET_SCHEMA}")`), end();
+  if (typeof j.schema_version !== "string" || !/^1\.\d+\.\d+$/.test(j.schema_version))
+    return bad("schema_version", `this page reads 1.x, the file says ${JSON.stringify(j.schema_version)?.slice(0, 40)}`), end();
+  const str2 = (o, k, where, max, need = false) => {
+    const v = o[k];
+    if (v === void 0 || v === null || v === "") return need ? bad(`${where}.${k}`, "missing") : void 0;
+    if (typeof v !== "string") return bad(`${where}.${k}`, "not text");
+    return v.length > max ? bad(`${where}.${k}`, `longer than ${max} characters`) : v;
+  };
+  const oneOf = (o, k, where, of, or) => {
+    const v = o[k];
+    if (v === void 0 && or !== void 0) return or;
+    if (!of.includes(v)) bad(`${where}.${k}`, `one of ${of.join(", ")}`);
+    return v;
+  };
+  const pair = (v, where) => Array.isArray(v) && v.length === 2 && v.every(isNum) ? [v[0], v[1]] : (bad(where, "two numbers"), [0, 0]);
+  const list = (o, k, where, max) => {
+    const v = o[k];
+    if (!Array.isArray(v) || !v.length) return bad(where + k, "an empty or missing list"), [];
+    if (v.length > max) return bad(where + k, `more than ${max}`), [];
+    return v;
+  };
+  const map = (o, k, max) => {
+    const v = o[k];
+    if (!isObj2(v)) return bad(k, "missing"), [];
+    const all2 = Object.entries(v);
+    if (all2.length > max) return bad(k, `more than ${max}`), [];
+    return all2.filter(([id2]) => ID2.test(id2) || bad(k, `"${id2.slice(0, 40)}" is not an id (letters, digits, . _ : -)`));
+  };
+  const depth = (o, where, im) => {
+    if (o.plane !== void 0) {
+      if (!Number.isInteger(o.plane) || o.plane < 0 || o.plane > 1e6)
+        bad(`${where}.plane`, "a whole number from 0");
+      return { plane: o.plane };
+    }
+    if (!isNum(o.position)) bad(where, "needs a `position`, or the number of a `plane`");
+    else if (im && im.unit === "um" && im.voxel[AXES.indexOf(o.axis)] === null)
+      bad(`${where}.position`, "the image has no voxel size along this axis: give the number of the `plane`");
+    return { position: o.position };
+  };
+  const makers = {};
+  for (const [id2, v] of map(j, "makers", 200)) {
+    const w = `makers.${id2}`;
+    const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+    makers[id2] = {
+      kind: oneOf(o, "kind", w, ["person", "software", "atlas"]),
+      name: str2(o, "name", w, 200, true) ?? "",
+      version: str2(o, "version", w, 100),
+      note: str2(o, "note", w, 1e3)
+    };
+  }
+  const images = {};
+  for (const [id2, v] of map(j, "images", LIMITS.images)) {
+    const w = `images.${id2}`;
+    const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+    const size3 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
+    const vox = Array.isArray(o.voxel) && o.voxel.length === 3 && o.voxel.every(size3) ? o.voxel : null;
+    if (!vox) bad(`${w}.voxel`, "three sizes in the order z, y, x (null when one is not known)");
+    const base = {
+      title: str2(o, "title", w, 200) ?? id2,
+      unit: oneOf(o, "unit", w, ["um", "pixel"]),
+      voxel: vox ?? [null, null, null]
+    };
+    const dandiset = () => {
+      const d = str2(o, "dandiset", w, 6, true) ?? "";
+      if (d && !/^\d{6}$/.test(d)) bad(`${w}.dandiset`, "six digits");
+      return d;
+    };
+    const kind = oneOf(o, "kind", w, ["slab", "files", "zarr"]);
+    if (kind === "slab") {
+      const named = (k) => {
+        const s = str2(o, k, w, 40, true) ?? "";
+        if (s && !NAME.test(s)) bad(`${w}.${k}`, "letters and digits only");
+        return s;
+      };
+      const stains = {};
+      if (!isObj2(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
+      else
+        for (const [st, ids] of Object.entries(o.stains)) {
+          const ok = NAME.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID4.test(q));
+          if (ok) stains[st] = ids;
+          else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
+        }
+      if (base.unit !== "um" || base.voxel.includes(null)) bad(w, "a slab has a known voxel size: unit um and three numbers");
+      images[id2] = {
+        ...base,
+        kind,
+        dandiset: dandiset(),
+        subject: named("subject"),
+        session: named("session"),
+        sample: named("sample"),
+        stains
+      };
+    } else if (kind === "files") {
+      try {
+        const spec = readSpec(o.spec);
+        images[id2] = { ...base, kind, spec };
+      } catch (e) {
+        bad(`${w}.spec`, e instanceof Error ? e.message : String(e));
+      }
+    } else if (kind === "zarr") {
+      const zarr = str2(o, "zarr", w, 36, true) ?? "";
+      if (zarr && !UUID4.test(zarr)) bad(`${w}.zarr`, "the zarr id of the archive");
+      images[id2] = { ...base, kind, dandiset: dandiset(), path: str2(o, "path", w, 1e3, true) ?? "", zarr };
+    }
+  }
+  const places = [];
+  const seenPlace = /* @__PURE__ */ new Map();
+  for (const [i, v] of list(j, "places", "", LIMITS.places).entries()) {
+    const o = isObj2(v) ? v : (bad(`places[${i}]`, "not an object"), {});
+    const id2 = str2(o, "id", `places[${i}]`, 100, true) ?? "";
+    const w = `places[${i}]${id2 ? ` "${id2}"` : ""}`;
+    if (id2 && (!ID2.test(id2) || seenPlace.has(id2))) bad(w, seenPlace.has(id2) ? "the same id twice" : "not an id");
+    const image = str2(o, "image", w, 100, true) ?? "";
+    const im = Object.hasOwn(images, image) ? images[image] : void 0;
+    if (image && !im) bad(`${w}.image`, `no image "${image}"`);
+    const axis = oneOf(o, "axis", w, AXES);
+    const field = pair(o.field, `${w}.field`);
+    if (!(field[0] > 0 && field[1] > 0)) bad(`${w}.field`, "height and width above 0");
+    const stain = str2(o, "stain", w, 40);
+    if (stain && im?.kind === "slab" && !Object.hasOwn(im.stains, stain)) bad(`${w}.stain`, `the image has no stain "${stain}"`);
+    const windows = {};
+    if (o.windows !== void 0) {
+      if (!isObj2(o.windows)) bad(`${w}.windows`, "a map from stain to [low, high]");
+      else
+        for (const [st, p2] of Object.entries(o.windows).slice(0, 50)) {
+          const q = pair(p2, `${w}.windows.${st.slice(0, 40)}`);
+          if (!(q[1] > q[0] && q[0] >= 0)) bad(`${w}.windows.${st.slice(0, 40)}`, "low, then high");
+          windows[st] = q;
+        }
+    }
+    const up = str2(o, "up", w, 2);
+    const vertical = axis === "y" ? "z" : "y";
+    if (up && up !== `+${vertical}` && up !== `-${vertical}`)
+      bad(`${w}.up`, `"+${vertical}" or "-${vertical}": the axis that is upright in the cut across ${axis}`);
+    const p = {
+      id: id2,
+      title: str2(o, "title", w, 200) ?? `Place ${i + 1}`,
+      image,
+      stain,
+      axis,
+      ...depth(o, w, im),
+      center: pair(o.center, `${w}.center`),
+      field,
+      windows,
+      look_at: str2(o, "look_at", w, 1e3),
+      up
+    };
+    seenPlace.set(id2, p);
+    places.push(p);
+  }
+  const structures = [];
+  const seen = /* @__PURE__ */ new Set();
+  let all = 0;
+  for (const [i, v] of list(j, "structures", "", LIMITS.structures).entries()) {
+    const o = isObj2(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
+    const id2 = str2(o, "id", `structures[${i}]`, 100, true) ?? "";
+    const w = `structures[${i}]${id2 ? ` "${id2}"` : ""}`;
+    if (id2 && (!ID2.test(id2) || seen.has(id2))) bad(w, seen.has(id2) ? "the same id twice" : "not an id");
+    seen.add(id2);
+    const place = str2(o, "place", w, 100, true) ?? "";
+    const at = seenPlace.get(place);
+    if (place && !at) bad(`${w}.place`, `no place "${place}"`);
+    const im = at && images[at.image];
+    const label = sanitizeLabel(o.label);
+    if (!label) bad(`${w}.label`, "not a label record (docs/labels/SCHEMA.md: source, text; for an ontology also term, iri, ontology)");
+    const maker = str2(o, "maker", w, 100, true) ?? "";
+    if (maker && !Object.hasOwn(makers, maker)) bad(`${w}.maker`, `no maker "${maker}"`);
+    const color = str2(o, "color", w, 7);
+    if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) bad(`${w}.color`, "a color such as #ff6a4d");
+    let points = 0;
+    const versions = list(o, "versions", `${w}.`, LIMITS.versions).map((q, k) => {
+      const vw = `${w}.versions[${k}]`;
+      const vo = isObj2(q) ? q : (bad(vw, "not an object"), {});
+      if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
+      const shapes = list(vo, "shapes", `${vw}.`, LIMITS.shapes).map((s, n) => {
+        const sw = `${vw}.shapes[${n}]`;
+        const so = isObj2(s) ? s : (bad(sw, "not an object"), {});
+        const closed = so.closed !== false;
+        const rings = list(so, "rings", `${sw}.`, 1e4).map((r, m) => {
+          const need = closed ? 3 : 2;
+          if (!Array.isArray(r) || r.length < need) return bad(`${sw}.rings[${m}]`, `fewer than ${need} points`), [];
+          points += r.length;
+          const wrong = r.findIndex((p) => !Array.isArray(p) || p.length !== 2 || !p.every(isNum));
+          return wrong >= 0 ? (bad(`${sw}.rings[${m}][${wrong}]`, "two numbers"), []) : r;
+        });
+        if (!closed && rings.length > 1) bad(`${sw}.rings`, "an open line has one ring");
+        const shown = so.shown === void 0 || so.shown === null ? void 0 : pair(so.shown, `${sw}.shown`);
+        if (shown && shown[1] < shown[0]) bad(`${sw}.shown`, "low, then high");
+        return { axis: oneOf(so, "axis", sw, AXES), ...depth(so, sw, im), shown, closed, rings };
+      });
+      return { version: vo.version, made: str2(vo, "made", vw, 60), made_with: str2(vo, "made_with", vw, 400), shapes };
+    });
+    if (versions.some((q, k) => k > 0 && q.version <= versions[k - 1].version)) bad(`${w}.versions`, "the numbers must go up");
+    all += points;
+    if (points > LIMITS.points) bad(w, `more than ${LIMITS.points} points`);
+    structures.push({
+      id: id2,
+      place,
+      label: label ?? { source: "text", text: "" },
+      maker,
+      origin: oneOf(o, "origin", w, ["drawn", "tool", "atlas", "model"], "drawn"),
+      coverage: oneOf(o, "coverage", w, ["whole", "sample"], "whole"),
+      coverage_note: str2(o, "coverage_note", w, 500),
+      color: color ?? COLORS[i % COLORS.length],
+      versions
+    });
+  }
+  if (all > LIMITS.allPoints) bad("structures", `more than ${LIMITS.allPoints} points in all`);
+  const hidden = {};
+  if (j.hidden !== void 0) {
+    for (const [id2, v] of map(j, "hidden", LIMITS.structures)) {
+      const w = `hidden.${id2}`;
+      if (!seen.has(id2)) bad(w, "no structure with this id");
+      const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+      if (o.confidence !== void 0 && !(isNum(o.confidence) && o.confidence >= 0 && o.confidence <= 1))
+        bad(`${w}.confidence`, "from 0 to 1");
+      const names = o.other_names === void 0 ? [] : o.other_names;
+      if (!Array.isArray(names) || names.length > 50 || !names.every((q) => typeof q === "string" && q.length <= 256))
+        bad(`${w}.other_names`, "a list of names");
+      hidden[id2] = {
+        confidence: o.confidence,
+        evidence: str2(o, "evidence", w, 4e3),
+        doubts: str2(o, "doubts", w, 4e3),
+        other_names: Array.isArray(names) ? names : []
+      };
+    }
+  }
+  const id = str2(j, "id", "set", 100, true) ?? "";
+  if (id && !ID2.test(id)) bad("id", "letters, digits, . _ : -");
+  if (!Number.isInteger(j.set_version) || j.set_version < 0) bad("set_version", "a whole number");
+  const set = {
+    id,
+    set_version: j.set_version,
+    title: str2(j, "title", "set", 200, true) ?? "",
+    created: str2(j, "created", "set", 60),
+    license: str2(j, "license", "set", 200),
+    note: str2(j, "note", "set", 1e3),
+    makers,
+    images,
+    places,
+    structures,
+    hidden
+  };
+  return { set: problems.length ? null : set, problems };
+}
+var upTurn = (p) => !p.up?.startsWith("+") ? [0, 0, 0, 1] : p.axis === "x" ? [0, 0, 1, 0] : [1, 0, 0, 0];
+var shownVersion = (s) => s.versions[s.versions.length - 1];
+var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
+var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
+var a = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
+var withArticle = (name) => /^(the|a|an) /i.test(name) || ALONE2.test(name) ? name : MANY.test(name) && !/ (layer|zone) *$/i.test(name) ? a(name) : `the ${name}`;
+var nameQuestion = (s) => {
+  const { text: text2 } = s.label;
+  if (ALONE2.test(text2) && /\b(layers|areas|fields|laminae|regions|zones)\b/i.test(text2)) return `Are these ${text2}?`;
+  if (s.coverage === "whole") return `Is this ${withArticle(text2)}?`;
+  return ALONE2.test(text2) ? `Is this ${text2}?` : /[^su]s$/i.test(text2) ? `Are these ${text2}?` : `Is each of these ${a(text2)}?`;
+};
+var outlineQuestion = (s) => s.coverage === "sample" ? "Are the outlined ones right?" : shownVersion(s).shapes.every((q) => !q.closed) ? "Is the line in the right place?" : "Is the outline right?";
+var NAME_ANSWERS = ["right", "wrong", "not there", "can't tell"];
+var OUTLINE_ANSWERS = ["right", "off", "can't tell"];
+var newAnswers = (now, reviewer = "") => ({ reviewer, started: now, by: {}, notesSeen: [] });
+var isDone = (a2) => !!a2 && a2.name !== null && (a2.name === "not there" || a2.outline !== null);
+function answer(a2, s, patch, at) {
+  const was = Object.hasOwn(a2.by, s.id) ? a2.by[s.id] : void 0;
+  const next = {
+    structure: s.id,
+    name: was?.name ?? null,
+    outline: was?.outline ?? null,
+    correct_label: was?.correct_label ?? null,
+    comment: was?.comment ?? "",
+    ...patch,
+    shown: { version: shownVersion(s).version, label: s.label },
+    at: at.now,
+    seconds: Math.round((was?.seconds ?? 0) + at.seconds),
+    view: at.view ?? was?.view ?? null
+  };
+  if (next.name === "not there") next.outline = null;
+  if (next.name === "right") next.correct_label = null;
+  const seen = a2.notesSeen.includes(s.id);
+  if (seen) next.after_notes = true;
+  const earlier = [...was?.earlier ?? []];
+  if (was && isDone(was) && seen && !was.after_notes) {
+    const old = { ...was };
+    delete old.earlier;
+    earlier.push(old);
+  }
+  if (earlier.length) next.earlier = earlier;
+  return { ...a2, by: { ...a2.by, [s.id]: next } };
+}
+function progress2(set, a2, canShow2) {
+  const images = new Map(set.places.map((p) => [p.id, set.images[p.image]]));
+  const open2 = set.structures.filter((s) => canShow2(images.get(s.place)));
+  return { total: open2.length, done: open2.filter((s) => isDone(a2.by[s.id])).length, blocked: set.structures.length - open2.length };
+}
+function nextOpen(ids, a2, id) {
+  const i = id === null ? -1 : ids.indexOf(id);
+  return [...ids.slice(i + 1), ...ids.slice(0, i + 1)].find((q) => q !== id && !isDone(a2.by[q])) ?? (id !== null && !isDone(a2.by[id]) ? id : null);
+}
+function exportAnswers(set, sha256, a2, saved) {
+  const order = set.structures.map((s) => s.id);
+  return JSON.stringify(
+    {
+      schema: ANSWERS_SCHEMA,
+      schema_version: VERSION,
+      set: { id: set.id, set_version: set.set_version, title: set.title, sha256 },
+      reviewer: a2.reviewer.trim() || "anonymous",
+      started: a2.started,
+      saved,
+      app: "allineate",
+      answers: order.filter((id) => a2.by[id] && (isDone(a2.by[id]) || a2.by[id].comment || a2.by[id].name || a2.by[id].outline)).map((id) => a2.by[id]),
+      open: order.filter((id) => !isDone(a2.by[id])),
+      notes_seen: a2.notesSeen
+    },
+    null,
+    1
+  ) + "\n";
+}
+function readAnswers(text2, set, sha256) {
+  let j;
+  try {
+    j = JSON.parse(text2);
+  } catch {
+    throw new Error("the file is not JSON");
+  }
+  if (!isObj2(j) || j.schema !== ANSWERS_SCHEMA) throw new Error("the file does not hold answers of a review");
+  const of = isObj2(j.set) ? j.set : {};
+  if (of.sha256 !== sha256)
+    throw new Error(of.id === set.id ? "these answers are for another version of this set" : "these answers are for another set");
+  const s = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+  const known = new Map(set.structures.map((q) => [q.id, q]));
+  const one = (v) => {
+    if (!isObj2(v) || typeof v.structure !== "string" || !known.has(v.structure)) return null;
+    const shown = isObj2(v.shown) ? v.shown : {};
+    const view = isObj2(v.view) ? v.view : null;
+    const c = view && Array.isArray(view.center) && view.center.length === 2 && view.center.every(isNum) ? view.center : null;
+    return {
+      structure: v.structure,
+      name: NAME_ANSWERS.includes(v.name) ? v.name : null,
+      outline: OUTLINE_ANSWERS.includes(v.outline) ? v.outline : null,
+      correct_label: sanitizeLabel(v.correct_label),
+      comment: s(v.comment, 4e3),
+      shown: {
+        version: Number.isInteger(shown.version) ? shown.version : 0,
+        label: sanitizeLabel(shown.label) ?? known.get(v.structure).label
+      },
+      at: s(v.at, 60),
+      seconds: isNum(v.seconds) ? v.seconds : 0,
+      view: view && c && AXES.includes(view.axis) ? {
+        image: s(view.image, 100),
+        axis: view.axis,
+        ...isNum(view.plane) ? { plane: view.plane } : { position: isNum(view.position) ? view.position : 0 },
+        center: c,
+        unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
+        stains: Array.isArray(view.stains) ? view.stains.filter((q) => typeof q === "string").slice(0, 50) : [],
+        ...typeof view.values === "string" ? { values: view.values.slice(0, 20) } : {},
+        ...typeof view.loaded === "boolean" ? { loaded: view.loaded } : {}
+      } : null,
+      ...v.after_notes === true ? { after_notes: true } : {}
+    };
+  };
+  const by2 = {};
+  for (const v of Array.isArray(j.answers) ? j.answers : []) {
+    const a2 = one(v);
+    if (!a2) continue;
+    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 100).map(one);
+    if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
+    by2[a2.structure] = a2;
+  }
+  const reviewer = s(j.reviewer, 200);
+  const notesSeen = (Array.isArray(j.notes_seen) ? j.notes_seen : []).filter((q) => typeof q === "string" && known.has(q));
+  return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
+}
+var LINK_MAX = 6e4;
+var through = async (bytes, t, max) => {
+  const out = new Blob([bytes]).stream().pipeThrough(t).getReader();
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await out.cancel();
+      throw new Error("too large");
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+};
+async function packSet(text2) {
+  const b = await through(new TextEncoder().encode(text2), new CompressionStream("deflate-raw"), LIMITS.bytes);
+  if (b.length > LINK_MAX * 3 / 4) return null;
+  let s = "";
+  for (const q of b) s += String.fromCharCode(q);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function unpackSet(word) {
+  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error("the link is cut or changed");
+  try {
+    const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS.bytes));
+  } catch {
+    throw new Error("the link is cut or changed");
+  }
+}
+async function sha256Of(text2) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// packages/app/src/structures/overlay.ts
+function panelView(p, names, shown, position) {
+  const m = p.invViewMatrix;
+  const v = {
+    width: p.logicalWidth,
+    height: p.logicalHeight,
+    mid: { z: 0, y: 0, x: 0 },
+    right: { z: 0, y: 0, x: 0 },
+    down: { z: 0, y: 0, x: 0 },
+    normal: null
+  };
+  for (const a2 of AXES) {
+    const g = names.indexOf(a2);
+    const r = Array.from(shown).indexOf(g);
+    if (g < 0) continue;
+    if (r < 0 || r > 2) v.mid[a2] = position[g] ?? 0;
+    else [v.right[a2], v.down[a2], v.mid[a2]] = [m[r], m[4 + r], m[12 + r]];
+  }
+  const step2 = (a2) => Math.hypot(v.right[a2], v.down[a2]);
+  const flat = AXES.filter((a2) => step2(a2) <= 1e-5 * Math.max(...AXES.map(step2)));
+  v.normal = flat.length === 1 ? flat[0] : null;
+  return v;
+}
+function toPixels(v, axis) {
+  if (v.normal !== axis) return null;
+  const [p, q] = IN_PLANE[axis];
+  const det = v.right[p] * v.down[q] - v.down[p] * v.right[q];
+  if (!det) return null;
+  const [a2, b, c, d] = [v.down[q] / det, -v.right[q] / det, -v.down[p] / det, v.right[p] / det];
+  return [a2, b, c, d, v.width / 2 - a2 * v.mid[p] - c * v.mid[q], v.height / 2 - b * v.mid[p] - d * v.mid[q]];
+}
+function crossings(s, cut, at) {
+  const k = IN_PLANE[s.axis].indexOf(cut);
+  if (k < 0) return [];
+  const ts = [];
+  for (const r of s.rings)
+    for (let i = 0; i < r.length - (s.closed ? 0 : 1); i++) {
+      const p = r[i];
+      const q = r[(i + 1) % r.length];
+      const [u, w] = [p[k] - at, q[k] - at];
+      if (u < 0 !== w < 0) ts.push(p[1 - k] + (q[1 - k] - p[1 - k]) * u / (u - w));
+    }
+  ts.sort((a2, b) => a2 - b);
+  if (!s.closed) return ts.map((t) => [t, t]);
+  const out = [];
+  for (let i = 0; i + 1 < ts.length; i += 2) out.push([ts[i], ts[i + 1]]);
+  return out;
+}
+function onPlane(s, now) {
+  if (Math.floor(now) === Math.floor(s.at) || Math.abs(now - s.at) <= 0.5) return "on";
+  return s.shown && now >= s.shown[0] && now <= s.shown[1] ? "near" : null;
+}
+function boxOf(rings) {
+  const min = [Infinity, Infinity];
+  const max = [-Infinity, -Infinity];
+  for (const r of rings)
+    for (const p of r)
+      for (const k of [0, 1]) {
+        if (p[k] < min[k]) min[k] = p[k];
+        if (p[k] > max[k]) max[k] = p[k];
+      }
+  return { min, max };
+}
+function createOverlay(viewer, doc) {
+  let shapes = [];
+  let chosen = null;
+  let on = true;
+  const made = /* @__PURE__ */ new Map();
+  const win = doc.defaultView;
+  const panels = () => [...viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 50);
+  const viewOf = (p) => panelView(
+    p.sliceView.projectionParameters.value,
+    viewer.coordinateSpace.value.names,
+    viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices,
+    viewer.navigationState.position.value
+  );
+  function draw(p) {
+    let c = made.get(p.element);
+    if (!c) {
+      c = doc.createElement("canvas");
+      c.className = "hw-outlines";
+      c.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:0";
+      p.element.prepend(c);
+      made.set(p.element, c);
+    }
+    const v = viewOf(p);
+    const k = win?.devicePixelRatio || 1;
+    const [w, h2] = [Math.round(v.width * k), Math.round(v.height * k)];
+    if (c.width !== w || c.height !== h2) [c.width, c.height] = [w, h2];
+    const g = c.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, w, h2);
+    if (!on || !v.normal) return;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.lineJoin = "round";
+    for (const first of [false, true])
+      for (const { s, path, box } of shapes) {
+        if (s.structure === chosen !== first) continue;
+        const line = new Path2D();
+        let how = "on";
+        const m = toPixels(v, s.axis);
+        if (m) {
+          how = onPlane(s, v.mid[s.axis]);
+          if (!how) continue;
+          const xs = [box.min, box.max].flatMap(([a2]) => [box.min, box.max].map(([, b]) => m[0] * a2 + m[2] * b + m[4]));
+          const ys = [box.min, box.max].flatMap(([a2]) => [box.min, box.max].map(([, b]) => m[1] * a2 + m[3] * b + m[5]));
+          if (Math.max(...xs) < -9 || Math.min(...xs) > v.width + 9 || Math.max(...ys) < -9 || Math.min(...ys) > v.height + 9) continue;
+          line.addPath(path, new DOMMatrix(m));
+        } else {
+          const third = IN_PLANE[s.axis].find((a2) => a2 !== v.normal);
+          const back = toPixels(v, v.normal);
+          const [pa] = IN_PLANE[v.normal];
+          for (const [t0, t1] of crossings(s, v.normal, v.mid[v.normal])) {
+            const at = (t) => {
+              const [a2, b] = pa === third ? [t, s.at] : [s.at, t];
+              return [back[0] * a2 + back[2] * b + back[4], back[1] * a2 + back[3] * b + back[5]];
+            };
+            const [p0, p1] = [at(t0), at(t1)];
+            line.moveTo(...p0);
+            line.lineTo(...p1);
+            for (const q of [p0, p1]) {
+              line.moveTo(q[0] + 2.5, q[1]);
+              line.arc(q[0], q[1], 2.5, 0, 2 * Math.PI);
+            }
+          }
+        }
+        const many = s.rings.length > 60;
+        const px = m ? Math.max(Math.abs(m[0]), Math.abs(m[1]), Math.abs(m[2]), Math.abs(m[3])) * Math.max(box.max[0] - box.min[0], box.max[1] - box.min[1]) : 999;
+        const thin = many || px < 120;
+        if (how) drawn.push({ s, line, el: p.element });
+        g.setLineDash(how === "near" ? [7, 5] : []);
+        if (first) {
+          g.globalAlpha = 0.55;
+          g.strokeStyle = "#000";
+          g.lineWidth = thin ? 3 : 5;
+          g.stroke(line);
+        }
+        g.globalAlpha = first ? 1 : 0.6;
+        g.strokeStyle = s.color;
+        g.lineWidth = first ? thin ? 1.5 : 2.5 : 1.3;
+        g.stroke(line);
+      }
+    g.globalAlpha = 1;
+  }
+  let drawn = [];
+  const tag = doc.createElement("div");
+  tag.className = "hw-outline-name";
+  tag.style.cssText = "position:fixed;z-index:20;display:none;pointer-events:none;padding:2px 7px;border-radius:5px;background:rgba(0,0,0,.8);color:#fff;font:13px system-ui,sans-serif";
+  doc.body.append(tag);
+  let asked = 0;
+  const point = (e) => {
+    if (asked) return;
+    asked = requestAnimationFrame(() => {
+      asked = 0;
+      const p = on && !e.buttons ? panels().find((q) => q.element.contains(e.target)) : void 0;
+      const g = p && made.get(p.element)?.getContext("2d");
+      let hit;
+      if (p && g) {
+        const box = p.element.getBoundingClientRect();
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.lineWidth = 11;
+        g.setLineDash([]);
+        for (const d of [...drawn].reverse())
+          if (d.el === p.element && g.isPointInStroke(d.line, e.clientX - box.left - p.element.clientLeft, e.clientY - box.top - p.element.clientTop)) {
+            hit = d.s;
+            break;
+          }
+        g.restore();
+      }
+      tag.style.display = hit ? "block" : "none";
+      if (!hit) return;
+      tag.textContent = hit.name;
+      tag.style.left = `${e.clientX + 14}px`;
+      tag.style.top = `${e.clientY + 14}px`;
+    });
+  };
+  win?.addEventListener("mousemove", point, true);
+  function redraw() {
+    try {
+      drawn = [];
+      const now = panels();
+      for (const [el, c] of made)
+        if (!now.some((p) => p.element === el)) {
+          c.remove();
+          made.delete(el);
+        }
+      now.forEach(draw);
+    } catch {
+    }
+  }
+  const off = viewer.display.updateFinished?.add(redraw);
+  return {
+    set(list, who) {
+      chosen = who;
+      shapes = list.map((s) => {
+        const path = new Path2D();
+        for (const r of s.rings) {
+          r.forEach((p, i) => i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1]));
+          if (s.closed) path.closePath();
+        }
+        return { s, path, box: boxOf(s.rings) };
+      });
+      redraw();
+    },
+    show(v) {
+      on = v;
+      redraw();
+    },
+    view() {
+      try {
+        const p = panels()[0];
+        return p ? viewOf(p) : null;
+      } catch {
+        return null;
+      }
+    },
+    redraw,
+    dispose() {
+      off?.();
+      win?.removeEventListener("mousemove", point, true);
+      tag.remove();
+      for (const c of made.values()) c.remove();
+      made.clear();
+    }
+  };
+}
+
+// packages/app/src/structures/store.ts
+var STORE = "reviews";
+var KEEP = 30;
+var open = () => new Promise((res, rej) => {
+  const r = indexedDB.open("allineate-reviews", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "sha256" });
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+});
+async function run(mode, f) {
+  const db = await open();
+  try {
+    return await new Promise((res, rej) => {
+      const t = db.transaction(STORE, mode);
+      const r = f(t.objectStore(STORE));
+      t.oncomplete = () => res(r.result);
+      t.onerror = t.onabort = () => rej(t.error ?? r.error ?? new Error("IndexedDB"));
+    });
+  } finally {
+    db.close();
+  }
+}
+var keptReviews = async () => (await run("readonly", (s) => s.getAll()).catch(() => [])).sort((a2, b) => b.at - a2.at);
+var keptReview = (sha256) => run("readonly", (s) => s.get(sha256)).catch(() => void 0);
+async function keepReview(r) {
+  await run("readwrite", (s) => s.put(r));
+}
+async function tidyReviews() {
+  for (const r of (await keptReviews()).slice(KEEP)) if (r.saved || !r.done) await run("readwrite", (s) => s.delete(r.sha256));
+}
+
+// packages/app/src/structures/terms.ts
+var TERM_LISTS = ["homba", "uberon"];
+function readTerms(x) {
+  const j = x && typeof x === "object" ? x : {};
+  const text2 = (k) => typeof j[k] === "string" ? j[k].slice(0, 400) : "";
+  const rows = Array.isArray(j.terms) ? j.terms : [];
+  if (j.v !== 1 || !/^[A-Za-z]+$/.test(text2("prefix")) || !/^https?:\/\//.test(text2("iri")) || !rows.length)
+    throw new Error("not a list of terms");
+  return {
+    id: text2("id"),
+    title: text2("title"),
+    prefix: text2("prefix"),
+    iri: text2("iri"),
+    version: text2("version"),
+    license: text2("license"),
+    credit: text2("credit"),
+    terms: rows
+  };
+}
+async function loadTerms(base) {
+  const got = await Promise.all(
+    TERM_LISTS.map(async (id) => {
+      try {
+        const r = await fetch(new URL(`terms/${id}.json`, base));
+        return r.ok ? readTerms(await r.json()) : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+  return got.filter((t) => !!t);
+}
+var norm = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+function fit(name, q) {
+  const n = norm(name);
+  if (!q || !n) return 0;
+  if (n === q) return 5;
+  if (n.startsWith(q + " ") || q.length > 2 && n.startsWith(q)) return 4;
+  const words = n.split(" ");
+  if (q.split(" ").every((w) => words.some((v) => v.startsWith(w)))) return 3;
+  return q.length > 3 && n.includes(q) ? 2 : 0;
+}
+function searchTerms(lists, query, max = 12) {
+  const q = norm(query);
+  if (q.length < 2) return [];
+  const found = [];
+  for (const l of lists)
+    for (const [id, name, abbr, syn, up] of l.terms) {
+      let s = fit(name, q) * 2;
+      let by2 = "";
+      if (norm(abbr) === q && s < 9.5) [s, by2] = [9.5, abbr];
+      for (const y of syn) {
+        const k = fit(y, q) * 2 - 1;
+        if (k > s) [s, by2] = [k, y];
+      }
+      if (s <= 0) continue;
+      const parent = up >= 0 ? l.terms[up]?.[1] ?? "" : "";
+      const label = {
+        source: "ontology",
+        text: name,
+        term: `${l.prefix}:${id}`,
+        iri: l.iri + id,
+        ontology: l.id,
+        version: l.version
+      };
+      found.push({ hit: { label, abbreviation: abbr, parent, by: by2 }, s, n: name.length });
+    }
+  return found.sort((a2, b) => b.s - a2.s || a2.n - b.n).slice(0, max).map((f) => f.hit);
+}
+
+// packages/app/src/structures/panel.ts
+var OPEN_KEY = "hw-review-set";
+var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
+var DOWN = { z: "y", y: "z", x: "y" };
+var STAIN_NAMES = { YO: "nuclei", NN: "neurons", LEC: "vessels", NPY: "NPY", SST: "SST", CR: "calretinin" };
+var NAME_TEXT = {
+  right: "Yes",
+  wrong: "No, something else",
+  "not there": "Not there",
+  "can't tell": "Can't tell"
+};
+var OUTLINE_TEXT = { right: "Yes", off: "No, off", "can't tell": "Can't tell" };
+var ORIGIN_TEXT = { drawn: "drawn", tool: "made with a tool", atlas: "carried over from an atlas", model: "made by a model" };
+var MAKER_TEXT = { person: "a person", software: "software", atlas: "an atlas" };
+var canShow = (im) => im.kind !== "zarr";
+async function openImage(im, stain, shell) {
+  if (im.kind === "slab") {
+    const main = stain && im.stains[stain] ? stain : Object.keys(im.stains)[0];
+    const { subject: sub, sample, session } = im;
+    return shell.openSample?.({ sub, sample, session, stain: main, channels: Object.keys(im.stains).filter((s) => s !== main) });
+  }
+  if (im.kind === "files") return shell.openImage?.(im.spec);
+  throw new Error("This page can not show this kind of image yet.");
+}
+function isShown(im, cur) {
+  if (!cur) return false;
+  if (im.kind === "slab")
+    return !!cur.at && cur.at.mode === "slab" && cur.at.sub === im.subject && cur.at.sample === im.sample && cur.at.session === im.session;
+  return im.kind === "files" && cur.image?.id === im.spec.id;
+}
+var mm = (um) => `${(um / 1e3).toFixed(2)} mm`;
+function installStructures(o) {
+  const { shell } = o;
+  let set = null;
+  let setText = "";
+  let sha = "";
+  let answers = null;
+  let chosen = null;
+  let active = false;
+  let started = false;
+  let ready = false;
+  let goes = 0;
+  let saved = true;
+  let kept2 = true;
+  let outlinesOn = true;
+  const switchedOff = /* @__PURE__ */ new Set();
+  let others = true;
+  let clock = 0;
+  let clockAt = 0;
+  let lists = null;
+  let overlay = null;
+  let windowsOf = "";
+  const placeOf = (s) => set.places.find((p) => p.id === s.place);
+  const imageOf = (s) => set.images[placeOf(s).image];
+  const byIdOf = (id) => set?.structures.find((s) => s.id === id) ?? null;
+  const showable = () => set.structures.filter((s) => canShow(imageOf(s))).map((s) => s.id);
+  const now = () => (/* @__PURE__ */ new Date()).toISOString();
+  const file = h("input", { type: "file", id: "hw-set-file", accept: ".json,application/json", hidden: true });
+  file.onchange = () => {
+    const f = file.files?.[0];
+    file.value = "";
+    if (f) void openFile(f);
+  };
+  const entrySay = h("p", { className: "note", id: "hw-set-say", role: "status" });
+  const keptList = h("div", { className: "hw-set-kept" });
+  const entry = h(
+    "div",
+    { className: "hw-set-entry" },
+    h("h3", {}, "Labeled structures"),
+    h("p", { className: "note" }, "Judge names and outlines of structures in the full image."),
+    h("button", { type: "button", id: "hw-set-open", onclick: () => file.click() }, "Open a review set"),
+    h("button", { type: "button", id: "hw-set-example", onclick: () => void openNamed("example") }, "Try the example (2 minutes)"),
+    file,
+    keptList,
+    entrySay
+  );
+  async function renderKept() {
+    const all = await keptReviews();
+    keptList.replaceChildren(
+      ...all.length ? [h("p", { className: "note" }, "Go on with:")] : [],
+      ...all.slice(0, 5).map(
+        (r) => h(
+          "button",
+          { type: "button", className: "hw-set-again", dataset: { sha: r.sha256 }, onclick: () => void openText(r.set, r.sha256) },
+          r.title,
+          h("span", { className: "hw-badge" }, `${r.done} of ${r.total}`)
+        )
+      )
+    );
+  }
+  const title = h("h3", { id: "hw-set-title" });
+  const count = h("p", { className: "note", id: "hw-set-count" });
+  const bar = h("progress", { id: "hw-set-bar", max: 1, value: 0 });
+  const save = h("button", { type: "button", id: "hw-set-save", onclick: () => saveFile() }, "Save my answers");
+  const saveNote = h("p", { className: "note", id: "hw-set-kept" });
+  const list = h("div", { id: "hw-set-list" });
+  const more = h(
+    "details",
+    { className: "hw-sec" },
+    h("summary", {}, "More"),
+    h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
+    h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
+    h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
+    h("button", { type: "button", id: "hw-set-close", onclick: () => close() }, "Close this review")
+  );
+  const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
+  answersFile.onchange = async () => {
+    const f = answersFile.files?.[0];
+    answersFile.value = "";
+    if (!f || !set) return;
+    try {
+      const a2 = readAnswers(await f.text(), set, sha);
+      const n = Object.keys(answers?.by ?? {}).length;
+      if (n && !window.confirm(`The file has ${Object.keys(a2.by).length} answers. They replace the ${n} answers of this review.`)) return;
+      answers = a2;
+      saved = true;
+      reviewer.value = a2.reviewer;
+      await keep();
+      render2();
+    } catch (e) {
+      saveNote.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
+    }
+  };
+  const left = h(
+    "div",
+    { className: "hw-panel hw-set", dataset: { for: "review", area: "left" } },
+    title,
+    count,
+    bar,
+    save,
+    saveNote,
+    list,
+    more,
+    answersFile
+  );
+  const where = h("p", { className: "note", id: "hw-set-where" });
+  const swatch = h("i", { className: "hw-swatch" });
+  const q1 = h("h2", { id: "hw-q-name" });
+  const term = h("p", { className: "note", id: "hw-set-term" });
+  const nameBtns = /* @__PURE__ */ new Map();
+  const nameRow = h("div", { className: "hw-answers", role: "group", "aria-labelledby": "hw-q-name" });
+  for (const [k, key2] of [
+    ["right", "Y"],
+    ["wrong", "W"],
+    ["not there", "N"],
+    ["can't tell", ""]
+  ]) {
+    const b = h(
+      "button",
+      { type: "button", dataset: { name: k }, onclick: () => say({ name: k }) },
+      h("span", {}, NAME_TEXT[k]),
+      key2 ? h("kbd", {}, key2) : null
+    );
+    nameBtns.set(k, b);
+    nameRow.append(b);
+  }
+  const q2 = h("h2", { id: "hw-q-outline" });
+  const outlineBtns = /* @__PURE__ */ new Map();
+  const outlineRow = h("div", { className: "hw-answers", role: "group", "aria-labelledby": "hw-q-outline" });
+  for (const [k, key2] of [
+    ["right", ""],
+    ["off", "O"],
+    ["can't tell", ""]
+  ]) {
+    const b = h(
+      "button",
+      { type: "button", dataset: { outline: k }, onclick: () => say({ outline: k }) },
+      h("span", {}, OUTLINE_TEXT[k]),
+      key2 ? h("kbd", {}, key2) : null
+    );
+    outlineBtns.set(k, b);
+    outlineRow.append(b);
+  }
+  const both = h(
+    "button",
+    { type: "button", id: "hw-set-right", onclick: () => sayRight() },
+    h("span", {}, "Name and outline are right, next"),
+    h("kbd", {}, "R")
+  );
+  const unsure = h(
+    "button",
+    { type: "button", id: "hw-set-unsure", onclick: () => sayUnsure() },
+    h("span", {}, "I can't tell, next"),
+    h("kbd", {}, "U")
+  );
+  const search = h("input", {
+    type: "text",
+    id: "hw-term-q",
+    placeholder: "Type a name",
+    maxLength: 200,
+    autocomplete: "off",
+    "aria-label": "The right name"
+  });
+  const results = h("ul", { id: "hw-term-list" });
+  const termSay = h("p", { className: "note", id: "hw-term-say" });
+  const corrected = h("p", { id: "hw-term-chosen" });
+  const nameBox = h(
+    "div",
+    { id: "hw-term", hidden: true },
+    h("label", { htmlFor: "hw-term-q" }, "What is it?"),
+    corrected,
+    search,
+    results,
+    termSay
+  );
+  const comment = h("textarea", {
+    id: "hw-set-comment",
+    rows: 3,
+    maxLength: 4e3,
+    placeholder: "For example: more likely the putamen, because ..."
+  });
+  const back = h("button", { type: "button", id: "hw-set-prev", onclick: () => step2(-1) }, "‹ Back ", h("kbd", {}, "K"));
+  const next = h("button", { type: "button", id: "hw-set-next", onclick: () => goNext() }, "Next › ", h("kbd", {}, "⏎"));
+  const maker = h("p", { className: "note", id: "hw-set-maker" });
+  const notesText = h("div", {});
+  const notes = h("details", { id: "hw-set-notes", hidden: true }, h("summary", {}, "The maker's notes"), notesText);
+  notes.addEventListener("toggle", () => {
+    if (!notes.open || !answers || !chosen || answers.notesSeen.includes(chosen)) return;
+    answers = { ...answers, notesSeen: [...answers.notesSeen, chosen] };
+    void keep();
+  });
+  const right = h(
+    "div",
+    { className: "hw-panel hw-set", dataset: { for: "review", area: "right" } },
+    where,
+    h("div", { className: "hw-q" }, swatch, q1),
+    term,
+    maker,
+    both,
+    h("p", { className: "note hw-or" }, "or answer each question:"),
+    nameRow,
+    nameBox,
+    q2,
+    outlineRow,
+    unsure,
+    h("label", { htmlFor: "hw-set-comment" }, "Comment (optional)"),
+    comment,
+    h("div", { className: "hw-row" }, back, next),
+    notes
+  );
+  const stains = h("div", { className: "hw-seg", id: "hw-set-stains", role: "group", "aria-label": "Stain" });
+  const slider = (id, label, min, max, value, hint, f) => {
+    const i = h("input", { type: "range", id, min, max, step: "0.01", value, title: hint, "aria-label": label });
+    i.oninput = () => f(+i.value);
+    return h("label", { className: "hw-slide", title: hint }, label, i);
+  };
+  const look = { brightness: 0, contrast: 1 };
+  const applyLook = () => {
+    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
+  };
+  const controlsOf = (name) => {
+    const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
+    return l?.shaderControlState?.toJSON() ?? {};
+  };
+  const lookRow = h(
+    "details",
+    { id: "hw-set-look" },
+    h("summary", {}, "Brightness"),
+    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look.brightness = v, applyLook())),
+    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look.contrast = v, applyLook()))
+  );
+  const planeText = h("span", { id: "hw-set-plane", className: "hw-num" });
+  const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
+  planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
+  const toMade = h("button", { type: "button", id: "hw-set-made", hidden: true, onclick: () => goMade() }, "To the outlined plane");
+  const planes = h(
+    "div",
+    { className: "hw-group2" },
+    h(
+      "button",
+      { type: "button", title: "Previous plane (or turn the wheel)", "aria-label": "Previous plane", onclick: () => stepPlane(-1) },
+      "‹"
+    ),
+    planeAt,
+    h("button", { type: "button", title: "Next plane (or turn the wheel)", "aria-label": "Next plane", onclick: () => stepPlane(1) }, "›"),
+    planeText,
+    toMade
+  );
+  const zoomBtn = (id, text2, hint, f, key2 = "") => h("button", { type: "button", id, title: hint, onclick: f }, text2, key2 ? " " : null, key2 ? h("kbd", {}, key2) : null);
+  const zooms = h(
+    "div",
+    { className: "hw-seg", role: "group", "aria-label": "Zoom" },
+    zoomBtn("hw-zoom-out", "−", "Zoom out (or Ctrl and the wheel)", () => zoom(1.6)),
+    zoomBtn("hw-zoom-in", "+", "Zoom in (or Ctrl and the wheel)", () => zoom(1 / 1.6)),
+    zoomBtn("hw-zoom-structure", "Structure", "Back to the structure", () => void lookAt("structure"), "F"),
+    zoomBtn("hw-zoom-place", "Surroundings", "The structure with what is around it", () => void lookAt("place")),
+    zoomBtn("hw-zoom-all", "Whole image", "The whole image, to see where you are", () => void lookAt("all"), "Z")
+  );
+  const cuts = h("div", { className: "hw-seg", id: "hw-set-cuts", role: "group", "aria-label": "Cut" });
+  const cutBtns = /* @__PURE__ */ new Map();
+  for (const [lay, text2, hint] of [
+    ["xy", "x-y", "Cut x-y"],
+    ["xz", "x-z", "Cut x-z"],
+    ["yz", "y-z", "Cut y-z"],
+    ["4panel-alt", "All", "The three cuts together"]
+  ]) {
+    const b = h("button", { type: "button", title: hint, dataset: { cut: lay }, onclick: () => cut(lay) }, text2);
+    cutBtns.set(lay, b);
+    cuts.append(b);
+  }
+  const outlines = h("button", { type: "button", id: "hw-set-outlines", "aria-pressed": "true", onclick: () => toggleOutlines() });
+  const othersBox = h("input", { type: "checkbox", id: "hw-set-others", checked: true });
+  othersBox.onchange = () => {
+    others = othersBox.checked;
+    drawOutlines();
+  };
+  const loading = h("span", { id: "hw-set-loading", className: "note", role: "status" });
+  const below = h(
+    "div",
+    { className: "hw-panel hw-set", id: "hw-set-below", dataset: { for: "review", area: "below" } },
+    stains,
+    outlines,
+    h("label", { className: "check", title: "Also show the outlines of the other structures at this place" }, othersBox, "the others too"),
+    zooms,
+    planes,
+    cuts,
+    lookRow,
+    loading
+  );
+  const reviewer = h("input", { type: "text", id: "hw-set-name", placeholder: "Your name", maxLength: 200, autocomplete: "name" });
+  try {
+    reviewer.value = localStorage.getItem("hw-reviewer") ?? "";
+  } catch {
+  }
+  reviewer.onchange = () => {
+    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
+    try {
+      localStorage.setItem("hw-reviewer", reviewer.value.trim());
+    } catch {
+    }
+    if (set) void keep();
+  };
+  const cardBody = h("div", { className: "hw-card-body" });
+  const card = h("div", { id: "hw-set-card", hidden: true, role: "dialog", "aria-label": "About this review" }, cardBody);
+  function showCard(kind, problems = []) {
+    card.hidden = false;
+    const nameField = () => h("p", { className: "hw-card-name" }, h("label", { htmlFor: "hw-set-name" }, "Your name (it goes into the file)"), reviewer);
+    if (kind === "wrong") {
+      cardBody.replaceChildren(
+        h("h1", {}, "This review set can not be opened"),
+        h("p", {}, "Please send this text to the person who gave you the set."),
+        h("ul", { id: "hw-set-problems" }, ...problems.slice(0, 12).map((p2) => h("li", {}, p2))),
+        h("button", { type: "button", id: "hw-card-shut", onclick: () => card.hidden = true }, "Close")
+      );
+      return;
+    }
+    if (!set || !answers) return;
+    const p = progress2(set, answers, canShow);
+    if (kind === "end") {
+      cardBody.replaceChildren(
+        h("h1", {}, `All ${p.total} structures are answered. Thank you!`),
+        h("p", {}, "Save the file and send it to the person who asked you. The page does not send it."),
+        nameField(),
+        h(
+          "div",
+          { className: "hw-row" },
+          h("button", { type: "button", id: "hw-card-save", className: "hw-main", onclick: () => saveFile() }, "Save my answers"),
+          h("button", { type: "button", id: "hw-card-shut", onclick: () => card.hidden = true }, "Look at them again")
+        )
+      );
+      return;
+    }
+    const n = set.structures.length;
+    const makers = [...new Set(set.structures.map((s) => s.maker))].map((m) => set.makers[m]);
+    const go = h(
+      "button",
+      { type: "button", id: "hw-card-start", className: "hw-main", onclick: () => begin() },
+      !p.done ? "Start" : p.done < p.total ? `Go on (${p.done} of ${p.total} answered)` : "Look at my answers"
+    );
+    cardBody.replaceChildren(
+      h("h1", {}, set.title),
+      h(
+        "p",
+        { className: "hw-lead" },
+        `${n} structure${n === 1 ? " was" : "s were"} named and outlined ` + (set.places.length === 1 ? "in an image." : `in images, at ${set.places.length} places.`)
+      ),
+      h(
+        "p",
+        { className: "hw-lead" },
+        "For each one, look at it in the full image and say two things: is the name right, and is the outline right?"
+      ),
+      h("p", { className: "hw-lead" }, "Your answers stay in this browser until you save them as one file and send it back."),
+      nameField(),
+      go,
+      h(
+        "dl",
+        { className: "hw-keys" },
+        ...[
+          ["Drag", "move the image"],
+          ["Wheel", "go through the planes"],
+          ["Ctrl + wheel", "zoom, down to single cells"],
+          ["S", "next stain"],
+          ["Space", "hide and show the outlines"],
+          ["R", "name and outline are right, next"]
+        ].flatMap(([k, t]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, t)])
+      ),
+      h(
+        "p",
+        { className: "note" },
+        [
+          `Made by: ${makers.map((m) => `${m.name}${m.version ? ` ${m.version}` : ""} (${MAKER_TEXT[m.kind]})${m.note ? `. ${m.note}` : ""}`).join("; ")}.`,
+          set.note ?? "",
+          p.blocked ? `${p.blocked} structure${p.blocked === 1 ? " is" : "s are"} in images that this page can not show yet. You can leave them out.` : "",
+          "The file also records when you answered, how long you looked at each structure, and what was on the screen.",
+          set.license ? `License: ${set.license}.` : ""
+        ].filter(Boolean).join(" ")
+      )
+    );
+    if (active) go.focus();
+  }
+  function begin() {
+    started = true;
+    card.hidden = true;
+    if (answers) answers = { ...answers, reviewer: reviewer.value.trim() };
+    void keep();
+    document.activeElement?.blur();
+    if (!chosen) firstOne();
+  }
+  const firstOne = () => void choose(nextOpen(showable(), answers, null) ?? showable()[0] ?? null);
+  const complain = (problems) => {
+    showCard("wrong", problems);
+    entrySay.textContent = problems[0] ?? "";
+  };
+  async function openFile(f) {
+    if (f.size > 25e6) return complain(["The file is larger than 25 MB."]);
+    const bytes = await f.arrayBuffer();
+    const d = await crypto.subtle.digest("SHA-256", bytes);
+    await openText(new TextDecoder().decode(bytes), [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+  }
+  async function openNamed(name) {
+    try {
+      const r = await fetch(new URL(`reviews/${name}.json`, o.base));
+      if (!r.ok) throw new Error(`this site has no review set "${name}"`);
+      await openText(await r.text());
+    } catch (e) {
+      complain([e instanceof Error ? e.message : String(e)]);
+    }
+  }
+  async function openText(text2, sum) {
+    const { set: read, problems } = readReviewSet(text2);
+    if (!read) {
+      complain(problems);
+      return false;
+    }
+    const hash = sum ?? await sha256Of(text2);
+    const old = await keptReview(hash);
+    [set, setText, sha] = [read, text2, hash];
+    answers = newAnswers(now(), reviewer.value.trim());
+    saved = true;
+    if (old) {
+      try {
+        answers = readAnswers(old.answers, read, hash);
+        saved = old.saved;
+        if (answers.reviewer) reviewer.value = answers.reviewer;
+      } catch {
+      }
+    }
+    chosen = null;
+    started = false;
+    ready = false;
+    goes++;
+    switchedOff.clear();
+    entrySay.textContent = "";
+    try {
+      sessionStorage.setItem(OPEN_KEY, hash);
+    } catch {
+    }
+    await keep();
+    void tidyReviews().catch(() => {
+    });
+    o.onChange(true);
+    render2();
+    showCard("start");
+    firstOne();
+    return true;
+  }
+  let writing = Promise.resolve();
+  function keep() {
+    if (!set || !answers) return writing;
+    const p = progress2(set, answers, canShow);
+    const r = {
+      sha256: sha,
+      title: set.title,
+      set: setText,
+      answers: exportAnswers(set, sha, answers, now()),
+      total: p.total,
+      done: p.done,
+      saved,
+      at: Date.now()
+    };
+    writing = writing.then(() => keepReview(r)).then(
+      () => kept2 = true,
+      () => kept2 = false
+    ).then(renderSaved);
+    return writing;
+  }
+  function close() {
+    goes++;
+    quiet(false);
+    set = null;
+    answers = null;
+    chosen = null;
+    card.hidden = true;
+    overlay?.o.dispose();
+    overlay = null;
+    try {
+      sessionStorage.removeItem(OPEN_KEY);
+    } catch {
+    }
+    o.onChange(false);
+    void renderKept();
+  }
+  function saveFile() {
+    if (!set || !answers) return;
+    flushComment();
+    const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
+    download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now()), "application/json");
+    saved = true;
+    void keep();
+  }
+  async function copySet() {
+    const word2 = await packSet(setText);
+    let said = "This set is too large for a link. Send the file.";
+    if (word2) {
+      const url = `${new URL(".", o.base).href}#r=${word2}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        said = `The link is copied (without your answers).${url.length > 8e3 ? " It is long: some mail and chat programs cut it." : ""}`;
+      } catch {
+        said = "The link could not be copied.";
+      }
+    }
+    saveNote.textContent = said;
+  }
+  const unitOf = (a2) => {
+    const im = byIdOf(chosen) && imageOf(byIdOf(chosen));
+    return im && im.unit === "um" ? shell.current?.sp[AXES.indexOf(a2)] ?? 1 : 1;
+  };
+  const depthOf = (d, a2) => d.plane !== void 0 ? d.plane + 0.5 : (d.position ?? 0) / unitOf(a2);
+  const shapesOf = (s) => shownVersion(s).shapes.map((q) => {
+    const [u, v] = IN_PLANE[q.axis].map(unitOf);
+    return {
+      structure: s.id,
+      name: s.label.text,
+      color: s.color,
+      axis: q.axis,
+      at: depthOf(q, q.axis),
+      shown: q.shown ? [q.shown[0] / unitOf(q.axis), q.shown[1] / unitOf(q.axis)] : null,
+      closed: q.closed,
+      rings: q.rings.map((r) => r.map((p) => [p[0] / u, p[1] / v]))
+    };
+  });
+  function drawOutlines() {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!overlay || !s || !c || !ready) return;
+    const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || others && q.place === s.place));
+    overlay.o.set(shown.flatMap(shapesOf), s.id);
+    overlay.o.show(active && outlinesOn);
+  }
+  let hushed = null;
+  function quiet(on) {
+    const v = o.core()?.viewer;
+    if (!v?.selectedLayer || !v.showAxisLines) return;
+    try {
+      if (!on) {
+        if (hushed?.of === v) [v.selectedLayer.visible, v.showAxisLines.value] = [hushed.panel, hushed.lines];
+        hushed = null;
+        return;
+      }
+      if (hushed?.of !== v) hushed = { of: v, panel: v.selectedLayer.visible, lines: v.showAxisLines.value };
+      if (v.selectedLayer.visible) v.selectedLayer.visible = false;
+      if (v.showAxisLines.value) v.showAxisLines.value = false;
+    } catch {
+    }
+  }
+  const sharp = () => {
+    try {
+      return o.core()?.viewer?.isReady?.() ?? true;
+    } catch {
+      return false;
+    }
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function choose(id) {
+    const s = byIdOf(id);
+    if (!s || !set) return;
+    flushComment();
+    const me = ++goes;
+    const was = byIdOf(chosen);
+    if (chosen !== id) [clock, clockAt] = [0, 0];
+    chosen = s.id;
+    const im = imageOf(s);
+    ready = ready && !!was && imageOf(was) === im && isShown(im, shell.current);
+    notes.open = false;
+    render2();
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+    if (!canShow(im)) return;
+    if (!isShown(im, shell.current)) {
+      try {
+        const got = await openImage(im, placeOf(s).stain, shell);
+        if (me !== goes) return;
+        if (!got) throw new Error("it was not opened");
+      } catch (e) {
+        if (me === goes) where.textContent = `The image could not be opened: ${e instanceof Error ? e.message : e}`;
+        return;
+      }
+    }
+    for (let k = 0; k < 1200; k++) {
+      const c2 = o.core();
+      if (me !== goes) return;
+      if (shell.hook()?.ready && c2 && shell.current && c2.dimensionNames().includes("x")) break;
+      await wait(100);
+    }
+    const c = o.core();
+    if (!c || me !== goes) return;
+    o.keysInFrame();
+    if (overlay?.of !== c.viewer) {
+      overlay?.o.dispose();
+      overlay = { of: c.viewer, o: createOverlay(c.viewer, byId("ng")?.contentDocument ?? document) };
+    }
+    if (windowsOf !== placeOf(s).id + sha) {
+      windowsOf = placeOf(s).id + sha;
+      const st = placeOf(s).stain;
+      if (st && was && placeOf(was).id !== s.place) showStain(st);
+      for (const [stain, [lo, hi]] of Object.entries(placeOf(s).windows)) {
+        const l = shell.current?.channels?.find((q) => q.stain === stain)?.layer;
+        if (l && im.kind === "slab")
+          c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
+      }
+    }
+    ready = true;
+    await lookAt("structure");
+    if (me !== goes) return;
+    drawOutlines();
+    render2();
+  }
+  function frame(axis, at, center, field) {
+    const c = o.core();
+    if (!c) return;
+    const names = c.dimensionNames();
+    const pos = c.position();
+    const [a2, b] = IN_PLANE[axis];
+    const put2 = (k, v) => {
+      const i = names.indexOf(k);
+      if (i >= 0) pos[i] = v;
+    };
+    put2(a2, center[0]);
+    put2(b, center[1]);
+    if (at !== null) put2(axis, at);
+    const sp = (k) => shell.current?.sp[AXES.indexOf(k)] ?? 1;
+    const box = byId("ng").getBoundingClientRect();
+    const [tall, wide] = DOWN[axis] === a2 ? [field[0] * sp(a2), field[1] * sp(b)] : [field[1] * sp(b), field[0] * sp(a2)];
+    const perPx = Math.max(tall / Math.max(box.height - 60, 100), wide / Math.max(box.width - 40, 100));
+    const flat = names.includes("z") && !isFlat();
+    setCamera(c.viewer, pos, perPx / Math.min(...(flat ? AXES : ["y", "x"]).map(sp)));
+  }
+  function turn(p) {
+    const v = o.core()?.viewer;
+    v?.crossSectionOrientation?.restoreState(upTurn(p));
+  }
+  const isFlat = () => {
+    const im = byIdOf(chosen) && imageOf(byIdOf(chosen));
+    return !!im && im.kind === "files" && im.spec.shape !== "volume";
+  };
+  const madeShape = (s) => {
+    const p = placeOf(s);
+    const at = depthOf(p, p.axis);
+    const all = shapesOf(s).filter((q) => q.axis === p.axis);
+    return (all.length ? all : shapesOf(s)).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
+  };
+  async function lookAt(what) {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c || !ready) return;
+    const p = placeOf(s);
+    const m = madeShape(s);
+    if (what === "all") {
+      const axis = viewAxis() ?? p.axis;
+      const [a2, b] = IN_PLANE[axis].map((k) => shell.current?.shape[AXES.indexOf(k)] ?? 1);
+      return frame(axis, null, [a2 / 2, b / 2], [a2 * 1.05, b * 1.05]);
+    }
+    if (viewAxis() !== m.axis) {
+      setLayout(c.viewer, LAYOUT_OF[m.axis]);
+      await wait(60);
+    }
+    turn(p);
+    const [u, v] = IN_PLANE[p.axis].map(unitOf);
+    const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
+    if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
+    const box = boxOf(shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
+    const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
+    const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
+    const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
+    const f = [Math.max(size3[0] * 1.8, least(0)), Math.max(size3[1] * 1.8, least(1))];
+    frame(m.axis, m.at, mid, f);
+  }
+  const viewAxis = () => overlay?.o.view()?.normal ?? null;
+  const toPlane = (v) => {
+    const c = o.core();
+    const a2 = viewAxis();
+    if (!c || !a2) return;
+    const pos = c.position();
+    const i = c.dimensionNames().indexOf(a2);
+    const n = shell.current?.shape[AXES.indexOf(a2)] ?? 1;
+    if (i < 0) return;
+    pos[i] = Math.max(0.5, Math.min(n - 0.5, v));
+    setCamera(c.viewer, pos);
+    renderBelow();
+  };
+  const stepPlane = (d) => {
+    const v = overlay?.o.view();
+    if (!v?.normal) return;
+    const perPx = Math.hypot(...AXES.map((k) => v.right[k] * unitOf(k)));
+    const n = isFlat() ? 1 : Math.max(1, Math.round(perPx / unitOf(v.normal)));
+    toPlane(Math.floor(v.mid[v.normal]) + d * n + 0.5);
+  };
+  const goMade = () => {
+    const s = byIdOf(chosen);
+    if (s) toPlane(madeShape(s).at);
+  };
+  function zoom(f) {
+    const v = o.core()?.viewer.crossSectionScale;
+    if (v) v.value *= f;
+  }
+  function cut(lay) {
+    const c = o.core();
+    if (c) setLayout(c.viewer, lay);
+    setTimeout(renderBelow, 80);
+  }
+  function showStain(st) {
+    const c = o.core();
+    const all = shell.current?.channels ?? [];
+    const it = all.find((q) => q.stain === st);
+    if (!c || !it) return;
+    setLayersVisible(c.viewer, [it.layer], true);
+    setLayersVisible(
+      c.viewer,
+      all.filter((q) => q !== it).map((q) => q.layer),
+      false
+    );
+    renderBelow();
+  }
+  const stainsOn = () => {
+    const v = o.core()?.viewer.layerManager?.managedLayers ?? [];
+    return (shell.current?.channels ?? []).filter((q) => v.find((l) => l.name === q.layer)?.visible).map((q) => q.stain);
+  };
+  const stainList = () => {
+    const s = byIdOf(chosen);
+    const im = s && imageOf(s);
+    const order = im?.kind === "slab" ? Object.keys(im.stains) : [];
+    return [...shell.current?.channels ?? []].sort((a2, b) => order.indexOf(a2.stain) - order.indexOf(b.stain));
+  };
+  function nextStain() {
+    const all = stainList().map((q) => q.stain);
+    if (all.length > 1) showStain(all[(all.indexOf(stainsOn()[0] ?? "") + 1) % all.length]);
+  }
+  function toggleOutlines() {
+    outlinesOn = !outlinesOn;
+    overlay?.o.show(active && outlinesOn);
+    renderBelow();
+  }
+  function seen() {
+    const s = byIdOf(chosen);
+    const v = overlay?.o.view();
+    const cur = shell.current;
+    if (!s || !v || !v.normal || !cur || !ready) return null;
+    const a2 = v.normal;
+    const [p, q] = IN_PLANE[a2];
+    const im = imageOf(s);
+    const r = (x, n = 1) => +x.toFixed(n);
+    const perPx = Math.hypot(...AXES.map((k) => v.right[k] * unitOf(k)));
+    const flat = im.voxel[AXES.indexOf(a2)] === null || im.unit === "pixel";
+    return {
+      image: placeOf(s).image,
+      axis: a2,
+      ...flat ? { plane: Math.floor(v.mid[a2]) } : { position: r(v.mid[a2] * unitOf(a2)) },
+      center: [r(v.mid[p] * unitOf(p)), r(v.mid[q] * unitOf(q))],
+      unit_per_pixel: +perPx.toPrecision(4),
+      stains: im.kind === "slab" ? stainsOn() : [],
+      ...shell.imageShown ? { values: shell.imageShown } : {},
+      loaded: sharp()
+    };
+  }
+  const tickClock = () => {
+    const t = performance.now();
+    if (active && started && ready && card.hidden && document.visibilityState === "visible" && clockAt)
+      clock += Math.min(t - clockAt, 2e3);
+    clockAt = t;
+  };
+  function put(patch) {
+    const s = byIdOf(chosen);
+    if (!s || !answers || !canShow(imageOf(s))) return;
+    tickClock();
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3 });
+    clock = 0;
+    saved = false;
+    void keep();
+  }
+  function say(patch) {
+    if (!ready) return;
+    put(patch);
+    render2();
+    if (patch.name === "wrong") search.focus();
+  }
+  function goNext() {
+    flushComment();
+    const ids = showable();
+    const to = nextOpen(ids, answers, chosen);
+    if (to && to !== chosen) return void choose(to);
+    if (to) return void where.scrollIntoView();
+    showCard("end");
+  }
+  function sayRight() {
+    if (!ready) return;
+    say({ name: "right", outline: "right" });
+    soon();
+  }
+  function sayUnsure() {
+    const s = byIdOf(chosen);
+    if (!s || !ready) return;
+    const a2 = answers.by[s.id];
+    const none = isDone(a2);
+    say({
+      ...none || !a2?.name ? { name: "can't tell" } : {},
+      ...none || !a2?.outline ? { outline: "can't tell" } : {}
+    });
+    soon();
+  }
+  function soon() {
+    const at = chosen;
+    setTimeout(() => {
+      if (chosen === at) goNext();
+    }, 260);
+  }
+  function step2(d) {
+    const ids = showable();
+    const i = ids.indexOf(chosen ?? "");
+    const to = ids[i + d];
+    if (to) void choose(to);
+  }
+  let commentTimer;
+  let commentFor = null;
+  comment.oninput = () => {
+    commentFor = chosen;
+    clearTimeout(commentTimer);
+    commentTimer = setTimeout(flushComment, 500);
+  };
+  function flushComment() {
+    clearTimeout(commentTimer);
+    if (commentFor === null || commentFor !== chosen || !answers) return;
+    commentFor = null;
+    const text2 = comment.value.trim();
+    if (text2 !== (answers.by[chosen]?.comment ?? "")) {
+      put({ comment: text2 });
+      renderList();
+    }
+  }
+  window.addEventListener("pagehide", flushComment);
+  comment.onblur = () => {
+    flushComment();
+    render2();
+  };
+  function renderTerms() {
+    const q = search.value.trim();
+    if (!lists) {
+      termSay.textContent = "Loading the lists of terms...";
+      void loadTerms(o.base).then((l) => {
+        lists = l;
+        renderTerms();
+      });
+      if (!q) return;
+    }
+    const hits = searchTerms(lists ?? [], q);
+    const pick = (l) => () => {
+      search.value = "";
+      say({ correct_label: l });
+      results.replaceChildren();
+      comment.focus();
+    };
+    const row = (main, sub, l) => h("li", {}, h("button", { type: "button", dataset: { term: l.term ?? "" }, onclick: pick(l) }, h("b", {}, main), h("span", {}, sub)));
+    results.replaceChildren(
+      ...hits.map(
+        (t) => row(
+          t.label.text,
+          [t.label.term, t.by && t.by !== t.abbreviation ? `also "${t.by}"` : t.abbreviation, t.parent && `in ${t.parent}`].filter(Boolean).join(" · "),
+          t.label
+        )
+      ),
+      ...q.length > 1 ? [row(`Use "${q}"`, "as you typed it", { source: "text", text: q.replace(/\s+/g, " ").slice(0, 256) })] : []
+    );
+    if (lists)
+      termSay.textContent = lists.length ? `Names from ${lists.map((l) => `${l.prefix} ${l.version} (${l.credit}, ${l.license})`).join(" and ")}, or your own words.` : "This site has no list of terms. Type the name in your own words.";
+  }
+  search.onfocus = renderTerms;
+  search.oninput = renderTerms;
+  search.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      results.querySelector("button")?.click();
+    } else if (e.key === "Escape") {
+      search.value = "";
+      results.replaceChildren();
+      search.blur();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      results.querySelector("button")?.focus();
+    }
+  };
+  results.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const all = [...results.querySelectorAll("button")];
+    const to = all[all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)];
+    (to ?? search).focus();
+  });
+  const badge = (a2) => {
+    if (!a2 || !a2.name && !a2.outline) return a2?.comment ? ["comment", "part"] : ["", ""];
+    if (!isDone(a2)) return ["half answered", "part"];
+    if (a2.name === "not there") return ["not there", "no"];
+    const parts = [
+      a2.name === "wrong" ? "other name" : a2.name === "can't tell" ? "name ?" : "",
+      a2.outline === "off" ? "outline off" : a2.outline === "can't tell" ? "outline ?" : ""
+    ].filter(Boolean);
+    return parts.length ? [parts.join(", "), a2.name === "wrong" || a2.outline === "off" ? "no" : "unsure"] : ["right", "yes"];
+  };
+  function renderSaved() {
+    if (!answers) return;
+    save.classList.toggle("hw-main", !saved);
+    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : "This browser keeps nothing. Save the file before you close the page.";
+    saveNote.classList.toggle("hw-warn", !kept2);
+  }
+  function renderList() {
+    if (!set || !answers) return;
+    const p = progress2(set, answers, canShow);
+    title.textContent = set.title;
+    count.textContent = `${p.done} of ${p.total} answered`;
+    [bar.max, bar.value] = [Math.max(1, p.total), p.done];
+    const at = list.scrollTop;
+    const groups = set.places.map((pl) => {
+      const mine = set.structures.filter((s) => s.place === pl.id);
+      if (!mine.length) return null;
+      const im = set.images[pl.image];
+      const ok = canShow(im);
+      return h(
+        "section",
+        {},
+        h("h4", {}, pl.title, h("small", {}, im.title)),
+        ok ? null : h("p", { className: "note" }, "This image can not be shown yet."),
+        h(
+          "ul",
+          {},
+          ...mine.map((s) => {
+            const [text2, kind] = badge(answers.by[s.id]);
+            const on = h("input", {
+              type: "checkbox",
+              checked: !switchedOff.has(s.id),
+              title: "Show its outline",
+              "aria-label": `Show the outline of ${s.label.text}`,
+              disabled: !ok
+            });
+            on.onchange = () => {
+              if (on.checked) switchedOff.delete(s.id);
+              else switchedOff.add(s.id);
+              drawOutlines();
+            };
+            const go = h(
+              "button",
+              { type: "button", dataset: { id: s.id, answer: kind }, disabled: !ok, onclick: () => (begun(), void choose(s.id)) },
+              h("i", { className: "hw-swatch", style: `background:${s.color}` }),
+              h("span", {}, s.label.text),
+              text2 ? h("span", { className: "hw-badge" }, text2) : null
+            );
+            if (s.id === chosen) go.setAttribute("aria-current", "true");
+            return h("li", {}, on, go);
+          })
+        )
+      );
+    });
+    list.replaceChildren(...groups.filter((g) => g !== null));
+    list.scrollTop = at;
+    renderSaved();
+  }
+  const begun = () => {
+    if (!started) {
+      started = true;
+      card.hidden = true;
+    }
+  };
+  function renderRight() {
+    const s = byIdOf(chosen);
+    right.classList.toggle("hw-wait", !ready);
+    if (!s || !set || !answers) {
+      right.classList.add("hw-none");
+      return;
+    }
+    right.classList.remove("hw-none");
+    const p = placeOf(s);
+    const ids = showable();
+    const a2 = answers.by[s.id];
+    const im = imageOf(s);
+    where.textContent = canShow(im) ? `${ids.indexOf(s.id) + 1} of ${ids.length} · ${p.title}, ${im.title}${ready ? "" : " · opening the image..."}` : `${im.title}: this image can not be shown yet.`;
+    swatch.style.background = s.color;
+    q1.textContent = nameQuestion(s);
+    term.textContent = [
+      s.label.term,
+      s.coverage === "sample" && `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ""}`,
+      p.look_at
+    ].filter(Boolean).join(" · ");
+    q2.textContent = outlineQuestion(s);
+    const m = set.makers[s.maker];
+    maker.textContent = `By ${MAKER_TEXT[m.kind]}: ${m.name}${m.version ? ` ${m.version}` : ""}, ${ORIGIN_TEXT[s.origin]}.`;
+    for (const [k, b] of nameBtns) b.setAttribute("aria-pressed", String(a2?.name === k));
+    for (const [k, b] of outlineBtns) {
+      b.setAttribute("aria-pressed", String(a2?.outline === k));
+      b.disabled = !ready || a2?.name === "not there";
+    }
+    q2.classList.toggle("hw-off", a2?.name === "not there");
+    for (const b of [both, unsure, ...nameBtns.values()]) b.disabled = !ready;
+    both.setAttribute("aria-pressed", String(a2?.name === "right" && a2.outline === "right"));
+    nameBox.hidden = a2?.name !== "wrong" && a2?.name !== "not there";
+    nameBox.querySelector("label").textContent = a2?.name === "not there" ? "What is there instead? (optional)" : "What is it?";
+    const c = a2?.correct_label;
+    corrected.replaceChildren(
+      ...c ? [
+        h("b", {}, c.text),
+        c.term ? ` ${c.term} ` : " ",
+        h(
+          "button",
+          {
+            type: "button",
+            id: "hw-term-clear",
+            title: "Take this name away",
+            onclick: () => (say({ correct_label: null }), search.focus())
+          },
+          "Change"
+        )
+      ] : []
+    );
+    search.hidden = !!c;
+    termSay.hidden = !!c;
+    if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
+    comment.disabled = !ready;
+    back.disabled = ids.indexOf(s.id) <= 0;
+    const hid = set.hidden[s.id];
+    notes.hidden = !hid || !isDone(a2);
+    if (hid && isDone(a2))
+      notesText.replaceChildren(
+        ...[
+          hid.confidence !== void 0 ? `How sure the maker was: ${Math.round(hid.confidence * 100)} of 100.` : "",
+          hid.evidence ? `Why: ${hid.evidence}` : "",
+          hid.doubts ? `Doubts: ${hid.doubts}` : "",
+          hid.other_names.length ? `It could also be: ${hid.other_names.join(", ")}.` : ""
+        ].filter(Boolean).map((t) => h("p", {}, t))
+      );
+    else notesText.replaceChildren();
+  }
+  let belowKey = "";
+  function renderBelow() {
+    const s = byIdOf(chosen);
+    const v = ready ? overlay?.o.view() : null;
+    if (!s || !v) return;
+    const all = stainList();
+    const on = stainsOn();
+    const slab = imageOf(s).kind === "slab";
+    const a2 = v.normal;
+    const n = a2 ? shell.current?.shape[AXES.indexOf(a2)] ?? 1 : 1;
+    const z = a2 ? Math.floor(v.mid[a2]) : 0;
+    const m = madeShape(s);
+    const place = a2 === m.axis ? onPlane(m, v.mid[a2]) : "on";
+    const away = a2 === m.axis ? Math.abs(v.mid[a2] - m.at) * unitOf(a2) : 0;
+    const lay = o.core()?.viewer.layout.toJSON();
+    const key2 = JSON.stringify([s.id, all, on, a2, n, z, place, lay, outlinesOn, isFlat()]);
+    if (key2 === belowKey) return;
+    belowKey = key2;
+    stains.hidden = !slab || all.length < 2;
+    stains.replaceChildren(
+      ...all.map(
+        (q) => h(
+          "button",
+          {
+            type: "button",
+            dataset: { stain: q.stain },
+            title: "Show this stain (S: the next one)",
+            "aria-pressed": String(on.includes(q.stain)),
+            onclick: () => showStain(q.stain)
+          },
+          STAIN_NAMES[q.stain] && STAIN_NAMES[q.stain] !== q.stain ? `${q.stain} (${STAIN_NAMES[q.stain]})` : q.stain
+        )
+      )
+    );
+    lookRow.hidden = !slab;
+    cuts.hidden = isFlat();
+    for (const [k, b] of cutBtns) b.setAttribute("aria-pressed", String(k === lay));
+    planes.hidden = n < 2 || !a2;
+    [planeAt.max, planeAt.min] = [String(n - 1), "0"];
+    if (document.activeElement !== planeAt) planeAt.value = String(z);
+    const um = a2 && !isFlat() && imageOf(s).unit === "um";
+    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
+    toMade.hidden = place === "on";
+    toMade.textContent = place === "near" ? `Outlined ${um ? mm(away) : `${Math.round(away)} planes`} from here: go there` : `The outline is ${um ? mm(away) : `${Math.round(away)} planes`} away: go there`;
+    outlines.replaceChildren(outlinesOn ? "Outlines on " : "Outlines off ", h("kbd", {}, "Space"));
+    outlines.setAttribute("aria-pressed", String(outlinesOn));
+  }
+  function render2() {
+    renderList();
+    renderRight();
+    belowKey = "";
+    renderBelow();
+  }
+  function key(e) {
+    if (!set) return false;
+    if (!card.hidden) return false;
+    const k = e.key.toLowerCase();
+    const onButton = e.target?.tagName === "BUTTON";
+    if (e.repeat && !["j", "k"].includes(k)) return ["r", "u", "y", "w", "n", "o", "s", "z", "f", " "].includes(k);
+    if (k === "r") sayRight();
+    else if (k === "u") sayUnsure();
+    else if (k === "y") say({ name: "right" });
+    else if (k === "w") say({ name: "wrong" });
+    else if (k === "n") say({ name: "not there" });
+    else if (k === "o") say({ outline: "off" });
+    else if (k === "s") nextStain();
+    else if (k === "z") void lookAt("all");
+    else if (k === "f") void lookAt("structure");
+    else if (k === "j") step2(1);
+    else if (k === "k") step2(-1);
+    else if (k === " " && !onButton) toggleOutlines();
+    else if (k === "enter" && !onButton) goNext();
+    else return false;
+    return true;
+  }
+  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get("review") ?? "")?.[0] ?? null;
+  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
+  let again = null;
+  try {
+    again = sessionStorage.getItem(OPEN_KEY);
+  } catch {
+  }
+  const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
+  const pending = !!(named || word || again && !other);
+  const drop = (e) => {
+    const f = e.dataTransfer?.files?.[0];
+    if (!active || !f || !/\.json$/i.test(f.name)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    document.body.classList.remove("proj-drop");
+    void openFile(f);
+  };
+  document.addEventListener("drop", drop, true);
+  void renderKept();
+  return {
+    left,
+    right,
+    below,
+    card,
+    entry,
+    get open() {
+      return !!set;
+    },
+    pending,
+    async start() {
+      if (named) return openNamed(named);
+      if (word) {
+        try {
+          await openText(await unpackSet(word));
+        } catch (e) {
+          complain([e instanceof Error ? e.message : String(e)]);
+        }
+        return;
+      }
+      const r = again ? await keptReview(again) : void 0;
+      if (r) await openText(r.set, r.sha256);
+    },
+    openText,
+    setActive(v) {
+      if (v === active) return;
+      active = v;
+      overlay?.o.show(active && outlinesOn);
+      if (active && set && started && chosen && !isShown(imageOf(byIdOf(chosen)), shell.current)) void choose(chosen);
+      if (active) return;
+      flushComment();
+      quiet(false);
+    },
+    key,
+    tick() {
+      if (!set) return;
+      tickClock();
+      if (active) {
+        quiet(true);
+        renderBelow();
+        const text2 = ready && !sharp() ? "The image is getting sharper..." : "";
+        if (loading.textContent !== text2) loading.textContent = text2;
+      }
+    },
+    get state() {
+      return { set, sha256: sha, answers, chosen, ready };
+    }
+  };
 }
 
 // packages/app/src/modes/ui.ts
@@ -1822,10 +3951,10 @@ async function installModes(o) {
   const explore = buildExplore({
     shell,
     arrangement: session.explore,
-    onArrange: (a) => {
-      session.explore = a;
+    onArrange: (a2) => {
+      session.explore = a2;
       try {
-        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a));
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify(a2));
       } catch {
       }
     },
@@ -2082,6 +4211,23 @@ async function installModes(o) {
       "disagreement overlay with counts and Dice for the view, computed by the evaluation harness code."
     )
   );
+  const structures = installStructures({
+    shell,
+    core: () => core(),
+    // the same listener as below, added once however often it is asked for
+    keysInFrame: () => byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true),
+    base: new URL(".", o.css).href,
+    search: o.search,
+    hash: location.hash,
+    onChange: (open2) => {
+      document.body.dataset.hwReview = open2 ? "set" : "queue";
+      if (open2 && session.mode !== "review") setMode("review");
+      ngResize();
+    }
+  });
+  app.append(structures.left, structures.right, structures.below, structures.card);
+  document.body.dataset.hwReview = structures.pending ? "set" : "queue";
+  if (structures.pending) session.mode = "review";
   const qList = h("ol", { id: "hw-queue" });
   const qProgress = h("p", { className: "note", id: "hw-progress" });
   const qSlab = h("p", { className: "note", id: "hw-queue-slab" });
@@ -2089,7 +4235,8 @@ async function installModes(o) {
   panel(
     "review",
     "left",
-    h("h3", {}, "Queue"),
+    structures.entry,
+    h("h3", {}, "Queue of views"),
     qProgress,
     h(
       "button",
@@ -2257,10 +4404,10 @@ async function installModes(o) {
     pyHandle.textContent = stacked() ? pane.open ? "▾" : "▴" : pane.open ? "›" : "‹";
     pyHandle.title = `${pane.open ? "Collapse" : "Expand"} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
   }
-  function setPaneOpen(open, save = true) {
-    if (save) savedOpen = open;
-    if (pane.open === open) return;
-    pane.open = open;
+  function setPaneOpen(open2, save = true) {
+    if (save) savedOpen = open2;
+    if (pane.open === open2) return;
+    pane.open = open2;
     applyPane();
     if (save) savePane();
     ngResize();
@@ -2421,6 +4568,7 @@ async function installModes(o) {
   function render2() {
     document.body.dataset.hwMode = session.mode;
     placeChannels();
+    structures.setActive(session.mode === "review");
     explore.setActive(session.mode === "explore");
     if (regions) regions.open = session.mode === "annotate";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
@@ -2534,16 +4682,16 @@ async function installModes(o) {
     }
   }
   function enterAnnotate() {
-    const a = session.annotate;
-    if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a.task))
-      setControl("trace-task", a.task);
-    if (classes().includes(a.cls)) setControl("trace-cls", String(a.cls));
-    else session.annotate.cls = classes()[0] ?? a.cls;
-    setStroke(a.stroke);
+    const a2 = session.annotate;
+    if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a2.task))
+      setControl("trace-task", a2.task);
+    if (classes().includes(a2.cls)) setControl("trace-cls", String(a2.cls));
+    else session.annotate.cls = classes()[0] ?? a2.cls;
+    setStroke(a2.stroke);
     setTool(currentTool);
     renderPalette();
     renderRef();
-    if (a.blind) setBlind(true);
+    if (a2.blind) setBlind(true);
     backToReview.hidden = reviewReturn === null;
     updatePlane();
   }
@@ -2937,6 +5085,8 @@ async function installModes(o) {
       else if (k === "a" || k === "s") setStroke(k === "a" ? "add" : "subtract");
       else if (k === "m") flashReference();
       else used = false;
+    } else if (session.mode === "review" && structures.open) {
+      used = structures.key(e);
     } else if (session.mode === "review" && review.items.length) {
       const d = DECISION_KEYS[k];
       used = true;
@@ -2998,6 +5148,7 @@ async function installModes(o) {
       watchCompare();
       renderPresets();
     }
+    structures.tick();
     if (session.mode === "explore" && tick % 2 === 0) explore.tick();
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -3023,7 +5174,8 @@ async function installModes(o) {
       return unsavedReview();
     },
     dropReview,
-    notice: decoded.notice
+    notice: decoded.notice,
+    structures
   };
   return api;
 }

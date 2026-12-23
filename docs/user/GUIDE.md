@@ -18,7 +18,7 @@ window.
 5. [Save and reload a project](#5-save-and-reload-a-project)
 6. [Export the labels](#6-export-the-labels)
 7. [Compare two views](#7-compare-two-views)
-8. [Review a queue of views](#8-review-a-queue-of-views)
+8. [Review](#8-review)
 9. [Models and Python (Workbench)](#9-models-and-python-workbench)
 10. [Share a link](#10-share-a-link)
 11. [Credits (About)](#11-credits-about)
@@ -270,9 +270,36 @@ orientation.
 - Untick **position**, **zoom** or **plane orientation** to unlink them. **Swap A and B** swaps the sides.
 - **Run both** and **Disagreement** are not built yet.
 
-## 8. Review a queue of views
+## 8. Review
 
-**Review** steps through a queue of views and records a decision for each.
+### Judge labeled structures
+
+Somebody named and outlined structures in images, and asks you: is the name right, and is the outline right? You get a link or a
+file. Open the link, or open the file under **Review**, **Open a review set**. You can also drop it on the page. To see how it
+works, press **Try the example**: four structures in the hippocampus, two of them wrong on purpose.
+
+![A structure in the full image, the list on the left, and the two questions on the right.](img/review-structures.jpg)
+
+1. Read the first screen, type your name, and press **Start**.
+2. **Look.** The page goes to the structure. Drag to move, turn the wheel to go through the planes, and hold Ctrl while you turn it
+   to zoom, down to single cells. Under the image are the stains (`S` for the next one), **Whole image** (`Z`), **Structure**
+   (`F`, back to it) and the other cuts. `Space` hides the outlines. Hold the pointer on an outline to see its name.
+3. **Answer.** `R` says that name and outline are right and goes on. Or answer each question: `Y`, `W` (something else) or `N`
+   (not there) for the name, and **Yes** or `O` (off) for the outline. `U` says that you can't tell.
+4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A comment is
+   always possible.
+5. `Enter` goes to the next structure without an answer. The list on the left goes to any of them.
+6. At the end press **Save my answers**, and send the file to the person who asked you. The page sends nothing.
+
+Your answers stay in this browser. You can close the page and go on later, on the same computer. To go on elsewhere, save the file
+there and use **More**, **Load answers from a file**. After both answers for a structure you can open **The maker's notes**. When you
+then change your answer, the file keeps the first one too.
+
+The files are described in [REVIEW-SET.md](../review/REVIEW-SET.md).
+
+### Decide on a queue of views
+
+**Review** also steps through a queue of views and records a decision for each.
 
 ![Review: a queue of 20 random views on the left, the view in the middle, the decision panel on the right.](img/review.jpg)
 
@@ -351,6 +378,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | A voxel brush, an eraser, a fill tool and points (the shape tools exist) | [#21](https://github.com/sensein/allineate/issues/21) |
 | Editing shapes loaded from a project or a label file | [#254](https://github.com/sensein/allineate/issues/254) |
 | Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
+| Correcting and adding outlines in a review, label images, HiP-CT and MRI in a review | [#288](https://github.com/sensein/allineate/issues/288) |
 | Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |

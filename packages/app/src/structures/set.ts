@@ -1,0 +1,675 @@
+// A review set (issue #288): labeled structures for a person to judge in the full image, and the answers. docs/review/REVIEW-SET.md
+// describes both files. A set is a file from somebody else, so all of it is checked here before the page uses it: text stays text, an
+// image is named by ids of the archive only, and every number has a limit. Pure: no DOM, no network (scripts/check_review_set.mjs runs
+// the same checks from the command line).
+import { type ShapeLabel, sanitizeLabel } from '../../../annotate/src/trace.js';
+import { type ImageSpec, readSpec } from '../image-spec.js';
+
+export const SET_SCHEMA = 'allineate.review-set';
+export const ANSWERS_SCHEMA = 'allineate.review-answers';
+export const VERSION = '1.0.0';
+export const LIMITS = {
+  bytes: 25e6,
+  structures: 2000,
+  places: 2000,
+  images: 2000,
+  versions: 50,
+  shapes: 20000,
+  points: 200_000,
+  allPoints: 1_000_000,
+} as const;
+
+export type Axis = 'z' | 'y' | 'x';
+export const AXES: readonly Axis[] = ['z', 'y', 'x'];
+/** the two axes of a plane across `axis`, in the order the points of an outline have */
+export const IN_PLANE: Record<Axis, readonly [Axis, Axis]> = { z: ['y', 'x'], y: ['z', 'x'], x: ['z', 'y'] };
+export type Pair = [number, number];
+/** where a plane lies: a position in the unit of the image, or the number of a section (from 0) */
+export interface Depth {
+  position?: number;
+  plane?: number;
+}
+export interface Maker {
+  kind: 'person' | 'software' | 'atlas';
+  name: string;
+  version?: string;
+  note?: string;
+}
+interface ImageBase {
+  title: string;
+  unit: 'um' | 'pixel';
+  voxel: [number | null, number | null, number | null];
+}
+export interface SlabImage extends ImageBase {
+  kind: 'slab';
+  dandiset: string;
+  subject: string;
+  session: string;
+  sample: string;
+  /** the strips of each stain, by zarr id */
+  stains: Record<string, string[]>;
+}
+export interface FilesImage extends ImageBase {
+  kind: 'files';
+  spec: ImageSpec;
+}
+export interface ZarrImage extends ImageBase {
+  kind: 'zarr';
+  dandiset: string;
+  path: string;
+  zarr: string;
+}
+export type ReviewImage = SlabImage | FilesImage | ZarrImage;
+export interface Place extends Depth {
+  id: string;
+  title: string;
+  image: string;
+  stain?: string;
+  axis: Axis;
+  center: Pair;
+  field: Pair;
+  windows: Record<string, Pair>;
+  look_at?: string;
+  /** the axis that points up on the screen, with its sign ("+z"); absent: the axes grow downward, as in the file */
+  up?: string;
+}
+export interface Outline extends Depth {
+  axis: Axis;
+  /** the range of planes in which the outline may be shown */
+  shown?: Pair;
+  closed: boolean;
+  rings: Pair[][];
+}
+export interface OutlineVersion {
+  version: number;
+  made?: string;
+  made_with?: string;
+  shapes: Outline[];
+}
+export interface Structure {
+  id: string;
+  place: string;
+  label: ShapeLabel;
+  maker: string;
+  origin: 'drawn' | 'tool' | 'atlas' | 'model';
+  coverage: 'whole' | 'sample';
+  coverage_note?: string;
+  color: string;
+  /** in ascending order; the last one is shown */
+  versions: OutlineVersion[];
+}
+/** what the maker thought of a structure: shown only after both answers */
+export interface Hidden {
+  confidence?: number;
+  evidence?: string;
+  doubts?: string;
+  other_names: string[];
+}
+export interface ReviewSet {
+  id: string;
+  set_version: number;
+  title: string;
+  created?: string;
+  license?: string;
+  note?: string;
+  makers: Record<string, Maker>;
+  images: Record<string, ReviewImage>;
+  places: Place[];
+  structures: Structure[];
+  hidden: Record<string, Hidden>;
+}
+export interface ReadSet {
+  /** null when something is wrong */
+  set: ReviewSet | null;
+  /** what is wrong, with the place in the file; at most 50 */
+  problems: string[];
+}
+
+const COLORS = ['#ffb000', '#4dc3ff', '#ff6a4d', '#7ddc5a', '#e78bff', '#ffe14d', '#5ef0c8', '#ff8fb3', '#9db4ff', '#d6a36a'];
+const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+const NAME = /^[A-Za-z0-9]{1,40}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+type Obj = Record<string, unknown>;
+const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 1e9;
+
+/** Read a set from the text of its file. Every problem is named with its place, so that the maker can fix them in one go. */
+export function readReviewSet(text: string): ReadSet {
+  const problems: string[] = [];
+  const bad = (where: string, what: string): undefined => {
+    if (problems.length < 50) problems.push(`${where}: ${what}`);
+    return undefined;
+  };
+  const end = (): ReadSet => ({ set: null, problems });
+  if (text.length > LIMITS.bytes) return (bad('file', `larger than ${LIMITS.bytes / 1e6} MB`), end());
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch (e) {
+    return (bad('file', `not JSON (${e instanceof Error ? e.message : e})`), end());
+  }
+  if (!isObj(j) || j.schema !== SET_SCHEMA) return (bad('schema', `not a review set (it says "${SET_SCHEMA}")`), end());
+  if (typeof j.schema_version !== 'string' || !/^1\.\d+\.\d+$/.test(j.schema_version))
+    return (bad('schema_version', `this page reads 1.x, the file says ${JSON.stringify(j.schema_version)?.slice(0, 40)}`), end());
+
+  const str = (o: Obj, k: string, where: string, max: number, need = false): string | undefined => {
+    const v = o[k];
+    if (v === undefined || v === null || v === '') return need ? bad(`${where}.${k}`, 'missing') : undefined;
+    if (typeof v !== 'string') return bad(`${where}.${k}`, 'not text');
+    return v.length > max ? bad(`${where}.${k}`, `longer than ${max} characters`) : v;
+  };
+  const oneOf = <T extends string>(o: Obj, k: string, where: string, of: readonly T[], or?: T): T => {
+    const v = o[k];
+    if (v === undefined && or !== undefined) return or;
+    if (!of.includes(v as T)) bad(`${where}.${k}`, `one of ${of.join(', ')}`);
+    return v as T;
+  };
+  const pair = (v: unknown, where: string): Pair =>
+    Array.isArray(v) && v.length === 2 && v.every(isNum) ? [v[0]!, v[1]!] : (bad(where, 'two numbers'), [0, 0]);
+  const list = (o: Obj, k: string, where: string, max: number): unknown[] => {
+    const v = o[k];
+    if (!Array.isArray(v) || !v.length) return (bad(where + k, 'an empty or missing list'), []);
+    if (v.length > max) return (bad(where + k, `more than ${max}`), []);
+    return v;
+  };
+  const map = (o: Obj, k: string, max: number): [string, unknown][] => {
+    const v = o[k];
+    if (!isObj(v)) return (bad(k, 'missing'), []);
+    const all = Object.entries(v);
+    if (all.length > max) return (bad(k, `more than ${max}`), []);
+    return all.filter(([id]) => ID.test(id) || bad(k, `"${id.slice(0, 40)}" is not an id (letters, digits, . _ : -)`));
+  };
+  const depth = (o: Obj, where: string, im: ReviewImage | undefined): Depth => {
+    if (o.plane !== undefined) {
+      if (!Number.isInteger(o.plane) || (o.plane as number) < 0 || (o.plane as number) > 1e6)
+        bad(`${where}.plane`, 'a whole number from 0');
+      return { plane: o.plane as number };
+    }
+    if (!isNum(o.position)) bad(where, 'needs a `position`, or the number of a `plane`');
+    else if (im && im.unit === 'um' && im.voxel[AXES.indexOf(o.axis as Axis)] === null)
+      bad(`${where}.position`, 'the image has no voxel size along this axis: give the number of the `plane`');
+    return { position: o.position as number };
+  };
+
+  const makers: ReviewSet['makers'] = {};
+  for (const [id, v] of map(j, 'makers', 200)) {
+    const w = `makers.${id}`;
+    const o = isObj(v) ? v : (bad(w, 'not an object'), {});
+    makers[id] = {
+      kind: oneOf(o, 'kind', w, ['person', 'software', 'atlas']),
+      name: str(o, 'name', w, 200, true) ?? '',
+      version: str(o, 'version', w, 100),
+      note: str(o, 'note', w, 1000),
+    };
+  }
+
+  const images: ReviewSet['images'] = {};
+  for (const [id, v] of map(j, 'images', LIMITS.images)) {
+    const w = `images.${id}`;
+    const o = isObj(v) ? v : (bad(w, 'not an object'), {});
+    const size = (x: unknown) => x === null || (isNum(x) && x >= 1e-6 && x <= 1e6);
+    const vox = Array.isArray(o.voxel) && o.voxel.length === 3 && o.voxel.every(size) ? (o.voxel as ImageBase['voxel']) : null;
+    if (!vox) bad(`${w}.voxel`, 'three sizes in the order z, y, x (null when one is not known)');
+    const base: ImageBase = {
+      title: str(o, 'title', w, 200) ?? id,
+      unit: oneOf(o, 'unit', w, ['um', 'pixel']),
+      voxel: vox ?? [null, null, null],
+    };
+    const dandiset = () => {
+      const d = str(o, 'dandiset', w, 6, true) ?? '';
+      if (d && !/^\d{6}$/.test(d)) bad(`${w}.dandiset`, 'six digits');
+      return d;
+    };
+    const kind = oneOf(o, 'kind', w, ['slab', 'files', 'zarr']);
+    if (kind === 'slab') {
+      const named = (k: string) => {
+        const s = str(o, k, w, 40, true) ?? '';
+        if (s && !NAME.test(s)) bad(`${w}.${k}`, 'letters and digits only');
+        return s;
+      };
+      const stains: Record<string, string[]> = {};
+      if (!isObj(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, 'missing');
+      else
+        for (const [st, ids] of Object.entries(o.stains)) {
+          const ok =
+            NAME.test(st) &&
+            Array.isArray(ids) &&
+            ids.length > 0 &&
+            ids.length <= 200 &&
+            ids.every((q) => typeof q === 'string' && UUID.test(q));
+          if (ok) stains[st] = ids as string[];
+          else bad(`${w}.stains.${st.slice(0, 40)}`, 'a list of the zarr ids of its strips');
+        }
+      if (base.unit !== 'um' || base.voxel.includes(null)) bad(w, 'a slab has a known voxel size: unit um and three numbers');
+      images[id] = {
+        ...base,
+        kind,
+        dandiset: dandiset(),
+        subject: named('subject'),
+        session: named('session'),
+        sample: named('sample'),
+        stains,
+      };
+    } else if (kind === 'files') {
+      try {
+        const spec = readSpec(o.spec);
+        images[id] = { ...base, kind, spec };
+      } catch (e) {
+        bad(`${w}.spec`, e instanceof Error ? e.message : String(e));
+      }
+    } else if (kind === 'zarr') {
+      const zarr = str(o, 'zarr', w, 36, true) ?? '';
+      if (zarr && !UUID.test(zarr)) bad(`${w}.zarr`, 'the zarr id of the archive');
+      images[id] = { ...base, kind, dandiset: dandiset(), path: str(o, 'path', w, 1000, true) ?? '', zarr };
+    }
+  }
+
+  const places: Place[] = [];
+  const seenPlace = new Map<string, Place>();
+  for (const [i, v] of list(j, 'places', '', LIMITS.places).entries()) {
+    const o = isObj(v) ? v : (bad(`places[${i}]`, 'not an object'), {});
+    const id = str(o, 'id', `places[${i}]`, 100, true) ?? '';
+    const w = `places[${i}]${id ? ` "${id}"` : ''}`;
+    if (id && (!ID.test(id) || seenPlace.has(id))) bad(w, seenPlace.has(id) ? 'the same id twice' : 'not an id');
+    const image = str(o, 'image', w, 100, true) ?? '';
+    const im = Object.hasOwn(images, image) ? images[image] : undefined;
+    if (image && !im) bad(`${w}.image`, `no image "${image}"`);
+    const axis = oneOf(o, 'axis', w, AXES);
+    const field = pair(o.field, `${w}.field`);
+    if (!(field[0] > 0 && field[1] > 0)) bad(`${w}.field`, 'height and width above 0');
+    const stain = str(o, 'stain', w, 40);
+    if (stain && im?.kind === 'slab' && !Object.hasOwn(im.stains, stain)) bad(`${w}.stain`, `the image has no stain "${stain}"`);
+    const windows: Record<string, Pair> = {};
+    if (o.windows !== undefined) {
+      if (!isObj(o.windows)) bad(`${w}.windows`, 'a map from stain to [low, high]');
+      else
+        for (const [st, p] of Object.entries(o.windows).slice(0, 50)) {
+          const q = pair(p, `${w}.windows.${st.slice(0, 40)}`);
+          if (!(q[1] > q[0] && q[0] >= 0)) bad(`${w}.windows.${st.slice(0, 40)}`, 'low, then high');
+          windows[st] = q;
+        }
+    }
+    const up = str(o, 'up', w, 2);
+    const vertical = axis === 'y' ? 'z' : 'y';
+    if (up && up !== `+${vertical}` && up !== `-${vertical}`)
+      bad(`${w}.up`, `"+${vertical}" or "-${vertical}": the axis that is upright in the cut across ${axis}`);
+    const p: Place = {
+      id,
+      title: str(o, 'title', w, 200) ?? `Place ${i + 1}`,
+      image,
+      stain,
+      axis,
+      ...depth(o, w, im),
+      center: pair(o.center, `${w}.center`),
+      field,
+      windows,
+      look_at: str(o, 'look_at', w, 1000),
+      up,
+    };
+    seenPlace.set(id, p);
+    places.push(p);
+  }
+
+  const structures: Structure[] = [];
+  const seen = new Set<string>();
+  let all = 0;
+  for (const [i, v] of list(j, 'structures', '', LIMITS.structures).entries()) {
+    const o = isObj(v) ? v : (bad(`structures[${i}]`, 'not an object'), {});
+    const id = str(o, 'id', `structures[${i}]`, 100, true) ?? '';
+    const w = `structures[${i}]${id ? ` "${id}"` : ''}`;
+    if (id && (!ID.test(id) || seen.has(id))) bad(w, seen.has(id) ? 'the same id twice' : 'not an id');
+    seen.add(id);
+    const place = str(o, 'place', w, 100, true) ?? '';
+    const at = seenPlace.get(place);
+    if (place && !at) bad(`${w}.place`, `no place "${place}"`);
+    const im = at && images[at.image];
+    const label = sanitizeLabel(o.label);
+    if (!label) bad(`${w}.label`, 'not a label record (docs/labels/SCHEMA.md: source, text; for an ontology also term, iri, ontology)');
+    const maker = str(o, 'maker', w, 100, true) ?? '';
+    if (maker && !Object.hasOwn(makers, maker)) bad(`${w}.maker`, `no maker "${maker}"`);
+    const color = str(o, 'color', w, 7);
+    if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) bad(`${w}.color`, 'a color such as #ff6a4d');
+    let points = 0;
+    const versions = list(o, 'versions', `${w}.`, LIMITS.versions).map((q, k): OutlineVersion => {
+      const vw = `${w}.versions[${k}]`;
+      const vo = isObj(q) ? q : (bad(vw, 'not an object'), {});
+      if (!Number.isInteger(vo.version) || (vo.version as number) < 0) bad(`${vw}.version`, 'a whole number');
+      const shapes = list(vo, 'shapes', `${vw}.`, LIMITS.shapes).map((s, n): Outline => {
+        const sw = `${vw}.shapes[${n}]`;
+        const so = isObj(s) ? s : (bad(sw, 'not an object'), {});
+        const closed = so.closed !== false;
+        const rings = list(so, 'rings', `${sw}.`, 10000).map((r, m): Pair[] => {
+          const need = closed ? 3 : 2;
+          if (!Array.isArray(r) || r.length < need) return (bad(`${sw}.rings[${m}]`, `fewer than ${need} points`), []);
+          points += r.length;
+          const wrong = r.findIndex((p) => !Array.isArray(p) || p.length !== 2 || !p.every(isNum));
+          return wrong >= 0 ? (bad(`${sw}.rings[${m}][${wrong}]`, 'two numbers'), []) : (r as Pair[]);
+        });
+        if (!closed && rings.length > 1) bad(`${sw}.rings`, 'an open line has one ring');
+        const shown = so.shown === undefined || so.shown === null ? undefined : pair(so.shown, `${sw}.shown`);
+        if (shown && shown[1] < shown[0]) bad(`${sw}.shown`, 'low, then high');
+        return { axis: oneOf(so, 'axis', sw, AXES), ...depth(so, sw, im), shown, closed, rings };
+      });
+      return { version: vo.version as number, made: str(vo, 'made', vw, 60), made_with: str(vo, 'made_with', vw, 400), shapes };
+    });
+    if (versions.some((q, k) => k > 0 && q.version <= versions[k - 1]!.version)) bad(`${w}.versions`, 'the numbers must go up');
+    all += points;
+    if (points > LIMITS.points) bad(w, `more than ${LIMITS.points} points`);
+    structures.push({
+      id,
+      place,
+      label: label ?? { source: 'text', text: '' },
+      maker,
+      origin: oneOf(o, 'origin', w, ['drawn', 'tool', 'atlas', 'model'], 'drawn'),
+      coverage: oneOf(o, 'coverage', w, ['whole', 'sample'], 'whole'),
+      coverage_note: str(o, 'coverage_note', w, 500),
+      color: color ?? COLORS[i % COLORS.length]!,
+      versions,
+    });
+  }
+  if (all > LIMITS.allPoints) bad('structures', `more than ${LIMITS.allPoints} points in all`);
+
+  const hidden: ReviewSet['hidden'] = {};
+  if (j.hidden !== undefined) {
+    for (const [id, v] of map(j, 'hidden', LIMITS.structures)) {
+      const w = `hidden.${id}`;
+      if (!seen.has(id)) bad(w, 'no structure with this id');
+      const o = isObj(v) ? v : (bad(w, 'not an object'), {});
+      if (o.confidence !== undefined && !(isNum(o.confidence) && o.confidence >= 0 && o.confidence <= 1))
+        bad(`${w}.confidence`, 'from 0 to 1');
+      const names = o.other_names === undefined ? [] : o.other_names;
+      if (!Array.isArray(names) || names.length > 50 || !names.every((q) => typeof q === 'string' && q.length <= 256))
+        bad(`${w}.other_names`, 'a list of names');
+      hidden[id] = {
+        confidence: o.confidence as number | undefined,
+        evidence: str(o, 'evidence', w, 4000),
+        doubts: str(o, 'doubts', w, 4000),
+        other_names: Array.isArray(names) ? (names as string[]) : [],
+      };
+    }
+  }
+  const id = str(j, 'id', 'set', 100, true) ?? '';
+  if (id && !ID.test(id)) bad('id', 'letters, digits, . _ : -');
+  if (!Number.isInteger(j.set_version) || (j.set_version as number) < 0) bad('set_version', 'a whole number');
+  const set: ReviewSet = {
+    id,
+    set_version: j.set_version as number,
+    title: str(j, 'title', 'set', 200, true) ?? '',
+    created: str(j, 'created', 'set', 60),
+    license: str(j, 'license', 'set', 200),
+    note: str(j, 'note', 'set', 1000),
+    makers,
+    images,
+    places,
+    structures,
+    hidden,
+  };
+  return { set: problems.length ? null : set, problems };
+}
+
+/** The turn of the view (a quaternion) for a place: half a turn about the axis that runs across the screen when its upright axis grows upward. */
+export const upTurn = (p: Pick<Place, 'axis' | 'up'>): [number, number, number, number] =>
+  !p.up?.startsWith('+') ? [0, 0, 0, 1] : p.axis === 'x' ? [0, 0, 1, 0] : [1, 0, 0, 0];
+
+/** the version of the outline that is on screen: the last one */
+export const shownVersion = (s: Structure): OutlineVersion => s.versions[s.versions.length - 1]!;
+
+// ---------------------------------------------------------------- the question
+
+/** a name that stands alone: a code or something with a number or letter (CA1, layer IV, cortical layers II and III) */
+const ALONE = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
+const MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
+const a = (name: string) => `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
+/** a name as it reads in a sentence: with "the", with "a" when there are many of it, or alone */
+export const withArticle = (name: string): string =>
+  /^(the|a|an) /i.test(name) || ALONE.test(name) ? name : MANY.test(name) && !/ (layer|zone) *$/i.test(name) ? a(name) : `the ${name}`;
+export const nameQuestion = (s: Pick<Structure, 'label' | 'coverage'>): string => {
+  const { text } = s.label;
+  if (ALONE.test(text) && /\b(layers|areas|fields|laminae|regions|zones)\b/i.test(text)) return `Are these ${text}?`;
+  if (s.coverage === 'whole') return `Is this ${withArticle(text)}?`;
+  return ALONE.test(text) ? `Is this ${text}?` : /[^su]s$/i.test(text) ? `Are these ${text}?` : `Is each of these ${a(text)}?`;
+};
+export const outlineQuestion = (s: Pick<Structure, 'coverage' | 'versions'>): string =>
+  s.coverage === 'sample'
+    ? 'Are the outlined ones right?'
+    : shownVersion(s as Structure).shapes.every((q) => !q.closed)
+      ? 'Is the line in the right place?'
+      : 'Is the outline right?';
+
+// ---------------------------------------------------------------- the answers
+
+export const NAME_ANSWERS = ['right', 'wrong', 'not there', "can't tell"] as const;
+export const OUTLINE_ANSWERS = ['right', 'off', "can't tell"] as const;
+export type NameAnswer = (typeof NAME_ANSWERS)[number];
+export type OutlineAnswer = (typeof OUTLINE_ANSWERS)[number];
+/** what was on screen when the person answered, in the unit of the image */
+export interface SeenView extends Depth {
+  image: string;
+  axis: Axis;
+  center: Pair;
+  unit_per_pixel: number;
+  stains: string[];
+  /** even, stored, seams or mixed: which values of a slab were shown */
+  values?: string;
+  /** false: the picture was still getting sharper */
+  loaded?: boolean;
+}
+export interface Answer {
+  structure: string;
+  name: NameAnswer | null;
+  outline: OutlineAnswer | null;
+  correct_label: ShapeLabel | null;
+  comment: string;
+  shown: { version: number; label: ShapeLabel };
+  at: string;
+  seconds: number;
+  view: SeenView | null;
+  /** the maker's notes had been shown when this was answered */
+  after_notes?: true;
+  earlier?: Answer[];
+}
+export interface Answers {
+  reviewer: string;
+  started: string;
+  /** by structure id */
+  by: Record<string, Answer>;
+  /** structures whose notes the person has seen */
+  notesSeen: string[];
+}
+export const newAnswers = (now: string, reviewer = ''): Answers => ({ reviewer, started: now, by: {}, notesSeen: [] });
+
+/** both questions are answered; "not there" answers the second one too */
+export const isDone = (a: Answer | undefined): boolean => !!a && a.name !== null && (a.name === 'not there' || a.outline !== null);
+
+export type AnswerPatch = Partial<Pick<Answer, 'name' | 'outline' | 'correct_label' | 'comment'>>;
+/**
+ * The answers with one structure changed. A finished answer that is changed after the maker's notes were seen is kept in `earlier`, so
+ * that what the person thought before is not lost.
+ */
+export function answer(a: Answers, s: Structure, patch: AnswerPatch, at: { now: string; view: SeenView | null; seconds: number }): Answers {
+  const was = Object.hasOwn(a.by, s.id) ? a.by[s.id] : undefined;
+  const next: Answer = {
+    structure: s.id,
+    name: was?.name ?? null,
+    outline: was?.outline ?? null,
+    correct_label: was?.correct_label ?? null,
+    comment: was?.comment ?? '',
+    ...patch,
+    shown: { version: shownVersion(s).version, label: s.label },
+    at: at.now,
+    seconds: Math.round((was?.seconds ?? 0) + at.seconds),
+    view: at.view ?? was?.view ?? null,
+  };
+  if (next.name === 'not there') next.outline = null;
+  if (next.name === 'right') next.correct_label = null;
+  const seen = a.notesSeen.includes(s.id);
+  if (seen) next.after_notes = true;
+  const earlier = [...(was?.earlier ?? [])];
+  if (was && isDone(was) && seen && !was.after_notes) {
+    const old = { ...was };
+    delete old.earlier;
+    earlier.push(old);
+  }
+  if (earlier.length) next.earlier = earlier;
+  return { ...a, by: { ...a.by, [s.id]: next } };
+}
+
+export interface Progress {
+  total: number;
+  done: number;
+  /** structures whose image this page can not show */
+  blocked: number;
+}
+export function progress(set: ReviewSet, a: Answers, canShow: (im: ReviewImage) => boolean): Progress {
+  const images = new Map(set.places.map((p) => [p.id, set.images[p.image]!]));
+  const open = set.structures.filter((s) => canShow(images.get(s.place)!));
+  return { total: open.length, done: open.filter((s) => isDone(a.by[s.id])).length, blocked: set.structures.length - open.length };
+}
+
+/** The structure to look at after `id`: the next one without an answer, from there on and then from the start; null when all are answered. */
+export function nextOpen(ids: readonly string[], a: Answers, id: string | null): string | null {
+  const i = id === null ? -1 : ids.indexOf(id);
+  return (
+    [...ids.slice(i + 1), ...ids.slice(0, i + 1)].find((q) => q !== id && !isDone(a.by[q])) ??
+    (id !== null && !isDone(a.by[id]) ? id : null)
+  );
+}
+
+/** The file to send back. */
+export function exportAnswers(set: ReviewSet, sha256: string, a: Answers, saved: string): string {
+  const order = set.structures.map((s) => s.id);
+  return (
+    JSON.stringify(
+      {
+        schema: ANSWERS_SCHEMA,
+        schema_version: VERSION,
+        set: { id: set.id, set_version: set.set_version, title: set.title, sha256 },
+        reviewer: a.reviewer.trim() || 'anonymous',
+        started: a.started,
+        saved,
+        app: 'allineate',
+        answers: order
+          .filter((id) => a.by[id] && (isDone(a.by[id]) || a.by[id]!.comment || a.by[id]!.name || a.by[id]!.outline))
+          .map((id) => a.by[id]),
+        open: order.filter((id) => !isDone(a.by[id])),
+        notes_seen: a.notesSeen,
+      },
+      null,
+      1,
+    ) + '\n'
+  );
+}
+
+/** Answers from a file (to go on with on another computer) or from the browser's store, checked; throws with the reason. */
+export function readAnswers(text: string, set: ReviewSet, sha256: string): Answers {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new Error('the file is not JSON');
+  }
+  if (!isObj(j) || j.schema !== ANSWERS_SCHEMA) throw new Error('the file does not hold answers of a review');
+  const of = isObj(j.set) ? j.set : {};
+  if (of.sha256 !== sha256)
+    throw new Error(of.id === set.id ? 'these answers are for another version of this set' : 'these answers are for another set');
+  const s = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const known = new Map(set.structures.map((q) => [q.id, q]));
+  const one = (v: unknown): Answer | null => {
+    if (!isObj(v) || typeof v.structure !== 'string' || !known.has(v.structure)) return null;
+    const shown = isObj(v.shown) ? v.shown : {};
+    const view = isObj(v.view) ? v.view : null;
+    const c = view && Array.isArray(view.center) && view.center.length === 2 && view.center.every(isNum) ? (view.center as Pair) : null;
+    return {
+      structure: v.structure,
+      name: NAME_ANSWERS.includes(v.name as NameAnswer) ? (v.name as NameAnswer) : null,
+      outline: OUTLINE_ANSWERS.includes(v.outline as OutlineAnswer) ? (v.outline as OutlineAnswer) : null,
+      correct_label: sanitizeLabel(v.correct_label),
+      comment: s(v.comment, 4000),
+      shown: {
+        version: Number.isInteger(shown.version) ? (shown.version as number) : 0,
+        label: sanitizeLabel(shown.label) ?? known.get(v.structure)!.label,
+      },
+      at: s(v.at, 60),
+      seconds: isNum(v.seconds) ? v.seconds : 0,
+      view:
+        view && c && AXES.includes(view.axis as Axis)
+          ? {
+              image: s(view.image, 100),
+              axis: view.axis as Axis,
+              ...(isNum(view.plane) ? { plane: view.plane } : { position: isNum(view.position) ? view.position : 0 }),
+              center: c,
+              unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
+              stains: Array.isArray(view.stains) ? view.stains.filter((q): q is string => typeof q === 'string').slice(0, 50) : [],
+              ...(typeof view.values === 'string' ? { values: view.values.slice(0, 20) } : {}),
+              ...(typeof view.loaded === 'boolean' ? { loaded: view.loaded } : {}),
+            }
+          : null,
+      ...(v.after_notes === true ? { after_notes: true as const } : {}),
+    };
+  };
+  const by: Answers['by'] = {};
+  for (const v of Array.isArray(j.answers) ? j.answers : []) {
+    const a = one(v);
+    if (!a) continue;
+    const earlier = (Array.isArray((v as Obj).earlier) ? ((v as Obj).earlier as unknown[]) : []).slice(0, 100).map(one);
+    if (earlier.some((q) => q)) a.earlier = earlier.filter((q): q is Answer => !!q);
+    by[a.structure] = a;
+  }
+  const reviewer = s(j.reviewer, 200);
+  const notesSeen = (Array.isArray(j.notes_seen) ? j.notes_seen : []).filter((q): q is string => typeof q === 'string' && known.has(q));
+  return { reviewer: reviewer === 'anonymous' ? '' : reviewer, started: s(j.started, 60), by, notesSeen };
+}
+
+// ---------------------------------------------------------------- links
+
+/** a longer link is cut by some mail and chat programs */
+export const LINK_LONG = 8000;
+export const LINK_MAX = 60_000;
+const through = async (bytes: Uint8Array, t: CompressionStream | DecompressionStream, max: number): Promise<Uint8Array> => {
+  const out = new Blob([bytes as BlobPart])
+    .stream()
+    .pipeThrough(t as unknown as TransformStream<Uint8Array, Uint8Array>)
+    .getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await out.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await out.cancel();
+      throw new Error('too large');
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all;
+};
+/** The text of a set as one word for a link (deflate, base64url), or null when it is too long for one. The very bytes come back, so the
+ * hash of the set stays the same. */
+export async function packSet(text: string): Promise<string | null> {
+  const b = await through(new TextEncoder().encode(text), new CompressionStream('deflate-raw'), LIMITS.bytes);
+  if (b.length > (LINK_MAX * 3) / 4) return null;
+  let s = '';
+  for (const q of b) s += String.fromCharCode(q);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export async function unpackSet(word: string): Promise<string> {
+  if (word.length > LINK_MAX || !/^[A-Za-z0-9_-]+$/.test(word)) throw new Error('the link is cut or changed');
+  try {
+    const raw = atob(word.replace(/-/g, '+').replace(/_/g, '/'));
+    const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(await through(b, new DecompressionStream('deflate-raw'), LIMITS.bytes));
+  } catch {
+    throw new Error('the link is cut or changed');
+  }
+}
+export async function sha256Of(text: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
