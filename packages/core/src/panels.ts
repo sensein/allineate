@@ -177,3 +177,21 @@ export function refillGroups(spec: { subsets?: Iterable<unknown> }, layers: read
     if (has.length !== layers.length || has.some((l, i) => l !== layers[i])) s.restoreState(layers.map((l) => l.name));
   }
 }
+
+/**
+ * Puts the layers named in `groups` into the layer groups, in the order of both. A layer that stands in no group is dropped by
+ * Neuroglancer a moment later, so `groups` names every layer. Nothing happens while the layout has another number of groups.
+ */
+export function fillGroups(
+  spec: { subsets?: Iterable<unknown> },
+  groups: readonly (readonly string[])[],
+  layers: readonly { name: string }[],
+): void {
+  const all = [...((spec.subsets ?? []) as Iterable<Subset>)];
+  if (all.length !== groups.length) return;
+  const now = new Map(layers.map((l) => [l.name, l]));
+  all.forEach((s, i) => {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== groups[i]!.length || groups[i]!.some((n, k) => has[k] !== now.get(n))) s.restoreState(groups[i]!);
+  });
+}

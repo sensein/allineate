@@ -1733,16 +1733,19 @@ function buildExplore(d) {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list3 = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = "The view you opened";
-    chanSig = JSON.stringify(list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
+    const waits = d.viewSetOn();
+    chanSig = JSON.stringify([waits, list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
     chans.replaceChildren(
       ...list3.map((c) => {
         const cb = h("input", {
           type: "checkbox",
           checked: vis.get(c.layer) ?? false,
+          disabled: waits,
           dataset: { stain: c.stain },
           onchange: () => d.setLayersVisible([c.layer], cb.checked)
         });
-        return h("label", { className: "check", title: c.layer }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ""));
+        const title2 = waits ? 'The row above the image says what the views show. Pick "Channels" there to use these.' : c.layer;
+        return h("label", { className: "check", title: title2 }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ""));
       })
     );
     if (!list3.length) chans.append(h("p", { className: "note" }, "Opening…"));
@@ -1763,7 +1766,7 @@ function buildExplore(d) {
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list3 = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify([d.viewSetOn(), list3.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]) !== chanSig) renderChannels();
   }
   let settle;
   let list_;
@@ -2237,6 +2240,7 @@ async function installModes(o) {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
+    viewSetOn: () => !!shell.viewSetOn,
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
@@ -2796,6 +2800,7 @@ async function installModes(o) {
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
+    if (from !== to) shell.beforeMode?.(to);
     if (to === "compare" && from !== to && !shell.ownsLayout) openCompare();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
     if (from === "compare" && to !== "compare") unparkAll();
@@ -3048,6 +3053,7 @@ async function installModes(o) {
     return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
+    planeSel.disabled = !!shell.viewSetOn;
     const p = planeInfo();
     if (!p) return;
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))

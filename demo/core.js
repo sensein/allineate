@@ -1294,6 +1294,15 @@ function refillGroups(spec, layers) {
     if (has.length !== layers.length || has.some((l, i) => l !== layers[i])) s.restoreState(layers.map((l) => l.name));
   }
 }
+function fillGroups(spec, groups, layers) {
+  const all = [...spec.subsets ?? []];
+  if (all.length !== groups.length) return;
+  const now = new Map(layers.map((l) => [l.name, l]));
+  all.forEach((s, i) => {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== groups[i].length || groups[i].some((n, k) => has[k] !== now.get(n))) s.restoreState(groups[i]);
+  });
+}
 
 // packages/core/src/viewer.ts
 function permuteSpace(cs, newToOld) {
@@ -1343,11 +1352,32 @@ function createViewerCore(viewer) {
     } catch {
     }
   };
+  let made = [];
+  let own = /* @__PURE__ */ new Map();
   const state = () => {
-    const s = viewer.state.toJSON();
-    for (const l of s.layers ?? []) if (l.type === "image") namePadding(l.source);
-    return s;
+    const st = viewer.state.toJSON();
+    for (const l of st.layers ?? []) if (l.type === "image") namePadding(l.source);
+    if (!st.layers || !(made.length + own.size)) return st;
+    const extra = new Set(made.map((l) => l.name));
+    const layers2 = st.layers.filter((l) => !extra.has(l.name)).map((l) => {
+      if (!own.has(l.name)) return l;
+      const out = { ...l, visible: false };
+      if (own.get(l.name)) delete out.visible;
+      return out;
+    });
+    return { ...st, layers: layers2 };
   };
+  function forViews(list) {
+    const taken = new Set(list.map((l) => l.name));
+    return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
+  }
+  function withViews(list) {
+    made = forViews(list);
+    own = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
+    const at2 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
+    const all = list.map((l) => own.has(l.name) ? { ...l, visible: false } : l);
+    return [...all.slice(0, at2), ...made, ...all.slice(at2)];
+  }
   const layers = () => cloneState(state().layers ?? []);
   let urls = null;
   disposers.push(viewer.state.changed.add(() => urls = null));
@@ -1359,21 +1389,54 @@ function createViewerCore(viewer) {
     const had = new Set(cur.map((l) => l.name));
     const edited = typeof next === "function" ? next(cur) ?? cur : next;
     const out = edited.map((l) => had.has(l.name) ? l : inViewerSpace(l, st.dimensions));
-    const text = JSON.stringify(out);
-    if (text === before) return false;
+    if (JSON.stringify(out) === before) return false;
+    restoreLayers(out, st);
+    return true;
+  }
+  function restoreLayers(list, st) {
+    const all = withViews(list);
+    const text = JSON.stringify(all);
     patch();
     quietMouse();
     const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
     try {
       viewer.layerSpecification.restoreState(JSON.parse(text));
-      if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
+      if (api.viewLayers) fillGroups(viewer.layerSpecification, api.viewLayers.groups(all), viewer.layerManager.managedLayers);
+      else if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
     } finally {
       release?.();
     }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
-    return true;
+  }
+  function refreshViews() {
+    const st = state();
+    const list = st.layers ?? [];
+    const next = forViews(list);
+    const what = (l) => JSON.stringify([l.name, l.type, l.source]);
+    const images2 = list.filter((l) => l.type === "image");
+    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && images2.length === own.size && images2.every((l) => own.has(l.name));
+    if (!same) {
+      if (next.length + made.length + own.size) restoreLayers(cloneState(list), st);
+      return;
+    }
+    for (const [i, l] of next.entries()) {
+      const was = made[i];
+      const p = {};
+      if (l.shader !== was.shader) p.shader = l.shader;
+      if (p.shader !== void 0 || JSON.stringify(l.shaderControls) !== JSON.stringify(was.shaderControls))
+        p.shaderControls = l.shaderControls ?? {};
+      if (l.opacity !== was.opacity) p.opacity = Number(l.opacity ?? 1);
+      if (l.blend !== was.blend) p.blend = l.blend;
+      if (l.visible !== false !== (was.visible !== false)) p.visible = l.visible !== false;
+      if (!Object.keys(p).length) continue;
+      const ml = liveLayer(l.name, p);
+      if (!ml) return restoreLayers(cloneState(list), st);
+      patchLive(ml, p);
+    }
+    made = next;
+    fillGroups(viewer.layerSpecification, api.viewLayers.groups([...list, ...next]), viewer.layerManager.managedLayers);
   }
   const KEEP_VIEW_MS = 3e4;
   let ddWatch = null;
@@ -1489,7 +1552,13 @@ function createViewerCore(viewer) {
     const ok = (p.visible === void 0 || typeof ml.setVisible === "function") && (p.opacity === void 0 || !!u.opacity) && (p.blend === void 0 || !!u.blendMode) && (p.shader === void 0 || !!u.fragmentMain) && (p.shaderControls === void 0 || !!u.shaderControlState) && (p.selectedAlpha === void 0 || !!u.displayState?.selectedAlpha);
     return ok ? ml : null;
   }
-  function patchLayer(name, p) {
+  function patchLayer(name, given) {
+    let p = given;
+    if (own.has(name) && p.visible !== void 0) {
+      const { visible, ...rest } = p;
+      own.set(name, visible);
+      p = rest;
+    }
     const ml = liveLayer(name, p);
     if (!ml) {
       let found = false;
@@ -1502,6 +1571,10 @@ function createViewerCore(viewer) {
       );
       return found ? "rebuilt" : "none";
     }
+    patchLive(ml, p);
+    return "live";
+  }
+  function patchLive(ml, p) {
     const u = ml.layer;
     const unit = (v) => Math.max(0, Math.min(1, +v));
     if (p.shader !== void 0 && u.fragmentMain.value !== p.shader) u.fragmentMain.value = p.shader;
@@ -1510,12 +1583,13 @@ function createViewerCore(viewer) {
     if (p.blend !== void 0) u.blendMode.restoreState(p.blend);
     if (p.selectedAlpha !== void 0) u.displayState.selectedAlpha.value = unit(p.selectedAlpha);
     if (p.visible !== void 0 && ml.visible !== p.visible) ml.setVisible(p.visible);
-    return "live";
   }
   const position = () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []);
   const api = {
     viewer,
     allLayersInGroups: false,
+    viewLayers: null,
+    refreshViews,
     state,
     layers,
     layerSourceUrls,
@@ -2722,6 +2796,7 @@ export {
   filePrecision,
   fileShader,
   fileVolumeAddress,
+  fillGroups,
   fovFromProbes,
   fovFromState,
   fovRange,
