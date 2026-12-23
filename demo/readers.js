@@ -779,10 +779,11 @@ async function readOmeZarr(ref, get) {
     });
     return { shape: a.shape, factor, t: col(a.m, n) };
   });
+  const first = /wavelet|nearest|subsampl|decimat|stride/i.test(text(ms.type));
   const off = straight ? Math.max(
     ...levels.flatMap(
       (L) => axes.map(
-        (a, j) => a.kind === "c" || a.kind === "rest" ? 0 : Math.abs((L.t[j] - levels[0].t[j]) / size0[j] - (L.factor[j] - 1) / 2) / L.factor[j]
+        (a, j) => a.kind === "c" || a.kind === "rest" ? 0 : Math.abs((L.t[j] - levels[0].t[j]) / size0[j] - (first ? 0 : (L.factor[j] - 1) / 2)) / L.factor[j]
       )
     )
   ) : 0;
@@ -797,10 +798,7 @@ async function readOmeZarr(ref, get) {
   if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a] - out[0].shape[a]) > 2.5 * L.factor[a])))
     notes.push("The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.");
   else if (off > 0.6) notes.push("The file puts its coarser levels beside the finest one: check outlines at full zoom.");
-  else if (off > 0.2)
-    notes.push(
-      "The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a pixel of that zoom: check it at full zoom."
-    );
+  else if (off > 0.2) notes.push("The coarser levels of the file can lie half a pixel beside the finest one. Check outlines at full zoom.");
   const voxel = zyx.map((d) => d < 0 || axes[d].um === null ? null : +(size0[d] * axes[d].um).toPrecision(12));
   if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad("the size of its pixels is not possible");
   const omero = list(obj(ome.omero).channels).map(obj);
