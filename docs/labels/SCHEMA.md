@@ -185,7 +185,8 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 - When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
   pixels. The same happens when such a file is loaded on the image with another pixel size.
 - `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
-- `asset` is then the id of the image: `f` and 64 hexadecimal digits. The project file lists its assets under `sources`.
+- `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
+  project file lists the asset and path of each file under `sources`.
 - Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files

@@ -21,7 +21,7 @@
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt, rescaleLabels } from './trace.js';
-import { levelFactor } from './core.js';
+import { levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -106,14 +106,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v, a) => v * fa(a)), asset: srcSpec.ids.join('+'), z: s.z };
   }
   /** the level the first shape takes at this zoom: about one voxel per screen pixel, as ng.read() picks */
-  function levelAt(z, j = core.state()) { const um = (j.crossSectionScale || 1) * umPerUnit(j); let lv = 0; for (let l = 0; l <= z.top; l++) if (z.levels[l].sp[2] <= um) lv = l; return lv; }
+  function levelAt(z, j = core.state()) { const um = (z.file ? xPerPixel(j) : j.crossSectionScale || 1) * umPerUnit(j); let lv = 0; for (let l = 0; l <= z.top; l++) if (z.levels[l].sp[2] <= um) lv = l; return lv; }
   const umPerUnit = ({ dimensions: d = {} }) => (d.x && d.x[1] === '' ? 1 : ((d.x && d.x[0]) || 1e-6) * 1e6);   // an axis without a unit counts pixels
   /** How many image planes one label plane takes in along `axis`, in the grid in use or in the one the first shape would fix at this zoom (fixed:
    *  false); um: their depth, null without a known size; scale: the widest zoom at which a first shape gets label planes of fewer than COARSE. */
   async function thickness(axis = 'z') {
-    const j = core.state(), src = imageSource(j), g = grid && !unused() ? grid : null, z = g ? g.z : (await openSource(src)).z, at = (l) => factorAt(levelFactor(z.levels, l), axis);
+    const j = core.state(), src = imageSource(j), g = grid && !unused() ? grid : null, z = g ? g.z : (await openSource(src)).z, at = (l) => Math.max(1, Math.round(factorAt(levelFactor(z.levels, l), axis)));   // the levels of an OME-Zarr can be 7.998 planes thick
     const planes = at(g ? g.level : levelAt(z, j)), ai = AXIS_INDEX[axis]; let fine = 0; for (let l = 0; l <= z.top; l++) if (at(l) < COARSE) fine = l;
-    return { planes, coarse: planes >= COARSE && at(fine) < COARSE, um: z.file && z.file.voxel[ai] === null ? null : planes * z.levels[0].sp[ai], fixed: !!g, shapes: store.edits.length, history: store.canUndo, scale: z.levels[fine].sp[2] * 1.05 / umPerUnit(j) };
+    return { planes, coarse: planes >= COARSE && at(fine) < COARSE, um: z.file && z.file.voxel[ai] === null ? null : planes * z.levels[0].sp[ai], fixed: !!g, shapes: store.edits.length, history: store.canUndo, scale: z.levels[fine].sp[2] * 1.05 / umPerUnit(j) / (z.file ? xPerPixel(j, 1) : 1) };
   }
   // The grid can be picked again while nothing is drawn in it and no undo step needs it: after the first shape was undone, say. The new one
   // (next) comes into use with the shape, not before: a stroke that is not kept leaves the shapes that redo would bring back.
@@ -600,8 +600,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
 
   // ---- export / import (label schema JSON)
+  const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? {} : { dandiset: '000108' }), asset: g.asset, ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
   }
   /** how the file says that its planes are turned: all places are those of the turned image, as it is shown (docs/labels/SCHEMA.md) */
   const turned = (g) => { const o = ((g.z.file && g.z.file.planes) || []).map((p) => p.orientation || 1); return o.some((v) => v !== 1) ? { orientation: o } : {}; };
