@@ -114,7 +114,7 @@ const visible = (sel) => page.evaluate((s) => { const e = document.querySelector
 const cards = () => page.$$eval('#hw-ex-list li', (ls) => ls.map((l) => ({ sub: l.dataset.sub, sample: l.dataset.sample, stains: [...l.querySelectorAll('.hw-ex-stain')].map((b) => b.textContent), text: l.textContent })));
 const pick = async (sel, value) => { await page.selectOption(sel, value); await page.waitForTimeout(200); };
 
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(`http://localhost:${PORT}/?app=explore`);
 const hookUp = await until(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, 150000);
 check('the page and the viewer start', hookUp);
 if (!hookUp) await done();
@@ -256,7 +256,7 @@ check('the key T goes through the widths', seq.join() === 'closed,list,thumbs', 
 await page.frames().find((f) => /\/ng\/index\.html/.test(f.url())).evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }))); check('... also from inside the viewer', (await wide()).w === 'closed');
 await page.keyboard.press('t'); await page.focus('#hw-ex-back'); await page.click('#hw-ex-back'); await page.focus('#hw-ex-text'); await page.keyboard.press('t'); check('typing in the search box does not', (await wide()).w === 'list'); await page.fill('#hw-ex-text', '');
 await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); await page.keyboard.press('t'); await page.click('#hw-dataline'); check('the sample name in the top bar opens the full list', (await wide()).w === 'list' && await visible('#hw-ex-sub'));
-{ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); const p = await ctx.newPage(); await p.setViewportSize({ width: 390, height: 800 }); await p.goto(`http://localhost:${PORT}/`);
+{ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.press('t'); const p = await ctx.newPage(); await p.setViewportSize({ width: 390, height: 800 }); await p.goto(`http://localhost:${PORT}/?app=explore`);
   const row = await p.waitForFunction(() => { const l = [...document.querySelectorAll('#hw-ex-list li')].slice(0, 2).map((e) => e.getBoundingClientRect()); return l.length === 2 && l[0].width > 0 && l[0].top === l[1].top && l[1].left > l[0].left && { w: document.body.dataset.hwList, over: Math.max(...['hw-explore', 'hw-list-more'].map((i) => document.getElementById(i).getBoundingClientRect().right)) - innerWidth }; }, null, { timeout: 60000 }).then((x) => x.jsonValue(), () => null);
   check('the width is remembered; on a small screen the thumbnails are a row', row && row.w === 'thumbs' && row.over <= 1, JSON.stringify(row)); await p.waitForTimeout(3000); await p.screenshot({ path: path.join(OUT, 'explore-small.png'), fullPage: true }); await p.close();
   await page.keyboard.press('t'); await page.keyboard.press('t'); }
@@ -281,7 +281,7 @@ check('a reload lists from the session copy (no API request)', it0.source === 'l
 // 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
 api.fail = true;
 const p2 = await ctx.newPage();
-await p2.goto(`http://localhost:${PORT}/`);
+await p2.goto(`http://localhost:${PORT}/?app=explore`);
 const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot', samples.size, { timeout: 90000 }).then(() => true, () => false);
 const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
 const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
@@ -292,7 +292,7 @@ await p2.close();
 // 8. the API hangs (a new tab): the snapshot is listed at once, not after the listing's 30 s limit, and says it is asking
 api.fail = false; api.hang = true;
 const p3 = await ctx.newPage(), ts3 = Date.now();
-await p3.goto(`http://localhost:${PORT}/`);
+await p3.goto(`http://localhost:${PORT}/?app=explore`);
 const snapNow = await p3.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot-pending', samples.size, { timeout: 20000 }).then(() => true, () => false);
 const it3 = await p3.evaluate(() => document.getElementById('hw-ex-intro')?.textContent || '');
 check('the API hanging: the snapshot is listed at once (well before the 30 s limit), and the page says it is still asking', snapNow && /asking the DANDI API/.test(it3), `${((Date.now() - ts3) / 1000).toFixed(1)} s | ${it3.slice(-120)}`);

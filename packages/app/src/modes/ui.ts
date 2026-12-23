@@ -7,7 +7,7 @@
 // The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
 // start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
 import type { LayerSpec } from '../../../core/src/layers.js';
-import type { ViewState } from '../../../core/src/view.js';
+import { cutAxis, type ViewState } from '../../../core/src/view.js';
 import {
   getLayout,
   setCamera,
@@ -304,7 +304,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (on) byId('proj-save')?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
-  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  const top = h(
+    'header',
+    { id: 'hw-top' },
+    h('a', { className: 'hw-brand', href: './', title: 'Front page' }, 'allineate'),
+    switcher,
+    dataLine,
+    status,
+  );
   const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
   if (even) top.append(even);
   if (copy) {
@@ -1111,9 +1118,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
     editSec.hidden = currentTool !== 'edit';
   }
+  /** a view that is turned goes back to straight */
+  function straighten() {
+    (viewer() as { navigationState?: { pose?: { orientation?: { reset(): void } } } } | null)?.navigationState?.pose?.orientation?.reset();
+  }
   function setPlane(p: string) {
     const v = viewer();
-    if (v && (PLANE_AXIS[p] || p === ALL_PLANES)) setLayout(v, p);
+    if (v && (PLANE_AXIS[p] || p === ALL_PLANES)) {
+      straighten();
+      setLayout(v, p);
+    }
     updatePlane();
   }
   function refLayers(): LayerSpec[] {
@@ -1187,6 +1201,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderRef();
     if (a.blind) setBlind(true);
     backToReview.hidden = reviewReturn === null;
+    // shapes lie on planes of the image: a view cut at an angle is made straight
+    const now = core()?.state();
+    if (now && cutAxis(now) === null) straighten();
     updatePlane();
   }
   function leaveAnnotate() {
@@ -1272,7 +1289,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!c || !cur) return null;
     const v = c.viewer;
     const lay = getLayout(v);
-    const axis = PLANE_AXIS[typeof lay === 'string' ? lay : 'xy'] ?? 'z';
+    const axis = cutAxis(c.state());
+    if (!axis) return null;
     const names = Object.keys(c.state().dimensions ?? {});
     const d = names.indexOf(axis);
     const si = SHAPE_INDEX[axis]!;
@@ -1284,7 +1302,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function updatePlane() {
     const p = planeInfo();
     if (!p) return;
-    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay)) planeSel.value = String(p.lay);
+    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+      // a turned view: the plane that it shows
+      planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
     const z = Math.floor(p.pos[p.d] ?? 0);
     planeLabel.textContent = `plane ${p.axis} ${z}`;
     planeRange.textContent = `of ${p.lo} - ${p.hi}`;
