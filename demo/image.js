@@ -28,6 +28,9 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -91,21 +94,10 @@ function zarrIdsOf(source) {
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
 
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
 // packages/core/src/ng-state.ts
 var um2 = (v) => v * 1e-6;
-var FILE_RGB_SHADER = `#uicontrol bool as_stored checkbox(default=false)
-#uicontrol float brightness slider(min=1, max=20, step=0.1, default=1)
-#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
-void main() {
-  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));
-  if (!as_stored) {
-    v = min(v * brightness, vec3(1.0));
-    if (gamma != 1.0) v = pow(v, vec3(gamma));
-  }
-  emitRGB(v);
+var FILE_RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
 }`;
 var FILE_CHANNELS_MAX = 8;
 function fileShader(channels, rgb) {

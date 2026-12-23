@@ -98,4 +98,5 @@ For a dataset's own page. These links name only a public dandiset and an image i
 | `...?data=001278/<version>/<path>` | the same in one version, such as `draft` or `0.250521.2344` |
 
 Write the path as the archive shows it. Encode `&`, `#`, `%` and spaces (`%26`, `%23`, `%25`, `%20`). A plus can stay as it is. Without
-a version, the latest published one is used, else the draft. Nothing else in such an address changes what is opened.
+a version, the latest published one is used, else the draft. Nothing else in such an address changes what is opened. The page opens in Explore, with the
+list of that dandiset, and loads nothing of other datasets.

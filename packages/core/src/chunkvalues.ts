@@ -101,14 +101,6 @@ export function valueWindow(values: readonly number[]): [number, number] | null 
   return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
 }
 
-/** a color image counts as dark when nearly all of its values are below this part of the range */
-const DARK = 0.6;
-/** How many times brighter a dark color image, such as a dark-field one, is shown; 1 for others. `most`: the largest value it can hold. */
-export function darkGain(windows: readonly ([number, number] | null)[], most: number): number {
-  const hi = Math.max(0, ...windows.map((w) => w?.[1] ?? 0)) / most;
-  return hi > 0 && hi < DARK ? Math.max(1, Math.min(20, Math.round(9 / hi) / 10)) : 1;
-}
-
 /** a level of an image as chunks: the coarsest one that still has something to see */
 function coarse(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; factor: number } | null {
   const scales = m.getSources({
