@@ -43,7 +43,7 @@ export interface ImageSpec {
 export const SPEC_FILES = 5000;
 
 export function specOf(v: VolumeInfo): ImageSpec {
-  const planes = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
+  const all = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
     section,
     contrast,
     position,
@@ -52,6 +52,9 @@ export function specOf(v: VolumeInfo): ImageSpec {
     pixel,
     align,
   }));
+  // the planes of one file mostly have the same facts: said once, or the link of a volume of thousands of planes would not fit anywhere
+  const first = JSON.stringify(all?.[0]);
+  const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
     v: 1,
     id: v.id,
@@ -252,8 +255,10 @@ export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel' | 'fil
   const p = v.planes?.[z];
   const twice = p?.name !== undefined && v.planes!.some((q, i) => i !== z && q.name === p.name);
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : undefined);
+  // the planes of a volume are not sections: its name says which sample it is
+  const block = v.size[0] > 1 && v.files.length === 1;
   const what = [
-    p?.section ? `section ${p.section}` : '',
+    p?.section && !block ? `section ${p.section}` : '',
     p?.contrast ?? '',
     at !== undefined && v.size[0] > 1 ? `${+(at / 1000).toFixed(3)} mm${p?.from === 'assumed' ? ' (assumed)' : ''}` : '',
     twice ? (planePath(v, z) ?? p.name) : !p?.section && p?.name ? p.name : '',

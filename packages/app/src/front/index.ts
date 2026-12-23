@@ -1,9 +1,12 @@
 // The front page (issue #289): what allineate is for, the featured datasets, and the other ways in. It is shown for the bare address
-// (start.ts) and loads its own text, a small list (demo/collections/index.json) and small pictures. Datasets are links, so the browser's own
-// keys, new tabs and "back" work. A folder or a project file needs the app on this page: it is loaded then (enter).
+// (start.ts) and loads its own text, a small list (demo/collections/index.json) and small pictures. Datasets are links, so the browser's
+// own keys, new tabs and "back" work. A folder or a project file needs the app on this page: it is loaded then (enter).
+// On a computer or a tablet all of it fits on one screen: the pictures take the room that the text leaves, and front.css drops text in a
+// set order when a window is low. What is dropped is behind "Details" of each dataset.
 import { h } from '../modes/dom.js';
-import { wantsFront } from './address.js';
-import { readFeatured, type Dataset, type Featured } from './featured.js';
+import { FRONT_TITLE, wantsFront } from './address.js';
+import { readFeatured, type Dataset, type Featured, type Picture } from './featured.js';
+import { cover, scaleBar } from './scale.js';
 
 const SOURCE = 'https://github.com/sensein/allineate';
 const ISSUES = `${SOURCE}/issues`;
@@ -14,32 +17,83 @@ interface App {
   __about?: { open(): unknown };
 }
 const app = window as unknown as App;
+const APP_TITLE = 'allineate: annotate and segment light-sheet brain images'; // as in index.html
 
 const out = (href: string, ...kids: (string | Node)[]) => h('a', { href, target: '_blank', rel: 'noopener' }, ...kids);
 
-function card(d: Dataset): HTMLElement {
-  const here = d.open.in === 'allineate';
-  const name = `f-${d.id}`;
-  const label = here ? 'Open in Explore' : 'Open in Neuroglancer';
-  const open = h('a', { className: 'f-button', href: d.open.href, ...(here ? {} : { target: '_blank', rel: 'noopener' }) }, label);
-  open.setAttribute('aria-describedby', name);
-  // the picture opens the same view; it is not a second stop for the keyboard
-  const pic = h(
-    'a',
-    { className: 'f-pic', href: d.open.href, tabIndex: -1, ...(here ? {} : { target: '_blank', rel: 'noopener' }) },
-    h('img', { src: d.picture.src, alt: d.picture.alt, width: 720, height: 450, loading: 'lazy', decoding: 'async' }),
+// ------------------------------------------------------------ pictures, each with a scale bar that is true at the size it is shown
+const placed = new WeakMap<Element, () => void>();
+const watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
+function picture(p: Picture, width: number, height: number, lazy: boolean, name = ''): HTMLElement {
+  const img = h('img', { src: p.src, alt: p.alt, width, height, decoding: 'async', ...(lazy ? { loading: 'lazy' } : {}) });
+  const line = h('i');
+  const long = h('span');
+  const marks = p.marks.map((m) => h('span', { className: 'f-mark' }, m.text));
+  const box = h(
+    'span',
+    { className: 'f-shot' },
+    img,
+    ...marks,
+    name ? h('span', { className: 'f-name' }, name) : '',
+    h('span', { className: 'f-bar' }, long, line),
   );
+  placed.set(box, () => {
+    const room = { width: box.clientWidth, height: box.clientHeight };
+    if (!room.width || !room.height) return;
+    const { k, x, y } = cover(width, height, room);
+    const bar = scaleBar(p.um / (width * k), room.width * 0.3);
+    long.textContent = bar?.text ?? '';
+    line.style.width = `${bar?.px ?? 0}px`;
+    marks.forEach((m, i) => {
+      m.style.left = `${Math.min(room.width - m.offsetWidth - 6, Math.max(6, x + p.marks[i]!.x * width * k + 6))}px`;
+      m.style.top = `${Math.max(6, y + p.marks[i]!.y * height * k + 6)}px`;
+    });
+  });
+  watch.observe(box);
+  return box;
+}
+
+// ------------------------------------------------------------ datasets
+const facts = (d: Dataset) => h('p', { className: 'f-facts' }, d.what, h('br'), d.amount);
+
+function details(d: Dataset): HTMLDialogElement {
+  const title = `f-more-${d.id}`;
+  const box = h(
+    'dialog',
+    { className: 'f-more', 'aria-labelledby': title },
+    h('h3', { id: title }, d.name),
+    h('p', {}, d.text),
+    facts(d),
+    d.note ? h('p', {}, d.note) : '',
+    h('p', {}, 'Data: ', out(d.archive.url, d.archive.name), '. License: ', out(d.license.url, d.license.name), '.'),
+    d.browse ? h('p', {}, h('a', { href: d.browse.href }, d.browse.text), ' in Explore.') : '',
+    h('h4', {}, 'How to cite'),
+    ...d.citation.map((c) => h('p', { className: 'f-facts' }, c)),
+    h('form', { method: 'dialog' }, h('button', { type: 'submit' }, 'Close')),
+  );
+  box.addEventListener('click', (e) => {
+    if (e.target === box) box.close(); // beside the text
+  });
+  return box;
+}
+
+function card(d: Dataset): HTMLElement {
+  const name = `f-${d.id}`;
+  const open = h('a', { className: 'f-button', href: d.href }, 'Open in Explore');
+  open.setAttribute('aria-describedby', name);
+  const more = details(d);
+  const show = h('button', { type: 'button', className: 'f-link', 'aria-haspopup': 'dialog', onclick: () => more.showModal() }, 'Details');
+  show.setAttribute('aria-describedby', name);
   return h(
     'li',
     { className: 'f-card', dataset: { dataset: d.id } },
-    pic,
+    // the picture opens the same view; it is not a second stop for the keyboard
+    h('a', { className: 'f-pic', href: d.href, tabIndex: -1 }, picture(d.picture, 720, 450, false)),
     h('h3', { id: name }, d.name),
-    h('p', {}, d.text),
-    h('p', { className: 'f-facts' }, d.what, h('br'), d.amount),
-    h('p', { className: 'f-facts' }, out(d.archive.url, d.archive.name), ' · ', out(d.license.url, d.license.name)),
-    h('p', { className: 'f-can' }, d.can, here ? '' : ' Opens in Neuroglancer, another site, for now.'),
-    h('p', { className: 'f-go' }, open, d.browse ? h('a', { href: d.browse.href }, d.browse.text) : ''),
-    h('details', {}, h('summary', {}, 'How to cite'), ...d.citation.map((c) => h('p', {}, c))),
+    h('p', { className: 'f-text' }, d.text),
+    facts(d),
+    h('p', { className: 'f-go' }, open, d.browse ? h('a', { className: 'f-browse', href: d.browse.href }, d.browse.text) : '', show),
+    more,
   );
 }
 
@@ -51,26 +105,21 @@ function zoom(f: Featured): HTMLElement | '' {
     { className: 'f-zoom' },
     h(
       'a',
-      { href: d.open.href },
-      ...f.zoom.steps.map((s) =>
-        h(
-          'span',
-          {},
-          h('img', { src: s.src, alt: '', width: 560, height: 420, decoding: 'async' }),
-          h('span', { className: 'f-width' }, h('b', {}, s.width), ` ${s.text}`),
-        ),
-      ),
+      { href: d.href, 'aria-label': `${f.zoom.caption} Opens it in Explore.` },
+      ...f.zoom.steps.map((s) => picture({ src: s.src, alt: '', um: s.um, marks: [] }, 560, 420, false, s.text)),
     ),
     h('figcaption', {}, f.zoom.caption),
   );
 }
 
+// ------------------------------------------------------------ the other ways in
 /** show the app on this page; the address changes, so that "back" leads here */
 let entered: Promise<App> | null = null;
 function enter(): Promise<App> {
   return (entered ??= (async () => {
     history.pushState(null, '', '?app=explore');
     document.documentElement.dataset.page = 'app';
+    document.title = APP_TITLE;
     await import('@legacy/shell.js');
     return app;
   })());
@@ -91,9 +140,8 @@ function waysIn(): HTMLElement {
         else id.focus();
       },
     },
-    h('label', { htmlFor: 'f-dandi' }, 'Dandiset number or link'),
+    h('label', { htmlFor: 'f-dandi' }, 'A dandiset: number or link'),
     h('span', { className: 'f-row' }, id, h('button', { type: 'submit' }, 'Open')),
-    h('p', { className: 'f-facts' }, 'TIFF, PNG and JPEG images of any public dandiset. Large TIFF files are slow.'),
   );
   const file = h('input', {
     type: 'file',
@@ -105,25 +153,20 @@ function waysIn(): HTMLElement {
   const folder = h(
     'button',
     { type: 'button', id: 'f-folder', onclick: async () => void (await (await enter()).__shell?.dataPanel())?.open() },
-    'Choose a folder',
+    'Folder…',
   );
   return h(
     'section',
     { className: 'f-ways', 'aria-labelledby': 'f-ways' },
     h('h2', { id: 'f-ways' }, 'Open something else'),
+    form,
+    h('p', {}, 'From your computer, where it stays:'),
     h(
-      'ul',
-      {},
-      h('li', {}, h('h3', {}, 'Images on DANDI'), form),
-      h('li', {}, h('h3', {}, 'A folder'), h('p', {}, 'Images on your computer. They stay there.'), folder),
-      h(
-        'li',
-        {},
-        h('h3', {}, 'Your project'),
-        h('p', {}, 'Go on with a project file that you saved.'),
-        h('button', { type: 'button', id: 'f-load', onclick: () => file.click() }, 'Choose a file'),
-        file,
-      ),
+      'span',
+      { className: 'f-row' },
+      folder,
+      h('button', { type: 'button', id: 'f-load', onclick: () => file.click() }, 'Project file…'),
+      file,
     ),
   );
 }
@@ -137,7 +180,14 @@ function page(f: Featured | null): HTMLElement {
       'header',
       { className: 'f-top' },
       h('a', { className: 'f-brand', href: './', 'aria-current': 'page' }, 'allineate'),
-      h('nav', { 'aria-label': 'Site' }, h('a', { href: '?app=explore' }, 'Explore'), about, out(SOURCE, 'GitHub')),
+      h(
+        'nav',
+        { 'aria-label': 'Site' },
+        h('a', { href: '?app=explore' }, 'Explore'),
+        about,
+        out(SOURCE, 'GitHub'),
+        out(ISSUES, 'Tell us what is missing'),
+      ),
     ),
     h(
       'main',
@@ -145,45 +195,44 @@ function page(f: Featured | null): HTMLElement {
       h(
         'section',
         { className: 'f-lead' },
-        h('h1', {}, 'Look closely at whole brains'),
         h(
-          'p',
+          'div',
           {},
-          'allineate opens very large brain images in your browser, from a whole hemisphere down to cells. It is made to compare and ' +
-            'align images of different stains and methods, to label structures by hand or with models, and to let experts review the ' +
-            'labels. Nothing to install.',
-        ),
-        h(
-          'ul',
-          { className: 'f-state' },
-          h('li', {}, h('b', {}, 'Works today: '), 'zooming, comparing stains, aligning two images by hand, outlining, saving a project.'),
+          h('h1', {}, FRONT_TITLE),
           h(
-            'li',
+            'p',
             {},
-            h('b', {}, 'Being built: '),
-            'expert review, automatic alignment, trained models. The models now in the app are experimental.',
+            'Open and compare brain images, from a whole hemisphere down to cells. Label structures, and line up images of the same brain. ' +
+              'Then train models from the labels. ',
+            h('span', { className: 'f-second' }, 'It all happens in your browser, with nothing to install.'),
+          ),
+          h(
+            'ul',
+            { className: 'f-state' },
+            h(
+              'li',
+              {},
+              h('b', {}, 'Works today: '),
+              'See and Annotate. Zoom, compare stains, align two images by hand, outline and name structures, save a project.',
+            ),
+            h(
+              'li',
+              {},
+              h('b', {}, 'Still to come: '),
+              'Train. Also automatic alignment and expert review. The models in the app now are experimental.',
+            ),
           ),
         ),
+        waysIn(),
       ),
       f ? zoom(f) : '',
       h(
         'section',
-        { 'aria-labelledby': 'f-data' },
+        { className: 'f-data', 'aria-labelledby': 'f-data' },
         h('h2', { id: 'f-data' }, 'Featured datasets'),
         f?.datasets.length
           ? h('ul', { className: 'f-cards' }, ...f.datasets.map(card))
           : h('p', { role: 'status' }, 'The list could not be loaded. ', h('a', { href: '?app=explore' }, 'Explore'), ' works without it.'),
-      ),
-      waysIn(),
-    ),
-    h(
-      'footer',
-      {},
-      h(
-        'p',
-        {},
-        'The pictures on this page were made from these datasets and have the same license. ',
-        out(ISSUES, 'Tell us what is missing.'),
       ),
     ),
   );

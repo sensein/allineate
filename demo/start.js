@@ -36,10 +36,12 @@
     if (at.hash.replace(/^#/, "")) return false;
     return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
   }
+  var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
   // packages/app/src/front/start.ts
   var front = wantsFront(location);
   document.documentElement.dataset.page = front ? "front" : "app";
+  if (front) document.title = FRONT_TITLE;
   if (!front) {
     const l = document.createElement("link");
     l.rel = "modulepreload";

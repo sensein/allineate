@@ -10,9 +10,9 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
+import { cutAxis, parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
-import { specOf, planeLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
+import { specOf, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
@@ -58,13 +58,15 @@ function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experi
 const DIAM = { YO: 10, NN: 16 };                                                  // declared nucleus / soma diameter (um) per stain for the reference models
 function fillModels() {
   const prev = $('model').value;                                                   // keep the user's model if the refilled menu still offers it
-  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').replaceChildren();
-  MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
+  buildModels(); const st = $('stain').value, own = !!(current && current.image), ok = (m) => (own ? !m.key : !m.stains || m.stains.includes(st)); $('model').replaceChildren();
+  MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : own ? ' (not for this image)' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = prev && [...$('model').options].some((o) => o.value === prev && !o.disabled) ? prev : '';   // never chosen for you: None until picked
   if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); if (h && h.epForModel) h.epForModel(''); }   // the model went away: stop the hook's auto-run too
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
+// opened images (#269, #242): no model was made for them, and the page says so where a model is chosen and in the information about the image
+const NO_MODELS = 'None of the models applies to this image. All of them (cells, nuclei, vessels, tissue, regions, layers) were made for the light-sheet slabs of DANDI 000108.';
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 const slabValues = () => ($('even').checked ? 'even' : false);                   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
 // The slab on screen, and the one place that names it: `at` (subject, stain, sample, acquisition, mode, strip) is set together with
@@ -156,7 +158,7 @@ function leave(next, go, stay = () => null) {
 let nameNote = '';                                                               // a link or file whose names do not fit its image (named)
 let opens = 0, leaveView = () => {}, viewLeft = null;                          // viewLeft: settles when the slab on screen is taken off
 function clearView(waiting) {
-  opens++; current = null; leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; current = null; if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -225,7 +227,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false;
+    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false;
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; }
     updateInfo(); legend(); return current;
@@ -238,32 +240,41 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
 // say; the Neuroglancer page finds the image in __openImages by its id and reads it itself.
 window.__openImages = new Map();
 guard.ctx.fileIds = { has: (id) => window.__openImages.has(id) };
+guard.ctx.openZarrs = { has: (id) => [...window.__openImages.values()].some((im) => (im.info.zarr || []).some((p) => p.zarr === id)) };   // OME-Zarrs the viewer reads itself (#242)
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
-const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
+const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name, ...(isLocal(info) ? { local: true } : {}) });
 // An image that Explore's list asked for (openEntry), known by its assets: the list stays beside it. So it does for a link with a filter.
-let listed = null; const asked = new Map();                         // asked: by its assets, each image still on its way
+let listed = null;                                                              // the entry on its way
 const assetsOf = (info) => info.files.map((f) => (f.dandi ? f.dandi.asset : '')).join();
+/** the place on screen, for another image of the same sample with the same voxels (an MRI, and slabs laid into it): plane, position and zoom; else null */
+function placeFor(info) {
+  const was = current && current.image, h = hook(); if (!was || !h || !h.ready || String(was.size) !== String(info.size) || !was.voxel.every((v, i) => v && info.voxel[i] && Math.abs(v / info.voxel[i] - 1) < 1e-4)) return null;
+  const s = h.core.state(), names = Object.keys(s.dimensions || {}), at = ['x', 'y', 'z'].map((n) => s.position && s.position[names.indexOf(n)]);   // by name: the viewer may keep its axes in another order
+  if (!at.every(Number.isFinite)) return null;
+  return { position: at, ...Object.fromEntries(['crossSectionScale', 'crossSectionOrientation', 'crossSectionBackgroundColor', 'showAxisLines', 'layout'].filter((k) => s[k] !== undefined && (k !== 'layout' || typeof s[k] === 'string')).map((k) => [k, s[k]])) };
+}
 /** show an opened image ({ info, files, windows }) in a new frame; ng, arrangement: the view of a link or project file, and its images side by side. Null when the person stays. */
 function showImage(im, ng = null, what = 'link', arrangement = null) {
-  const at = imageAt(im.info), { info } = im, own = asked.get(assetsOf(info)) || null, stays = own || (ng && what === 'link' && ui.explore && ui.explore.filter);
-  // whatever was opened or chosen after an entry was asked for has replaced it, a slab too: the late image is dropped
-  if (own && own.waits && (own !== listed || own.at !== opens)) { asked.delete(own.key); return null; }
+  const at = imageAt(im.info), { info } = im, own = listed && listed.key === assetsOf(info) ? listed : null, stays = own || (ng && what === 'link' && ui.explore && ui.explore.filter);
   return leave(at, () => {
-    if (own) { asked.delete(own.key); listed = null; if (own.opening) own.opening(); }
+    if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
-    clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(planeLevels(info.size, info.voxel), info.voxel);
+    const place = own && own.same && !ng ? placeFor(info) : null;
+    clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
+    if (place) Object.assign(state, place);
     const say = [im.say];
-    if (ng) { const o = ownImage(ng, state); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
+    let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
+    if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
-    f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { arrangement, at, pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
+    f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? '&window=auto' : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
+    current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info)); if (!stays && window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
-    annotateGeneric(true); showPlanes(); updateInfo();
+    fillModels(); annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
     return current;
   });
@@ -293,13 +304,15 @@ async function startViews(h) {
 function modeViews(mode = window.__modes && window.__modes.mode) { const v = comparing(); if (!v) return; if (mode === 'compare' && v.info().views.length < 2) v.setCount(2); v.chrome(); }
 // the bar under an opened image: its plane (slider, buttons, Page Up and Page Down) and its pixel size
 let planeKey = '';
+/** the axis that the bar steps along: the one the view is square to; null for a view cut at an angle. Sections are always stepped by z. */
+const barAxis = () => { const h = hook(), im = current && current.image; return im && im.shape === 'volume' && h && h.ready ? cutAxis(h.core.state()) : 'z'; };
 async function showPlanes() {
   const im = current && current.image; $('planebar').hidden = !im; document.body.classList.toggle('hw-cut', !!im && im.shape === 'volume'); if (!im) return;
-  const { planeText, planePath } = await import('./open-data.js'), h = hook(), n = im.size[0]; if (!current || current.image !== im) return;
-  const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf('z')] ?? 0))) : 0, px = (im.planes && im.planes[z] && im.planes[z].pixel) ?? im.voxel[2];
-  const key = [im.id, z, px].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
+  const { planeText, planePath } = await import('./open-data.js'), h = hook(), ax = barAxis(), n = ax ? im.size['zyx'.indexOf(ax)] : 1; if (!current || current.image !== im) return;
+  const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf(ax || 'z')] ?? 0))) : 0, px = (im.planes && im.planes[z] && im.planes[z].pixel) ?? im.voxel[2];
+  const key = [im.id, ax, z, px].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
   $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
-  $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
+  $('plane-text').textContent = ax === 'z' ? (n > 1 ? planeText(im, z) : im.name) : ax ? `Plane ${z + 1} of ${n} along ${ax}` : 'Cut at an angle'; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-size').textContent = px === null ? 'Pixel size not known: set it' : `${+px.toPrecision(4)} µm per pixel`; $('plane-size').classList.toggle('missing', px === null);
 }
 const NONE_POLLS = 15;   // a view that shows no part of the image (its layer is off, or the view is beside it): not waited for
@@ -309,10 +322,11 @@ function awaitImage(h) {
   if (!done) { $('openwait').textContent = c.drawn && many ? `Loading plane ${z + 1}…` : 'Loading the image…'; $('openfail').hidden = true; return; } c.drawn = true;
   if (s.error) $('openfail').textContent = `${many ? `Plane ${z + 1}` : 'The image'} cannot be read: ${s.error}.`; $('openfail').hidden = !s.error;
 }
-const goPlane = (z) => { const h = hook(), im = current && current.image; if (h && h.trace && h.trace.hold()) { planeKey = ''; return; } if (h && h.ready && im) { h.core.moveTo({ z: Math.max(0, Math.min(im.size[0] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
+const goPlane = (z) => { const h = hook(), im = current && current.image, ax = barAxis(); if (!ax) return; if (h && h.trace && h.trace.hold()) { planeKey = ''; return; } if (h && h.ready && im) { h.core.moveTo({ [ax]: Math.max(0, Math.min(im.size['zyx'.indexOf(ax)] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
 const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf('z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
-$('plane-prev').onclick = () => goPlane(planeNow() - 1); $('plane-next').onclick = () => goPlane(planeNow() + 1); $('plane-at').oninput = () => goPlane(+$('plane-at').value);
-const planeKeys = (e) => { if (!(current && current.image) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || document.querySelector('dialog[open]')) return; e.preventDefault(); goPlane(planeNow() + (e.key === 'PageDown' ? 1 : -1)); };
+const barNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf(barAxis() || 'z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
+$('plane-prev').onclick = () => goPlane(barNow() - 1); $('plane-next').onclick = () => goPlane(barNow() + 1); $('plane-at').oninput = () => goPlane(+$('plane-at').value);
+const planeKeys = (e) => { if (!(current && current.image) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || document.querySelector('dialog[open]')) return; e.preventDefault(); goPlane(barNow() + (e.key === 'PageDown' ? 1 : -1)); };
 document.addEventListener('keydown', planeKeys);
 let wheelAt = 0;   // the wheel steps through sections too (Neuroglancer's own step needs the axis on screen); with Ctrl it zooms, as everywhere
 const planeWheel = (e) => { const im = current && current.image; if (!im || im.shape === 'volume' || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || !(e.target.closest && e.target.closest('.neuroglancer-panel, .neuroglancer-rendered-data-panel'))) return; e.preventDefault(); e.stopPropagation(); if (im.size[0] < 2 || e.timeStamp - wheelAt < 60) return; wheelAt = e.timeStamp; goPlane(planeNow() + Math.sign(e.deltaY)); };
@@ -382,7 +396,7 @@ function updateInfo() {
   const h = hook(), rows = [];
   if (current && current.image) {
     const im = current.image, u = (v, i) => (v === null ? 'not known' : `${+v.toPrecision(4)} µm`); rows.push(['Image', im.name], ['Size', `${im.size[2]} x ${im.size[1]} pixels${im.size[0] > 1 ? `, ${im.size[0]} planes` : ''}`], ['Pixel', u(im.voxel[2])]);
-    if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); if (isLocal(im)) rows.push(['From', `the folder "${im.files[0].local.folder}" on this computer`]); for (const t of im.notes) rows.push(['Note', t]);
+    if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); if (isLocal(im)) rows.push(['From', `the folder "${im.files[0].local.folder}" on this computer`]); rows.push(['Format', im.format]); for (const t of im.notes) rows.push(['Note', t]); rows.push(['Models', 'none applies: they were made for the light-sheet slabs of DANDI 000108'], ['Python', 'cannot read this image yet']);
   } else if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
@@ -475,7 +489,7 @@ let evenKey = '', evenView = null, evenAsked = false;                          /
 function evenSay(text, slabs) {
   const s = evenState(slabs), reads = slabs.some((q) => q.seams) ? 'Reads the seam-corrected values.' : s.state === 'even' || s.state === 'some' ? 'Reads the stored values, not the even image on screen.' : 'Reads the stored values.';
   $('evennote').textContent = text; $('evenstate').textContent = s.text; $('evenstate').dataset.state = s.state;
-  $('modelreads').textContent = $('pyreads').textContent = reads;
+  $('modelreads').textContent = current && current.image ? '' : reads; $('pyreads').textContent = current && current.image ? 'Python cannot read this image yet: it reads the light-sheet slabs only.' : reads;
 }
 function swapEven(h) {
   const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
@@ -786,9 +800,9 @@ let regionsSig = '';
 function regionRow(r) {
   const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0';
   const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
-  go.type = 'button'; go.className = 'region-go'; go.title = 'Go to its plane';
+  go.type = 'button'; go.className = 'region-go'; go.title = r.planes[0] === r.planes[1] ? 'Go to its plane' : `Go to its plane. The shape counts for the planes ${r.axis} ${r.planes.join(' to ')}`;
   badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
-  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.index}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
+  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.plane}${r.planes[1] - r.planes[0] > 6 || (!r.drawnHere && r.planes[1] > r.planes[0]) ? ` (${r.planes.join(' to ')})` : ''}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
   go.append(badge, ' ' + r.label.text, meta);
   go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
   const tools = document.createElement('div'); tools.className = 'region-tools';
@@ -830,10 +844,10 @@ let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
-    const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id);
+    const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
     $('trace-del-vertex').disabled = !sh || s.vertex === null;
-    $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, ${sh.axis} plane ${sh.index}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
+    $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, plane ${sh.axis} ${at.plane}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
 }, 500);
 
 watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
@@ -946,10 +960,10 @@ async function openSample(o) {
     setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
-/** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each */
-async function openEntry({ assets: files, facts, opening }) {
-  const mine = listed = { key: files.map((f) => f.asset).join(), opening, at: opens, waits: true }; asked.set(mine.key, mine);
-  try { await (await dataPanel()).openAssets(files, facts); } finally { mine.waits = false; if (mine !== listed) asked.delete(mine.key); }   // a panel that asks something first shows it later
+/** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels */
+async function openEntry({ assets: files, facts, opening, same = false }) {
+  const mine = listed = { key: files.map((f) => f.asset).join(), opening, same };
+  try { await (await dataPanel()).openAssets(files, facts); } finally { if (listed === mine) listed = null; }
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
@@ -960,5 +974,9 @@ installProject({ $, sources: imageSources, hook, uiState, restore, onScreen: () 
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
-if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) { await open(null); (await dataPanel()).open(q.get('data').slice(0, 500)); }   // ?data=<dandiset, link or asset>: looked up, opened by the person
+if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) {
+  // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. No slab is loaded for it unless the person closes the dialog without an image
+  let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(location.search)[1]); } catch (e) { /* as the browser reads it */ }
+  clearView(''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) open(null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));
+}
 else await open(shared && shared.ng ? rebase(shared.ng) : null);

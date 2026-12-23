@@ -11,3 +11,6 @@ export function wantsFront(at: { search: string; hash: string }): boolean {
   if (at.hash.replace(/^#/, '')) return false;
   return [...new URLSearchParams(at.search).keys()].every((k) => TRACKING.test(k));
 }
+
+/** the heading of the front page, and its title in the browser's tab */
+export const FRONT_TITLE = 'Allineate: See, Annotate, Train';

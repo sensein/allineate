@@ -393,6 +393,14 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/open_zarr_test.mjs
+      - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/annotate_test.mjs
       # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
         if: matrix.shard == 4

@@ -70,6 +70,9 @@ const diag = await page.evaluate(() => { const s = window.__shell, h = s.hook();
 check('opening MITU01 sample 90 with its channels enables "two stains" and hides the empty state', opened && await until(() => { const b = document.querySelector('#hw-presets button[data-preset="two-stains"]'); return !!b && !b.disabled && /YO vs NN/.test(b.textContent); }, null, 10000)
   && !(await visible('#hw-cmp-empty')), JSON.stringify(diag));
 if (!opened) await done();
+await until(() => document.querySelector('#hw-presets button[data-preset="two-stains"]').getAttribute('aria-pressed') === 'true', null, 10000);
+{ const o = await sides((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer])), ticked = await page.$$eval('#hw-pick-a input:checked, #hw-pick-b input:checked', (l) => l.map((e) => e.closest('label').textContent));
+  check('Compare opens on two different stains, both on screen, and only they are ticked', o && o[0].join() === ch[0].layer && o[1].join() === ch[1].layer && await layerVisible(ch[1].layer) && ticked.join() === [ch[0].layer, ch[1].layer].join(), JSON.stringify([o, ticked])); }
 await preset('two-stains');
 let g = await sides((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer]));
 check('one click on "two stains" fills both sides (A: YO, B: NN, both shown)', g && JSON.stringify(g[0]) === JSON.stringify([ch[0].layer]) && JSON.stringify(g[1]) === JSON.stringify([ch[1].layer]) && await layerVisible(ch[1].layer)

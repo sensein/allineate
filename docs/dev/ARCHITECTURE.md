@@ -11,7 +11,7 @@ deployed site is the same set of plain ES modules under `demo/`, and every exist
 | `@hwseg/core`    | zarr + pyramid access, virtual volumes (service worker), view state, field of view, layer list | any other package  |
 | `@hwseg/runtime` | segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends               | annotate, collab, app |
 | `@hwseg/models`  | model registry, cards, acceptance-gate logic; menu rule (only `stable` listed)                 | annotate, collab, app |
-| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume ([design](../design/DATA-SOURCES.md))     | app                |
+| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
 | `@hwseg/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
 | `@hwseg/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
 | `@hwseg/app`     | the shell: UI modes, channel manager, sidebar, Python workbench                                | (top of the graph) |
@@ -45,8 +45,9 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 (`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. The datasets are data,
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
-WebP picture made from the data, and the view it opens. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page; `open.in` says whether it opens in
-`allineate` or `neuroglancer`. `packages/app/test/front.test.ts` checks the file.
+WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
+after `#s=`. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
+width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a

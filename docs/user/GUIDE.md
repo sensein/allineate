@@ -29,9 +29,9 @@ window.
 
 Open <https://sensein.github.io/allineate/> in a recent desktop browser.
 
-The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view. A dataset
-that the app cannot open yet opens in Neuroglancer, another site. Below the datasets you can open images of a dandiset, a
-folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
+The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view,
+with its other images in the list beside it. **Details** has size, license and how to cite it. Under "Open something else" you can
+open images of a dandiset, a folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
 skips it.
 
 - **Service workers must be allowed.** The app stitches the strips of a slab into one volume through a service worker.
@@ -85,19 +85,31 @@ strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 
 ### Open other images
 
-**Open data** in the top bar opens images of any public dandiset: TIFF, OME-TIFF, PNG and JPEG.
+**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
 
-1. Paste a dandiset number, a link to the DANDI archive or an asset id, or take one of the examples, and press **Look up**.
-   The list shows the images with small pictures (none for large files). Filter it, or put it in another order.
+1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
 2. Pick one image, or several to open them as one stack in the order of the list, and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
+
+**OME-Zarr is the best format for large images.** The page loads only what is on the screen, at the zoom you look at. A TIFF, PNG or
+JPEG file is loaded as a whole: from 20 MB on, the page says how large it is before it loads it, and it does not open files above
+500 MB.
+
+- **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
+  **all**: the three planes and 3-D.
+- **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
+- The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
+- OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
+  is shown. When a file cannot be opened, the page says why.
 
 The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
 
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
-images yet. A page address that ends in `?data=001345` opens the dialog with that dandiset.
+images yet. A page address that ends in `?data=001278` lists the images of
+that dandiset ([Links to a dandiset](SHARING.md#links-to-a-dandiset-or-one-of-its-images)).
 
 ### Open images on your computer
 
@@ -239,7 +251,8 @@ a plane navigator below and the annotation panel on the right.
   to the class name, and **Relabel selected shape** gives the current label to the shape chosen with **Edit**.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
-  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z).
+  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
+  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file stay.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
@@ -261,10 +274,17 @@ plane and author, and the buttons Relabel, Rename and Delete.">
   (free text) or **Delete** it. Hiding is for this view only: exports and links keep every shape.
 - **Filter by label** narrows the list, and **Planes** shows only the shapes on the plane through the current position.
 
-The plane numbers in the list count planes of the pyramid level the shapes are drawn on. The first shape picks that level
-from the zoom, so zoom in before you draw if you need fine outlines.
+The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
+their class until you give them another one.
 
-**Reference overlay** shows a model result to correct (`M` flashes it), and **Blind** hides model results, Python layers
+**Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
+out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
+when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
+are too thick, undo them all and zoom in, or save your work and use **Clear**. The list shows the planes that a thick shape fills,
+such as `plane z 1129 (1120 to 1151)`. After you load a file, a shape is
+called by the middle of the planes that it fills, and its row shows them.
+
+**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Blind** hides model results, Python layers
 and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
 **Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
 
@@ -274,7 +294,7 @@ A project file holds the whole session: the view, the channels, the model runs b
 its label and color, the painted labels, and who saved it when.
 
 1. Click **Project** in the top bar. (**Save to project**, under **Annotator** in Annotate, saves at once with the
-   options last chosen.)
+   options last chosen. So does Ctrl+S, or Cmd+S on a Mac, in every mode.)
 2. Choose what goes in: the Python code of result layers (on by default), the code in the Python editor (off), and names
    (on). Then click **Save project**. The browser downloads `allineate-project-<date>-<time>.allineate.zip`, and the panel
    lists what the file holds.

@@ -1,11 +1,12 @@
 """Entries of a featured dataset for Explore: demo/collections/<dataset>.json and its small pictures (issues #289, #269).
 
-Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes one entry per volume. A volume that the app cannot
-open yet gets a link to Neuroglancer: middle of the volume, a brightness range from its coarsest level. Only metadata and the coarsest
-level are read. The form of the files is that of issue #289. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
+Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes one entry per volume, which the app opens by its
+asset. Only metadata and the coarsest level are read. A volume that holds nothing in its middle plane is left out: it would open
+black. The form of the files: packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
 
-  python scripts/build_entries.py 001278 --glob 'sourcedata/raw/*_XPCT.ome.zarr' --contrast HiP-CT
-  python scripts/build_entries.py 000026 --from 000108 --glob 'derivatives/*_VFA.ome.zarr' --contrast MRI \
+  python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'sourcedata/raw/*_XPCT.ome.zarr' \
+      --glob 'derivatives/*Hemi_acq-overview_desc-masked_XPCT.ome.zarr'
+  python scripts/build_entries.py 000026 --from 000108 --contrast MRI --split --glob 'derivatives/*_VFA.ome.zarr' \
       --glob 'derivatives/allineate/*_SPIM.ome.zarr'
 """
 
@@ -18,12 +19,10 @@ from pathlib import Path
 
 import numpy as np
 import zarr
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 API = "https://api.dandiarchive.org/api/dandisets/{}/versions/draft/assets/?page_size=1000&glob={}"
 STORE = "https://dandiarchive.s3.amazonaws.com/zarr/{}/"
-UM = {"micrometer": 1.0, "millimeter": 1000.0}
-WHY = "allineate cannot open this volume yet."
 
 
 def get(url: str) -> dict:
@@ -40,80 +39,59 @@ def listing(dandiset: str, glob: str) -> list[dict]:
     return sorted(out, key=lambda a: a["path"])
 
 
-def level0(meta: dict) -> tuple[list[dict], list[float], list[float], str]:
-    """axes, scale and translation of the finest level (OME-Zarr 0.5 and 0.6), and the path of the coarsest"""
-    ms = meta["attributes"]["ome"]["multiscales"][0]
+def picture(store: str) -> Image.Image | None:
+    """the middle plane (z), x across; None when it holds nothing"""
+    ms = get(store + "zarr.json")["attributes"]["ome"]["multiscales"][0]
+    names = [a["name"] for a in ms.get("axes") or ms["coordinateSystems"][0]["axes"]]
     axes = ms.get("axes") or ms["coordinateSystems"][0]["axes"]
-    steps = ms["datasets"][0]["coordinateTransformations"]
+    um = {"micrometer": 1.0, "millimeter": 1000.0}[
+        next(a["unit"] for a in axes if a["name"] == "x")
+    ]
+    steps = ms["datasets"][-1]["coordinateTransformations"]
     steps = [
         t
         for s in steps
         for t in (s["transformations"] if s["type"] == "sequence" else [s])
     ]
-    pick = {
-        s["type"]: s[s["type"]] for s in steps if s["type"] in ("scale", "translation")
-    }
-    return (
-        axes,
-        pick["scale"],
-        pick.get("translation", [0.0] * len(axes)),
-        ms["datasets"][-1]["path"],
+    scale = dict(
+        zip(names, next(s["scale"] for s in steps if s["type"] == "scale"), strict=True)
     )
-
-
-def look(store: str) -> tuple[str, Image.Image] | None:
-    """the link to Neuroglancer, and the plane that it shows: the middle one, or the middle of the planes that hold data.
-    None when the coarsest level is empty: zoomed out, the volume would show nothing"""
-    axes, scale, shift, coarse = level0(get(store + "zarr.json"))
-    names = [a["name"] for a in axes]
-    shape = zarr.open_array(store + "0", mode="r").shape
-    at = {n: i for i, n in enumerate(names)}
-    um = {n: UM[axes[at[n]].get("unit", "micrometer")] for n in "xyz"}
-    size = {n: shape[at[n]] * scale[at[n]] * um[n] for n in "xyz"}
-    middle = {n: shift[at[n]] * um[n] + size[n] / 2 for n in "xyz"}
-    a = np.asarray(zarr.open_array(store + coarse, mode="r")[...]).astype(float)
-    a = a[tuple(slice(None) if n in "xyz" else 0 for n in names)]
-    k = [n for n in names if n in "xyz"].index("z")
-    full = np.flatnonzero((a > 0).any(axis=tuple(i for i in range(3) if i != k)))
-    if not len(full):
-        return None
-    z = a.shape[k] // 2
-    if z not in full:  # part of the volume holds nothing: the middle of the rest
-        z = int(np.median(full))
-        print(
-            f"no data in {a.shape[k] - len(full)} of {a.shape[k]} coarse planes: {store}"
-        )
-        middle["z"] += ((z + 0.5) / a.shape[k] - 0.5) * size["z"]
-    plane = a.take(z, axis=k)
-    if at["x"] < at["y"]:
+    a = zarr.open_array(store + ms["datasets"][-1]["path"], mode="r")
+    pick = tuple(
+        slice(None) if n in "xy" else a.shape[i] // 2 if n == "z" else 0
+        for i, n in enumerate(names)
+    )
+    plane = np.asarray(a[pick]).astype(float)
+    if names.index("x") < names.index("y"):
         plane = plane.T
-    lo, hi = (float(f"{v:.4g}") for v in np.percentile(plane[plane > 0], [2, 99.5]))
-    shader = f"#uicontrol invlerp normalized(range=[{lo:g}, {hi:g}])\nvoid main() {{ emitGrayscale(normalized()); }}"
-    time = {"t": [1, "s"]} if "t" in at else {}
-    state = {
-        "dimensions": {**{n: [1e-6, "m"] for n in "xyz"}, **time},
-        "position": [round(middle[n], 1) for n in "xyz"] + [0] * len(time),
-        "crossSectionScale": round(max(size["x"] / 1100, size["y"] / 750), 3),
-        "projectionScale": round(max(size.values()) * 1.2),
-        "layout": "xy",
-        "showDefaultAnnotations": False,
-        "crossSectionBackgroundColor": "#000000",
-        "layers": [
-            {
-                "type": "image",
-                "name": "image",
-                "source": f"{store}|zarr3:",
-                "shader": shader,
-            }
-        ],
-    }
-    link = "https://neuroglancer-demo.appspot.com/#!" + urllib.parse.quote(
-        json.dumps(state, separators=(",", ":"))
+    if not (plane > 0).any():
+        return None
+    lo, hi = np.percentile(plane[plane > 0], [2, 99.5])
+    gray = (np.clip((plane - lo) / max(hi - lo, 1e-9), 0, 1) * 255).astype(np.uint8)
+    size = [gray.shape[1] * scale["x"], gray.shape[0] * scale["y"]]
+    fit = [max(1, round(240 * s / max(size))) for s in size]
+    small = Image.fromarray(gray).resize((fit[0], fit[1]), Image.Resampling.LANCZOS)
+    scale_bar(small, size[0] * um / fit[0])
+    return small
+
+
+def scale_bar(im: Image.Image, um: float) -> None:
+    """a bar of a round length at the lower left, with the length on it; `um` per pixel of the picture"""
+    longest = 0.45 * im.width * um
+    ten = 10.0 ** np.floor(np.log10(longest))
+    bar = max(k * ten for k in (1, 2, 5) if k * ten <= longest)
+    text = (
+        f"{bar / 1e4:g} cm"
+        if bar >= 1e4
+        else f"{bar / 1e3:g} mm"
+        if bar >= 1e3
+        else f"{bar:g} µm"
     )
-    grey = (np.clip((plane - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)
-    k = 240 / max(size["x"], size["y"])
-    fit = (max(1, round(size["x"] * k)), max(1, round(size["y"] * k)))
-    return link, Image.fromarray(grey).resize(fit, Image.Resampling.LANCZOS)
+    d, font = ImageDraw.Draw(im), ImageFont.load_default(size=24)
+    w, right = round(bar / um), d.textlength(text, font=font)
+    d.rectangle([0, im.height - 44, max(w, right) + 12, im.height], fill=0)
+    d.text((6, im.height - 42), text, fill=255, font=font)
+    d.rectangle([6, im.height - 11, 6 + w - 1, im.height - 6], fill=255)
 
 
 def main() -> None:
@@ -129,6 +107,11 @@ def main() -> None:
     p.add_argument("--glob", action="append", required=True)
     p.add_argument("--contrast", default="", help="for files that name no stain")
     p.add_argument(
+        "--split",
+        action="store_true",
+        help="each contrast of a sample is a card of its own",
+    )
+    p.add_argument(
         "--out", type=Path, default=Path(__file__).parents[1] / "demo" / "collections"
     )
     o = p.parse_args()
@@ -143,27 +126,34 @@ def main() -> None:
             )
         )
         # volumes of one sample at other zooms are cards of their own
-        sample = f"{part.get('sample', '')} {part.get('acq', '')}".replace(
+        sample = " ".join(part[k] for k in ("sample", "acq") if k in part).replace(
             "+", " "
-        ).strip()
-        seen = look(STORE.format(a["zarr"]))
-        if not seen:
-            print("left out, its coarsest level is empty:", a["path"])
+        )
+        sample += " masked" if part.get("desc") == "masked" else ""
+        contrast = part.get("stain") or o.contrast
+        sample = sample or "hemisphere"
+        sample += f" {contrast}" if o.split else ""
+        small = picture(STORE.format(a["zarr"]))
+        if small is None:
+            print("left out, nothing in its middle plane:", a["path"])
             continue
-        link, picture = seen
         thumb = f"{o.dataset}/{a['asset_id'][:8]}.webp"
-        picture.save(o.out / thumb, quality=75, method=6)
+        small.save(o.out / thumb, quality=75, method=6)
         entries.append(
             {
                 "id": a["asset_id"],
                 "path": a["path"],
-                "props": {"subject": part["sub"], "sample": sample or "hemisphere"},
-                "facts": {"contrast": part.get("stain") or o.contrast},
+                "props": {"subject": part["sub"], "sample": sample},
+                "facts": {"contrast": contrast},
                 "thumb": thumb,
-                "open": {"neuroglancer": link, "why": WHY},
+                "open": {
+                    "assets": [
+                        {"asset": a["asset_id"], "dandiset": source, "version": "draft"}
+                    ]
+                },
             }
         )
-        print(sample, entries[-1]["facts"], picture.size, len(link))
+        print(entries[-1]["props"], entries[-1]["facts"], small.size)
     out = {"v": 1, "dataset": o.dataset, "version": "draft", "entries": entries}
     (o.out / f"{o.dataset}.json").write_text(json.dumps(out, indent=1) + "\n")
 

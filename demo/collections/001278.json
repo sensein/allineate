@@ -15,8 +15,13 @@
    },
    "thumb": "001278/7afd1b88.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B16865.6%2C18779.2%2C25668.5%5D%2C%22crossSectionScale%22%3A50.065%2C%22projectionScale%22%3A61592%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/1cd1a161-ca2c-4121-b97a-eeb98f00ce01/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B12930%2C%2018340%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "7afd1b88-e4e5-4a58-ab1d-b93f1956ac2b",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -31,8 +36,13 @@
    },
    "thumb": "001278/c8ea74d8.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B2017.4%2C2017.4%2C3633.7%5D%2C%22crossSectionScale%22%3A5.379%2C%22projectionScale%22%3A8720%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/28a250f1-5f86-4a7f-a20e-475ab7b05f3d/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B28080%2C%2031670%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "c8ea74d8-b1f2-4897-ad14-e5a9e85cb148",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -47,8 +57,13 @@
    },
    "thumb": "001278/4a6795b9.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B2024.2%2C2024.2%2C4636.8%5D%2C%22crossSectionScale%22%3A5.397%2C%22projectionScale%22%3A11127%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/cc3217f2-4d73-41df-85c4-78b81a0ea611/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B11890%2C%2013680%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "4a6795b9-4607-4491-be47-bb43b0f0deaa",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -63,8 +78,13 @@
    },
    "thumb": "001278/dfeee0ab.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B2021.7%2C2021.7%2C1633.0%5D%2C%22crossSectionScale%22%3A5.39%2C%22projectionScale%22%3A4851%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/5d054273-89c6-4d4d-b82a-de4feea3b2cc/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B26200%2C%2031160%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "dfeee0ab-f532-4879-97d6-b6fb0eb1ea74",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -79,8 +99,13 @@
    },
    "thumb": "001278/735d0369.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B75965.0%2C75965.0%2C85448.0%5D%2C%22crossSectionScale%22%3A202.546%2C%22projectionScale%22%3A205051%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/6f11427f-ef86-42b8-9800-d3e09265c965/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B27570%2C%2035280%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "735d0369-1b51-4b90-b02e-7ce1b2d100df",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -95,8 +120,13 @@
    },
    "thumb": "001278/948213e8.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B19265.1%2C19265.1%2C15521.0%5D%2C%22crossSectionScale%22%3A51.368%2C%22projectionScale%22%3A46231%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/d483e140-ccd7-4bcf-8a69-a10b7087381c/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B7573%2C%209261%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "948213e8-7f3b-4a01-b12e-a9510c7d2120",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -111,8 +141,13 @@
    },
    "thumb": "001278/8214dca2.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B9999.1%2C9999.1%2C13274.2%5D%2C%22crossSectionScale%22%3A26.661%2C%22projectionScale%22%3A31856%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/0a89ff02-90c4-4d3d-8275-8bc8ee140715/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B7085%2C%2010030%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "8214dca2-42ae-47d0-9f84-0df3ea944e81",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -127,24 +162,13 @@
    },
    "thumb": "001278/0ce760ad.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B27548.8%2C27548.8%2C29682.5%5D%2C%22crossSectionScale%22%3A73.464%2C%22projectionScale%22%3A71238%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/6c709842-7ed5-4674-8e57-72afb4cd3b59/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B6221%2C%2012760%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
-   }
-  },
-  {
-   "id": "c5aa2852-da59-4cbd-a3d1-32594fffb7c5",
-   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-zoom1+lowres_XPCT.ome.zarr",
-   "props": {
-    "subject": "Hb2",
-    "sample": "leftHemi STNblock zoom1 lowres"
-   },
-   "facts": {
-    "contrast": "HiP-CT"
-   },
-   "thumb": "001278/c5aa2852.webp",
-   "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B3660.9%2C3660.9%2C544.9%5D%2C%22crossSectionScale%22%3A9.762%2C%22projectionScale%22%3A8786%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/195c78a3-5265-45bc-8498-a4eed79ece06/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B39410%2C%2040560%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "0ce760ad-d592-4d10-8e19-bae29305db00",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -159,8 +183,13 @@
    },
    "thumb": "001278/cfdfd094.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B1721.1%2C1721.1%2C1004.7%5D%2C%22crossSectionScale%22%3A4.59%2C%22projectionScale%22%3A4131%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/15a42361-c331-4755-95b8-133d8872857b/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B21490%2C%2039780%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "cfdfd094-8596-48dd-8040-a8174718edc8",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -175,8 +204,13 @@
    },
    "thumb": "001278/a6740ce3.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B1731.4%2C1731.4%2C1004.7%5D%2C%22crossSectionScale%22%3A4.617%2C%22projectionScale%22%3A4155%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/fe9be330-f9b3-4f71-aaec-12e29186a4a3/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B18940%2C%2029450%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "a6740ce3-f0e0-47f1-a797-8a8d0b5d22c7",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -191,8 +225,13 @@
    },
    "thumb": "001278/f852e642.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B1730.2%2C1730.2%2C1004.7%5D%2C%22crossSectionScale%22%3A4.614%2C%22projectionScale%22%3A4152%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/c32285e9-b86e-45bf-a303-eaa1ba1f08e9/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B8494%2C%2012620%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "f852e642-62c6-4a44-a1c9-fed2b1064fab",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -207,8 +246,13 @@
    },
    "thumb": "001278/e45884a9.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B51300.2%2C43462.3%2C43462.3%5D%2C%22crossSectionScale%22%3A115.868%2C%22projectionScale%22%3A123092%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/7759b7d0-e01c-4ecd-b61f-c49c34817855/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B22400%2C%2025240%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "e45884a9-a78c-4f0f-940b-ee17055c8afc",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -223,8 +267,13 @@
    },
    "thumb": "001278/942e9b36.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B67340.8%2C52238.1%2C85763.0%5D%2C%22crossSectionScale%22%3A139.281%2C%22projectionScale%22%3A205812%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/2b5428c6-b667-40c6-a257-61973cff5005/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B27300%2C%2030000%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "942e9b36-5a1b-4595-ac45-303f4b2afb94",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -239,8 +288,13 @@
    },
    "thumb": "001278/83f8d1e3.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B9556.1%2C9556.1%2C8659.1%5D%2C%22crossSectionScale%22%3A25.48%2C%22projectionScale%22%3A22932%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/715f7747-f166-4204-958f-051e0413ad80/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B5188%2C%2012270%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "83f8d1e3-a15c-4bc2-81d6-308b5c536fcc",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   },
   {
@@ -255,8 +309,55 @@
    },
    "thumb": "001278/71bc4633.webp",
    "open": {
-    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%7D%2C%22position%22%3A%5B9556.1%2C9556.1%2C12559.1%5D%2C%22crossSectionScale%22%3A25.48%2C%22projectionScale%22%3A30139%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/64909400-ee3f-4693-a8f6-eb2a579e3099/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B10820%2C%2015690%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
-    "why": "allineate cannot open this volume yet."
+    "assets": [
+     {
+      "asset": "71bc4633-957a-48dd-980f-ad3ee1a06f82",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "22c5dabb-11b3-4b06-b95e-c00c79b606a3",
+   "path": "derivatives/sub-Hb1/micr/sub-Hb1_sample-lefthemi_acq-overview_desc-masked_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi overview masked"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/22c5dabb.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "22c5dabb-11b3-4b06-b95e-c00c79b606a3",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+   "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi overview masked"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/521153a6.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
    }
   }
  ]
