@@ -200,7 +200,7 @@ check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, 
 // frames after the model runs, and Playwright's own click waits for the button to hold still over two of them (it timed out in
 // CI after 30 s). The drags and clicks on the panel are real pointer events.
 check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
-await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change');
+await A.page.click('#hw-more'); await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change'); await A.page.click('#hw-more');
 await A.page.selectOption('#trace-task', 'regions'); await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
 await press(A.page, '#hw-rail button[data-tool="freehand"]');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });

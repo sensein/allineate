@@ -242,10 +242,11 @@ follow a shift, a turn, a mirror and one size: torn or stretched sections fit in
 
 ## 4. Draw and label regions (Annotate)
 
-Click **Annotate** in the top bar (or on the sample's panel). The viewer shows one large plane, with the tools on the left,
-a plane navigator below and the annotation panel on the right.
+Click **Annotate** in the top bar (or on the sample's panel). The tools are in one bar over the image: **Freehand**, **Polygon** and **Line** draw, **Edit**
+changes a shape, and **Pan**, **Stains** and **Results** are for looking. The labels and the list of your annotations are on the right,
+or under the image in a tall window.
 
-![Annotate: a polygon of class cortex (orange) and a freehand region of class white matter (blue) on one x-y plane.](img/annotate.jpg)
+![Annotate: the tools in one bar over the image, three freehand regions on one x-y plane, and the labels and the list of annotations on the right.](img/annotate.jpg)
 
 **Draw a shape.** Each shape is bound to the plane you draw it on.
 
@@ -259,10 +260,9 @@ a plane navigator below and the annotation panel on the right.
 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
-- The plane menu at the bottom of the tool rail chooses the plane to draw on: `xy`, `xz` or `yz`.
-- The navigator under the viewer moves one plane (‹ ›) or ten planes (« »), or jumps with the slider.
-- **Keys:** `V` pan, `D` freehand, `P` polygon, `L` line, `E` edit. **Keys ?** at the bottom of the tool rail, or the key `?`, lists
-  them all.
+- The controls for the planes are at the right end of the bar, or under the image in a narrow window. The menu chooses the plane
+  to draw on: `xy`, `xz` or `yz`. The buttons move one plane (‹ ›) or ten planes (« »), and the slider jumps.
+- **Keys:** `V` pan, `D` freehand, `P` polygon, `L` line, `E` edit. **?** in the bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
   corners of a polygon. The points stay on the tissue.
 - **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
@@ -279,24 +279,24 @@ a plane navigator below and the annotation panel on the right.
   Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
   example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
   to the class name, and **Relabel** in the list gives the current label to the chosen shape.
-- Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
-  or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
+- In the bar, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
+  or erases it. Untick **Fill** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
   they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
-- **Annotator** is your name or initials. It is stored with each shape and in the files you save.
+- **Annotator**, under **More**, is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
 While you draw, the view keeps its panels, and a point on the button in the corner of the view is a point of your shape. To see
 several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
 takes a few seconds, because Python is loaded for it.
 
-**Edit a shape.** Choose **Edit**. The shape that is marked in the list is selected; click another one on its own plane to change that. Drag a vertex to move it, press on an edge to add
-one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
-**Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes vertices, and **Open / close** turns a
-polygon into a line and back. Each edit is one undo step.
+**Edit a shape.** Choose **Edit**. The shape that is marked in the list is selected; click another one on its own plane to change that. Drag a point to move it, press on the outline to add
+one, and double-click a point (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
+The buttons for the shape stand under the list. **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes
+points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
 
-**The list of annotations** is at the top of the right panel. Each shape has one row: its color, its label, the plane and the
-stain it was drawn on, an orange dot while it is not saved, a box to show or hide it, and × to delete it.
+**The list of annotations** is in the right panel, under the labels, and always on screen. Each shape has one row: its color, its label, the plane and the
+stain it was drawn on, an orange dot while it is not saved, an eye to show or hide it, and × to delete it (on a touch screen, in the chosen row).
 
 <img src="img/regions.png" width="420" alt="The list of annotations: three shapes, each with its color, label, plane and stain. The chosen
 one also shows its kind and author, and the buttons Relabel and Rename.">
@@ -317,8 +317,9 @@ are too thick, undo them all and zoom in, or save your work and use **Clear**. T
 such as `z 1129 (1120 to 1151)`. After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
-**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
-and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
+**Results** in the bar names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
+and other labels while you label a gold set. **Stains** has the colors and the brightness of the
+image. **More** holds your name, the export of labels, the outline smoothing and simplification for new shapes,
 **Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
 
 ## 5. Save and reload a project
