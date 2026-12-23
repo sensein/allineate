@@ -442,8 +442,8 @@ describe('what a view costs', () => {
 });
 
 describe('more of what a file can say', () => {
-  const two = (t: number) =>
-    v3({ axes: um('y', 'x'), datasets: sets([scale(1, 1)], [scale(4, 4), move(t, t)]) }, [arr3([64, 64]), arr3([16, 16])]);
+  const two = (t: number, o: Json = {}) =>
+    v3({ ...o, axes: um('y', 'x'), datasets: sets([scale(1, 1)], [scale(4, 4), move(t, t)]) }, [arr3([64, 64]), arr3([16, 16])]);
   it('a shard can be as large as its level or larger: a view costs the parts in it', async () => {
     const at = (shard: number[]) =>
       arr3([3, 30208, 40192], {
@@ -466,6 +466,12 @@ describe('more of what a file can say', () => {
     expect((await read(two(1.5))).notes).toEqual([]);
     expect((await read(two(0))).notes.join()).toMatch(/half a pixel beside/);
     expect((await read(two(9))).notes.join()).toMatch(/beside the finest one: check/);
+    // levels that keep the center of the first pixel, as the file states
+    for (const type of ['wavelet low-pass', 'nearest']) {
+      expect((await read(two(0, { type }))).notes).toEqual([]);
+      expect((await read(two(1.5, { type }))).notes.join()).toMatch(/half a pixel beside/);
+    }
+    expect((await read(two(0, { type: 'mean' }))).notes.join()).toMatch(/half a pixel beside/);
   });
   it('at most 16 levels', async () => {
     const n = 17;
