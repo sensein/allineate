@@ -183,6 +183,7 @@ function errorReply(status, message) {
   const s = status >= 200 && status < 300 ? 500 : status;
   return { status: s, type: "text/plain; charset=utf-8", body: enc(message) };
 }
+var replyText = (r) => new TextDecoder().decode(r.body);
 var isMetaPath = (path) => path === "info" || path === ".zattrs" || /^\d+\/\.zarray$/.test(path);
 function checkReply(r, req, expected = null) {
   if (!r || typeof r !== "object") return errorReply(502, `virtual volume ${req.which}/${req.path}: the page sent no reply`);
@@ -488,7 +489,10 @@ var env = {
   now: () => Date.now()
 };
 var router = createRouter(env, { scope: sw.registration.scope });
-var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...RESPONSE_HEADERS } });
+var reason = (r) => r.status < 400 ? {} : {
+  "x-reason": replyText(r).replace(/[^ -~]/g, "?").slice(0, 200)
+};
+var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...reason(r), ...RESPONSE_HEADERS } });
 sw.addEventListener("install", () => {
   void sw.skipWaiting();
 });

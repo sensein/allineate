@@ -484,7 +484,7 @@ const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!trace
     } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
   const aligning = () => { const v = views.on && views.info(); return !!(v && v.align); };
-  installTouch({ on: (target) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand }); }
+  installTouch({ on: (target) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
