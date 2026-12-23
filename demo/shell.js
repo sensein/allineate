@@ -686,6 +686,8 @@ function showLabel() {
   const l = currentLabel(), el = $('trace-label-current'); el.replaceChildren();
   const b = document.createElement('span'); b.className = 'label-badge'; b.textContent = sourceBadge(l);
   el.append('New shapes: ', b, ' ' + l.text + (l.term ? ` (${l.term}${l.version ? ', release ' + l.version : ''})` : '') + (l.source === 'list' ? '' : `; class ${CLS_NAME[l.class] || l.class}`));
+  // typed text is a label only once it is chosen: said when the person goes on without choosing (#285)
+  const typed = $('trace-label-q').value.trim(); if (typed && document.activeElement !== $('trace-label-q')) el.append(`. "${typed.slice(0, 80)}" is typed but not chosen: press Enter in the box, or pick a line`);
   $('trace-label-reset').disabled = !picked;
 }
 const olsCache = () => { const c = kept.get(OLS_KEY, {}); return { q: c && typeof c.q === 'object' && c.q ? c.q : {}, v: c && typeof c.v === 'object' && c.v ? c.v : {} }; };
@@ -746,6 +748,7 @@ function chooseLabel(l) {
 }
 $('trace-label-q').oninput = updateSuggestions;
 $('trace-label-q').onfocus = updateSuggestions;
+$('trace-label-q').onblur = () => setTimeout(showLabel, 200);                   // after a click on a suggestion has chosen it
 $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); } };
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
