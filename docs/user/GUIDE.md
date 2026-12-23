@@ -365,13 +365,15 @@ works, press **Try the example**: four structures in the hippocampus, two of the
 1. Read the first screen, type your name, and press **Start**. With a link to a review the page shows the review alone; **allineate** at the top left shows the rest.
 2. **Look.** The page goes to the structure. Drag to move, turn the wheel to go through the planes, and hold Ctrl while you turn it
    to zoom, down to single cells. Under the image are the stains (`F` for the next one, `Shift+F` for the one before), **Whole image** (`Z`), **Structure**
-   (`B`, back to it) and the other cuts. When a structure is outlined on several planes, Page Up and Page Down go through them. `Space` hides the outlines. Hold the pointer on an outline to see its name. The words at the edges say which way is which in the brain,
+   (`B`, back to it) and the other cuts. When a structure is outlined on several planes, Page Up and Page Down go through them. `Space` hides the outlines. Hold the pointer on an outline to see its name. The answers open when the picture is sharp enough to judge the structure. After half a minute with a
+   coarse picture they open too, and the page says so. Without a picture you can only try again or skip. The words at the edges say which way is which in the brain,
    and the line at the top how far the slab lies behind the front. These directions, and the note that a picture is a mirror image, come from our own fit
    to the MRI; an anatomist has not confirmed them yet. On a tablet, two fingers move and zoom, one finger goes through the planes.
 3. **Answer.** `R` says that name and outline are right and goes on. Or answer each question: `Y`, `W` (something else), `N`
    (not there) or `T` (can't tell) for the name, and `G` (good), `O` (off) or `L` (can't tell) for the outline. `U` says that you can't
    tell both, and goes on. For a group, such as the cells of a small area, `M` and `H` say "some of them".
-4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A comment is
+4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A name that you typed and did not pick from the list counts as you typed it.
+   A comment is
    always possible; `Esc` leaves it, and the keys count again.
 5. `Enter` goes to the next structure without an answer. The list on the left goes to any of them.
 6. At the end press **Save my answers**, and send the file to the person who asked you. The page sends nothing.
@@ -379,8 +381,9 @@ works, press **Try the example**: four structures in the hippocampus, two of the
 An outline is right when it follows the border on this plane, give or take the width of the line. Straight ends at the edge of the drawn
 area do not count.
 
-Your answers stay in this browser, also when the set is open in two tabs. `Ctrl+S` saves the file at any time. You can close the page and go on later, on the same computer. To go on elsewhere, save the file
-there and use **More**, **Load answers from a file**. Of each structure the later answer counts. After both answers for a structure you can open **The maker's notes**. When you
+Your answers stay in this browser, also when the set is open in two windows: each shows what you answer in the other. `Ctrl+S` saves the file at any time. You can close the page and go on later, on the same computer. To go on elsewhere, save the file
+there and use **More**, **Load answers from a file**. For each structure the later judgment and the later comment count; a judgment that was replaced stays in the file.
+The page asks before it mixes in the answers of another person. After both answers for a structure you can open **The maker's notes**. When you
 then change your answer, the file keeps the first one too.
 
 The files are described in [REVIEW-SET.md](../review/REVIEW-SET.md).

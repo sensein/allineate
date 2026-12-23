@@ -77,9 +77,10 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
   "reviewer": "name typed by the person", "started": "...", "saved": "...", "app": "allineate <commit>",
   "images": { "slab105": { "strips": { "YO": ["<zarr id>"] }, "voxel": [2.563, 3.625, 2.563] } },
   "answers": [ { "structure": "4-9", "name": "right", "outline": "off", "correct_label": null, "comment": "too far medial",
-      "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z", "changed": "2026-12-23T10:01:00Z", "seconds": 34,
+      "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z",
+      "judged": "2026-12-23T10:00:00Z", "commented": "2026-12-23T10:01:00Z", "changed": "2026-12-23T10:01:00Z", "seconds": 34,
       "view": { "image": "slab105", "axis": "z", "position": 2834.7, "center": [16253, 81147], "unit_per_pixel": 12, "stains": ["YO"],
-                "values": "even", "loaded": true, "outlines": true },
+                "values": "even", "loaded": true, "picture_voxel": 10.25, "outlines": true },
       "earlier": [] } ],
   "open": ["ids without an answer"], "notes_seen": { "4-9": "2026-12-23T10:02:00Z" } }
 ```
@@ -87,10 +88,15 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 - **`name`** is `right`, `some`, `wrong`, `not there` or `can't tell`. **`outline`** is `right`, `some`, `off`, `can't tell`, or null
   after "not there". `some` is for structures with `coverage` `sample`: some of the outlined ones. They are two questions: a person can be sure of one and not of the other.
 - **`correct_label`** is a term from a list, with the version of the list, or free text. It can stand with `wrong` and `not there`.
-- **`view`** and **`at`** belong to the last answer about name or outline. A comment or a name typed later changes `changed` only. `loaded`
-  is false when the picture was still getting sharper, `outlines` is false when they were hidden.
+- **`view`** and **`at`** belong to the last answer about name or outline. A comment or a name typed later does not change them. `loaded`
+  is false when the picture was still getting sharper. `picture_voxel` says how sharp it was: the voxel size, in the unit of the image, of
+  the finest level that was there all over the view (null: none yet). `outlines` is false when they were hidden.
 - **`images`** says what each image consisted of on the screen, and **`app`** which version of the page it was.
-- **`earlier`** keeps every finished answer that was changed. An answer given after the person had opened the maker's notes has
+- **`judged`** is the last change of the judgment (name, outline, right name), **`commented`** of the comment, and `changed` the later of
+  the two. Two copies of the answers, from two windows or a file, are joined with them: the later judgment and the later comment, each for
+  itself. A change is always later than the one it replaces, also when the clock of another computer was ahead, so `judged` can be a
+  little later than `at`, the time on the clock.
+- **`earlier`** keeps every judgment that was replaced, or that lost when two copies were joined. An answer given after the person had opened the maker's notes has
   `after_notes`. `notes_seen` says when they were opened.
 - **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good
   it is.

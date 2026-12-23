@@ -1724,7 +1724,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           {
             type: 'button',
             dataset: { stain: q.stain },
-            title: 'Show this stain (S: the next one)',
+            title: 'Show this stain (F: the next one)',
             'aria-pressed': String(on.includes(q.stain)),
             onclick: () => showStain(q.stain),
           },
