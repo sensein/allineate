@@ -172,11 +172,13 @@ function leave(next, go, stay = () => null) {
 // failure: whatever an older one still finds is dropped.
 let nameNote = '';                                                               // a link or file whose names do not fit its image (named)
 let opens = 0, leaveView = () => {}, viewLeft = null;                          // viewLeft: settles when the slab on screen is taken off
-function clearView(waiting) {
+/** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
+function clearView(waiting, none = '') {
+  if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
   const wasImage = !!(current && current.image); opens++; current = null; if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
-  channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
+  channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
   for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
   document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); refreshSets(); $('planebar').hidden = $('imagenote').hidden = true;
@@ -300,11 +302,11 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
 }
 /** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset */
 function noImage(dataset) {
-  clearView('No image is open. Choose one in Explore, or with Open data.'); if (window.__modes) window.__modes.follow(dataset, { list: true });
+  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); if (window.__modes) window.__modes.follow(dataset, { list: true });
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null) {
-  const n = clearView('Opening the image…');
+  const n = clearView('Opening the image…', 'Opening the image…');
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); return n === opens ? await showImage(im, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
     $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
@@ -1060,6 +1062,6 @@ installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, o
 if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(location.search)[1]); } catch (e) { /* as the browser reads it */ }
-  clearView(''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));
+  clearView('', 'Open data'); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));
 }
 else await open(shared && shared.ng ? rebase(shared.ng) : null);

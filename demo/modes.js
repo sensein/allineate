@@ -3581,7 +3581,8 @@ async function installModes(o) {
     const at = cur?.at ?? { sub: val("sub"), stain: val("stain"), sample: val("sample"), mode: modeSel?.value ?? "" };
     const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
     const image = cur?.at?.mode === "image" ? cur.at.name : void 0;
-    dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    const none = cur ? void 0 : document.body.dataset.hwNone;
+    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     syncReview();
     renderSave();
     if (!c) return;

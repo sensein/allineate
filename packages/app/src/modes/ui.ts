@@ -1829,7 +1829,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const at = cur?.at ?? { sub: val('sub'), stain: val('stain'), sample: val('sample'), mode: modeSel?.value ?? '' };
     const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
     const image = cur?.at?.mode === 'image' ? cur.at.name : undefined;
-    dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
+    const none = cur ? undefined : document.body.dataset.hwNone; // what is said while no slab is chosen (a link to other data)
+    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
     syncReview();
     renderSave();
     if (!c) return;
