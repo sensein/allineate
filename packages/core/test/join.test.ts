@@ -165,6 +165,25 @@ describe('two stains of one slab', () => {
 });
 
 describe('strips that can not be joined', () => {
+  it('a strip that is a copy of another stain is not shown, and the others stay where they are', async () => {
+    const s = await slabOf(imaged('NN'));
+    const without = (k: number) =>
+      table((e) => {
+        const n = e.stains.NN!;
+        n.copies = [[k, 'YO']];
+        n.strips = n.strips.filter((r) => r[0] !== k);
+        n.seams = n.seams.filter((r) => r[0] !== k && r[1] !== k);
+      });
+    const j = joinOf(s, without(1), assetsOf('NN'))!;
+    expect([j.copies, j.left, j.unknown]).toEqual([[[1, 'YO']], [], []]);
+    const v = s.joined(j, true);
+    expect(v.ids).toEqual([id(1), id(2)]);
+    expect(await v.counts(0, 30, 31, 100, 101, 100, 101)).toEqual(new Uint16Array(1)); // only strip 1 has data here
+    const p: Vec3 = [30, STEP + 200, 100];
+    expect(j.voxelAt(p)).toMatchObject({ chunk: 2, voxel: joinOf(s, table(), assetsOf('NN'))!.voxelAt(p).voxel });
+    const mid = joinOf(s, without(2), assetsOf('NN'))!;
+    expect([mid.unknown, mid.strips.map((q) => q.chunk)]).toEqual([[], [1, 3]]);
+  });
   it('a seam that could not be measured is named', async () => {
     const j = await joinFor(
       'NN',

@@ -483,7 +483,7 @@ var FADE_UM = 800;
 var at = (a, i) => a[i];
 var clip = (t) => Math.min(1, Math.max(0, t));
 var StripJoin = class {
-  constructor(strips, knots, stain, sp, version = "") {
+  constructor(strips, knots, stain, sp, version = "", org) {
     this.knots = knots;
     this.stain = stain;
     this.sp = sp;
@@ -491,7 +491,7 @@ var StripJoin = class {
     this.strips = strips;
     this.half = BLEND_UM / sp[1];
     this.fade = FADE_UM / sp[1];
-    this.org = [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
+    this.org = org ?? [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q) => q[0] === s.chunk);
       return r ? { i, at: [r[1], r[2], r[3]] } : null;
@@ -631,7 +631,12 @@ var StripJoin = class {
   /** Seams that could not be measured, as pairs of strip numbers. */
   get unknown() {
     const n = (i) => this.strips[i].chunk;
-    return this.seams.flatMap((s, k) => s.how ? [] : [[n(this.order[k]), n(this.order[k + 1])]]);
+    const gap = (a, b) => this.copies.some(([c]) => c > Math.min(a, b) && c < Math.max(a, b));
+    return this.seams.map((s, k) => [s.how, n(this.order[k]), n(this.order[k + 1])]).filter(([how, a, b]) => !how && !gap(a, b)).map(([, a, b]) => [a, b]);
+  }
+  /** Strips that hold a copy of another stain, and which one. They are not shown. */
+  get copies() {
+    return this.stain.copies ?? [];
   }
   /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
   get left() {
@@ -688,6 +693,7 @@ function faultOf(knots, s) {
   if (!(s.h > 1 && s.h < 10)) return "voxel height";
   if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4))) return "strips";
   if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return "a strip twice";
+  if (!(s.copies ?? []).every((r) => Array.isArray(r) && isNumbers([r[0]], 1) && /^\w{1,20}$/.test(r[1]))) return "copies";
   if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return "seams";
   return null;
 }
@@ -706,11 +712,14 @@ function joinOf(slab, table, assets) {
     return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr], shape: [...L.shape] };
   };
   const known = (s) => stain.strips.some((r) => r[0] === s.chunk);
-  const shown = slab.members.map((m, i) => strip(slab.ids[i], m));
-  const back = (slab.spare ?? []).map((m, i) => strip(slab.dropped[i], m)).filter((s) => known(s) && !shown.some((q) => q.chunk === s.chunk));
+  const all = slab.members.map((m, i) => strip(slab.ids[i], m));
+  const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
+  const own = (s) => !stain.copies?.some(([c]) => c === s.chunk);
+  const shown = all.filter(own);
+  const back = (slab.spare ?? []).map((m, i) => strip(slab.dropped[i], m)).filter((s) => known(s) && own(s) && !shown.some((q) => q.chunk === s.chunk));
   const strips = [...shown, ...back];
   if (strips.filter(known).length < 2) return null;
-  return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp], table.places);
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp], table.places, org);
 }
 var Joins = class {
   constructor(base, assets) {

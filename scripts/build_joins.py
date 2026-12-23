@@ -27,6 +27,7 @@ MARGIN = 24  # rows a cut keeps from both ends of the overlap: the rims of a str
 FAULT_UM = 500  # a stated step that is further off in depth or along x is a fault: the page then goes by the true place
 FAR_UM = 3000  # a strip stated further than this from its true place, in depth or along x, does not set the page's places
 IN_ORDER = 0.2  # the same along y, as a share of the step
+COPIES = {("MITU01/20220316h10m52s23/12", "YO", 2): "LEC"}  # files that hold another stain: not shown
 HOW = {"measured": 1, "usual": 2, "as in": 2}  # how a strip follows from the one before it; anything else: not known
 
 
@@ -107,7 +108,7 @@ def main(version, files, out):
                 seams[(r["za"], r["zb"])] = r
     table, count = {}, collections.Counter()
     for key in sorted(slabs):
-        stains = {st: sorted(v, key=lambda s: s["true"][1]) for st, v in slabs[key].items()}
+        stains = {st: sorted((s for s in v if (key, st, s["c"]) not in COPIES), key=lambda s: s["true"][1]) for st, v in slabs[key].items()}
         # a stain whose strips are all stated elsewhere in depth or along x lies outside the page's volume: it stays as stated
         stains = {st: v for st, v in stains.items() if any(near(s) for s in v)}
         if not stains:
@@ -142,12 +143,13 @@ def main(version, files, out):
                 part = cuts.get(a["c"], usual)
                 rows.append([a["c"], b["c"], round(lap + part * (N - lap)), how, *[light(bright.get((a["zarr"], b["zarr"]), []), w) for w in "se"]])
                 count[how] += 1
-            entry[st] = {"h": round(strips[0]["h"], 4), **({"turned": True} if strips[0]["turned"] else {}), "strips": [[s["c"], *np.round(s["true"], 1).tolist()] for s in strips], "seams": rows}
+            copies = [[c, of] for (k, t, c), of in COPIES.items() if (k, t) == (key, st)]
+            entry[st] = {"h": round(strips[0]["h"], 4), **({"turned": True} if strips[0]["turned"] else {}), **({"copies": copies} if copies else {}), "strips": [[s["c"], *np.round(s["true"], 1).tolist()] for s in strips], "seams": rows}
         table[key] = {"knots": [[round(float(v), 1) + 0.0 for v in k] for k in knots], "stains": entry}
     about = (
         "Where the strips of a slab lie and meet (issue #295; scripts/build_joins.py, docs/models/STRIPS.md). By sub/session/sample. "
         "knots, shared by all stains: [page y, true - page place (z, y, x)], um. "
-        "stains: h: voxel height, um; turned: the image is turned a little against the other stains; strips: [number, true place (z, y, x), um]; "
+        "stains: h: voxel height, um; turned: the image is turned a little against the other stains; copies: [strip, the stain that its file is a copy of]; strips: [number, true place (z, y, x), um]; "
         "seams: [upper strip, lower strip, cut (row of the upper strip), 1 measured / 2 usual step / 0 not known, "
         "log brightness of the lower against the upper strip: stored, even]"
     )
