@@ -402,7 +402,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
@@ -683,6 +683,32 @@ Moving to a new pin: apply `no-eval.patch` there (`git apply -3`), resolve, writ
 at the top of the file, and run the build; if the pin moves numcodecs, edit its two glue files the same way and write
 that diff under the note of `numcodecs-no-eval.patch`. The equivalence test and the check say whether the new pin added
 code from strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
+
+## JPEG XL in Zarr v3
+
+The pinned Neuroglancer reads JPEG XL in precomputed volumes, not in Zarr. `scripts/neuroglancer/zarr3-jpegxl.patch`
+(#242) adds the array-to-bytes codec for `uint8` chunks of shape `[h, w]` or `[h, w, 3]`, alone or inside
+`sharding_indexed`, with the shard index at the start or the end. An OME-Zarr image has its color axis first, so its
+chunks have a `transpose` codec before the image codec. Two names are read: `jpegxl`, proposed for the
+[zarr-extensions registry](https://github.com/zarr-developers/zarr-extensions/pull/70), and `imagecodecs_jpegxl`, which
+the Python package `imagecodecs-zarr` writes. The configuration is not used: the image says how it was made.
+
+- An RGB chunk is decoded by the browser if it has JPEG XL (`ImageDecoder` with `image/jxl`; Chrome has it since
+  version 155), without color conversion. A gray chunk, a browser without it, and an image it does not return as opaque 8-bit
+  RGB of the expected size go to the WebAssembly decoder that Neuroglancer already ships for precomputed volumes
+  (jxl-oxide, 1.7 MB, fetched on first use from the site itself). The policy needs no change: the computation worker's
+  has `'wasm-unsafe-eval'`, and the file comes from `'self'`.
+- For lossy images the two decoders can differ by a gray level or two, because each rounds in its own way. Lossless ones give
+  the stored values with both.
+- A chunk the browser refuses is reported as an error. The WebAssembly decoder does not notice an image that is cut off and
+  gives arbitrary values for it, in precomputed volumes too (upstream behavior), so in a browser without JPEG XL a damaged
+  chunk can show as noise. Add the `crc32c` codec after the image codec to have damage found everywhere.
+- Not read: 16-bit and float chunks, an alpha channel, several frames. A chunk whose image is not the shape its metadata
+  give is an error only when the number of pixels differs: a gray image in an RGB array is not noticed.
+- `demo/test/jpegxl_test.mjs` opens small made-up stores (`demo/test/jpegxl/`) in the assembled site under its policy and
+  compares every value it reads, with the browser's decoder and with the WebAssembly one.
+
+Remove the patch when the pin has the codec (google/neuroglancer pull request 1082).
 
 ## Dev loop
 
