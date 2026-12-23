@@ -167,43 +167,67 @@ async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]
 type AssetRow = { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number };
 let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
-// Thumbnails: at most THUMB_CONCURRENCY at a time, each started when the page is idle and only while the list is on screen
-// (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+// Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
+// list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
 const THUMB_CONCURRENCY = 2;
 let running = 0;
-const waiting: (() => void)[] = [];
+const queue: { key: string; run: () => Promise<void> }[] = [];
+const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
 let listShown = false;
-const shownAgain: (() => void)[] = [];
 function setListShown(on: boolean): void {
   listShown = on;
-  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r(); // each one checks again for a free slot
+  pump();
 }
 const idle = (): Promise<void> =>
   new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 2000 }) : setTimeout(r, 50)));
-async function limited<T>(f: () => Promise<T>): Promise<T> {
-  for (;;) {
-    while (!listShown) await new Promise<void>((r) => shownAgain.push(r));
-    if (running >= THUMB_CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
-    else {
-      await idle();
-      if (listShown && running < THUMB_CONCURRENCY) break;
-    }
-  }
-  running++;
-  try {
-    return await f();
-  } finally {
-    running--;
-    waiting.shift()?.();
+function inSight(key: string): boolean {
+  const li = cardOf.get(key);
+  const r = li?.getBoundingClientRect();
+  const l = li?.parentElement?.getBoundingClientRect();
+  if (!r || !l || !r.width) return false;
+  return (
+    r.bottom > Math.max(0, l.top) &&
+    r.top < Math.min(window.innerHeight, l.bottom) &&
+    r.right > Math.max(0, l.left) &&
+    r.left < Math.min(window.innerWidth, l.right)
+  );
+}
+function pump(): void {
+  // a slot takes its job once the page is idle: what is in sight may have changed by then
+  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+    running++;
+    void idle()
+      .then(() => {
+        if (!listShown || !queue.length) return undefined;
+        return queue
+          .splice(
+            Math.max(
+              0,
+              queue.findIndex((q) => inSight(q.key)),
+            ),
+            1,
+          )[0]!
+          .run();
+      })
+      .finally(() => {
+        running--;
+        pump();
+      });
   }
 }
-function thumbnail(slab: CatalogSlab): Promise<Thumb | null> {
+const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    queue.push({ key, run: () => f().then(resolve, reject) });
+    pump();
+  });
+function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
+  cardOf.set(key, card);
   const hit = kept.get<Thumb>('thumb:' + key);
   if (hit && typeof hit.url === 'string' && hit.url.startsWith('data:image/')) return Promise.resolve(hit);
   let p = thumbs.get(key);
   if (!p) {
-    p = limited(async () => {
+    p = limited(key, async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? [])
         .filter(
@@ -284,6 +308,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
   const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
+  const none = h('p', { className: 'note', id: 'hw-ex-none', hidden: true }, 'No sample matches the filters. › shows them.'); // with thumbnails only
   const allControls = h(
     'button',
     {
@@ -308,6 +333,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       h('label', { className: 'hw-ex-filter' }, h('span', {}, 'Search'), fText),
     ),
     h('div', { className: 'hw-ex-bar' }, count, clear, allControls),
+    none,
     list,
   );
 
@@ -398,13 +424,20 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   function card(s: Sample): HTMLLIElement {
     const primary = openStain(s, filters.stain);
-    const img = h('button', {
-      type: 'button',
-      className: 'hw-ex-thumb',
-      title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
-      'aria-label': `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
-      onclick: () => void openNow(s, primary),
-    });
+    const img = h(
+      'button',
+      {
+        type: 'button',
+        className: 'hw-ex-thumb',
+        title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+        'aria-label': `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+        onclick: (e: MouseEvent) => {
+          if (e.detail) (e.currentTarget as HTMLElement).blur(); // after a mouse click the keys belong to the viewer
+          void openNow(s, primary);
+        },
+      },
+      'loading…',
+    );
     const stains = h(
       'div',
       { className: 'hw-ex-stains' },
@@ -472,7 +505,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(' · ');
         li.dataset.sidecar = j ? 'yes' : 'no';
       });
-      void thumbnail(primary).then((t) => {
+      void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = 'no preview';
           li.dataset.thumb = 'none';
@@ -492,6 +525,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
+    none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     list.replaceChildren(...shown.map(card));
     marked = '';

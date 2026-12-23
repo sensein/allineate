@@ -340,13 +340,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     type: 'button',
     id: 'hw-list-less',
     'aria-keyshortcuts': 'T',
-    onclick: () => setListWidth(stepListWidth(listWidth, 1)),
+    onclick: (e: MouseEvent) => setListWidth(stepListWidth(listWidth, 1), e.detail > 0),
   });
   const listMore = h('button', {
     type: 'button',
     id: 'hw-list-more',
     'aria-keyshortcuts': 'T',
-    onclick: () => setListWidth(stepListWidth(listWidth, -1)),
+    onclick: (e: MouseEvent) => setListWidth(stepListWidth(listWidth, -1), e.detail > 0),
   });
   const listSplit = h('div', { className: 'hw-list-split', role: 'group', 'aria-label': 'Width of the left panel' }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
@@ -370,13 +370,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     explore.setWidth(listWidth);
   }
-  function setListWidth(w: ListWidth) {
+  function setListWidth(w: ListWidth, mouse = false) {
     if (w === listWidth) return;
     const focused = document.activeElement as HTMLButtonElement | null;
     listWidth = w;
     applyListWidth();
-    if (focused === listLess || focused === listMore) {
-      const keep = focused.disabled ? (focused === listLess ? listMore : listLess) : focused; // at its end, a button gives the focus to the other
+    const onHandle = focused === listLess || focused === listMore;
+    if (mouse) {
+      if (onHandle) focused.blur(); // a click with the mouse leaves the keys to the viewer
+    } else if (onHandle || (w === 'closed' && (explore.browse.contains(focused) || explore.view.contains(focused)))) {
+      // the focus stays on the handle; from a button that is at its end, or from the panel that closed, it goes to the other arrow
+      const keep = !onHandle || focused.disabled ? (focused === listMore ? listLess : listMore) : focused;
       keep.focus();
       // Neuroglancer takes the focus when its frame changes size: back to the handle, so that the keyboard can go on
       const taken = () => setTimeout(() => document.activeElement?.id === 'ng' && keep.focus());

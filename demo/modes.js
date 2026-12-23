@@ -396,38 +396,51 @@ var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
 var running = 0;
-var waiting = [];
+var queue = [];
+var cardOf = /* @__PURE__ */ new Map();
 var listShown = false;
-var shownAgain = [];
 function setListShown(on) {
   listShown = on;
-  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r();
+  pump();
 }
 var idle = () => new Promise((r) => typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 2e3 }) : setTimeout(r, 50));
-async function limited(f) {
-  for (; ; ) {
-    while (!listShown) await new Promise((r) => shownAgain.push(r));
-    if (running >= THUMB_CONCURRENCY) await new Promise((r) => waiting.push(r));
-    else {
-      await idle();
-      if (listShown && running < THUMB_CONCURRENCY) break;
-    }
-  }
-  running++;
-  try {
-    return await f();
-  } finally {
-    running--;
-    waiting.shift()?.();
+function inSight(key) {
+  const li = cardOf.get(key);
+  const r = li?.getBoundingClientRect();
+  const l = li?.parentElement?.getBoundingClientRect();
+  if (!r || !l || !r.width) return false;
+  return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
+}
+function pump() {
+  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+    running++;
+    void idle().then(() => {
+      if (!listShown || !queue.length) return void 0;
+      return queue.splice(
+        Math.max(
+          0,
+          queue.findIndex((q) => inSight(q.key))
+        ),
+        1
+      )[0].run();
+    }).finally(() => {
+      running--;
+      pump();
+    });
   }
 }
-function thumbnail(slab) {
+var limited = (key, f) => new Promise((resolve, reject) => {
+  queue.push({ key, run: () => f().then(resolve, reject) });
+  pump();
+});
+function thumbnail(slab, card) {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
+  cardOf.set(key, card);
   const hit = kept.get("thumb:" + key);
   if (hit && typeof hit.url === "string" && hit.url.startsWith("data:image/")) return Promise.resolve(hit);
   let p = thumbs.get(key);
   if (!p) {
-    p = limited(async () => {
+    p = limited(key, async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? []).filter(
         (a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr)
@@ -498,6 +511,7 @@ function buildExplore(d) {
   const count = h("p", { className: "note", id: "hw-ex-count" });
   const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
   const list = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
+  const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
   const allControls = h(
     "button",
     {
@@ -522,6 +536,7 @@ function buildExplore(d) {
       h("label", { className: "hw-ex-filter" }, h("span", {}, "Search"), fText)
     ),
     h("div", { className: "hw-ex-bar" }, count, clear, allControls),
+    none,
     list
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
@@ -602,13 +617,20 @@ function buildExplore(d) {
   ) : null;
   function card(s) {
     const primary = openStain(s, filters.stain);
-    const img = h("button", {
-      type: "button",
-      className: "hw-ex-thumb",
-      title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
-      "aria-label": `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
-      onclick: () => void openNow(s, primary)
-    });
+    const img = h(
+      "button",
+      {
+        type: "button",
+        className: "hw-ex-thumb",
+        title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+        "aria-label": `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+        onclick: (e) => {
+          if (e.detail) e.currentTarget.blur();
+          void openNow(s, primary);
+        }
+      },
+      "loading…"
+    );
     const stains = h(
       "div",
       { className: "hw-ex-stains" },
@@ -672,7 +694,7 @@ function buildExplore(d) {
         side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(" · ");
         li.dataset.sidecar = j ? "yes" : "no";
       });
-      void thumbnail(primary).then((t) => {
+      void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = "no preview";
           li.dataset.thumb = "none";
@@ -691,6 +713,7 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
+    none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     list.replaceChildren(...shown.map(card));
     marked = "";
@@ -1425,13 +1448,13 @@ async function installModes(o) {
     type: "button",
     id: "hw-list-less",
     "aria-keyshortcuts": "T",
-    onclick: () => setListWidth(stepListWidth(listWidth, 1))
+    onclick: (e) => setListWidth(stepListWidth(listWidth, 1), e.detail > 0)
   });
   const listMore = h("button", {
     type: "button",
     id: "hw-list-more",
     "aria-keyshortcuts": "T",
-    onclick: () => setListWidth(stepListWidth(listWidth, -1))
+    onclick: (e) => setListWidth(stepListWidth(listWidth, -1), e.detail > 0)
   });
   const listSplit = h("div", { className: "hw-list-split", role: "group", "aria-label": "Width of the left panel" }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
@@ -1454,13 +1477,16 @@ async function installModes(o) {
     }
     explore.setWidth(listWidth);
   }
-  function setListWidth(w) {
+  function setListWidth(w, mouse = false) {
     if (w === listWidth) return;
     const focused = document.activeElement;
     listWidth = w;
     applyListWidth();
-    if (focused === listLess || focused === listMore) {
-      const keep = focused.disabled ? focused === listLess ? listMore : listLess : focused;
+    const onHandle = focused === listLess || focused === listMore;
+    if (mouse) {
+      if (onHandle) focused.blur();
+    } else if (onHandle || w === "closed" && (explore.browse.contains(focused) || explore.view.contains(focused))) {
+      const keep = !onHandle || focused.disabled ? focused === listMore ? listLess : listMore : focused;
       keep.focus();
       const taken = () => setTimeout(() => document.activeElement?.id === "ng" && keep.focus());
       keep.addEventListener("blur", taken);
