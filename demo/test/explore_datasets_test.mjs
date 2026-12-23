@@ -74,6 +74,8 @@ const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
 
+check('the filters of the link are named while the panel is closed', !(await visible(p, '#hw-ex-set')) && (await p.textContent('#hw-ex-active')) === 'Made-up sections · by stain', await p.textContent('#hw-ex-active')); await p.click('#hw-ex-filter');
+
 // 2. what only Neuroglancer opens
 const ng = await p.$$eval('#hw-ex-list .hw-ex-card[data-stain="DAPI"]', (l) => l.map((e) => ({ thumb: e.querySelector('a.hw-ex-thumb')?.href, link: e.querySelector('.hw-ex-out a')?.href, rel: e.querySelector('.hw-ex-out a')?.rel, text: e.querySelector('.hw-ex-out')?.textContent, open: !!e.querySelector('.hw-ex-open') })));
 check('an image that this page cannot open yet has a link instead of a button, and says why', ng.length === 2 && ng.every((x) => x.thumb === NG && x.link === NG && /noopener/.test(x.rel) && x.text === 'Opens in Neuroglancer ↗ It has 40 channels.' && !x.open), JSON.stringify(ng[0])); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets.png') });
