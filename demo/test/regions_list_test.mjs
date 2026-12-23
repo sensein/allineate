@@ -103,6 +103,9 @@ await until(page, () => document.querySelectorAll('#regions-list li').length ===
 let R = await rows();
 check('one row per shape: label with its source badge, kind, plane and author', R.length === 3 && R.every((r) => r.badge === 'regions' && /cortex/.test(r.text) && /polygon/.test(r.meta) && /x-y plane z \d+/.test(r.meta) && /tester-a/.test(r.meta)),
   JSON.stringify(R[0]));
+const drawn = [Math.floor(p0.z), Math.floor(p0.z), Math.floor(p0.z + 3 * f)];   // the planes of the image they were drawn on
+check('the rows name the planes of the image, as the navigator does', R.map((r) => +/plane z (\d+)/.exec(r.meta)[1]).join() === drawn.join(), JSON.stringify([R.map((r) => r.meta), drawn]));
+check('an outline has the color of its class', (await page.evaluate(() => window.__shell.hook().trace.regions().map((r) => r.color))).every((c) => c === '#ffa028') && !st.shapes.some((s) => s.color));
 
 // ---------------------------------------------------------------- filters
 await ctl(page, '#regions-plane', 'here');
@@ -117,12 +120,12 @@ await press(page, `${row(A.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (A.index + 0.5) * f, f / 2], 5000);
 let p1 = await pos(frame); const cA = { y: grid.off[1] + ((Math.min(...A.vertices.map((v) => v[0])) + Math.max(...A.vertices.map((v) => v[0]))) / 2 + 0.5) * f, x: grid.off[2] + ((Math.min(...A.vertices.map((v) => v[1])) + Math.max(...A.vertices.map((v) => v[1]))) / 2 + 0.5) * f };
 st = await T();
-check('clicking a row moves the view to the shape\'s plane, centred on it', Math.abs(p1.z - (grid.off[0] + (A.index + 0.5) * f)) < 1e-3 && Math.abs(p1.y - cA.y) < 1e-2 && Math.abs(p1.x - cA.x) < 1e-2
+check('clicking a row moves the view to the shape\'s plane, centred on it', Math.abs(p1.z - (drawn[0] + 0.5)) < 1e-3 && Math.abs(p1.y - cA.y) < 1e-2 && Math.abs(p1.x - cA.x) < 1e-2
   && st.regions.filter((r) => r.here).map((r) => r.id).sort().join() === [A.id, B.id].sort().join(), JSON.stringify({ p1, cA }));
 await press(page, `${row(C.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (C.index + 0.5) * f, f / 2], 5000);
 p1 = await pos(frame);
-check('... and to the other plane', Math.abs(p1.z - (grid.off[0] + (C.index + 0.5) * f)) < 1e-3, JSON.stringify(p1));
+check('... and to the other plane', Math.abs(p1.z - (drawn[2] + 0.5)) < 1e-3, JSON.stringify(p1));
 await press(page, `${row(B.id)} .region-go`); await settle(frame);
 
 // ---------------------------------------------------------------- hide one: gone from the view (outline and fill), not from the export

@@ -237,7 +237,8 @@ a plane navigator below and the annotation panel on the right.
   to the class name, and **Relabel selected shape** gives the current label to the shape chosen with **Edit**.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
-  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z).
+  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
+  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file stay.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
@@ -259,10 +260,17 @@ plane and author, and the buttons Relabel, Rename and Delete.">
   (free text) or **Delete** it. Hiding is for this view only: exports and links keep every shape.
 - **Filter by label** narrows the list, and **Planes** shows only the shapes on the plane through the current position.
 
-The plane numbers in the list count planes of the pyramid level the shapes are drawn on. The first shape picks that level
-from the zoom, so zoom in before you draw if you need fine outlines.
+The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
+their class until you give them another one.
 
-**Reference overlay** shows a model result to correct (`M` flashes it), and **Blind** hides model results, Python layers
+**Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
+out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
+when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
+are too thick, undo them all and zoom in, or save your work and use **Clear**. The list shows the planes that a thick shape fills,
+such as `plane z 1129 (1120 to 1151)`. After you load a file, a shape is
+called by the middle of the planes that it fills, and its row shows them.
+
+**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Blind** hides model results, Python layers
 and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
 **Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
 
@@ -272,7 +280,7 @@ A project file holds the whole session: the view, the channels, the model runs b
 its label and color, the painted labels, and who saved it when.
 
 1. Click **Project** in the top bar. (**Save to project**, under **Annotator** in Annotate, saves at once with the
-   options last chosen.)
+   options last chosen. So does Ctrl+S, or Cmd+S on a Mac, in every mode.)
 2. Choose what goes in: the Python code of result layers (on by default), the code in the Python editor (off), and names
    (on). Then click **Save project**. The browser downloads `allineate-project-<date>-<time>.allineate.zip`, and the panel
    lists what the file holds.
