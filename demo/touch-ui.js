@@ -6,14 +6,14 @@
 //   drag        a press where the finger came down, moves, a release. With `taps()` (points are being placed) a drag only shows where the point will be
 //   two fingers Neuroglancer's own gesture (or, with `own` false, wheel events), until all fingers are off
 //   a pen       draws. While it is in use fingers do not: the hand that rests is left out, and after it a finger moves the image
-const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 600, PEN_MS = 60000;
+const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 600, PEN_MS = 60000, PEN_LOST_MS = 5000, TURN = 0.35;
 
 /**
  * on(target): what a finger does there: null (Neuroglancer's own touch), or { pan, taps, own }: pan: it moves the image, taps: each tap is a
  * point, own: two fingers are Neuroglancer's. reach(kind): the pointer is a 'touch', 'pen' or 'mouse'. drop(): give up the stroke or drag that began.
- * hand(on): a drag moves the image, whatever the tool.
+ * hand(on): a drag moves the image, whatever the tool. afterPen(): a finger moves the image now only because a pen was used.
  */
-export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () => {}, win = window }) {
+export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () => {}, afterPen = () => {}, win = window }) {
   const fingers = new Map();                                                      // the touches on an image, by pointer id: where they are
   let first = null, gesture = null, tap = null, pen = null, penAt = -Infinity;
   const stop = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
@@ -23,22 +23,30 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
   const giveUp = () => { drop(); hand(false); win.document.dispatchEvent(new win.PointerEvent('pointercancel', { bubbles: true, clientX: first.x, clientY: first.y })); };
   const far = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
   const resting = () => pen !== null || performance.now() - penAt < PALM_MS;      // a hand on the glass
+  /** An image that is built again while something is on it never tells of the lift. What was begun then is given up. */
+  const lost = () => { if (first && first.sent) giveUp(); else if (first) hand(false); first = null; gesture = null; };
 
   win.addEventListener('pointerdown', (ev) => {
     if (!mine(ev)) { if (ev.pointerType === 'mouse' && ev.isTrusted) reach('mouse'); return; }
     const does = on(ev.target); if (!does) return;
     ev.preventDefault();                                                         // no mouse events of the browser's own after it
     const p = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, target: ev.target, down: { x: ev.clientX, y: ev.clientY }, sent: false, does };
+    if (pen !== null && performance.now() - penAt > PEN_LOST_MS) { lost(); pen = null; }   // a pen on the glass is never silent for so long
+    if (ev.pointerType === 'touch' && ev.isPrimary) { fingers.clear(); if (pen === null) lost(); }   // the only finger: no lift of an earlier one can come
     if (ev.pointerType === 'pen') {
       if (first && first.sent) giveUp(); if (gesture) gesture = null; for (const f of fingers.values()) f.palm = true;
       pen = ev.pointerId; penAt = performance.now(); reach('pen'); first = p; return;
     }
+    // of an image that is gone by then only the touched element itself hears of the lift
+    for (const type of ['touchend', 'touchcancel']) ev.target.addEventListener(type, () => {
+      if (p.target.isConnected || fingers.get(p.id) !== p) return; fingers.delete(p.id); if (pen === null) lost();
+    }, { once: true });
     if (resting()) { p.palm = true; fingers.set(p.id, p); return; }
     fingers.set(p.id, p); const live = [...fingers.values()].filter((f) => !f.palm); reach('touch');
-    if (live.length === 1) { first = p; if (!does.pan && performance.now() - penAt < PEN_MS) p.does = { ...does, pan: true, taps: false }; return; }
+    if (live.length === 1) { first = p; if (!does.pan && performance.now() - penAt < PEN_MS) { p.does = { ...does, pan: true, taps: false }; afterPen(); } return; }
     if (first && first.sent && !first.does.pan && first.far > STROKE_PX) { p.palm = true; return; }   // well into a stroke: the second touch is a hand, not a gesture
     if (first && first.sent) giveUp();
-    first = null; tap = null; gesture = { own: does.own, at: null };
+    first = null; tap = null; gesture = { own: does.own, at: null, turn: 0 };
   }, true);
 
   win.addEventListener('pointermove', (ev) => {
@@ -58,11 +66,11 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
 
   const up = (ev) => {
     if (!mine(ev)) return;
-    const lost = ev.type === 'pointercancel', p = first && first.id === ev.pointerId ? first : null; fingers.delete(ev.pointerId);
+    const cancelled = ev.type === 'pointercancel', p = first && first.id === ev.pointerId ? first : null; fingers.delete(ev.pointerId);
     if (pen === ev.pointerId) { pen = null; penAt = performance.now(); }
     if (gesture) { gesture.at = null; if (![...fingers.values()].some((f) => !f.palm)) gesture = null; return; }
     if (!p) return; first = null;
-    if (lost) { drop(); hand(false); return; }
+    if (cancelled) { drop(); hand(false); return; }
     p.x = ev.clientX; p.y = ev.clientY;
     if (p.sent) { if (!p.does.pan || !p.does.own) send('mouseup', p, 0); hand(false); tap = null; return; }
     if (p.does.pan && p.does.own) return;
@@ -71,6 +79,12 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
     send('mousemove', p, 0); send('mousedown', p, 1); send('mouseup', p, 0); tap = { x: p.x, y: p.y, t: now };
   };
   win.addEventListener('pointerup', up, true); win.addEventListener('pointercancel', up, true);
+
+  // two fingers that zoom always turn a little: the image turns only when they mean it
+  win.addEventListener('action:rotate-in-plane-via-touchrotate', (ev) => {
+    if (!gesture || !ev.detail) return; const d = ev.detail.angle - ev.detail.prevAngle; gesture.turn += Math.atan2(Math.sin(d), Math.cos(d));
+    if (Math.abs(gesture.turn) > TURN) gesture.turns = true; if (!gesture.turns) ev.stopImmediatePropagation();
+  }, true);
 
   /** two fingers where Neuroglancer's gesture does not apply: scrolling moves, and scrolling with Ctrl zooms */
   function wheel() {

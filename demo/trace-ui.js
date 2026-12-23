@@ -321,7 +321,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // Neuroglancer's buttons on a panel (its corner changes the layout) keep their own clicks while no shape is being placed (#285)
   const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
   /** how far a press may miss: a finger covers more than the mouse points at. fingers(): one finger works the tools here (Annotate) */
-  let reach = 1, fingers = () => false;
+  let reach = 1, fingers = () => false, penSaid = false;
   let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`, reach > 1 ? `Tap to add points.${kind === 'polygon' ? ' A tap on the first point' : ' A double tap'} finishes.` : 'Click to add points. Enter finishes, Backspace removes the last point, Esc cancels.', 'hint');
@@ -774,7 +774,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what a finger does at a place of the image (touch-ui.js) */
     set fingers(f) { fingers = f; },
     touchOn(target) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
-    reach(kind) { reach = kind === 'touch' ? 3 : kind === 'pen' ? 1.5 : 1; },
+    reach(kind) { const was = reach > 1; reach = kind === 'touch' ? 3 : kind === 'pen' ? 1.5 : 1; if (drawing && drawing.clicks && was !== reach > 1) placing(drawing.kind); },
+    /** said once: a finger does not draw for a while after a pen */
+    afterPen() { if (!penSaid) note(status, 'You use a pen, so a finger moves the image. It draws again a minute after the pen.', 'hint'); penSaid = true; },
     /** give up a stroke or a drag that began; points that were placed stay */
     drop() { if (drawing && !drawing.clicks) endDrawing(); drag = null; },
     undo() { return step('undo'); }, redo() { return step('redo'); },
