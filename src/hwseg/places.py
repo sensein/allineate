@@ -22,11 +22,12 @@ EVEN_FROM = 0.01   # from this change of size along y on, it is spread evenly
 
 
 def slab_scale(scales) -> np.ndarray:
-    """Voxel size of a slab: that of its first strip. Six images state 1 um for strip 1 only; there the size on which all others agree."""
-    first, *rest = (np.asarray(v, float) for v in scales)
-    if rest and np.all(first == 1) and not np.all(rest[0] == 1) and all(np.allclose(v, rest[0], rtol=1e-3, atol=0) for v in rest):
-        return rest[0]
-    return first
+    """Voxel size of a slab: that of its first strip. Where one strip states 1 um and all others (two or more) agree, theirs, as on the page (agreedSize in demo/zarr.js)."""
+    sizes = [tuple(np.asarray(v, float).tolist()) for v in scales]
+    others = [v for v in sizes if v != (1.0, 1.0, 1.0)]
+    if len(sizes) - len(others) == 1 and len(others) > 1 and np.allclose(others, others[0], rtol=1e-3, atol=0):
+        return np.array(max(others, key=others.count))
+    return np.array(sizes[0])
 
 
 class StripPlaces:

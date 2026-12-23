@@ -157,9 +157,10 @@ def main(version, files, out):
             entry[st] = {"h": h, **({"turned": True} if strips[0]["turned"] else {}), **({"copies": copied} if copied else {}), "strips": [[s["c"], *np.round(s["true"], 1).tolist(), *([round(s["h"], 4)] if abs(s["h"] - h) > 1e-3 else [])] for s in strips], "seams": rows}
         for st in copies[key].keys() - entry.keys():  # all strips of a stain
             entry[st] = {"h": heights[key, st], "copies": copies[key][st], "strips": [], "seams": []}
-        table[key] = {"knots": [[round(float(v), 1) + 0.0 for v in k] for k in knots], "stains": entry}
+        table[key] = {**({"from": ref} if len(ordered[ref]) > 1 else {}), **({"down": round(shift, 1)} if round(shift, 1) else {}), "knots": [[round(float(v), 1) + 0.0 for v in k] for k in knots], "stains": entry}
     about = (
         "Where the strips of a slab lie and meet (issue #295; scripts/build_joins.py, docs/models/STRIPS.md). By sub/session/sample. "
+        "from: the stain whose stated places the page keeps (none: the page has the true places); down: what the whole page is moved down, um; "
         "knots, shared by all stains: [page y, true - page place (z, y, x)], um. "
         "stains: h: voxel height, um; turned: the image is turned a little against the other stains; copies: [strip, the stain that its file is a copy of]; strips: [number, true place (z, y, x), um, voxel height where it is another one]; "
         "seams: [upper strip, lower strip, cut (row of the upper strip), 1 measured / 2 usual step / 0 not known, "

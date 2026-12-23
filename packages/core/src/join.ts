@@ -60,12 +60,22 @@ export interface StainRow {
   seams: SeamRow[];
 }
 
+/** One acquisition in `joins.json` */
+export interface SlabRow {
+  /** the stain whose stated places the page keeps, at the middles of its strips; without it the page has the true places */
+  from?: string;
+  /** what the whole page is moved down (y, um) against those places */
+  down?: number;
+  knots: KnotRow[];
+  stains: Record<string, StainRow>;
+}
+
 /** `demo/joins.json`: every acquisition, by `sub/session/sample`. */
 export interface JoinTable {
   v: 2;
   /** version of the places: shapes and links made at another one may lie beside the tissue */
   places: string;
-  slabs: Record<string, { knots: KnotRow[]; stains: Record<string, StainRow> }>;
+  slabs: Record<string, SlabRow>;
 }
 
 /** A strip as the page has it: its number, stated place (um; z, y, x) and size in level-0 voxels. */
