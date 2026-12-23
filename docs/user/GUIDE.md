@@ -177,6 +177,26 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 | see every key and mouse binding | `h` |
 | Explore: full panel, thumbnails only, closed | `t` |
 
+### Stains of a slab side by side
+
+The row above a slab chooses what stands on the screen, in Explore and in Annotate:
+
+- **Channels**: one view, as you set it under **Channels**.
+- **Flip**: one stain at a time. `F` goes to the next stain at the same place and zoom, `Shift+F` goes back.
+- **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
+  the page says which are left out.
+
+The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
+place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
+four at most. The page then says **changed**, and **Back to Stains** undoes it.
+
+The page chooses the grid that shows the images largest, and **Layout** changes it. On a small screen there is one view, and `F` goes to the
+next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
+shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
+
+The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
+that you draw in one view shows in all of them. Models, exports and labels do not depend on the views.
+
 ### Compare stains and sections
 
 Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and

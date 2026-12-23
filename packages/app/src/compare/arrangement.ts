@@ -1,4 +1,5 @@
-// Which images are side by side, and where each view looks (issue #280): the part a link or a project file keeps. Pure.
+// Which images are side by side, and where each view looks (issue #280): the part a link or a project file keeps. A view
+// of a stack names its image by its number (`plane`); a view of a sample with stains names it by its role (view-set.ts, issue #306). Pure.
 import { invert, apply, type ImageSize, type Pose } from './align.js';
 import type { PlaneAlign } from '@hwseg/core';
 
@@ -7,6 +8,8 @@ export interface Place {
   x: number;
   y: number;
   um: number;
+  /** depth (um), where the images are volumes in one space */
+  z?: number;
 }
 export interface ViewSpec {
   /** which image of the stack */
@@ -26,10 +29,12 @@ export const MAX_VIEWS = 4;
 
 const obj = (x: unknown): Record<string, unknown> =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
-function readPlace(x: unknown): Place | undefined {
+export function readPlace(x: unknown): Place | undefined {
   const o = obj(x);
   const ok = [o.x, o.y, o.um].every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e9);
-  return ok && (o.um as number) > 1e-6 ? { x: o.x as number, y: o.y as number, um: o.um as number } : undefined;
+  if (!ok || !((o.um as number) > 1e-6)) return undefined;
+  const z = typeof o.z === 'number' && Number.isFinite(o.z) && Math.abs(o.z) < 1e9 ? { z: o.z } : {};
+  return { x: o.x as number, y: o.y as number, um: o.um as number, ...z };
 }
 /** an arrangement from a link or a file, for a stack of `planes` images; null when it is not one */
 export function readArrangement(x: unknown, planes: number): Arrangement | null {
