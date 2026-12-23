@@ -109,7 +109,7 @@ export function installSetViews(o: SetViewsOptions) {
   let match: ((stains: string[]) => void) | null = null;
   /** the sample (um) */
   let size = { width: 1, height: 1 };
-  /** double-click enlarges a view: not where it ends a shape */
+  /** Explore: a double-click enlarges a view, and each view may look at a place of its own. Not in Annotate, where one draws */
   let quick = false;
   let enlarged: number | null = null;
   const has = (): Has => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)) as Other[], near: roles(isNear) });
@@ -342,6 +342,7 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     enlarged = null;
     set = structuredClone(next);
+    if (!quick) together(set);
     if (first)
       was = {
         layout: viewer.layout.toJSON(),
@@ -484,7 +485,7 @@ export function installSetViews(o: SetViewsOptions) {
     changed();
   }
   function setLayout(l: SetLayout): void {
-    if (!set) return;
+    if (!set || o.drawing()) return;
     keepPlaces();
     enlarged = null;
     if (l === 'auto') delete set.layout;
@@ -494,13 +495,21 @@ export function installSetViews(o: SetViewsOptions) {
   const linked = () => !set?.views.some((v) => v.own);
   /** the views move together, or each by itself */
   function setLinked(on: boolean): void {
-    if (!set || on === linked()) return;
+    if (!set || on === linked() || o.drawing() || !(on || quick)) return;
     keepPlaces();
-    const here = whereIs(0);
-    for (const v of set.views)
-      if (on) delete v.own;
-      else if (here) v.own = { ...here };
+    if (on) together(set);
+    else {
+      const here = whereIs(0);
+      for (const v of set.views) if (here) v.own = { ...here };
+    }
     changed();
+  }
+  /** all views where the active one looks: the place of the page, which the tools, the models and the plane bar read, is on screen */
+  function together(s: ViewSet): void {
+    const own = s.views[s.active]?.own ?? s.views.find((v) => v.own)?.own;
+    for (const v of s.views) delete v.own;
+    const c = own && cameraAt(own);
+    if (c) lookFrom(viewer.navigationState, c);
   }
 
   // ------------------------------------------------------------ over the views
@@ -796,15 +805,16 @@ export function installSetViews(o: SetViewsOptions) {
     draw();
     clearTimeout(sized);
     sized = setTimeout(() => {
+      if (!set || o.drawing()) return; // the look twice a second does it after the shape
       keepPlaces();
-      if (set) changed(); // the grid that draws the images largest can be another one now
+      changed(); // the grid that draws the images largest can be another one now
     }, 200);
   });
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
     measure();
-    if (layoutKey() === laid) return draw();
+    if (layoutKey() === laid || o.drawing()) return draw();
     keepPlaces();
     changed(); // a panel beside the views was opened or closed
   }, 500);
@@ -831,12 +841,13 @@ export function installSetViews(o: SetViewsOptions) {
       const s = stains.find((q) => q.layer === layer);
       return !!s && seen().some((i) => stainsIn(set!.views[i]!.show, has()).includes(s.stain));
     },
-    /** the mode has set the parts of the viewer that are shown; `free`: no tool uses the double-click */
+    /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
     chrome(free: boolean) {
       quick = free;
       if (!set) return;
       if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
       chrome(true);
+      if (!free) setLinked(true);
     },
     onChange(cb: () => void) {
       told = cb;
