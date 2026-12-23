@@ -1,0 +1,144 @@
+// The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { differsFromName, parseEntries, parseIndex } from '../src/entries.js';
+import { canOpen, filterSamples, openStain, samplesOf, slabsOfEntries, STAIN_WORDS } from '../src/modes/catalog.js';
+
+const A = '11111111-0000-4000-8000-111111111111';
+const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
+const entry = (o: Record<string, unknown> = {}) => ({
+  id: 'e1',
+  path: 'sub-M1/a.ome.zarr',
+  props: { subject: 'M1' },
+  facts: { section: 12, contrast: 'Nissl', position: 4800, from: 'measured' },
+  open: { assets: [{ asset: A }] },
+  ...o,
+});
+const file = (...entries: unknown[]) => ({ v: 1, dataset: '001278', version: '0.1.2', entries });
+const read = (...e: unknown[]) => parseEntries(file(...e), '001278');
+
+describe('index.json', () => {
+  it('takes datasets with a file of entries; other fields and lines without entries are left alone', () => {
+    const j = {
+      v: 1,
+      front: { x: 1 },
+      datasets: [
+        { id: '001278', name: 'Macaque', entries: '001278.json', license: 'CC-BY-4.0', citation: 'A (2026).\nB', front: {} },
+        { id: '000108', name: 'built in, without entries' },
+        { id: '001278', entries: 'twice.json' },
+        { id: '000001', entries: '../secret.json' },
+        { id: 'x', entries: 'x.json' },
+      ],
+    };
+    expect(parseIndex(j)).toEqual([
+      { id: '001278', name: 'Macaque', entries: '001278.json', license: 'CC-BY-4.0', citations: ['A (2026). B'] },
+      { id: '000108', name: 'built in, without entries', entries: '', license: '', citations: [] },
+    ]);
+    expect([null, { v: 2, datasets: j.datasets }, 'x'].map((x) => parseIndex(x).length)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('citations', () => {
+  it('names every dataset the images come from, also as the front page writes it, each once', () => {
+    const d = { id: '000026', entries: '000026.json', citation: 'MRI', cite_also: ['Slabs', 7], front: { cite_also: ['Slabs', 'More'] } };
+    expect(parseIndex({ v: 1, datasets: [d] })[0]!.citations).toEqual(['MRI', 'Slabs', '7', 'More']);
+  });
+});
+
+/** other words for a stain that the lists may use, by the word in the file name: written down on purpose */
+const SAME = STAIN_WORDS;
+describe('what an entry says, against its file name', () => {
+  const path = 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png';
+  const one = (facts: Record<string, unknown>, p = path) => differsFromName(read(entry({ path: p, facts })).entries[0]!, SAME);
+  it('finds another stain or section', () => {
+    expect(one({ section: '1', contrast: 'nissl' })).toEqual([]);
+    expect(one({ section: '77', contrast: 'DAPI' })).toEqual(['contrast DAPI, file Nissl', 'section 77, file 1']);
+    expect(one({})).toEqual([]);
+    expect(one({ contrast: 'NeuN' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual([]);
+    expect(one({ contrast: 'nuclei' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual(['contrast nuclei, file NN']);
+  });
+});
+
+describe('entries', () => {
+  it('reads an entry; dandiset and version of an asset are those of the file unless it names its own', () => {
+    const { entries, dropped } = read(entry(), entry({ id: 'e2', open: { assets: [{ asset: A, dandiset: '000108', version: 'draft' }] } }));
+    expect(dropped).toBe(0);
+    expect(entries[0]).toMatchObject({
+      sample: '12',
+      facts: { section: '12', contrast: 'Nissl', position: 4800, from: 'measured' },
+      open: { assets: [{ asset: A, dandiset: '001278', version: '0.1.2' }] },
+    });
+    expect(entries[1]!.open).toEqual({ assets: [{ asset: A, dandiset: '000108', version: 'draft' }] });
+  });
+  it('drops what does not check out, and counts it', () => {
+    const bad = [
+      entry({ id: '' }),
+      entry({ props: {} }),
+      entry({ id: 'b', open: { assets: [] } }),
+      entry({ id: 'c', open: { assets: [{ asset: 'no id' }] } }),
+      entry({ id: 'd', open: { neuroglancer: 'https://example.org/#!' } }),
+      entry({ id: 'e', open: { neuroglancer: 'javascript:alert(1)' } }),
+      entry({ id: 'f', open: { neuroglancer: 'https://neuroglancer-demo.appspot.com.example.org/#!' } }),
+      entry({ id: 'g', open: { neuroglancer: 'https://neuroglancer-demo.appspot.com@example.org/#!' } }),
+      entry({ id: 'h', open: { neuroglancer: 'http://neuroglancer-demo.appspot.com/#!' } }),
+      'text',
+    ];
+    expect(read(entry(), entry(), ...bad)).toMatchObject({ entries: [{ id: 'e1' }], dropped: bad.length + 1 });
+    expect(read(entry({ thumb: '../x.jpg' })).entries[0]!.thumb).toBeNull();
+    expect(read(entry({ thumb: '001278/12.jpg' })).entries[0]!.thumb).toBe('001278/12.jpg');
+    expect(() => parseEntries(file(), '000026')).toThrow(/not in the form/);
+  });
+  it('one card for the stains of a sample; the page prefers what it can open; equal names in two datasets stay apart', () => {
+    const { entries } = read(
+      entry({ facts: { section: '12', contrast: 'DAPI' }, open: { neuroglancer: NG, why: 'Too large.' } }),
+      entry({ id: 'e2' }),
+      entry({ id: 'e3', props: { subject: 'M1', sample: 'block zoom1' }, facts: {} }),
+    );
+    const own = samplesOf([...slabsOfEntries(entries), ...slabsOfEntries(entries.map((e) => ({ ...e, dataset: '000026' })))]);
+    expect(own.map((s) => [s.key, s.stains.length])).toEqual([
+      ['000026:M1/12', 2],
+      ['000026:M1/block zoom1', 1],
+      ['001278:M1/12', 2],
+      ['001278:M1/block zoom1', 1],
+    ]);
+    expect(own[0]!.stains.map(canOpen)).toEqual([false, true]);
+    expect([openStain(own[0]!).stain, openStain(own[0]!, 'DAPI').stain]).toEqual(['Nissl', 'Nissl']);
+  });
+});
+
+describe('the same stain under several words', () => {
+  it('stands under one name when the file name has it; other files keep their word', () => {
+    const of = (contrast: string, path: string) => slabsOfEntries(read(entry({ facts: { contrast }, path })).entries)[0]!.stain;
+    expect(of('NeuN', 'a_stain-NN_SPIM.ome.zarr')).toBe('NN');
+    expect(of('nuclei', 'a_stain-YO_SPIM.ome.zarr')).toBe('YO');
+    expect(of('nuclei', 'a_stain-DAPI_SPIM.ome.zarr')).toBe('nuclei');
+    expect(of('nuclei', 'a.ome.zarr')).toBe('nuclei');
+  });
+  it('search finds the name of an entry', () => {
+    const all = samplesOf(slabsOfEntries(read(entry({ name: 'Left temporal lobe' })).entries));
+    expect([filterSamples(all, { text: 'temporal' }).length, filterSamples(all, { text: 'frontal' }).length]).toEqual([1, 0]);
+  });
+});
+
+describe('the files of the site', () => {
+  const dir = new URL('../../../demo/collections/', import.meta.url);
+  const json = (f: string): unknown => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+  it('every dataset has a license and a citation, and every entry checks out, with its picture', () => {
+    for (const d of parseIndex(json('index.json')).filter((x) => x.entries)) {
+      expect([d.id, !!d.license, !!d.citations.length]).toEqual([d.id, true, true]);
+      const { entries, dropped } = parseEntries(json(d.entries), d.id);
+      expect([d.id, dropped, entries.length > 0]).toEqual([d.id, 0, true]);
+      expect(entries.map((e) => [e.path, ...differsFromName(e, SAME)]).filter((x) => x.length > 1)).toEqual([]);
+      // where the id of an entry is an asset id, it is the one that opens
+      const other = entries.filter(
+        (e) =>
+          'assets' in e.open &&
+          e.open.assets.length === 1 &&
+          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-/.test(e.id) &&
+          e.open.assets[0]!.asset !== e.id,
+      );
+      expect(other.map((e) => e.path)).toEqual([]);
+      for (const e of entries) if (e.thumb) expect([e.thumb, existsSync(new URL(e.thumb, dir))]).toEqual([e.thumb, true]);
+    }
+  });
+});

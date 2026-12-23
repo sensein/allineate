@@ -22,6 +22,19 @@ describe('order', () => {
     expect(ids(inOrder(l, 'position'))).toBe('2a 3a 1a');
     expect(ids(inOrder(l, 'position', { subject: (a, b) => (a < b ? 1 : -1) }))).toBe('1a 2a 3a');
   });
+  it('keeps a subject of the same name in two datasets apart: order, groups and gaps', () => {
+    const l = [
+      item('1', 'a', 0, { dataset: 'B', subject: 'M1' }),
+      item('9', 'a', 5, { dataset: 'A', subject: 'M1' }),
+      item('2', 'a', 1000, { dataset: 'B', subject: 'M1' }),
+    ];
+    expect(ids(inOrder(l, 'position'))).toBe('9a 1a 2a');
+    expect(arrange(l, { group: ['subject'], order: 'position' }).map((g) => [g.value, ids(g.items)])).toEqual([
+      ['M1', '9a'],
+      ['M1', '1a 2a'],
+    ]);
+    expect(sectionsOf([...l, item('1', 'b', 0, { dataset: 'A', subject: 'M1' })]).map((s) => s.items.length)).toEqual([1, 1, 1, 1]);
+  });
   it('orders by any property, along the cut within the same value; items without it come last', () => {
     const l = [
       item('3', 'a', 3, { date: '2021-02' }),
@@ -74,6 +87,10 @@ describe('sections', () => {
     const l_ = [1, 2, 3, 4];
     expect([2, 3, 1, -9].map((k) => stepIn(l_, (x) => x === 2, k))).toEqual([4, 4, 3, 1]);
     expect(stepIn(l_, (x) => x === 9, 1)).toBeUndefined();
+  });
+  it('a gap of one section between single steps', () => {
+    const l_ = [0, 100, 300, 400].map((p, i) => item(String(i + 1), 'a', p));
+    expect([...gapsOf(sectionsOf(l_))]).toEqual([['/3', { missing: 1, by: 'position' }]]);
   });
   it('images of one section at slightly different places make no gap', () => {
     const l_ = [item('1', 'a', 0), item('2', 'a', 100), item('2', 'b', 350), item('3', 'a', 200)];
