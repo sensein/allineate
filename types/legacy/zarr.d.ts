@@ -63,6 +63,16 @@ interface EvenValues {
   correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
 }
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
+/** The line all strips wait in for the archive: the coarsest level first, then who came first; an aborted read leaves it. */
+export class Line {
+  constructor(n: number);
+  /** reads under way */
+  run: number;
+  q: { level: number }[];
+  go<T>(level: number, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+}
+export const LINE: Line;
+
 export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
@@ -77,6 +87,8 @@ export class Slab implements VolumeLike {
   even(field: EvenValues): Slab;
   /** the box as 16-bit counts, what the viewer shows */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
+  /** the whole coarsest level at its planes [z0, z1), read into the chunk cache */
+  preview(z0: number, z1: number): Promise<void>;
   /** the seam correction, set only once every pair was estimated */
   seam?: Map<number, unknown>;
   setSeams(on: boolean, signal?: AbortSignal): Promise<void>;
