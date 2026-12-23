@@ -1,0 +1,45 @@
+// The layout of Annotate: the tools in one bar, the labels and the list of annotations always on screen, and nothing that has to be scrolled at
+// four window sizes (a 16-inch laptop, a small laptop, a tablet both ways). Env: SITE, SHOT_DIR, PORT
+import { chromium } from 'playwright';
+import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+const PORT = +(process.env.PORT || 8467), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const SIZES = [['1728x1000', 1728, 1000, false], ['1440x790', 1440, 790, false], ['1194x834', 1194, 834, true], ['834x1194', 834, 1194, true]];
+/** what does not fit its box, and what lies outside the window or under something else */
+const problems = (p) => p.evaluate(() => {
+  const out = [], seen = (e) => e.getClientRects().length > 0, name = (e) => e.id || e.className || e.textContent.trim().slice(0, 20);
+  if (document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls');
+  for (const e of document.querySelectorAll('.hw-panel, #hw-labels, #hw-shape, #hw-top')) if (seen(e) && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)) out.push(`${name(e)} is cut: ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`);
+  for (const e of document.querySelectorAll('#hw-rail button, #hw-planenav :is(button, select, input), #hw-labels :is(button, select, input), #hw-shape :is(button, select)')) {
+    if (!seen(e) || e.closest('.hw-pop')) continue; const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (r.x < 0 || r.y < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || !(e === top || e.contains(top) || (top && top.contains(e)))) out.push(`${name(e)} is not in reach`); }
+  return out; });
+for (const [size, width, height, touch] of SIZES) {
+  const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch }), p = await ctx.newPage(); p.on('pageerror', (e) => check(`${size}: page error`, false, e.message));
+  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  const wait = (f, a = null, ms = 15000) => p.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false);
+  for (const set of ['regions', 'layers']) { await p.selectOption('#trace-task', set); await sleep(300); const bad = await problems(p); check(`${size}: everything is on screen with the label set ${set}`, !bad.length, bad.join('; ')); }
+  await p.selectOption('#trace-task', 'regions');
+  const o = await (await p.$('#ng')).boundingBox(), cx = o.x + o.width / 2, cy = o.y + o.height / 2;
+  check(`${size}: the image keeps most of the window`, o.width * o.height > 0.4 * width * height, `${o.width}x${o.height}`);
+  await p.click('#hw-rail button[data-tool="freehand"]'); if (await p.isVisible('#hw-coarse-ok')) await p.click('#hw-coarse-ok');
+  for (const [i, dx] of [[1, -110], [2, 0], [3, 110]]) { await p.mouse.move(cx + dx + 30, cy); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(cx + dx + 30 * Math.cos(k * 0.52), cy + 30 * Math.sin(k * 0.52)); await p.mouse.up(); await wait((n) => window.__shell.hook().trace.shapes().length === n, i, 90000); }
+  const rows = () => p.$$eval('#regions-list li', (l) => l.map((e) => { const r = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { on: e.getAttribute('aria-current') === 'true', seen: r.top >= b.top - 1 && r.bottom <= b.bottom + 1 }; }));
+  await wait(() => document.querySelectorAll('#regions-list li').length === 3 && document.querySelector('#regions-list li:last-child').getAttribute('aria-current') === 'true');
+  { const r = await rows(); check(`${size}: the shape that was just drawn is marked in the list, on screen`, r.length === 3 && r[2].on && r[2].seen && r.filter((x) => x.on).length === 1, JSON.stringify(r)); }
+  await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li:first-child .region-go'); await wait(() => document.querySelector('#regions-list li').getAttribute('aria-current') === 'true'); await sleep(300);
+  { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-del-shape') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
+  await p.screenshot({ path: path.join(SHOTS, `annotate_${size}.png`) });
+
+  // what opens under a button of the bar
+  for (const id of ['hw-stains', 'hw-results', 'hw-more']) { await p.click(`#${id}`); await sleep(150); const r = await p.$eval(`#${id}-pop`, (e) => { const b = e.getBoundingClientRect(); return { in: b.x >= 0 && b.y >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.height > 40, wide: e.scrollWidth <= e.clientWidth + 1, open: [...document.querySelectorAll('.hw-pop')].filter((x) => !x.hidden).length }; }); check(`${size}: ${id} opens in the window, alone`, r.in && r.wide && r.open === 1, JSON.stringify(r)); }
+  await p.keyboard.press('Escape'); check(`${size}: Esc closes it and the button has the keyboard`, await p.isHidden('#hw-more-pop') && await p.evaluate(() => document.activeElement.id === 'hw-more'));
+  await p.click('#hw-results'); await p.mouse.click(cx, cy + 90); await sleep(200); check(`${size}: a press on the image closes it`, await p.isHidden('#hw-results-pop') && await p.getAttribute('#hw-results', 'aria-expanded') === 'false');
+  check(`${size}: Align has its place, and waits for a second image`, await p.isVisible('#hw-align') && await p.isDisabled('#hw-align') && /two or more images/.test(await p.getAttribute('#hw-align', 'title')));
+  await ctx.close();
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASS'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
