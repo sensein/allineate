@@ -1351,6 +1351,7 @@ var Histogram = class {
   }
 };
 var DARK = 0.35;
+var BLANK = 0.98;
 function colorLook(data, n, most, gray = 0) {
   const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
   let [some, blank] = [0, 0];
@@ -1361,7 +1362,7 @@ function colorLook(data, n, most, gray = 0) {
     all.add(one ?? l);
     if (r === 0 && g === 0 && b === 0) continue;
     some++;
-    if (r === 1 && g === 1 && b === 1) {
+    if (Math.min(r, g, b) >= BLANK) {
       blank++;
       continue;
     }
