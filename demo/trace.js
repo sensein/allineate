@@ -511,6 +511,12 @@ var TraceStore = class {
   add(...edits) {
     if (edits.length) this.commit([...this.edits, ...edits]);
   }
+  /** Edits that are there from the start of the history, as those of a loaded file: undo never takes them off. Redo stays. */
+  addBase(...edits) {
+    if (!edits.length) return;
+    this.history = this.history.map((h) => [...h, ...edits]);
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id, next) {
     const i = this.edits.findIndex((e) => e.id === id);

@@ -72,3 +72,11 @@ export const isTyping = (t: EventTarget | null): boolean => {
   if (!el || typeof el.tagName !== 'string') return false;
   return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true;
 };
+
+/** a field that a person types text into: it has an undo of its own (a checkbox, a color or a list has none) */
+export const isTextField = (t: EventTarget | null): boolean => {
+  const el = t as HTMLInputElement | null;
+  if (!el || typeof el.tagName !== 'string') return false;
+  if (el.tagName === 'INPUT') return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
+  return el.tagName === 'TEXTAREA' || el.isContentEditable === true;
+};

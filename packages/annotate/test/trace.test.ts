@@ -138,6 +138,17 @@ describe('panel geometry', () => {
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
+  it('keeps the edits of a loaded file through undo and redo', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('mine'));
+    s.undo();
+    s.addBase(edit('file'), edit('file'));
+    expect(s.undo()).toBe(false);
+    expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
+    expect(s.redo()).toBe(true);
+    expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
   it('places a plane mask on each orientation', () => {
     const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns
     const z = strokeEdit(1, 't', 'add', 5, 'z', 4, 10, 20, 2, 3, m, []);
