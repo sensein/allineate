@@ -171,11 +171,13 @@ export const TRACE_OUTLINE_SHADER = `void main() {
   if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
     vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
     float na = dot(n, uSubspaceMatrix[a]);
-    if (na * na < 0.98 * dot(n, n)) discard;
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
     float d = uModelClipBounds[a] - prop_trace_plane();
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
 }`;
+/** The same as links and project files from before #280 hold it: it drew no outline on sections that are shown one at a time. */
+const TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace('dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ', '');
 /**
  * The shader of a channel in a multi-channel view (packages/app/src/channels.ts, #18): one stain in a color or the fire look-up
  * table, with the single-stain shader's window. Its controls hold a color (`#rrggbb`) and a checkbox besides numbers. A copy:
@@ -200,7 +202,8 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
 export function isPresetShader(type: string, shader: string): boolean {
   if (type === 'image' && isFileShader(shader)) return true;
-  const presets = type === 'image' ? [NG_SHADER, CHANNEL_SHADER] : type === 'annotation' ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
+  const lines = [LINE_SHADER, TRACE_OUTLINE_SHADER, TRACE_OUTLINE_SHADER_BEFORE];
+  const presets = type === 'image' ? [NG_SHADER, CHANNEL_SHADER] : type === 'annotation' ? lines : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 

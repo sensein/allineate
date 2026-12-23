@@ -14,6 +14,7 @@ export * from './protocol.js';
 export * from './host.js';
 export * from './segstore.js';
 export * from './viewer.js';
+export * from './panels.js';
 export * from './ng-state.js';
 export * from './csp.js';
 export * from './runschema.js';
