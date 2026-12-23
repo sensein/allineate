@@ -487,6 +487,7 @@ class VolumeRef:
     level: int = 0
     axes: str = "zyx"
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
+    orientation: tuple[int, ...] = ()  # EXIF orientation of each z plane's file; places are of the turned image (issue #272)
     pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
 
     def to_dict(self) -> dict:
@@ -495,6 +496,8 @@ class VolumeRef:
         for k in ("dandiset", "asset", "snapshot_id"):
             if getattr(self, k) is not None:
                 d[k] = getattr(self, k)
+        if self.orientation:
+            d["orientation"] = list(self.orientation)
         if self.pixel_axes:
             d["pixel_axes"] = list(self.pixel_axes)
         return d
@@ -504,7 +507,8 @@ class VolumeRef:
         return cls(shape=tuple(d["shape"]), voxel_size_um=tuple(d["voxel_size_um"]),
                    origin_um=tuple(d.get("origin_um", (0.0, 0.0, 0.0))), dandiset=d.get("dandiset"),
                    asset=d.get("asset"), level=int(d.get("level", 0)), axes=d.get("axes", "zyx"),
-                   snapshot_id=d.get("snapshot_id"), pixel_axes=tuple(d.get("pixel_axes", ())))
+                   snapshot_id=d.get("snapshot_id"), orientation=tuple(d.get("orientation", ())),
+                   pixel_axes=tuple(d.get("pixel_axes", ())))
 
     def um_to_voxel(self, p_um) -> np.ndarray:
         return (np.asarray(p_um, float) - np.asarray(self.origin_um)) / np.asarray(self.voxel_size_um)
@@ -1133,6 +1137,9 @@ def validate(d: Any) -> list[str]:
         px = vol.get("pixel_axes", [])
         if not isinstance(px, list) or not all(a in ("z", "y", "x") for a in px) or len(set(map(str, px))) != len(px):
             e.append("volume.pixel_axes: a list of distinct axes (z, y, x) required")
+        turn = vol.get("orientation", [])
+        if not isinstance(turn, list) or not all(type(o) is int and 1 <= o <= 8 for o in turn):
+            e.append("volume.orientation: a list of EXIF orientations (1 to 8) required")
         if "origin_um" in vol and not _is_num_list(vol["origin_um"], 3):
             e.append("volume.origin_um: three numbers required")
         if vol.get("axes", "zyx") != "zyx":

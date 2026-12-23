@@ -3,6 +3,7 @@
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
 // previous past an image that cannot be opened, and a link to a view that carries the filter. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
+import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
@@ -21,6 +22,10 @@ function png(w, h, rgb) {
 const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-${String(n).repeat(12)}`;
 const files = [[1, '000001', 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png', [200, 60, 60]], [3, '000001', 'sub-M1/micr/sub-M1_sample-s3_stain-Nissl_BF.png', [60, 200, 60]], [4, '000002', 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png', [60, 60, 200]]]
   .map(([n, set, p, rgb]) => ({ n, set, row: { asset_id: id(n), blob: id(n), zarr: null, path: p, size: png(300, 200, rgb).length, modified: '2026-01-02T00:00:00Z' }, body: png(300, 200, rgb) }));
+// the photo of slab 90 of the built-in dataset: 600 x 400 as stored, and marked by the camera as turned (orientation 6)
+{ const w = 600, h = 400, data = Buffer.alloc(w * h * 4, 255); for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) { data[i] = x < 300 ? 220 : 40; data[i + 1] = y < 200 ? 200 : 60; data[i + 2] = 90; }
+  const j = jpeg.encode({ width: w, height: h, data }, 95).data, exif = Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000' + '00000000', 'hex'), body = Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]);
+  files.push({ n: 7, set: '000108', row: { asset_id: id(7), blob: id(7), zarr: null, path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', size: body.length, modified: '2026-01-02T00:00:00Z' }, body }); }
 const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
 const entry = (n, section, contrast, open, position) => ({ id: `e${n}`, path: `sub-M1/${n}`, props: { subject: 'M1', region: 'V1' }, facts: { section, contrast, position, from: 'stated' }, open });
 const asset = (n) => ({ assets: [{ asset: id(n) }] });
@@ -31,6 +36,7 @@ const sets = {
   '000001.json': { v: 1, dataset: '000001', version: '0.1.0', entries: [entry(1, '1', 'Nissl', asset(1), 0), entry(5, '1', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 0), entry(2, '2', 'Nissl', asset(9), 100), entry(3, '3', 'Nissl', asset(3), 200), entry(6, '4', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 300)] },
   '000002.json': { v: 1, dataset: '000002', version: '0.1.0', entries: [entry(4, '1', 'Nissl', asset(4), 50)] },
   '000003.json': { v: 7 },
+  '000108.json': { v: 1, dataset: '000108', version: 'draft', entries: [{ id: id(7), path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', props: { subject: 'MITU01', sample: '90' }, facts: { section: '90', contrast: 'photo' }, note: 'A note about slab and photo.', open: asset(7) }] },
 };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 let slow = 0, silent = false;                                                      // ms before an image is answered; the lists never answer
@@ -50,6 +56,7 @@ async function archive(ctx) {
     const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || ''); if (!m) return r.fulfill({ status: 200, headers: cors, contentType: 'application/octet-stream', body: f.body });
     const b = f.body.subarray(+m[1], +m[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${m[1]}-${+m[1] + b.length - 1}/${f.body.length}` }, contentType: 'application/octet-stream', body: b });
   });
+  await ctx.route('**/open-data.json', async (r) => { const j = await (await r.fetch()).json(); j.pixel_sizes.push({ how: 'measured on a ruler', assets: { [id(7)]: [20, 10] } }); return r.fulfill({ json: j }); });
   await ctx.route('**/collections/**', (r) => { if (silent) return undefined; const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
 }
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
@@ -123,7 +130,18 @@ check('the width that the person chose is not changed by it', await q.evaluate((
 const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
 await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
-// 7. lists that never answer hold up nothing
+// 7. the photo of a slab: an image of the same sample, upright, with its scale, and annotated like any other
+{ const h = await fresh(listLink({ filter: { dataset: '000108', text: 'MITU01 90' } })); await until(h, () => !!document.querySelector('#hw-ex-list .hw-ex-stain[data-stain="photo"]'));
+  const card = await h.evaluate(() => { const l = document.querySelector('#hw-ex-list .hw-ex-card'); return { n: document.querySelectorAll('#hw-ex-list .hw-ex-card').length, chips: [...l.querySelectorAll('.hw-ex-stain')].map((e) => e.textContent).join(), open: l.querySelector('.hw-ex-open').textContent, text: l.textContent }; });
+  check('the photo stands on the card of its slab, last, and is no stain', card.n === 1 && card.chips === 'YO,NN,LEC,photo' && card.open === 'Open (YO)' && /3 stains · photo/.test(card.text) && /A note about slab and photo\./.test(card.text), JSON.stringify(card).slice(0, 300));
+  await h.click('#hw-ex-list .hw-ex-stain[data-stain="photo"]'); const im = await shows(h, 7) && await h.evaluate(() => { const q = window.__shell.current.image; return { size: q.size.join(), voxel: q.voxel.join(), o: q.planes[0].orientation, c: q.planes[0].contrast, mode: document.body.dataset.hwMode }; });
+  check('it opens upright, with the scale turned with it, and Explore stays', im && im.size === '1,600,400' && im.voxel === ',20,10' && im.o === 6 && im.c === 'photo' && im.mode === 'explore', JSON.stringify(im));
+  check('the panel offers the other images of the sample, and shows the note', (await h.$$eval('#hw-ex-images .hw-ex-stain', (l) => l.map((e) => `${e.textContent}${e.getAttribute('aria-pressed') === 'true' ? '*' : ''}`))).join() === 'YO,NN,LEC,photo*' && (await h.textContent('#hw-ex-note')) === 'A note about slab and photo.' && await visible(h, '#hw-ex-note')); await h.screenshot({ path: path.join(SHOTS, 'explore_photo.png') });
+  const vol = await h.evaluate(async () => { const t = window.__shell.hook().trace, n = window.__shell.hook().core.dimensionNames(), at = (x, y) => n.map((k) => ({ x, y, z: 0.5 })[k]); await t.trace([at(100, 100), at(200, 100), at(200, 250)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); const j = JSON.parse(await t.exportJson()); return { v: j.volume, geo: j.annotations[0].geometry }; });
+  check('labels drawn on it say how the file is turned: 6, places on the upright image', vol.v.orientation.join() === '6' && vol.v.shape[1] * vol.v.voxel_size_um[1] === 600 * 20 && vol.v.shape[2] * vol.v.voxel_size_um[2] === 400 * 10, JSON.stringify(vol).slice(0, 400)); await h.evaluate(() => window.__shell.hook().trace.clear());
+  await h.click('#hw-ex-images .hw-ex-stain[data-stain="NN"]'); check('and back to the slab, by its button', await until(h, () => { const c = window.__shell.current; return !!c && !c.image && c.at.sample === '90' && c.at.stain === 'NN'; }) && await until(h, () => document.querySelector('#hw-ex-images [aria-pressed="true"]')?.textContent === 'NN', null, 5000)); await h.context().close(); }
+
+// 8. lists that never answer hold up nothing
 silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

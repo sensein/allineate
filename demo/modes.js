@@ -112,7 +112,8 @@ import { Slab } from "./zarr.js";
 var BUILT_IN = {
   id: "000108",
   name: "Light sheet imaging of the human brain",
-  entries: "",
+  entries: "000108.json",
+  // its photos; the slabs are listed live
   license: "CC-BY-4.0",
   citations: [
     "Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
@@ -133,7 +134,10 @@ var stainOf = (e) => {
 var NO_REGION = "(not stated)";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var ID = /^[A-Za-z0-9._-]{1,64}$/;
+var PHOTO = "photo";
+var stainsOf = (s) => s.stains.filter((x) => x.stain !== PHOTO);
 var stainOrder = (a, b) => {
+  if (a === PHOTO !== (b === PHOTO)) return a === PHOTO ? 1 : -1;
   const ia = PRIMARY_STAINS.indexOf(a);
   const ib = PRIMARY_STAINS.indexOf(b);
   return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
@@ -211,7 +215,7 @@ var tissueOf = (sample, stain) => stain && sample.length > stain.length + 1 && s
 function samplesOf(slabs) {
   const by2 = /* @__PURE__ */ new Map();
   for (const s of slabs) {
-    const k = `${s.entry ? `${s.entry.dataset}:` : ""}${s.sub}/${tissueOf(s.sample, s.stain)}`;
+    const k = `${s.entry && s.entry.dataset !== BUILT_IN.id ? `${s.entry.dataset}:` : ""}${s.sub}/${tissueOf(s.sample, s.stain)}`;
     const list2 = by2.get(k);
     if (list2) list2.push(s);
     else by2.set(k, [s]);
@@ -621,6 +625,7 @@ function parseEntries(json, dataset) {
       {
         ...{ dataset, id, name, path, subject, sample, facts, open },
         region: text(p.region, 80) || null,
+        note: text(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
       }
@@ -1014,6 +1019,12 @@ function buildExplore(d) {
   let own = [];
   let others = [];
   let othersThere = false;
+  let slabs = [];
+  let pictures = [];
+  function joinLists() {
+    const here_ = new Set(own.map((x) => x.key));
+    samples = [...samplesOf([...slabs, ...pictures]).filter((x) => here_.has(x.key)), ...samplesOf(others)];
+  }
   const nameOfSet = (id) => datasets.find((x) => x.id === id)?.name ?? id;
   function keepList() {
     const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
@@ -1109,7 +1120,19 @@ function buildExplore(d) {
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
   const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
+  const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
+  const chanHead = h(
+    "div",
+    {},
+    h("h4", {}, "Channels"),
+    h(
+      "p",
+      { className: "note" },
+      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
+    )
+  );
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -1127,12 +1150,9 @@ function buildExplore(d) {
       h("button", { type: "button", id: "hw-ex-next", title: "The next sample of the list (key J)", onclick: () => go(1) }, "Next ›")
     ),
     vTitle,
-    h("h4", {}, "Channels"),
-    h(
-      "p",
-      { className: "note" },
-      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
-    ),
+    vImages,
+    vNote,
+    chanHead,
     chans,
     chanSlot,
     h("h4", {}, "Sample"),
@@ -1197,7 +1217,22 @@ function buildExplore(d) {
     { rootMargin: "200px" }
   ) : null;
   const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
+  const notesOf = (s) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(" ");
   const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
+  const chips = (s, primary) => s.stains.filter((x) => x.stain).map(
+    (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
+      "button",
+      {
+        type: "button",
+        className: "hw-ex-stain",
+        title: x.stain === PHOTO ? "Open the photo of the section" : `Open with ${x.stain}${STAIN_NOTES[x.stain] ? " (" + STAIN_NOTES[x.stain] + ")" : ""} as the main channel`,
+        dataset: { stain: x.stain },
+        "aria-pressed": String(x === primary),
+        onclick: () => void openNow(s, x)
+      },
+      x.stain
+    )
+  );
   function card({ s, primary, gap }) {
     const entry = primary.entry;
     const out = elsewhere(entry, "loading…");
@@ -1219,30 +1254,14 @@ function buildExplore(d) {
       },
       "loading…"
     );
-    const stains = h(
-      "div",
-      { className: "hw-ex-stains" },
-      ...s.stains.filter((x) => x.stain).map(
-        (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
-          "button",
-          {
-            type: "button",
-            className: "hw-ex-stain",
-            title: `Open with ${x.stain}${STAIN_NOTES[x.stain] ? " (" + STAIN_NOTES[x.stain] + ")" : ""} as the main channel`,
-            dataset: { stain: x.stain },
-            "aria-pressed": String(x === primary),
-            onclick: () => void openNow(s, x)
-          },
-          x.stain
-        )
-      )
-    );
+    const stains = h("div", { className: "hw-ex-stains" }, ...chips(s, primary));
     const meta = h(
       "p",
       { className: "hw-ex-meta" },
       [
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
-        s.stains.some((x) => x.stain) && `${s.stains.length} stain${s.stains.length > 1 ? "s" : ""}`,
+        stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? "s" : ""}`,
+        stainsOf(s).length < s.stains.length && "photo",
         !entry && `${s.strips} strips`,
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
@@ -1271,6 +1290,7 @@ function buildExplore(d) {
         meta,
         side,
         warn,
+        notesOf(s) && h("p", { className: "note hw-ex-warn" }, notesOf(s)),
         canOpen(primary) ? h(
           "button",
           { type: "button", className: "hw-ex-open primary", onclick: () => void openNow(s, primary) },
@@ -1559,11 +1579,13 @@ function buildExplore(d) {
       )
     );
     const line = index.find((x) => x.id === BUILT_IN.id);
+    const photos = await get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => []);
     datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
     datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    pictures = slabsOfEntries(photos);
     othersThere = true;
-    samples = [...own, ...samplesOf(others)];
+    joinLists();
     fillFilters();
     renderList();
   }
@@ -1628,12 +1650,18 @@ function buildExplore(d) {
     if (!s) return;
     channels = ch;
     vTitle.textContent = nameOf(s);
+    vImages.replaceChildren(...s.stains.length > 1 ? chips(s, primary) : []);
+    vNote.textContent = notesOf(s);
+    vNote.hidden = !vNote.textContent;
     const rows2 = [
       ["Dataset", datasets.length > 1 ? nameOfSet(s.dataset) : ""],
       ["Subject", s.sub],
       ["Sample", s.sample],
-      ["Main stain", primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : "")],
-      ["All stains", s.stains.map((x) => x.stain).join(", ")],
+      ["Main stain", primary.stain === PHOTO ? "" : primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : "")],
+      [
+        "All stains",
+        stainsOf(s).map((x) => x.stain).join(", ")
+      ],
       ["Acquired", primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
       ["Strips", primary.entry ? "" : String(primary.strips)],
       ["Voxel", formatVoxel(primary.voxel)],
@@ -1643,6 +1671,7 @@ function buildExplore(d) {
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
+    chanHead.hidden = chans.hidden = !!primary.entry;
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
@@ -1682,6 +1711,9 @@ function buildExplore(d) {
       channels = [];
       vMeta.replaceChildren();
       vSide.replaceChildren();
+      vImages.replaceChildren();
+      vNote.hidden = true;
+      chanHead.hidden = chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1696,8 +1728,9 @@ function buildExplore(d) {
   let loading = false;
   function showCatalog(cat, snapshot, why) {
     intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
-    own = samplesOf(cat.slabs);
-    samples = [...own, ...samplesOf(others)];
+    slabs = cat.slabs;
+    own = samplesOf(slabs);
+    joinLists();
     const o = filterOptions(own);
     fillFilters();
     intro.textContent = `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);

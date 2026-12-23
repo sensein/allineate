@@ -311,7 +311,7 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     return VolumeRef(shape=tuple(int(s) for s in stop - start), voxel_size_um=tuple(float(x) for x in vs),
                      origin_um=tuple(float(x) for x in origin), dandiset=ref.dandiset, asset=ref.asset,
                      level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None,
-                     pixel_axes=fine.pixel_axes)
+                     orientation=ref.orientation or fine.orientation, pixel_axes=fine.pixel_axes)
 
 
 def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:
