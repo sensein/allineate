@@ -24,6 +24,8 @@ import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
+export { rescaled } from './compare/align.js';
+export { installCompareBar } from './compare/bar.js';
 
 export interface ShownImage {
   info: VolumeInfo;
@@ -706,11 +708,24 @@ export function installOpenData(o: OpenDataOptions) {
       if (k && 'um' in k) {
         [voxel[1], voxel[2]] = k.um;
         from = `Not in the file: ${k.how}.`;
-      } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
+      }
+      const each = k && 'each' in k ? k.each : [];
       const planes = withFacts(
-        r.planes,
+        list.map((_, i): PlaneInfo => {
+          const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
+          return { ...r.planes[i], ...(pixel !== undefined ? { pixel } : {}) };
+        }),
         list.map((i) => said.get(i.id)),
       );
+      const sizes = voxel[2] === null && list.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
+      if (sizes.length) {
+        const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)].map((v) => +v.toPrecision(3));
+        const few =
+          sizes.length < list.length
+            ? `${sizes.length} of the ${list.length} images give their pixel size`
+            : 'The images have their own pixel sizes';
+        from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
+      }
       const info = describe(im.info, { voxel, planes });
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = 'thickness' in r ? r.thickness : undefined;
@@ -770,10 +785,15 @@ export function installOpenData(o: OpenDataOptions) {
     const open = h('button', { type: 'submit', id: 'od-ok', className: 'od-primary' });
     const label = () => {
       const known_ = positive(px.value) !== null;
-      open.textContent = known.again ? 'Use this' : known_ ? 'Open' : 'Open in pixels';
+      const own = info.planes?.some((p) => p.pixel !== undefined);
+      open.textContent = known.again ? 'Use this' : known_ || own ? 'Open' : 'Open in pixels';
       state.textContent = known_
-        ? ''
-        : 'Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.';
+        ? own
+          ? 'This replaces the size of each image.'
+          : ''
+        : own
+          ? 'Lengths in label files count pixels, because the images differ. The project file holds the size of each.'
+          : 'Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.';
     };
     const state = h('p', { className: 'od-note', id: 'od-pxstate' });
     px.oninput = label;

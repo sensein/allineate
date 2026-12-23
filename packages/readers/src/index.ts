@@ -42,8 +42,8 @@ export class ImageHandle {
   window(z: number): Promise<[number, number][]> {
     return this.reader.call({ op: 'window', image: this.image, z });
   }
-  /** the plane on screen: it is decoded first */
-  look(z: number): void {
+  /** the planes on screen, or soon, in the order they matter: they are decoded first */
+  look(z: number[]): void {
     void this.reader.call({ op: 'look', image: this.image, z }).catch(() => {});
   }
   close(): void {
@@ -149,7 +149,9 @@ export class FileVolumes {
   private readonly failed = new Map<string, string>();
   /** why the last read of a plane failed; `lasting`: the file is the reason, not the network */
   private readonly badPlanes = new Map<string, Map<number, { why: string; lasting: boolean }>>();
-  private readonly looked = new Map<string, number>();
+  private readonly looked = new Map<string, number[]>();
+  /** when the first part of a plane was asked for, and whether one has come */
+  private readonly first = new Map<string, { at: number; come: boolean }>();
   constructor(
     private readonly reader: Reader,
     /** the image with this id, if the person has opened it */
@@ -177,14 +179,19 @@ export class FileVolumes {
     }
     return p;
   }
-  /** the plane of an image that is on screen: it is read before its neighbors */
-  look(id: string, z: number): void {
-    if (this.looked.get(id) === z) return;
+  /** the planes of an image that are on screen, or soon, in the order they matter: they are read before their neighbors */
+  look(id: string, z: number[]): void {
+    if (this.looked.get(id)?.join() === z.join()) return;
     this.looked.set(id, z);
     void this.open.get(id)?.then(
       (h) => this.looked.get(id) === z && h.look(z),
       () => {},
     );
+  }
+  /** a plane is read for the first time, and no part of it has come for a moment */
+  loading(id: string, z: number): boolean {
+    const f = this.first.get(`${id}/${z}`);
+    return !!f && !f.come && Date.now() - f.at > 300;
   }
   /** why a plane cannot be shown (`lasting`: and will not be, because of its file); null when nothing is known against it */
   problem(id: string, z: number): { why: string; lasting: boolean } | null {
@@ -202,12 +209,17 @@ export class FileVolumes {
       chunk: async (scale, box) => {
         const why = this.failed.get(id);
         if (why) throw new ReadError(why);
+        const key = `${id}/${box[4]}`;
+        const first = this.first.get(key) ?? { at: Date.now(), come: false };
+        this.first.set(key, first);
         const h = await this.handle(id);
         try {
           const v = await h.read(Number(scale.key), box);
+          first.come = true;
           this.badPlanes.get(id)?.delete(box[4]);
           return v;
         } catch (e) {
+          if (!first.come) this.first.delete(key);
           const bad = this.badPlanes.get(id) ?? new Map<number, { why: string; lasting: boolean }>();
           this.badPlanes.set(id, bad.set(box[4], { why: (e as Error).message, lasting: e instanceof ReadError }));
           if ((await this.open.get(id)?.catch(() => null)) !== h) this.failed.set(id, (e as Error).message); // the worker was ended

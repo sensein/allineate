@@ -2384,15 +2384,16 @@ async function installModes(o) {
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null) setLayout(v, plan.layout);
+    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
     setUiVisibility(v, plan.ui);
+    shell.modeViews?.(session.mode);
   }
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
     if (from === "compare" && to !== "compare") unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" ? compareNow() : "xy");
+    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" && !shell.ownsLayout ? compareNow() : "xy");
     session = plan.session;
     applyViewer(plan);
     render2();
@@ -2979,7 +2980,7 @@ async function installModes(o) {
       parkedHidden.clear();
       presetShown.clear();
       parked = [];
-      applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" ? compareNow() : "xy"));
+      applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy"));
       if (session.mode === "annotate") enterAnnotate();
       if (session.mode === "review") enterReview();
       if (session.mode === "compare") renderPickers(true);
@@ -2994,7 +2995,7 @@ async function installModes(o) {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === "compare" && tick % 2 === 0) {
+    if (session.mode === "compare" && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();
       renderPresets();
     }
