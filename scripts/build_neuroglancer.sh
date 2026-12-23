@@ -21,6 +21,9 @@
 # The build also stops if the patched code does not give the same bytes as the unpatched code or makes code from strings
 # when run (scripts/neuroglancer/no_eval_test.mjs), or if a built chunk still uses Function or eval outside the known
 # fallbacks (scripts/check_ng_eval.mjs).
+# For the weekly test against the newest commit (.github/workflows/upstream.yml): NG_STAGE_FILE names a file that holds the
+# step that runs now, so after a failure the one that failed; NG_SKIP_PATCHES names patches to leave out (space between), to
+# try an upstream pull request that does the same.
 set -euo pipefail
 NG_COMMIT="${NG_COMMIT:-547848ac653071f5b0d4600d18d6117bb1eb0967}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; SRC="${NG_SRC:-$ROOT/build/ng-src}"; OUT="${NG_DIST:-$ROOT/build/ng-dist}"
@@ -28,8 +31,10 @@ REMOTE="${NG_REMOTE:-https://github.com/google/neuroglancer}"
 ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"; PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"
 JXL_PATCH="$ROOT/scripts/neuroglancer/zarr3-jpegxl.patch"; DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"
 die() { echo "build_neuroglancer: $*" >&2; exit 1; }
+stage() { [ -z "${NG_STAGE_FILE:-}" ] || printf '%s\n' "$1" >"$NG_STAGE_FILE"; }   # the step that runs now
 
 # 1. the pinned commit, checked out over whatever an earlier run left, and verified
+stage fetch
 [[ "$NG_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "NG_COMMIT must be a full 40-character commit SHA, not '$NG_COMMIT'"
 if [ ! -d "$SRC/.git" ]; then git init -q "$SRC" && git -C "$SRC" remote add origin "$REMOTE"; fi
 git -C "$SRC" fetch -q --depth 1 origin "$NG_COMMIT" 2>/dev/null || git -C "$SRC" fetch -q origin
@@ -43,26 +48,26 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "commit=$head" >> "$GITHUB_OUTPUT"; fi
 if [ "${1:-}" = "--fetch-only" ]; then exit 0; fi
 
 # 2. the source patches, the install without install scripts, the patch to the installed numcodecs
-if ! git -C "$SRC" apply --check "$ANNOTATION_PATCH"; then
-  echo "build_neuroglancer: scripts/neuroglancer/annotation-to-json.patch does not apply to $head; update it with the pin" >&2; exit 1
-fi
-git -C "$SRC" apply "$ANNOTATION_PATCH"
-if ! git -C "$SRC" apply --check "$PATCH"; then
-  echo "build_neuroglancer: scripts/neuroglancer/no-eval.patch does not apply to $head; update it with the pin" >&2; exit 1
-fi
-git -C "$SRC" apply "$PATCH"
-if ! git -C "$SRC" apply --check "$JXL_PATCH"; then
-  echo "build_neuroglancer: scripts/neuroglancer/zarr3-jpegxl.patch does not apply to $head; update it with the pin" >&2; exit 1
-fi
-git -C "$SRC" apply "$JXL_PATCH"
+apply_patch() {   # $1 the patch, $2 what it belongs to (said when it does not apply)
+  local name; name="$(basename "$1")"
+  if [[ " ${NG_SKIP_PATCHES:-} " == *" $name "* ]]; then echo "left out: $name (NG_SKIP_PATCHES)"; return; fi
+  stage "patch $name"
+  git -C "$SRC" apply --check "$1" || die "scripts/neuroglancer/$name does not apply to $2; update it with the pin"
+  git -C "$SRC" apply "$1"
+}
+apply_patch "$ANNOTATION_PATCH" "$head"
+apply_patch "$PATCH" "$head"
+apply_patch "$JXL_PATCH" "$head"
+stage install
 (cd "$SRC" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
-if ! git -C "$SRC" apply --check "$DEPS_PATCH"; then
-  echo "build_neuroglancer: scripts/neuroglancer/numcodecs-no-eval.patch does not apply to $head's numcodecs; update it" >&2; exit 1
-fi
-git -C "$SRC" apply "$DEPS_PATCH"
+apply_patch "$DEPS_PATCH" "$head's numcodecs"
 
 # 3. the patched code against the unpatched code, the build, and its chunks
+stage "byte checks"
 node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"
+stage build
 (cd "$SRC" && npm run build -- --output "$OUT")
+stage "code from strings"
 node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"
-echo "built neuroglancer $head with annotation-to-json.patch, no-eval.patch, zarr3-jpegxl.patch and numcodecs-no-eval.patch -> $OUT"
+stage "done"
+echo "built neuroglancer $head with the patches in scripts/neuroglancer/${NG_SKIP_PATCHES:+ but $NG_SKIP_PATCHES} -> $OUT"
