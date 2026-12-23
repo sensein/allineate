@@ -13,8 +13,10 @@ is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
+- **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
+  a link to a view skips it.
 - **Modes.** The page is laid out in five modes around our own Neuroglancer build (pinned commit), switched from the top
-  bar without reloading the viewer: **Explore** (the default) browses DANDI 000108 sample by sample and opens one with
+  bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels; **Annotate** holds the tracing and shape tools and the regions list; **Compare** puts two sets
   of layers side by side; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
   control, Python on the view and the layer list. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).

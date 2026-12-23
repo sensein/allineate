@@ -459,7 +459,7 @@ def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     in demo/test/slurm-only.txt nor a node-only check of the js job."""
     jobs = _jobs()
     shards = _shard_job()["strategy"]["matrix"]["shard"]
-    assert shards == list(range(1, len(shards) + 1)) and 4 <= len(shards) <= 6, shards
+    assert shards == list(range(1, len(shards) + 1)) and 4 <= len(shards) <= 8, shards
     assert _shard_job()["strategy"]["fail-fast"] is False
     seen = {}
     for job_id, job in jobs.items():
@@ -484,7 +484,7 @@ def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     assert sorted(in_shards) == sorted(every - slurm - js_only), set(in_shards) ^ (every - slurm - js_only)
     assert per_shard[shards[0]][0] == "smoke", "smoke runs first in shard 1"
     longest = [k for k, v in per_shard.items() if "runtime" in v]
-    assert per_shard[longest[0]] == ["runtime"], "the segmentation runtime test (~6 min) has a shard of its own"
+    assert per_shard[longest[0]] == ["runtime"], "the segmentation runtime test (~14 min) has a shard of its own"
 
 
 def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
