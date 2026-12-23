@@ -1143,7 +1143,8 @@ function buildExplore(d) {
   const fText = h("input", {
     type: "search",
     id: "hw-ex-text",
-    placeholder: "sample id",
+    placeholder: "Find a sample",
+    "aria-label": "Find a sample by its number or subject",
     autocomplete: "off",
     spellcheck: false,
     maxLength: 64,
@@ -1173,6 +1174,7 @@ function buildExplore(d) {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k] ?? k).join(", then ");
   const count = h("p", { className: "note", id: "hw-ex-count" });
   const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
   const list2 = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
@@ -1187,46 +1189,41 @@ function buildExplore(d) {
     },
     "Show all controls"
   );
+  const chosenText = h("span", { id: "hw-ex-active" });
+  const filterButton = h(
+    "button",
+    { type: "button", id: "hw-ex-filter", "aria-expanded": "false", "aria-controls": "hw-ex-filters", onclick: () => openFilters() },
+    "Filter"
+  );
+  const filterPanel = h(
+    "div",
+    { id: "hw-ex-filters", hidden: true },
+    h("div", { className: "hw-ex-filters" }, fSet.wrap, fSub.wrap, fStain.wrap, fRegion.wrap, group1.wrap, group2.wrap, order.wrap),
+    orderNote
+  );
+  function openFilters() {
+    filterPanel.hidden = !filterPanel.hidden;
+    filterButton.setAttribute("aria-expanded", String(!filterPanel.hidden));
+  }
   const browse = h(
     "div",
     { className: "hw-panel", id: "hw-explore", dataset: { for: "explore", area: "left", explore: "browse" } },
     title,
     about,
     intro,
-    h(
-      "div",
-      { className: "hw-ex-filters" },
-      fSet.wrap,
-      fSub.wrap,
-      fStain.wrap,
-      fRegion.wrap,
-      h("label", { className: "hw-ex-filter" }, h("span", {}, "Search"), fText),
-      group1.wrap,
-      group2.wrap,
-      order.wrap
-    ),
-    orderNote,
-    h("div", { className: "hw-ex-bar" }, count, clear, allControls),
+    h("div", { className: "hw-ex-top" }, fText, filterButton),
+    filterPanel,
+    h("div", { className: "hw-ex-bar" }, count, chosenText, clear, allControls),
     none,
     list2
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
-  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" }, chans);
   const vImages = h("div", { id: "hw-ex-images", className: "hw-ex-stains", role: "group", "aria-label": "images of this sample" });
   const vNote = h("p", { id: "hw-ex-note", className: "note hw-ex-warn" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
-  const chanHead = h(
-    "div",
-    {},
-    h("h4", {}, "Channels"),
-    h(
-      "p",
-      { className: "note" },
-      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
-    )
-  );
   const sideHead = h("h4", {}, "From the sidecar");
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -1246,8 +1243,6 @@ function buildExplore(d) {
     vTitle,
     vImages,
     vNote,
-    chanHead,
-    chans,
     chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
@@ -1365,11 +1360,42 @@ function buildExplore(d) {
     );
     const side = h("p", { className: "hw-ex-side note" });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const warn = broken ? h(
-      "p",
-      { className: "note hw-ex-warn" },
-      `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`
-    ) : null;
+    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const more = h(
+      "div",
+      { className: "hw-ex-more", hidden: true },
+      meta,
+      side,
+      broken ? h("p", { className: "note hw-ex-warn" }, lost) : null,
+      notesOf(s) ? h("p", { className: "note hw-ex-warn" }, notesOf(s)) : null,
+      canOpen(primary) ? null : h(
+        "p",
+        { className: "hw-ex-out" },
+        elsewhere(entry, "Opens in Neuroglancer ↗"),
+        entry && "neuroglancer" in entry.open && entry.open.why ? ` ${entry.open.why}` : ""
+      )
+    );
+    const sayFile = () => void sidecar(primary.sidecar).then((j) => {
+      const rows2 = sidecarRows(j).filter(([k]) => ["Fixation", "Embedding", "Microscope", "Pathology"].includes(k));
+      side.textContent = rows2.map(([k, v]) => `${k}: ${v}`).join(" · ");
+      li.dataset.sidecar = j ? "yes" : "no";
+    });
+    const details = h(
+      "button",
+      {
+        type: "button",
+        className: "hw-ex-details",
+        title: "Details",
+        "aria-label": `Details of ${nameOf(s)}`,
+        "aria-expanded": "false",
+        onclick: () => {
+          more.hidden = !more.hidden;
+          details.setAttribute("aria-expanded", String(!more.hidden));
+          if (!more.hidden && !entry) sayFile();
+        }
+      },
+      "▾"
+    );
     const li = h(
       "li",
       { className: "hw-ex-card", dataset: { key: s.key, set: s.dataset, sub: s.sub, sample: s.sample, stain: primary.stain } },
@@ -1379,23 +1405,26 @@ function buildExplore(d) {
       h(
         "div",
         { className: "hw-ex-body" },
-        h("b", { className: "hw-ex-name" }, nameOf(s)),
-        stains,
-        meta,
-        side,
-        warn,
-        notesOf(s) && h("p", { className: "note hw-ex-warn" }, notesOf(s)),
-        canOpen(primary) ? h(
-          "button",
-          { type: "button", className: "hw-ex-open primary", onclick: () => void openNow(s, primary) },
-          primary.stain ? `Open (${primary.stain})` : "Open"
-        ) : h(
-          "p",
-          { className: "hw-ex-out" },
-          elsewhere(entry, "Opens in Neuroglancer ↗"),
-          entry && "neuroglancer" in entry.open && entry.open.why ? ` ${entry.open.why}` : ""
-        )
-      )
+        h(
+          "div",
+          { className: "hw-ex-line" },
+          canOpen(primary) ? h(
+            "button",
+            {
+              type: "button",
+              className: "hw-ex-name hw-ex-open",
+              title: primary.stain ? `Open with ${primary.stain}` : "Open",
+              onclick: () => void openNow(s, primary)
+            },
+            nameOf(s)
+          ) : h("b", { className: "hw-ex-name" }, nameOf(s)),
+          broken ? h("span", { className: "hw-ex-mark", title: lost }, "incomplete") : null,
+          notesOf(s) ? h("span", { className: "hw-ex-mark", title: notesOf(s) }, "note") : null
+        ),
+        stains
+      ),
+      details,
+      more
     );
     li.hwLoad = () => {
       if (entry) {
@@ -1408,11 +1437,6 @@ function buildExplore(d) {
         img.replaceChildren(h("img", { src: new URL(entry.thumb, collectionsUrl).href, alt: "", onerror: nothing }));
         return;
       }
-      void sidecar(primary.sidecar).then((j) => {
-        const rows2 = sidecarRows(j).filter(([k]) => ["Fixation", "Embedding", "Microscope", "Pathology"].includes(k));
-        side.textContent = rows2.map(([k, v]) => `${k}: ${v}`).join(" · ");
-        li.dataset.sidecar = j ? "yes" : "no";
-      });
       void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = "no preview";
@@ -1465,6 +1489,9 @@ function buildExplore(d) {
     sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
+    const { dataset: set, sub, stain: st, region: reg } = filters;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`].filter(Boolean).join(" · ");
+    chosenText.title = chosenText.textContent;
     clear.disabled = !Object.keys(filters).length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
@@ -1749,7 +1776,7 @@ function buildExplore(d) {
     ];
     vMeta.replaceChildren(...rows2.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chanHead.hidden = chans.hidden = !!primary.entry;
+    chans.hidden = !!primary.entry;
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
     void sidecar(primary.sidecar).then((j) => {
@@ -1794,7 +1821,7 @@ function buildExplore(d) {
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chanHead.hidden = chans.hidden = false;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1815,6 +1842,8 @@ function buildExplore(d) {
     const o = filterOptions(own);
     fillFilters();
     intro.textContent = `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
+    if (why) about.after(intro);
+    else filterPanel.append(intro);
     renderList();
     list_();
   }
@@ -1871,6 +1900,7 @@ function buildExplore(d) {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
@@ -5958,6 +5988,8 @@ async function installModes(o) {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
+    if (slot === explore.chanSlot) chan.querySelector(":scope > summary")?.after(explore.ticks);
+    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
   function render2() {
@@ -6110,6 +6142,7 @@ async function installModes(o) {
     updatePlane();
   }
   function leaveAnnotate() {
+    coarseBox.hidden = true;
     setControl("trace-on", false);
     if (blindHidden.length) {
       const v = viewer();

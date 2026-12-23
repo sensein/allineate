@@ -21,7 +21,7 @@ const step = async (d) => { await p.click(`#hw-planenav button[title="${d > 0 ? 
 const meta = () => p.$$eval('#regions-list .region-meta', (l) => l.map((e) => e.textContent)), listed = (n) => until((k) => document.querySelectorAll('#regions-list li').length === k, n, 10000);
 
 // ---- zoomed out: the warning, before anything is drawn
-await until(() => !document.getElementById('hw-coarse').hidden, null, 15000); let said = await p.textContent('#hw-coarse'); const wide = await T('t.thickness("z")');
+await until(() => !document.getElementById('hw-coarse').hidden, null, 15000); let said = await p.textContent('#hw-coarse'); await p.evaluate(() => window.__modes.setMode('explore')); await sleep(1500); check('the note about drawing stays in Annotate', await p.isHidden('#hw-coarse')); await p.evaluate(() => window.__modes.setMode('annotate')); check('and is there again on return', await until(() => !document.getElementById('hw-coarse').hidden, null, 15000)); const wide = await T('t.thickness("z")');
 check('zoomed out, the page says before the first shape how many planes it fills', /Zoom in before you draw/.test(said) && /fills \d+ planes of the image \(0\.\d+ mm\)/.test(said), said); await p.screenshot({ path: path.join(SHOTS, 'annotate_coarse.png') });
 await freehand(-150, -60); await shapes(1); await listed(1); await sleep(900); said = await p.textContent('#hw-coarse'); const thick = await p.evaluate(() => window.__shell.hook().trace.info().grid.level);
 check('after a shape at that zoom, it says how to get finer planes', /Each of your shapes fills \d+ planes/.test(said) && /clear the labels, zoom in/.test(said), said);

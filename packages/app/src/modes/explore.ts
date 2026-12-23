@@ -1,7 +1,8 @@
 // Explore mode (issue #150): a browser for DANDI 000108. The list (subjects, samples, stains, key metadata, a thumbnail
 // each) is listed live from the DANDI API (paged and bounded, no credentials or referrer, checked in catalog.ts, kept for
-// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's sidecar and its
-// zarr metadata are fetched from DANDI's S3 bucket when its card scrolls into view, and kept for the browser session
+// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's zarr
+// metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
+// both are kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
 // coarsest pyramid level, its middle plane, rendered here.
 // Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
@@ -107,8 +108,10 @@ export type ExploreState = 'browse' | 'view';
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
-  /** where the viewing layout holds the channel manager (#18), below the channel boxes; the page moves it in */
+  /** where the viewing layout holds the channel manager (#18); the page moves it in */
   chanSlot: HTMLElement;
+  /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
+  ticks: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -378,7 +381,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const fText = h('input', {
     type: 'search',
     id: 'hw-ex-text',
-    placeholder: 'sample id',
+    placeholder: 'Find a sample',
+    'aria-label': 'Find a sample by its number or subject',
     autocomplete: 'off',
     spellcheck: false,
     maxLength: 64,
@@ -408,6 +412,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k as keyof typeof GROUP_TEXT] ?? k).join(', then ');
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
   const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
@@ -422,26 +427,32 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     },
     'Show all controls',
   );
+  // the choices behind one button; what is chosen stays in words beside the count
+  const chosenText = h('span', { id: 'hw-ex-active' });
+  const filterButton = h(
+    'button',
+    { type: 'button', id: 'hw-ex-filter', 'aria-expanded': 'false', 'aria-controls': 'hw-ex-filters', onclick: () => openFilters() },
+    'Filter',
+  );
+  const filterPanel = h(
+    'div',
+    { id: 'hw-ex-filters', hidden: true },
+    h('div', { className: 'hw-ex-filters' }, fSet.wrap, fSub.wrap, fStain.wrap, fRegion.wrap, group1.wrap, group2.wrap, order.wrap),
+    orderNote,
+  );
+  function openFilters() {
+    filterPanel.hidden = !filterPanel.hidden;
+    filterButton.setAttribute('aria-expanded', String(!filterPanel.hidden));
+  }
   const browse = h(
     'div',
     { className: 'hw-panel', id: 'hw-explore', dataset: { for: 'explore', area: 'left', explore: 'browse' } },
     title,
     about,
     intro,
-    h(
-      'div',
-      { className: 'hw-ex-filters' },
-      fSet.wrap,
-      fSub.wrap,
-      fStain.wrap,
-      fRegion.wrap,
-      h('label', { className: 'hw-ex-filter' }, h('span', {}, 'Search'), fText),
-      group1.wrap,
-      group2.wrap,
-      order.wrap,
-    ),
-    orderNote,
-    h('div', { className: 'hw-ex-bar' }, count, clear, allControls),
+    h('div', { className: 'hw-ex-top' }, fText, filterButton),
+    filterPanel,
+    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear, allControls),
     none,
     list,
   );
@@ -450,20 +461,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
   const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
   const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
-  const chanHead = h(
-    'div',
-    {},
-    h('h4', {}, 'Channels'),
-    h(
-      'p',
-      { className: 'note' },
-      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
-    ),
-  );
   const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
@@ -483,8 +484,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     vTitle,
     vImages,
     vNote,
-    chanHead,
-    chans,
     chanSlot,
     h('h4', {}, 'Sample'),
     vMeta,
@@ -629,13 +628,46 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     );
     const side = h('p', { className: 'hw-ex-side note' });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const warn = broken
-      ? h(
-          'p',
-          { className: 'note hw-ex-warn' },
-          `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`,
-        )
-      : null;
+    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const more = h(
+      'div',
+      { className: 'hw-ex-more', hidden: true },
+      meta,
+      side,
+      broken ? h('p', { className: 'note hw-ex-warn' }, lost) : null,
+      notesOf(s) ? h('p', { className: 'note hw-ex-warn' }, notesOf(s)) : null,
+      canOpen(primary)
+        ? null
+        : h(
+            'p',
+            { className: 'hw-ex-out' },
+            elsewhere(entry, 'Opens in Neuroglancer ↗'),
+            entry && 'neuroglancer' in entry.open && entry.open.why ? ` ${entry.open.why}` : '',
+          ),
+    );
+    /** a few fields of the sidecar, read when one asks for the details */
+    const sayFile = () =>
+      void sidecar(primary.sidecar).then((j) => {
+        const rows = sidecarRows(j).filter(([k]) => ['Fixation', 'Embedding', 'Microscope', 'Pathology'].includes(k));
+        side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(' · ');
+        li.dataset.sidecar = j ? 'yes' : 'no';
+      });
+    const details = h(
+      'button',
+      {
+        type: 'button',
+        className: 'hw-ex-details',
+        title: 'Details',
+        'aria-label': `Details of ${nameOf(s)}`,
+        'aria-expanded': 'false',
+        onclick: () => {
+          more.hidden = !more.hidden;
+          details.setAttribute('aria-expanded', String(!more.hidden));
+          if (!more.hidden && !entry) sayFile();
+        },
+      },
+      '▾',
+    );
     const li = h(
       'li',
       { className: 'hw-ex-card', dataset: { key: s.key, set: s.dataset, sub: s.sub, sample: s.sample, stain: primary.stain } },
@@ -645,25 +677,28 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       h(
         'div',
         { className: 'hw-ex-body' },
-        h('b', { className: 'hw-ex-name' }, nameOf(s)),
+        h(
+          'div',
+          { className: 'hw-ex-line' },
+          canOpen(primary)
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hw-ex-name hw-ex-open',
+                  title: primary.stain ? `Open with ${primary.stain}` : 'Open',
+                  onclick: () => void openNow(s, primary),
+                },
+                nameOf(s),
+              )
+            : h('b', { className: 'hw-ex-name' }, nameOf(s)),
+          broken ? h('span', { className: 'hw-ex-mark', title: lost }, 'incomplete') : null,
+          notesOf(s) ? h('span', { className: 'hw-ex-mark', title: notesOf(s) }, 'note') : null,
+        ),
         stains,
-        meta,
-        side,
-        warn,
-        notesOf(s) && h('p', { className: 'note hw-ex-warn' }, notesOf(s)),
-        canOpen(primary)
-          ? h(
-              'button',
-              { type: 'button', className: 'hw-ex-open primary', onclick: () => void openNow(s, primary) },
-              primary.stain ? `Open (${primary.stain})` : 'Open',
-            )
-          : h(
-              'p',
-              { className: 'hw-ex-out' },
-              elsewhere(entry, 'Opens in Neuroglancer ↗'),
-              entry && 'neuroglancer' in entry.open && entry.open.why ? ` ${entry.open.why}` : '',
-            ),
       ),
+      details,
+      more,
     ) as HTMLLIElement & { hwLoad?: () => void };
     li.hwLoad = () => {
       if (entry) {
@@ -676,11 +711,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         img.replaceChildren(h('img', { src: new URL(entry.thumb, collectionsUrl).href, alt: '', onerror: nothing }));
         return;
       }
-      void sidecar(primary.sidecar).then((j) => {
-        const rows = sidecarRows(j).filter(([k]) => ['Fixation', 'Embedding', 'Microscope', 'Pathology'].includes(k));
-        side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(' · ');
-        li.dataset.sidecar = j ? 'yes' : 'no';
-      });
       void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = 'no preview';
@@ -751,6 +781,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
+    const { dataset: set, sub, stain: st, region: reg } = filters;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`]
+      .filter(Boolean)
+      .join(' · ');
+    chosenText.title = chosenText.textContent;
     clear.disabled = !Object.keys(filters).length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
@@ -1088,7 +1123,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ];
     vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
-    chanHead.hidden = chans.hidden = !!primary.entry; // one image, one layer
+    chans.hidden = !!primary.entry; // one image, one layer
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h('dd', { className: 'note' }, 'Loading…'));
     void sidecar(primary.sidecar).then((j) => {
@@ -1134,7 +1169,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       vSide.replaceChildren();
       vImages.replaceChildren();
       vNote.hidden = true;
-      chanHead.hidden = chans.hidden = false;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1166,6 +1201,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         : why === ''
           ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
           : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
+    // where the list is from stands with the filters; that DANDI did not answer stays in sight
+    if (why) about.after(intro);
+    else filterPanel.append(intro);
     renderList();
     list_();
   }
@@ -1225,6 +1263,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },

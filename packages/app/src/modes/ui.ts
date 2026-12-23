@@ -1121,6 +1121,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!chan || !slot || chanMode === session.mode) return;
     chanMode = session.mode;
     slot.append(chan);
+    // one section "Channels": in Explore the ticks of the stains are its first lines
+    if (slot === explore.chanSlot) chan.querySelector(':scope > summary')?.after(explore.ticks);
+    else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
 
@@ -1284,6 +1287,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     updatePlane();
   }
   function leaveAnnotate() {
+    coarseBox.hidden = true; // about drawing; checkThickness shows it again on return
     setControl('trace-on', false);
     if (blindHidden.length) {
       const v = viewer();
