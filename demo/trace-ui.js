@@ -167,11 +167,26 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // What the last export or project file holds: the labels as they were at `rev` of `store`. Labels a link redrew and a file just
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
-  let saved = mark(), filling = 0;                                               // filling: shapes drawn to the end whose fill is being made (the first one loads Python)
+  let saved = mark();
+  // Shapes drawn to the end whose fill is being made (the first one loads Python): on the image and in the list already, and work that would
+  // be lost. work: these, edits and a link's outlines, as promises; whoever writes the labels somewhere waits for them (settled).
+  const making = [], work = new Set(), waits = new Set(); let refills = 0;
+  /** every wait that is going on hears what was not made: a shape, or a change of one */
+  const failed = (what, why) => { for (const w of waits) w.push(`the last ${what} was not kept: ${why}`); };
+  const track = (p) => { work.add(p); const done = () => work.delete(p); p.then(done, done); return p; };
+  /** Until every shape drawn so far is in the labels. Throws when one could not be filled, or is not within `limit` ms: then nothing is written. */
+  async function settled(limit = 120000) {
+    const end = Date.now() + limit, bad = []; waits.add(bad);
+    try { while (work.size) {
+      const left = end - Date.now(); if (left <= 0) throw new Error('the last shape is still being filled. Try again in a moment');
+      let timer; await Promise.race([Promise.allSettled([...work]), new Promise((r) => { timer = setTimeout(r, left); })]); clearTimeout(timer);
+    } } finally { waits.delete(bad); }
+    if (bad.length) throw new Error(`${bad.join('; ')}. Do it again to go on without it`);
+  }
   /** null when nothing would be lost; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
     const changed = store.edits.length > 0 && !(saved.store === store && saved.rev === store.rev);
-    return changed || drawing || filling ? { own: changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0, changed, loaded: changed && hasLoaded(), drawing: !!drawing || filling > 0 } : null;
+    return changed || drawing || making.length || refills ? { own: (changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0) + making.length, changed: changed || refills > 0, loaded: changed && hasLoaded(), drawing: !!drawing } : null;
   }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
@@ -236,7 +251,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = g; }
-    store.add(e); const s = e.shape; if (!redraw) drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]]));
+    if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
+    const s = e.shape; if (!redraw) drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]]));
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
       ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
     if (refresh) refreshLayers();
@@ -257,10 +273,17 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const DRAG_PX = 4, CLICK_PX = 10, CLOSE_PX = 6, DUP_PX = 2;                                   // a press that moves less is a click; a click this close to a polygon's first vertex closes it; one this close to the last vertex adds none
   function overlay(panel, kind) {
     const r = panel.element.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
-    svg.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:10000`;
+    svg.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:10000`; svg.setAttribute('data-trace-draft', '');
     const color = outlineColor({ cls: opt.cls }), sub = opt.mode === 'subtract' && opt.fill && isClosedKind(kind);
     line.setAttribute('fill', !isClosedKind(kind) ? 'none' : sub ? 'rgba(255,60,60,.15)' : color + '26'); line.setAttribute('stroke', sub ? '#ff3c3c' : color); line.setAttribute('stroke-width', '1.5');
     svg.append(line); document.body.append(svg); return { svg, line, r };
+  }
+  /** the outline of a shape that is being filled stays on the image, at its place when the image is moved or zoomed */
+  function follow(d) {
+    if (!d.ov.svg.isConnected) return;
+    const r = d.panel.element.getBoundingClientRect(); Object.assign(d.ov.svg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', display: planeIn(d.panel, d.axis) === d.plane ? '' : 'none' });
+    d.ov.line.setAttribute('points', [...d.pts, ...(isClosedKind(d.kind) ? [d.pts[0]] : [])].map((g) => { const [x, y] = clientOf(d.panel, g); return `${(x - r.left).toFixed(1)},${(y - r.top).toFixed(1)}`; }).join(' '));
+    requestAnimationFrame(() => follow(d));
   }
   const local = (ev) => `${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`;
   const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
@@ -285,8 +308,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
   function finish() {
-    const d = endDrawing();
-    filling++; addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e))).finally(() => { filling--; });
+    const d = drawing; drawing = null; d.hover = null; d.id = shapeId(); d.created = new Date().toISOString(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
+    making.push(d); requestAnimationFrame(() => follow(d));
+    const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)'), 700);
+    track(addShape(d.pts, d.axis, d.spec, { kind: d.kind, meta: { id: d.id, label: d.label, author: d.author, created: d.created } }).then((e) => { if (!e) failed('shape', failWhy); }, (e) => { failed('shape', pyWhy(e)); note('trace error: ' + (e.message || e)); })
+      .finally(() => { clearTimeout(slow); making.splice(making.indexOf(d), 1); d.ov.svg.remove(); }));
   }
   window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
   window.addEventListener('mousedown', (ev) => {
@@ -369,14 +395,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
     return inSlab(panel.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
   }
-  function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
+  function clientOf(panel, g) {                                                  // a global point -> client (CSS pixel) coordinates of this frame, the inverse of pointerGlobal
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
-    const cx = r.left + el.clientLeft + el.clientWidth / 2, cy = r.top + el.clientTop + el.clientHeight / 2;
-    return shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f).map((g) => {
-      const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [cx + dx / sx, cy + dy / sy];
-    });
+    const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [r.left + el.clientLeft + el.clientWidth / 2 + dx / sx, r.top + el.clientTop + el.clientHeight / 2 + dy / sy];
   }
+  const toClient = (panel, s, vertices = s.vertices) => shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f).map((g) => clientOf(panel, g));   // shape vertices
   const toPlane = (panel, axis, x, y) => globalToPlane(pointerGlobal(panel, x, y), axis, dimIdx(), grid.off, grid.f);
   function hitShape(panel, s, p) {
     const pts = toClient(panel, s), v = nearestVertex(pts, p);
@@ -472,7 +496,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
   // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
   // Edits run one at a time, in order.
-  function editShape(id, op) { const run = editing.then(() => applyEdit(id, op)); editing = run.catch(() => {}); return run; }
+  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
   async function applyEdit(id, op) {
     const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);
     if (e.loaded) throw new Error('this shape was loaded from a file and is shown as loaded: its voxels are part of the file\'s label blocks, so it cannot be edited here yet');
@@ -583,7 +607,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`);
     })();
-    rebuilding = { started: Promise.race([startedP, done]), done };
+    rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
     done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
@@ -696,7 +720,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (what === 'undo' && drawing.clicks) takeBack(); else note(`trace: finish the shape first (Enter), or cancel it (Esc), then ${what}`);
       return false;
     }
-    if (filling) { note(`trace: wait until the last shape is filled, then ${what}`); return false; }
+    if (making.length || refills) { note(`trace: wait until the last shape is filled, then ${what}`); return false; }
     const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`); return false; }
     refreshLayers(); note(`trace: ${what}: ${whatChanged(was, store.edits, what)}`); return true;
   }
@@ -723,7 +747,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const [k, text] of bases) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
       if (store.edits.length) saved = { ...saved, rev: -1 }; pinned.clear(); refreshLayers();
     },
-    fillPolylines, exportJson, loadJson, loadFile,
+    fillPolylines: () => track(fillPolylines()), exportJson,
+    /** shapes are still being filled; settled(): until they are not */
+    get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
@@ -734,11 +760,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position
     regions() {
       const pos = core.position(), gi = dimIdx();
-      return store.edits.filter((e) => e.shape).map((e) => {
+      const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
         return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
           color: outlineColor(s), hidden: hidden.has(s.id), here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(e.loaded ? { loaded: true } : {}) };
       });
+      return [...list, ...making.map((d) => ({ id: d.id, kind: d.kind, axis: d.axis, index: null, plane: d.plane, planes: [d.plane, d.plane], drawnHere: true, label: d.label, author: d.author, created: d.created, task: d.spec.task, cls: d.spec.cls, color: outlineColor(d.spec), hidden: false, here: planeIn(d.panel, d.axis) === d.plane, filling: true }))];
     },
     setHidden(id, on) {                                                          // hide or show a shape in this view (outline and fill); not an edit
       if (!store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`);
