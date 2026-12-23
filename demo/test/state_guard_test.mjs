@@ -326,8 +326,12 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   try { f = await hookOf(t); } catch (e) { check('H: the hook starts', false, e.message); }
   if (f) {
     const hits0 = otherHits.length, req0 = t.requests.length;
-    await f.evaluate((h) => { location.hash = h; }, '#!' + encodeURIComponent(JSON.stringify(tampered)));
-    const L = await until(async () => { const x = await layers(f); return x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 30000);
+    // Neuroglancer writes its own state into the address bar a few times a second; here it always does right after the change, before
+    // the page hears of it, and the changed link must still be the one that counts
+    await f.evaluate((h) => { const own = location.hash; location.hash = h; history.replaceState(null, '', own); },
+      '#!' + encodeURIComponent(JSON.stringify(tampered)));
+    // checked and loaded: the page has said so, and the layers are there (the check may first read the volume's description)
+    const L = await until(async () => { const x = await layers(f); return (await events(f)).some((m) => /^the link changed/.test(m)) && x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 90000);
     await sleep(5000);
     const L2 = await layers(f), names = L2.map((l) => l.name), notes = L2.find((l) => l.name === 'notes'), ev = await events(f);
     const foreign = [...t.requests.slice(req0), ...t.refusedOther].filter((u) => /foreign\.example/.test(u)), hits = otherHits.length - hits0;
