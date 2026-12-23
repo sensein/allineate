@@ -135,9 +135,13 @@ check('the list is the live DANDI API listing (paged), and says so; a listed sla
 check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')) && await visible('#hw-ex-all'));
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
+// one short row per sample; the choices are behind one button (#306)
+const rowH = await page.$$eval('#hw-ex-list > li:not(:has(.hw-ex-gap))', (l) => Math.max(...l.slice(0, 30).map((e) => e.getBoundingClientRect().height)));
+check('one short row per sample, and the choices behind one button', rowH > 40 && rowH <= 60 && !(await visible('#hw-ex-stain')) && !(await visible('#hw-ex-clear')) && await visible('#hw-ex-text'), `${rowH} px`);
+await page.click('#hw-ex-filter'); check('Filter opens them', await visible('#hw-ex-stain') && await visible('#hw-ex-order') && (await page.getAttribute('#hw-ex-filter', 'aria-expanded')) === 'true');
 
 // 2. sidecars (stubbed) and thumbnails (from the synthetic zarrs): fetched for the cards in view, once per session
-check('a card shows its sidecar metadata (fetched from DANDI S3; stubbed), as text', await until(() => { const l = document.querySelector('#hw-ex-list li[data-sidecar="yes"]'); return !!l && /Fixation: PFA \(stubbed sidecar\)/.test(l.textContent) && /Pathology: <b>none<\/b>/.test(l.textContent) && !l.querySelector('b b'); }, null, 30000));
+check('a sidecar is read when one asks for the details, not before', blobHits.size === 0, `${blobHits.size}`); await page.click('#hw-ex-list li .hw-ex-details'); check('the details show the metadata of the sidecar (fetched from DANDI S3; stubbed), as text', await until(() => { const l = document.querySelector('#hw-ex-list li[data-sidecar="yes"]'); return !!l && /Fixation: PFA \(stubbed sidecar\)/.test(l.textContent) && /Pathology: <b>none<\/b>/.test(l.textContent) && !l.querySelector('b b'); }, null, 30000));
 const thumbOk = await until(() => !!document.querySelector('#hw-ex-list li[data-thumb="yes"] .hw-ex-thumb img[src^="data:image/jpeg"]'), null, 180000);
 check('a thumbnail is rendered from the coarsest pyramid level', thumbOk, await page.evaluate(() => [...document.querySelectorAll('#hw-ex-list li')].slice(0, 4).map((l) => l.dataset.thumb || '-').join(',')));
 
@@ -148,7 +152,7 @@ check('the stain filter narrows the list to samples with that stain', cs.length 
 await pick('#hw-ex-sub', 'mEhm');
 cs = await cards();
 check('the subject filter narrows it further', cs.length === expect((s) => s.stains.includes('ABETA') && s.sub === 'mEhm') && cs.length > 0 && cs.every((c) => c.sub === 'mEhm'), `${cs.length}`);
-check('the count line follows the filters', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples`);
+check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA', await page.textContent('#hw-ex-active'));
 await page.click('#hw-ex-clear');
 await pick('#hw-ex-region', '(not stated)');
 cs = await cards();

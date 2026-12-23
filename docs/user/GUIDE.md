@@ -53,16 +53,15 @@ API does not answer, the app uses a stored copy of the list and says so.
 
 ![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
 
-1. Narrow the list with **Dataset** (when there are several), **Subject**, **Stain**, **Region** or **Search** (a sample id). The line under the filters counts
-   what is left. **Clear filters** shows everything again.
-2. **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
+1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
+   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear filters** shows everything again.
+2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
-3. Each card shows a thumbnail, the stains of the sample, the number of strips, the voxel size, the size on DANDI, the
-   region, the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding,
-   microscope).
-4. Click **Open** to load the sample with the stain shown on the button. Click a stain's name on the card to open the
-   sample with that stain as the main channel.
+3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
+   have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
+   the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
+4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.
 
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
 the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the

@@ -56,7 +56,7 @@ check('Neuroglancer shows the image', await imageUp(frame));
 check('the page opens in Explore with the top bar and five modes', (await mode()) === 'explore'
   && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Compare,Review,Workbench'
   && await visible('#hw-dataline') && await visible('#copy') && !(await visible('aside')));
-check('Explore shows the sample browser (#150); the data, model and display controls are in Workbench', await visible('#hw-explore') && await visible('#hw-ex-stain')
+check('Explore shows the sample browser (#150); the data, model and display controls are in Workbench', await visible('#hw-explore') && await visible('#hw-ex-filter')
   && !(await visible('#stain')) && !(await visible('#model')) && !(await visible('#trace-task')) && !(await visible('#pycode')) && !(await visible('#regions-list')));
 check('About is reachable from the top bar', await visible('#bn-about'));
 check('outside Annotate the regions list is closed, so the shell does not refresh it', await page.evaluate(() => document.getElementById('regionspanel').open === false));
