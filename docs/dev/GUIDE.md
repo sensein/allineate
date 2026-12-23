@@ -148,7 +148,7 @@ job. In short:
 - **python** runs pytest, and **js** runs the checks above plus the node tests (the hierarchical programs on the CPU, the
   watchdog, the registry).
 - **build** builds Neuroglancer at the pinned commit and assembles the site. Then **e2e_shards** runs the Playwright tests
-  against that site in six parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
+  against that site in eight parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
   WebGPU)` sums the shards up. Which test runs in which shard is in [E2E.md](E2E.md#shards).
 - **tree** (on `main` only) runs `scripts/ci_vouch.py`. When the merged tree already passed in full on its pull request,
   the suites are skipped on `main`, and only build and deploy run. That is why a branch is rebased onto `main` right
