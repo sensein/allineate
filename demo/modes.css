@@ -99,7 +99,7 @@ body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; ga
 #hw-side > * { flex:none; } #hw-side h3 { margin:0 0 4px; font-size:12.5px; text-transform:none; letter-spacing:0; color:var(--ink); }
 #hw-side > section + section { padding-top:8px; border-top:1px solid var(--line); }
 #hw-side #regionspanel { flex:1 1 0; min-height:0; display:flex; flex-direction:column; } #regionspanel > * { flex:none; } #hw-side #regions-list { flex:1 1 0; min-height:0; }
-#hw-palette { display:grid; grid-template-columns:1fr 1fr; gap:2px 4px; }
+#hw-palette { display:grid; grid-template-columns:1fr 1fr; gap:2px 4px; } #hw-palette > :last-child:nth-child(odd) { grid-column:1 / -1; }   /* the last one has the free width of its row */
 @media (max-width:1700px) { #hw-rail { column-gap:8px; } .hw-tools + .hw-tools:not(.hw-off) { padding-left:8px; } #hw-rail .hw-tools button { padding:5px 7px; } #hw-stroke kbd, #hw-planenav .note { display:none; } }
 @media (max-width:1300px) {   /* the planes go under the image */
   body.hw-modes[data-hw-mode="annotate"] #app { grid-template-columns:minmax(0,1fr) 280px; grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"rail rail" "main right" "below right"; }
@@ -114,7 +114,7 @@ body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; ga
   body[data-hw-mode="annotate"] #hw-side { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); grid-template-rows:auto minmax(0,1fr); gap:6px 14px; border-left:0; border-top:1px solid var(--line); }
   #hw-side > #hw-back-review { grid-column:1; } #hw-side > :is(#hw-labels, #hw-shape) { grid-column:1; overflow:auto; border-top:0; padding-top:0; } #hw-side > #regionspanel { grid-column:2; grid-row:1 / -1; border-top:0; padding-top:0; }
   #hw-side:has(#hw-shape:not([hidden])) #hw-labels { display:none; }
-  #hw-palette { grid-template-columns:repeat(3, minmax(0,1fr)); } .hw-cls { padding:2px 4px; gap:5px; }
+  #hw-palette { grid-template-columns:repeat(3, minmax(0,1fr)); } #hw-palette > :last-child { grid-column:auto !important; } #hw-palette > :last-child:nth-child(3n+1) { grid-column:1 / -1; } #hw-palette > :last-child:nth-child(3n+2) { grid-column:2 / -1; } .hw-cls { padding:2px 4px; gap:5px; }
 }
 @media (pointer:coarse) {
   :is(#hw-rail, #hw-planenav, #hw-side, #regions-list, .hw-pop) :is(button, select, input[type="search"], input[type="text"]), #hw-rail label.check { min-height:44px; } #hw-rail > .hw-tools button { min-width:44px; } #hw-rail { gap:4px 8px; } .hw-tools + .hw-tools:not(.hw-off) { padding-left:8px; }
