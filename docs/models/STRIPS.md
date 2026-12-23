@@ -1,110 +1,148 @@
 # Where the strips of a slab lie, and how the page joins them
 
-A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`. Table: `demo/joins.json`.
+A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/hwseg/places.py` for Python. Table: `demo/joins.json`.
 
 ## What is wrong with the stated places
 
-We compared each pair of neighboring strips where they overlap: 3-D phase correlation of fine detail, up to 8 blocks of about 0.7 x 0.7 x 1 mm per seam. Held-out samples were not opened. Of 2,858 seams, 2,069 gave a clear answer; most of the others hold little structure.
+We measured two things: how neighboring strips of one image fit together, and how the same strip fits together in two stains. Both by 3-D correlation of fine detail. One set of places was then fitted to all measurements of a slab. Held-out samples were not opened.
 
-| Images from | Acquisitions | Seams measured | More than 10 µm off in depth or along x | What the archive states |
-|---|---|---|---|---|
-| to 11 June 2021 | 3 | 22 | 6 | no step in z or x, and there is nearly none |
-| 12 June to 11 September 2021 | 46 | 1,020 | all | no step in z or x; the images show +28 to +68 µm in z and -29 to -62 µm in x per strip |
-| 15 September to 26 October 2021 | 20 | 459 | 11 % | the step, about +60 µm in z and -68 µm in x |
-| from November 2021 | 71 | 568 | 70 % | a step, which often does not fit |
+| Images from | What the archive states |
+|---|---|
+| to 11 June 2021 | no step in z or x, and there is nearly none |
+| 12 June to 11 September 2021 | no step in z or x; the images show +28 to +68 µm in z and -29 to -62 µm in x per strip. It adds up: the last strip is typically 0.37 mm off |
+| 15 September to 26 October 2021 | mostly right |
+| from November 2021 | a step that often does not fit; the voxel height of YO is 6 to 8 % too large |
 
-- Over all measured seams, 71 % are more than 10 µm off (95 % interval 63 to 79 %, by acquisition).
-- From June to September 2021 the step has the same sign at every seam, so it adds up: the last strip is typically 0.37 mm off in z and 0.38 mm in x.
-- It is a shift. Within a seam it does not change along x, and only a little with depth.
-- **Likely cause.** The stage does not move exactly along the y axis of the strips, but turned by 0.4 to 0.5 degrees. We infer this from the images; the files do not say it. Rounding does not explain it: that would give both signs, and sizes that depend on the position.
-- **How sure.** On pairs that we moved by a known amount, 9 of 10 blocks were right within 4 µm. A second method, written separately, agrees within about 10 µm in 19 of the 21 seams that both could measure.
+- **Likely cause of the step.** The stage does not move exactly along the y axis of the strips, but turned by 0.4 to 0.5 degrees. We infer this from the images; the files do not say it. Rounding does not explain it: that would give both signs, and sizes that depend on the position.
+- **Voxel height.** From November 2021 on, YO is about 7 % taller than NN in the same tissue, also within single strips. That ratio is measured. Which of the two heights is right is inferred from photos of the slabs.
+- **Turned images.** In ten YO images from December 2021 the image is turned by about 0.5 degrees against NN and LEC.
 
-In about one seam in eight, the upper strip is also clearly less sharp than the lower one in the overlap; in one of 25 it is the other way around. The average of both, which the page showed before, mixes that blur in.
+Same tissue in two stains, 2,835 strips in two stains of one slab, difference in z / y / x:
+
+| | Half of them within | 90 % within | More than 40 µm apart |
+|---|---|---|---|
+| as stated | 2 / 4 / 3 µm | 57 / 375 / 62 µm | 738 |
+| on the page | 0 / 0 / 0 µm | 3 / 4 / 3 µm | 51 |
+
+In ten of these pairs the stains are more than 20 µm further apart than stated along one axis. Eight of the ten are in sample 76.
 
 ## What the page does
 
 With **even illumination** switched on, the page also joins the strips:
 
-- **Places.** The middle half of every strip stays where the archive states it. The correction is spread over the quarter on each side, so that both strips show the same tissue at the same place where they meet. Nothing moves by more than half a step: mostly 20 to 34 µm in the images of June to September 2021. Whole voxels are moved, row by row. No value is interpolated.
+- **One set of places for all stains.** The places come from one stain whose stated places are in order. The middle of its strips stays where the archive states it, and the correction is spread between the middles. All other stains follow by their true places. So tissue that belongs together lies together, within a stain and between stains.
+- **The voxel height is part of it.** The places and the voxel height belong together: the page uses the corrected height with the places fitted for it, and never one without the other. It says so for each stain. In depth, voxels are drawn with the size in the file. Stains with a corrected height therefore fit in the middle of the slab, and are up to 0.2 mm apart at its two faces.
 - **The sharper strip.** A cut decides which strip is shown. It lies where the upper strip stops being the sharper one. Within 30 µm of it, the two are mixed.
-- **One brightness.** Both strips are brought to the same mean brightness at the cut. The change fades out over 0.8 mm.
-- **Seams that were not measured.** The usual step of the image is used where it is constant (95 seams). Otherwise the strips stay as stated, with a cut in the overlap, and the page names them. That is so for 181 seams in 69 of the 330 images. The other images have no measured seam; they are not in the table and look as before.
+- **One brightness.** Both strips are brought to the same mean brightness at the cut. The change fades out over 0.8 mm. This is for the eye only.
+- **Whole voxels are moved.** No value is interpolated. Where the places change along y, a row is left out or shown twice.
+- **Strips stated on top of others** come back where they belong. Without the table, the page leaves them out.
+
+Not repaired, and said on the page:
+
+- **Joints that were not measured.** 98 joints use the usual step of the image. 81 joints in 27 images are not known; the page names them.
+- **Turned images.** Their strips cannot meet exactly: about 40 µm remain at each joint.
+- **Images that are not in the table** keep the stated places. The table has 153 acquisitions with 393 images.
 
 Switched off, the page shows the stored values at the stated places, with the average of both strips.
 
-**Why not the true places?** They look the same at a seam. But they would move tissue in the last strips by about half a millimeter against shapes, links and the MRI, all of which use the stated places. The price is that the slab keeps a slant of about 0.4 degrees against its true shape.
+How far tissue moves on screen against the stated places, in z / y / x:
 
-![Three seams: before, as the page joins them, and at the true places](figures/strips/seams.jpg)
+| Images from | Middle of a strip, median | 90 % | Near its ends, median | 90 % |
+|---|---|---|---|---|
+| to 11 June 2021 | 1 / 4 / 0 µm | 7 / 128 / 5 | 2 / 4 / 3 | 8 / 141 / 5 |
+| 12 June to 11 September 2021 | 0 / 4 / 0 µm | 3 / 9 / 3 | 13 / 4 / 13 | 18 / 11 / 18 |
+| 15 September to 26 October 2021 | 1 / 5 / 1 µm | 4 / 15 / 4 | 1 / 5 / 1 | 5 / 18 / 10 |
+| from November 2021 | 1 / 216 / 2 µm | 89 / 1,680 / 107 | 7 / 190 / 23 | 89 / 1,674 / 117 |
 
-*Red marks: the cut. Blue marks: ends of the overlap.*
+**Why not the true places?** They look the same at a joint. But they would move tissue in the last strips by about half a millimeter against shapes, links and the MRI, all of which use the stated places. The price is that the slab keeps a slant of about 0.4 degrees against its true shape.
 
-| 19 seams, drawn at random over dates and stains | Before | Page | True places |
-|---|---|---|---|
-| Fine detail in the overlap, against the rows beside it (median) | 0.98 | 1.11 | 1.12 |
-| Seams where it is under 0.8 | 3 | 1 | 1 |
+![Joints before and after, and two stains at one joint](figures/strips/seams.jpg)
 
-Across the cut, fine detail continues as well as anywhere else in the pictures. The brightness of the same tissue in the two strips differs by 18 % (median) in the stored values and by 5 % with even illumination alone; at the cut, 3 % is left. In one block of ten it is still more than 18 %.
+*Joints in samples 128, 166 and 164; brightest value over about 60 µm of depth. Red marks: the cut.*
+
+At 55 joints, the joined view read 8 % fewer chunks from the archive than the average of both strips at full size, 5 % fewer at level 1 and the same at level 3.
+
+The brightness of the same tissue in the two strips differs by 29 % (median) in the stored values and by 6 % with even illumination alone; at the cut, 5 % is left. In one block of ten it is still more than 35 %.
 
 ## Three places, and how to convert
-
-All in level-0 voxels (z, y, x) of the slab, from the slab's origin:
 
 | Place | Meaning |
 |---|---|
 | stated | as the archive puts the strip |
 | page | what is on screen with the corrections on |
-| true | stated + the measured steps of all seams above; the first strip stays |
+| true | as fitted, in µm |
 
 ```js
 import { Joins } from './core.js';
-const join = await new Joins(siteUrl, async () => assets).of(slab);   // null: nothing is known, and all three places are the same
+const join = await new Joins(siteUrl, async () => assets).of(slab);   // null: nothing is known, the places are as stated
 const { strip, id, chunk, voxel } = join.voxelAt([z, y, x]);          // page -> the strip on screen, and the voxel in its file
 join.pageOf(strip, voxel);                                            // and back
 join.statedOf(strip, voxel);
 join.trueOf(strip, voxel);
 ```
 
-`pageOf` returns to the same voxel to within one: where the correction moves tissue along y, a row is left out or shown twice.
+The same in Python, from the strips' stated translation, scale and shape:
 
-**Which places a file uses**
+```python
+import json
+from hwseg.places import StripPlaces
+places = StripPlaces(json.load(open("demo/joins.json")), "MITU01/20210717h14m15s57/152", "NN", {1: (translation, scale, shape), 2: ...})
+chunk, voxel = places.voxel_at((z, y, x))   # page -> strip and stored voxel
+places.page_of(chunk, voxel)                # and back
+places.to_stated((z, y, x))
+places.true_um(chunk, voxel)
+```
+
+`page_of` returns to the same voxel to within one row. Both versions are tested against the same numbers.
+
+## Which places a file uses
+
+The places have a version, the one of the list they come from (now 3.3). A shape made with one version can lie beside the tissue with another.
 
 | Where | Says |
 |---|---|
-| volume id of a slab | `~j`: page places with even illumination. `~e` (views saved before) or nothing: stated |
-| a shape, `properties.params.places` | `corrected` (page places), `stated`, or `mixed` when the visible channels differ. Absent: drawn before this, so stated |
-| project file, `sources[].places` | `corrected`. Absent: stated |
-| run parameters of a model or a Python layer, `src.joined` | `true`: page places. Absent: stated |
+| volume id of a slab | `~j`: page places with even illumination. Nothing: stated |
+| a shape, `properties.params.places` | `corrected 3.3`, `stated`, or `mixed` when the visible channels differ |
+| a label file, `volume.places` | the same. Files at different places are not merged |
+| a link, `ui.places` | the version, when the corrected places were on screen |
+| in the page, `__hwNg.places()` | version, heights, and what is not known, for each slab on screen |
 
-Models and Python read the slab at the places on screen, without even illumination. Near a cut their values are matched in brightness as described above.
+The note under the switch says when a link, a shape or a result was made with other places. Nothing is moved silently.
 
-**Older views and shapes.** A link or project file saved before this opens as it was, with the strips at the stated places. The note under the switch says so and offers **Use the corrected places**. Shapes are never moved. One drawn at stated places can lie up to half a step beside its tissue once the corrected places are on, and only in the outer quarters of a strip.
+**Models and Python** read the slab at the places on screen, one strip per row, as stored: not mixed, without even illumination and without the change of brightness.
+
+If `joins.json` cannot be read, or a number in it is not usable, the page shows the stated places and says so.
 
 ## The table
 
-`demo/joins.json` holds, for each image (`subject/session/sample/stain`), one row per seam:
+For each acquisition (`subject/session/sample`):
 
-`[upper strip, lower strip, z, y, x, cut, how, light stored, light even]`
+- `knots`, shared by all stains: `[page y, z, y, x]`, what to add to a page place to get the true one, in µm
+- for each stain
+  - `h`: voxel height, µm
+  - `turned`: the image is turned a little against the others
+  - `strips`: `[number, z, y, x]`, true place, µm. Its z goes with the voxel depth in the file
+  - `seams`: `[upper strip, lower strip, cut, how, light stored, light even]`
+    - `cut`: row of the upper strip where the lower one takes over
+    - `how`: 1 measured, 2 the usual step of the image, 0 not known
+    - `light`: log of the mean brightness at the cut, lower against upper strip
 
-- `z, y, x`: voxels to add to the stated place of the lower strip, relative to the upper one
-- `cut`: row of the upper strip where the lower one takes over
-- `how`: 1 measured, 2 the usual step of the image, 0 not known
-- `light`: log of the mean brightness, lower against upper strip, at the cut: stored values, even illumination
-
-To make it again:
+To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
 ```
 python3 scripts/seams/measure.py demo/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
-python3 scripts/build_joins.py out/part*.jsonl demo/joins.json        # places and cuts
+python3 scripts/build_joins.py --version 3.3 strip_corrections.tsv out/part*.jsonl demo/joins.json
 node scripts/seams/brightness.mjs out/part*.jsonl out/b0.jsonl        # needs the cuts
-python3 scripts/build_joins.py out/part*.jsonl out/b*.jsonl demo/joins.json
+python3 scripts/build_joins.py --version 3.3 strip_corrections.tsv out/part*.jsonl out/b*.jsonl demo/joins.json
 ```
 
 ## Limits
 
-- Images in which no seam could be measured stay as they were, all of U01hm15x among them.
-- Large differences (more than 0.1 mm, mostly from November 2021 on) are spread the same way. The picture is then stretched visibly near a seam, by up to 2 degrees.
-- A strip can be sharper at one depth and less sharp at another. There is one cut per seam.
-- A place that was not read yet needs about a quarter more archive chunks than before (20 % at level 1, 27 % at level 3, averaged over depths), because a moved row can cross the border of a chunk. The next planes use those chunks too.
-- The reader for training (sensein/anyzoom) and the Python code in `src/` still use the stated places and the average of both strips.
+- Images in which nothing could be measured stay as they were, all of U01hm15x among them.
+- In images from November 2021 on, sizes along y change on screen by up to about 10 %. The note gives the number for each stain.
+- In YO images of that time, depth also shifts tissue along x. This is not corrected.
+- A strip can be sharper at one depth and less sharp at another. There is one cut per joint.
+- Two stains whose files state different voxel sizes cannot be laid over each other in the page.
+- The reader for training (sensein/anyzoom) and the readers in `src/` still use the stated places and the average of both strips.
 
 The figures and numbers on this page are derived from DANDI:000108 (CC-BY-4.0, draft version of 23 December 2026).
