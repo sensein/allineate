@@ -12,6 +12,7 @@ const clock = () => new Date().toLocaleTimeString([], { hour12: false }) + '.' +
 export const banner = (() => {
   const tasks = new Map(), history = []; let seq = 0, pending = null, stream = () => null, timer = null, lastLog = '';
   const PRI = { infer: 5, exposure: 4, '3d': 4, scan: 3, open: 3, other: 1 };
+  // level 'quiet': kept in the log, not said in the line (the page says it elsewhere)
   function log(msg, level = 'info') { if (msg === lastLog) return; lastLog = msg; history.push({ t: clock(), msg, level }); if (history.length > 80) history.shift(); render(); }
   function start(kind, label, total = null) { const id = ++seq; tasks.set(id, { id, kind, label, total, done: 0, detail: '', t0: performance.now() }); log(`start: ${label}`); spin(); return id; }
   function update(id, p) { const t = tasks.get(id); if (!t) return; Object.assign(t, p); render(); }
@@ -22,14 +23,14 @@ export const banner = (() => {
   function render() {
     const root = el('banner'); if (!root) return;
     const s = stream() || {}, act = [...tasks.values()].sort((a, b) => (PRI[b.kind] || 1) - (PRI[a.kind] || 1)), top = act[0], busy = act.length > 0 || pending || s.inflight > 0;
-    const failed = history.length && history[history.length - 1].level === 'error';
+    const spoken = history.filter((h) => h.level !== 'quiet'), latest = spoken[spoken.length - 1], failed = !!latest && latest.level === 'error';
     root.dataset.state = failed && !busy ? 'error' : busy ? 'busy' : 'idle';
     let line = 'Ready';
     if (top) { const dt = performance.now() - top.t0; line = `${top.label}${top.detail ? ' · ' + top.detail : ''}${top.total ? ` · ${top.done}/${top.total}` : ''} · ${fmtT(dt)}`; }
     else if (pending) line = `View changed: segmentation starts when it settles (${Math.max(0, pending.until - performance.now()).toFixed(0)} ms)`;
     else if (s.inflight > 0) line = `Streaming ${s.inflight} chunk${s.inflight > 1 ? 's' : ''} from DANDI`;
-    else if (failed) line = history[history.length - 1].msg;
-    else if (history.length) line = history[history.length - 1].msg.replace(/^done: /, 'Done: ');
+    else if (failed) line = latest.msg;
+    else if (latest) line = latest.msg.replace(/^done: /, 'Done: ');
     el('bn-line').textContent = line;
     el('bn-meta').textContent = s.chunks != null ? `${s.chunks} chunks · ${(s.bytes / 1e6).toFixed(1)} MB streamed${s.inflight ? ` · ${s.inflight} in flight` : ''}` : '';
     const bar = el('bn-bar').firstElementChild; const frac = top && top.total ? Math.min(1, top.done / top.total) : null;
