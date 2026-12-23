@@ -464,7 +464,7 @@ $('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checke
 $('fit').onclick = () => leave(pickers(), () => open());
 // ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
-const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'Even illumination is for looking only: models and Python read the stored values, at the same places.';
+const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'Even illumination is for looking only: models and Python read the stored values, each from one strip, at the same places.';
 const READING = 'reading…', EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
 let evenAgain = false;                                                          // the next look at the layers only asks again
 let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
@@ -483,7 +483,7 @@ function swapEven(h) {
   h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
 }
 async function updateEven(h) {
-  const on = slabLayers(h), key = JSON.stringify(on), fresh = h !== evenView;
+  const on = slabLayers(h), results = h.resultPlaces ? h.resultPlaces() : [], key = JSON.stringify([on, results]), fresh = h !== evenView;
   if (!fresh && key === evenKey) return;
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
@@ -493,7 +493,7 @@ async function updateEven(h) {
   if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
   evenAgain = false;
-  const at = await Promise.all(on.map((s) => h.places(s.ids).catch(() => ({ known: false, failed: true }))));
+  const at = await Promise.all(on.map((s) => h.places(s.ids).catch((e) => ({ known: false, failed: e.message }))));
   const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, failed: true, reason: e.message.replace(/; try again$/, ''), warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
   const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, slabs = answers.map((s) => ({ ...s, stain: stain(s) })), no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
@@ -504,7 +504,7 @@ async function updateEven(h) {
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
   const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
-  $('joinnow').hidden = !(statedPlaces && at.some((a) => a.known)); const places = placesText(on, at, stain, statedPlaces); if (places) lines.push(places);
+  $('joinnow').hidden = !(statedPlaces && at.some((a) => a.known)); const places = placesText(on, at, stain, statedPlaces, results); if (places) lines.push(places);
   if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
   evenSay(lines.join('\n'), slabs);
 }
@@ -529,14 +529,20 @@ async function updatePlaces(h) {
   }
   $('placenote').textContent = say.length ? `The archive states different positions for these stains; they may not line up: ${say.join(', ')}.` : ''; $('placenote').hidden = !say.length;
 }
-// what the note says about the places of the strips (#295, docs/models/STRIPS.md)
-function placesText(on, at, stain, old) {
-  const known = on.map((s, i) => ({ ...s, ...at[i] })).filter((s) => s.known), um = Math.round(Math.max(0, ...known.flatMap((s) => s.um)));
-  if (at.some((a) => a.failed) && on.some((s) => s.joined)) return 'The places of the strips could not be read; the page tries again when the view moves.';
-  if (!known.length) return '';
-  if (known.every((s) => !s.joined)) return $('even').checked && old ? `This view was saved with the strips where the archive states them, and it still shows them there, so that shapes stay on the tissue they were drawn on. Neighboring strips can be out of place by up to ${2 * um} µm.` : `Switched on, the page also shows the strips where they fit together, which moves tissue near their edges by up to ${um} µm. Shapes do not move.`;
-  const gaps = known.filter((s) => s.joined && s.unknown.length).map((s) => `${stain(s)} ${s.unknown.map((p) => p.join('–')).join(', ')}`);
-  return `The strips are shown where they fit together, and the sharper one where two overlap. Tissue near the edges of a strip lies up to ${um} µm from where the archive states it, and so do shapes drawn at the stated places.${gaps.length ? ` Not known, shown as stated: strips ${gaps.join('; ')}.` : ''}`;
+// what the note says about the places of the strips (#295, docs/models/STRIPS.md). `results`: the places that results and shapes on screen were made with
+function placesText(on, at, stain, old, results) {
+  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), um = Math.round(Math.max(0, ...known.flatMap((s) => s.um))), joined = known.filter((s) => s.joined), say = [];
+  const why = all.map((s) => s.failed).find(Boolean); if (why) say.push(`The table with the places of the strips could not be used (${why}). The strips are shown where the archive states them, so they may not fit together. Reload the page to try again.`);
+  const lost = all.filter((s) => s.joined && !s.known && !s.failed && s.strips > 1).map(stain); if (lost.length) say.push(`Not known where the strips fit together, shown where the archive states them: ${lost.join(', ')}.`);
+  if (joined.length) {
+    const gaps = joined.filter((s) => s.unknown.length).map((s) => `${stain(s)} ${s.unknown.map((p) => p.join('–')).join(', ')}`), left = joined.filter((s) => s.left.length).map((s) => `${stain(s)} ${s.left.join(', ')}`), rows = joined.filter((s) => s.stretch > 0.01).map((s) => `${stain(s)} ${Math.round(100 * s.stretch)} %`);
+    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. Tissue lies up to ${um} µm from where the archive states it, and so do shapes drawn at the stated places.`);
+    if (rows.length) say.push(`To make them fit, rows are left out or shown twice. Sizes across the strips (y) change by up to: ${rows.join(', ')}.`);
+    if (gaps.length) say.push(`These strips do not fit together, or it is not known how. They are joined as the archive states: ${gaps.join('; ')}.`);
+    if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${left.join('; ')}.`);
+  } else if (known.length) say.push($('even').checked && old ? `This view was saved with the strips where the archive states them, and it still shows them there, so that shapes stay on the tissue they were drawn on. Tissue can be out of place by up to ${um} µm.` : `Switched on, the page also shows the strips where they fit together, which moves tissue by up to ${um} µm. Shapes and results do not move.`);
+  if (known.length && results.includes(joined.length ? 'stated' : 'corrected')) say.push(`Some results or shapes on screen were made with the strips at ${joined.length ? 'the stated' : 'corrected'} places. They stay there, up to ${um} µm beside the tissue shown now.`);
+  return say.join(' ');
 }
 $('joinnow').onclick = () => { const h = hook(); if (!(h && h.ready)) return; statedPlaces = false; $('even').checked = true; swapEven(h); };
 const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };

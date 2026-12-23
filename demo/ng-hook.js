@@ -52,14 +52,14 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination with the strips at corrected places (issue #295), 'even' = even
 // illumination at the stated places (issue #236; views saved before #295), true = the former seam correction (links made with it),
-// 'places' = the stored counts at corrected places (what models and Python read where the page shows 'joined')
+// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values) {
-  if (values === 'places') return getSlab(ids, false).then(async (z) => joinSlab(z, z));
+  if (values === 'places') return getSlab(ids, false).then(async (z) => joinSlab(z, z, true));
   if (values === 'joined') return getSlab(ids, false).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
   if (values === 'even') return getSlab(ids, false).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
@@ -74,15 +74,16 @@ function evenAnswer(z) {
     p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
   return p;
 }
-// how the strips of a slab lie and meet (demo/joins.json): a StripJoin, or null when nothing is known for it. One view of the slab for each
+// how the strips of a slab lie and meet (demo/joins.json): a StripJoin, or null when nothing is known for it, or the table can't be used
+// (joinFailed: why); then the strips are where the archive states them, until the page is loaded again. One view of the slab for each
 // set of values, so that chunks of one request after another come from the same object.
-const joins = new Joins(new URL('./', import.meta.url).href, () => siteAssets()), joinsOf = new WeakMap(), joinViews = new WeakMap(), joinKnown = new Map();
+const joins = new Joins(new URL('./', import.meta.url).href, () => siteAssets()), joinsOf = new WeakMap(), joinViews = [new WeakMap(), new WeakMap()], joinKnown = new Map(), joinFailed = new Map();
 function joinOf(z) {
   let p = joinsOf.get(z);
-  if (!p) { p = joins.of(z).then((j) => { joinKnown.set(slabKey(z.ids), !!j); return j; }, (e) => { joinsOf.delete(z); throw Object.assign(new Error(`the places of the strips: ${e.message}`), { transient: true }); }); joinsOf.set(z, p); }
+  if (!p) { p = joins.of(z).catch((e) => { joinFailed.set(z.asked, e.message); return null; }).then((j) => { joinKnown.set(z.asked, !!j); return j; }); joinsOf.set(z, p); }
   return p;
 }
-async function joinSlab(z, base) { const j = await joinOf(z); if (!j) return base; let v = joinViews.get(base); if (!v) joinViews.set(base, v = base.joined(j)); return v; }
+async function joinSlab(z, base, own = false) { const j = await joinOf(z); if (!j) return base; const m = joinViews[+own]; let v = m.get(base); if (!v) m.set(base, v = base.joined(j, own)); return v; }
 const evenSaid = new Set();
 async function evenSlab(z) {
   const a = await evenAnswer(z); if (a.slab) return a.slab;
@@ -317,7 +318,8 @@ const sources = {};
 
 // ---- read the view: the field of view comes from the view state (position, zoom, panel size) through the viewer core
 const probeFov = () => core.getFov();
-const imageSource = (j) => imageSourceOf(j.layers);   // DANDI zarr ids (or the virtual slab) of the view's image layer
+// DANDI zarr ids (or the virtual slab) of the view's image layer. Without a usable table of places the strips on screen are where the archive states them, so a run reads them there
+const imageSource = (j) => { const { joined, ...s } = imageSourceOf(j.layers); return joined && !joinFailed.has(slabKey(s.ids)) ? { ...s, joined } : s; };
 const openedOnce = new Set();
 async function openSource({ ids, virtual, seams, joined }) {
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
@@ -753,14 +755,20 @@ function imageOnScreen() {
   return imageRecord(on.map((s) => ({ ...s, ...(s.even ? evenKnown.get(slabKey(s.ids)) || { ok: false, retry: true } : { ok: false }) })));
 }
 window.__hwNg.imageOnScreen = imageOnScreen;
-// how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers, um: the largest move (z, y, x) }
-window.__hwNg.places = async (ids) => { const z = await getSlab(ids, false), j = await joinOf(z); return j ? { known: true, seams: j.seams.length, unknown: j.unknown, um: j.largest.map((v, a) => v * z.levels[0].sp[a]) } : { known: false }; };
+// how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers left as stated, left: strips without a known
+// place, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
+window.__hwNg.places = async (ids) => { const z = await getSlab(ids, false), j = await joinOf(z); return j ? { known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, um: j.largest, stretch: j.stretch } : { known: false, strips: z.ids.length, failed: joinFailed.get(z.asked) || '' }; };
 // which places the slabs on screen use, for a label: 'corrected', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
 function placesOnScreen() {
   const all = new Set(core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''), s = v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined); return s ? [!s.joined ? 'stated' : joinKnown.has(slabKey(s.ids)) ? (joinKnown.get(slabKey(s.ids)) ? 'corrected' : 'stated') : null] : []; }));
   return !all.size || all.has(null) ? null : all.size > 1 ? 'mixed' : [...all][0];
 }
 window.__hwNg.placesOnScreen = placesOnScreen;
+// the places that the visible results and shapes were made with (#295)
+window.__hwNg.resultPlaces = () => {
+  const runs = core.layers().filter((l) => l.type === 'segmentation' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); if (!v || v.which !== 'seg') return []; try { const s = SegmentationStore.paramsOf(v.id).src; return s && s.virtual && !FILE_VOLUME_ID.test(s.ids[0]) ? [s.joined ? 'corrected' : 'stated'] : []; } catch (e) { return []; } });
+  return [...new Set([...runs, ...(traceApi ? traceApi.shapes().map((s) => s.params && s.params.places).filter(Boolean) : [])])].sort();
+};
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
 window.__hwNg.slabDepth = async (ids) => {
   const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;
