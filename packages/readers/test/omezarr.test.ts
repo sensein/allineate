@@ -287,18 +287,49 @@ describe('what a view costs', () => {
     expect(r.cost.parts).toBe(47 * 47);
     expect(costOfView(r.cost)).toMatch(/can need 2,209 requests/);
     expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost).toMatch(/2,209/);
-    expect(costOfView({ parts: 10, bytes: 2.5e9 })).toMatch(/2\.5 GB of memory/);
+    expect(costOfView({ parts: 10, bytes: 2.6e9 })).toMatch(/2\.6 GB of memory/);
   });
   it('what no page can load is refused', async () => {
     await expect(read(plane(30000, 64))).rejects.toThrow(/219,961 requests/);
     await expect(read(plane(9_999_999, 512))).rejects.toThrow(/too much for this page/);
-    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/1,600,000 requests/);
+    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/3,600,000 requests/);
     await expect(read(plane(90000, 90000))).rejects.toThrow(/8\.1 GB of memory/);
   });
+  /** two levels of a plane, `step` apart */
+  const gap = (n: number, step: number): Json =>
+    v3({ axes: um('y', 'x'), datasets: sets([scale(1, 1)], [scale(step, step), move((step - 1) / 2, (step - 1) / 2)]) }, [
+      arr3([n, n], { data_type: 'uint8' }),
+      arr3([Math.ceil(n / step), Math.ceil(n / step)], { data_type: 'uint8' }),
+    ]);
+  it('a large step between two levels keeps the fine one in use far too long', async () => {
+    await expect(read(gap(9_000_000, 100_000))).rejects.toThrow(/19,775,390,625 requests/);
+    // the fine level is asked for until a pixel of the screen is about as large as 500 of its own
+    await expect(read(gap(100_000, 1000))).rejects.toThrow(/2,442,969 requests/);
+    expect((await read(gap(4000, 10))).cost.parts).toBe(63 * 63);
+    expect((await read(gap(4000, 2))).cost.parts).toBe(32 * 32); // the coarser one, 2,000 pixels wide, is the larger part here
+  });
+  it('voxels that are far thicker than wide keep the fine level in use too, when the levels are coarser on z as well', () => {
+    const L = (z: number) => [
+      { shape: [100, 20000, 20000], chunk: [64, 64, 64], pixel: [50, 1, 1] },
+      { shape: [z === 1 ? 100 : 50, 10000, 10000], chunk: [64, 64, 64], pixel: [50 * z, 2, 2] },
+      { shape: [z === 1 ? 100 : 25, 500, 500], chunk: [64, 64, 64], pixel: [50 * z * z, 40, 40] },
+    ];
+    const cost = (z: number) => viewCost(L(z), ['z', 'y', 'x'], 1, 'uint8').parts;
+    expect(cost(2)).toBe(313 * 313);
+    expect(cost(1)).toBe(157 * 157); // here only the step from 2 to 40 counts
+  });
+  it('planes in parts of their own: a word about the views across them', async () => {
+    const s = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
+      arr3([3000, 2000, 2000], { chunk_grid: { name: 'regular', configuration: { chunk_shape: [1, 512, 512] } } }),
+    ]);
+    const r = await read(s);
+    expect(costOfView(r.cost)).toBe('');
+    expect(r.notes.join()).toMatch(/xz and yz, and "all", open slowly: .* 12,000 requests/);
+  });
   it('channels apart count each', () => {
-    const L = [{ shape: [4, 100, 100], chunk: [1, 50, 50] }];
+    const L = [{ shape: [4, 100, 100], chunk: [1, 50, 50], pixel: [1, 1, 1] }];
     expect(viewCost(L, ['c', 'y', 'x'], 4, 'uint16')).toEqual({ parts: 16, bytes: 80000 });
-    expect(viewCost([{ shape: [4, 100, 100], chunk: [4, 50, 50] }], ['c', 'y', 'x'], 4, 'uint16').parts).toBe(4);
+    expect(viewCost([{ shape: [4, 100, 100], chunk: [4, 50, 50], pixel: [1, 1, 1] }], ['c', 'y', 'x'], 4, 'uint16').parts).toBe(4);
   });
 });
 

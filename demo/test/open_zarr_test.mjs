@@ -38,6 +38,7 @@ const S = [
   ['stains_FLUO.ome.zarr', { axes: [C, um('y'), um('x')], shape: [3, 64, 64], chunk: [1, 32, 32], dtype: 'uint16', scale: [1, 1, 1], value: ([c, , x]) => 100 + 200 * c + x, omero: { channels: ['FF0000', '00FF00', '0000FF'].map((color, i) => ({ label: `stain ${i + 1}`, color })) } }],
   ['fine_BF.ome.zarr', { axes: [um('y'), um('x')], shape: [400, 400], chunk: [8, 8], scale: [1, 1], value: ([y, x]) => (x + y) % 250 }],
   ['finest_BF.ome.zarr', { axes: [um('y'), um('x')], shape: [160, 160], chunk: [1, 1], scale: [1, 1], gzip: false, value: ([y, x]) => (x + y) % 250 }],
+  ['heavy_BF.ome.zarr', (() => { const m = makeZarr({ axes: [um('y'), um('x')], shape: [8, 8], chunk: [8, 8], scale: [1, 1], value: () => 9 }), a = JSON.parse(m.get('0/zarr.json')); a.shape = [60000, 60000]; a.chunk_grid.configuration.chunk_shape = [8192, 8192]; return new Map([['zarr.json', m.get('zarr.json')], ['0/zarr.json', Buffer.from(JSON.stringify(a))]]); })()],   // 4.3 GB in one view, by its metadata; no part is stored
   ['no_size.ome.zarr', { ...small, axes: ['z', 'y', 'x'].map((name) => ({ name, type: 'space' })), scale: [1, 1, 1] }],
   ['bad_type.ome.zarr', { ...small, dtype: 'float64' }],
   ['bad_codec.ome.zarr', { ...small, codecName: 'packbits' }],
@@ -103,7 +104,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /20 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /21 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -152,7 +153,7 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 20 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 21 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };
@@ -196,6 +197,9 @@ for (const [name, want] of [['bad_type', /stored as float64/], ['bad_codec', /co
 await openOne(A, 's1_stain-Nissl', 'block_XPCT'); check('a volume does not go into a stack', /is a volume of 61 planes\. A stack is made of single planes/.test(await say(A)), await say(A));
 await openOne(A, 'finest_BF'); check('parts of one pixel: refused, with the reason', /25,600 requests/.test(await say(A)), await say(A));
 await lookUp(A, '000001'); await A.click('#od-rows li:has-text("fine_BF") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); check('small parts and no small version: the page asks first', /can need 2,500 requests/.test(await A.textContent('#od-cost')) && (await A.textContent('#od-load')) === 'Open anyway', await A.textContent('#od-cost')); await A.click('#od-load'); U = await up(A, 'fine_BF'); check('   and opens it then', U.wait && !U.fail, JSON.stringify(U));
+await lookUp(A, '000001'); await A.click('#od-rows li:has-text("heavy_BF") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); await A.click('#od-load'); await sleep(500); await size(A);
+await A.waitForFunction(() => { const c = window.__shell.current, h = c && c.image && c.image.name.includes('heavy') && window.__shell.hook(); return h && h.ready && h.viewState; }, null, { timeout: 60000 });
+{ const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())); const asks = await B.waitForSelector('#od-cost', { state: 'visible', timeout: 30000 }).then(() => B.textContent('#od-cost'), () => ''); check('a link to an image that needs much memory asks first', /can need 4\.3 GB of memory/.test(asks), asks); await B.click('#od-back').catch(() => {}); await sleep(1000); check('   and "Back" opens nothing', /you chose not to open it/.test(await B.textContent('#openfail')) && !(await B.evaluate(() => document.getElementById('opendata').open || window.__shell.current)), await B.textContent('#openfail')); await B.context().close(); }
 await openOne(A, 'huge.tif'); check('a file that is too large to load whole is refused, with the reason', /huge\.tif is 1\.2 GB\. .* loaded as a whole, and more than 500 MB is too much for a normal laptop/.test(await say(A)), await say(A));
 await lookUp(A, '000001'); await A.click('#od-rows li:has-text("large.tif") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); check('a large file says what it costs before it is loaded', (await A.textContent('#od-cost')) === 'This file is 97 MB and is loaded as a whole. OME-Zarr loads only what is on the screen.', await A.textContent('#od-cost')); await shot(A, 'cost'); await A.click('#od-back'); check('and nothing is loaded after "Back"', await A.isVisible('#od-list') && await A.isVisible('#od-form'));
 await openOne(A, 'bad_data'); U = await up(A, 'bad_data'); check('damaged data are named', /cannot be read: its data could not be decoded/.test(U.fail), JSON.stringify(U)); await shot(A, 'damaged');

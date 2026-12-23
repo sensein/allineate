@@ -89,6 +89,7 @@ type Item = CollectionItem & { size?: number };
 type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
   /** what looking at it costs, in words, when that is much */
   cost?: string;
+  heavy?: boolean;
 };
 
 /** The answers of the panel about an image. */
@@ -114,7 +115,7 @@ export function installOpenData(o: OpenDataOptions) {
     if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot stand in one stack: open them apart');
     const z = await openOmeZarrs(files, zarrJson);
-    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost };
+    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost, heavy: z.heavy };
   }
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
@@ -999,6 +1000,11 @@ export function installOpenData(o: OpenDataOptions) {
     if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
+    }
+    if (im.heavy && im.cost) {
+      const go = await agreed(im.cost, 'Open anyway');
+      dlg.close();
+      if (!go) throw new Error('you chose not to open it');
     }
     handle?.close();
     handle = im;

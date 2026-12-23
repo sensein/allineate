@@ -592,25 +592,33 @@ function readArray(x, v, name) {
   if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad("the size of its parts is not clear");
   return { shape, chunk: parts, dtype };
 }
-var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 12e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
+var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 25e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
 var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
-function viewCost(levels, axes, channels, dtype) {
-  const [x, y, c] = ["x", "y", "c"].map((a) => axes.indexOf(a));
-  const one = (L, w2, h3) => {
-    const parts = Math.ceil(Math.min(L.shape[x], w2) / L.chunk[x]) * Math.ceil(Math.min(L.shape[y], h3) / L.chunk[y]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]));
-    return { parts, bytes: parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4) };
-  };
-  const [w, h2] = VIEW_COST.screen;
-  const all = [...levels.map((L) => one(L, w, h2)), one(levels[levels.length - 1], Infinity, Infinity)];
-  return { parts: Math.max(...all.map((q) => q.parts)), bytes: Math.max(...all.map((q) => q.bytes)) };
+function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
+  const [across, down, c] = [...plane, "c"].map((a) => axes.indexOf(a));
+  const space = axes.flatMap((a, d) => a === "x" || a === "y" || a === "z" && levels[0].shape[d] > 1 ? [d] : []);
+  const most = { parts: 0, bytes: 0 };
+  let until = Infinity;
+  for (let l = levels.length - 1; l >= 0; l--) {
+    const [L, next] = [levels[l], levels[l + 1]];
+    if (next) {
+      const coarser = space.filter((d) => next.pixel[d] > 1.01 * L.pixel[d]);
+      if (coarser.length) until = Math.min(until, Math.max(...coarser.map((d) => (L.pixel[d] + next.pixel[d]) / 2)));
+    }
+    const on = (d, screen) => Math.ceil(Math.min(L.shape[d], screen * until / L.pixel[d]) / L.chunk[d]);
+    const parts = on(across, VIEW_COST.screen[0]) * on(down, VIEW_COST.screen[1]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]));
+    most.parts = Math.max(most.parts, parts);
+    most.bytes = Math.max(most.bytes, parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4));
+  }
+  return most;
 }
 var gb = (n) => n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 var thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 function costOfView({ parts, bytes: bytes2 }) {
   const { ask } = VIEW_COST;
   if (parts > ask.parts)
-    return `This file is stored in very small parts, or has no small version of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
-  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has no small version of the image or is stored in large parts. It opens slowly.` : "";
+    return `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has too few small versions of the image or is stored in large parts. It opens slowly.` : "";
 }
 var COLOR2 = ["ff0000", "00ff00", "0000ff"];
 async function readOmeZarr(ref, get) {
@@ -736,14 +744,22 @@ async function readOmeZarr(ref, get) {
   const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
   const kinds = axes.map((a) => a.kind);
-  const cost = viewCost(arrays, kinds, shown, top.dtype);
+  const costly = arrays.map((a, l) => ({ ...a, pixel: levels[l].factor.map((f, j) => f * size0[j] * (axes[j].um ?? 1e6)) }));
+  const cost = viewCost(costly, kinds, shown, top.dtype);
+  if (out[0].shape[0] > 1) {
+    const cut = Math.max(...["x", "y"].map((a) => viewCost(costly, kinds, shown, top.dtype, [a, "z"]).parts));
+    if (cut > VIEW_COST.ask.parts && cost.parts <= VIEW_COST.ask.parts)
+      notes.push(
+        `The planes xz and yz, and "all", open slowly: a view across the planes of this file can need ${thousands(cut)} requests.`
+      );
+  }
   if (cost.parts > VIEW_COST.refuse.parts)
     return bad(
-      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has no small version of the image. That is too much for this page`
+      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has too few small versions of the image. That is too much for this page`
     );
   if (cost.bytes > VIEW_COST.refuse.bytes)
     return bad(
-      `one view of it would need ${gb(cost.bytes)} of memory, because it has no small version of the image or is stored in very large parts. That is too much for this page`
+      `one view of it would need ${gb(cost.bytes)} of memory, because it has too few small versions of the image or is stored in very large parts. That is too much for this page`
     );
   axes.forEach((a, j) => {
     if (a.kind === "rest" && top.shape[j] > 1) notes.push(`Only the first of its ${top.shape[j]} values of "${a.name}" is shown.`);
@@ -839,7 +855,8 @@ async function openOmeZarrs(files, get, id = sha256) {
     opened: { info, ...one ? {} : { shapeUnknown: true } },
     levels: imageLevels(info),
     windows: a.window,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? ""
+    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? "",
+    heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
   };
 }
 async function sha256(s) {
@@ -2574,7 +2591,7 @@ function installOpenData(o) {
     if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot stand in one stack: open them apart");
     const z = await openOmeZarrs(files, zarrJson);
     return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {
-    }, cost: z.cost };
+    }, cost: z.cost, heavy: z.heavy };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
   function small(of, nx, ny, px) {
@@ -3380,6 +3397,11 @@ function installOpenData(o) {
     if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
+    }
+    if (im.heavy && im.cost) {
+      const go2 = await agreed(im.cost, "Open anyway");
+      dlg.close();
+      if (!go2) throw new Error("you chose not to open it");
     }
     handle?.close();
     handle = im;

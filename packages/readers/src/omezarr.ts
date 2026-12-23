@@ -191,32 +191,48 @@ function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
 }
 
 /**
- * What a view of the image costs, counted for the plane it opens in: the parts that Neuroglancer asks for (each is a request) and their bytes
- * once they are unpacked. The largest of: all of the coarsest level, which is on screen when one zooms out, and a screenful of any level.
+ * What a view of the image costs: the parts that Neuroglancer asks for (each is a request) and their bytes once they are unpacked, at the zoom
+ * where they are the most. Neuroglancer keeps a level in use until a pixel of the screen is nearer in size to the next coarser one, on any axis
+ * that this one makes coarser (filterVisibleSources in its src/sliceview/base.ts, at the pinned commit). So a large step between two levels, as
+ * well as a coarsest level that is still large, puts far more than one screen of a level into a view.
  */
-export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2000, bytes: 1.2e9 }, refuse: { parts: 20000, bytes: 6e9 } } as const;
+export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2000, bytes: 2.5e9 }, refuse: { parts: 20000, bytes: 6e9 } } as const;
 export interface ViewCost {
   parts: number;
   bytes: number;
 }
+export interface CostLevel {
+  shape: readonly number[];
+  chunk: readonly number[];
+  /** the size of a pixel on each axis, in one unit for all */
+  pixel: readonly number[];
+}
 const WIDTH: Partial<Record<DataType, number>> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
+/** `plane`: the two axes across and down the screen */
 export function viewCost(
-  levels: readonly { shape: readonly number[]; chunk: readonly number[] }[],
+  levels: readonly CostLevel[],
   axes: readonly ZarrAxis[],
   channels: number,
   dtype: DataType,
+  plane: readonly [ZarrAxis, ZarrAxis] = ['x', 'y'],
 ): ViewCost {
-  const [x, y, c] = (['x', 'y', 'c'] as const).map((a) => axes.indexOf(a)) as [number, number, number];
-  const one = (L: (typeof levels)[number], w: number, h: number): ViewCost => {
-    const parts =
-      Math.ceil(Math.min(L.shape[x]!, w) / L.chunk[x]!) *
-      Math.ceil(Math.min(L.shape[y]!, h) / L.chunk[y]!) *
-      (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]!));
-    return { parts, bytes: parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4) };
-  };
-  const [w, h] = VIEW_COST.screen;
-  const all = [...levels.map((L) => one(L, w, h)), one(levels[levels.length - 1]!, Infinity, Infinity)];
-  return { parts: Math.max(...all.map((q) => q.parts)), bytes: Math.max(...all.map((q) => q.bytes)) };
+  const [across, down, c] = [...plane, 'c' as const].map((a) => axes.indexOf(a)) as [number, number, number];
+  const space = axes.flatMap((a, d) => (a === 'x' || a === 'y' || (a === 'z' && levels[0]!.shape[d]! > 1) ? [d] : []));
+  const most: ViewCost = { parts: 0, bytes: 0 };
+  // from the coarsest level on: how large a pixel of the screen can be while the level is in use
+  let until = Infinity;
+  for (let l = levels.length - 1; l >= 0; l--) {
+    const [L, next] = [levels[l]!, levels[l + 1]];
+    if (next) {
+      const coarser = space.filter((d) => next.pixel[d]! > 1.01 * L.pixel[d]!);
+      if (coarser.length) until = Math.min(until, Math.max(...coarser.map((d) => (L.pixel[d]! + next.pixel[d]!) / 2)));
+    }
+    const on = (d: number, screen: number) => Math.ceil(Math.min(L.shape[d]!, (screen * until) / L.pixel[d]!) / L.chunk[d]!);
+    const parts = on(across, VIEW_COST.screen[0]) * on(down, VIEW_COST.screen[1]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]!));
+    most.parts = Math.max(most.parts, parts);
+    most.bytes = Math.max(most.bytes, parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4));
+  }
+  return most;
 }
 const gb = (n: number) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
 const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
@@ -224,9 +240,13 @@ const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
 export function costOfView({ parts, bytes }: ViewCost): string {
   const { ask } = VIEW_COST;
   if (parts > ask.parts)
-    return `This file is stored in very small parts, or has no small version of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+    return (
+      `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. ` +
+      'It opens slowly.'
+    );
   return bytes > ask.bytes
-    ? `One view of this file can need ${gb(bytes)} of memory, because it has no small version of the image or is stored in large parts. It opens slowly.`
+    ? `One view of this file can need ${gb(bytes)} of memory, because it has too few small versions of the image or is stored in large parts. ` +
+        'It opens slowly.'
     : '';
 }
 
@@ -385,15 +405,24 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
   const kinds = axes.map((a) => a.kind);
-  const cost = viewCost(arrays, kinds, shown, top.dtype);
+  // Neuroglancer takes an axis without a unit for meters
+  const costly = arrays.map((a, l) => ({ ...a, pixel: levels[l]!.factor.map((f, j) => f * size0[j]! * (axes[j]!.um ?? 1e6)) }));
+  const cost = viewCost(costly, kinds, shown, top.dtype);
+  if (out[0]!.shape[0] > 1) {
+    const cut = Math.max(...(['x', 'y'] as const).map((a) => viewCost(costly, kinds, shown, top.dtype, [a, 'z']).parts));
+    if (cut > VIEW_COST.ask.parts && cost.parts <= VIEW_COST.ask.parts)
+      notes.push(
+        `The planes xz and yz, and "all", open slowly: a view across the planes of this file can need ${thousands(cut)} requests.`,
+      );
+  }
   if (cost.parts > VIEW_COST.refuse.parts)
     return bad(
-      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has no small version of the image. ` +
+      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has too few small versions of the image. ` +
         'That is too much for this page',
     );
   if (cost.bytes > VIEW_COST.refuse.bytes)
     return bad(
-      `one view of it would need ${gb(cost.bytes)} of memory, because it has no small version of the image or is stored in very large parts. ` +
+      `one view of it would need ${gb(cost.bytes)} of memory, because it has too few small versions of the image or is stored in very large parts. ` +
         'That is too much for this page',
     );
   axes.forEach((a, j) => {
@@ -438,6 +467,8 @@ export interface OpenedZarr {
   windows: ([number, number] | null)[];
   /** what opening it costs, in words, when that is much */
   cost: string;
+  /** a view can need so much memory that a link asks before it opens the image */
+  heavy: boolean;
 }
 /** The image of one OME-Zarr, or of several slides as one stack. `files`: as the archive lists them, in the order to show. */
 export async function openOmeZarrs(
@@ -507,6 +538,7 @@ export async function openOmeZarrs(
     levels: imageLevels(info),
     windows: a.window,
     cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? '',
+    heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes),
   };
 }
 async function sha256(s: string): Promise<string> {
