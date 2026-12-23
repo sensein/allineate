@@ -26,6 +26,7 @@ import {
   canOpen,
   datasetOrder,
   parseCatalog,
+  PHOTO,
   parsePositions,
   samplesOf,
   slabsOfEntries,
@@ -33,6 +34,7 @@ import {
   sidecarRows,
   STAIN_NOTES,
   stainOrder,
+  stainsOf,
   subjectOrder,
   tissueOf,
   LISTING_MAX_PAGES,
@@ -47,7 +49,8 @@ import {
   type Sample,
 } from './catalog.js';
 import { h } from './dom.js';
-import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, withAssumedPositions, type Gap, type Group, type Placed } from '../arrange.js';
+import { rowsOf, type Row } from './places.js';
+import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
 import { parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
@@ -338,6 +341,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let own: Sample[] = [];
   let others: CatalogSlab[] = [];
   let othersThere = false;
+  let slabs: CatalogSlab[] = [];
+  let pictures: CatalogSlab[] = [];
+  /** one list: the slabs with the photos of the same samples, then the other datasets */
+  function joinLists() {
+    const here_ = new Set(own.map((x) => x.key));
+    // a photo alone, before its slabs are listed, is no sample
+    samples = [...samplesOf([...slabs, ...pictures]).filter((x) => here_.has(x.key)), ...samplesOf(others)];
+  }
   const nameOfSet = (id: string) => datasets.find((x) => x.id === id)?.name ?? id;
   function keepList() {
     const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
@@ -438,7 +449,19 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
   const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
+  const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
+  const chanHead = h(
+    'div',
+    {},
+    h('h4', {}, 'Channels'),
+    h(
+      'p',
+      { className: 'note' },
+      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
+    ),
+  );
   const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
@@ -456,12 +479,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       h('button', { type: 'button', id: 'hw-ex-next', title: 'The next sample of the list (key J)', onclick: () => go(1) }, 'Next ›'),
     ),
     vTitle,
-    h('h4', {}, 'Channels'),
-    h(
-      'p',
-      { className: 'note' },
-      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
-    ),
+    vImages,
+    vNote,
+    chanHead,
     chans,
     chanSlot,
     h('h4', {}, 'Sample'),
@@ -535,10 +555,34 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   const nameOf = (s: Sample) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
   /** a link for what this page cannot open yet */
+  const notesOf = (s: Sample) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(' ');
   const elsewhere = (e: Entry | undefined, content: string) =>
     e && 'neuroglancer' in e.open
       ? h('a', { href: e.open.neuroglancer, target: '_blank', rel: 'noopener noreferrer', title: e.open.why }, content)
       : null;
+  /** a button for each image of the sample */
+  const chips = (s: Sample, primary: CatalogSlab): HTMLElement[] =>
+    s.stains
+      .filter((x) => x.stain)
+      .map(
+        (x) =>
+          elsewhere(x.entry, `${x.stain} ↗`) ??
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'hw-ex-stain',
+              title:
+                x.stain === PHOTO
+                  ? 'Open the photo of the section'
+                  : `Open with ${x.stain}${STAIN_NOTES[x.stain] ? ' (' + STAIN_NOTES[x.stain] + ')' : ''} as the main channel`,
+              dataset: { stain: x.stain },
+              'aria-pressed': String(x === primary),
+              onclick: () => void openNow(s, x),
+            },
+            x.stain,
+          ),
+      );
   function card({ s, primary, gap }: Shown): HTMLLIElement {
     const entry = primary.entry;
     const out = elsewhere(entry, 'loading…');
@@ -564,34 +608,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         },
         'loading…',
       );
-    const stains = h(
-      'div',
-      { className: 'hw-ex-stains' },
-      ...s.stains
-        .filter((x) => x.stain)
-        .map(
-          (x) =>
-            elsewhere(x.entry, `${x.stain} ↗`) ??
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'hw-ex-stain',
-                title: `Open with ${x.stain}${STAIN_NOTES[x.stain] ? ' (' + STAIN_NOTES[x.stain] + ')' : ''} as the main channel`,
-                dataset: { stain: x.stain },
-                'aria-pressed': String(x === primary),
-                onclick: () => void openNow(s, x),
-              },
-              x.stain,
-            ),
-        ),
-    );
+    const stains = h('div', { className: 'hw-ex-stains' }, ...chips(s, primary));
     const meta = h(
       'p',
       { className: 'hw-ex-meta' },
       [
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
-        s.stains.some((x) => x.stain) && `${s.stains.length} stain${s.stains.length > 1 ? 's' : ''}`,
+        stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? 's' : ''}`,
+        stainsOf(s).length < s.stains.length && 'photo',
         !entry && `${s.strips} strips`,
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
@@ -624,6 +648,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         meta,
         side,
         warn,
+        notesOf(s) && h('p', { className: 'note hw-ex-warn' }, notesOf(s)),
         canOpen(primary)
           ? h(
               'button',
@@ -766,10 +791,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
 
   // ------------------------------------------------------------ groups, order, gaps (arrange.ts)
-  interface Slab extends Placed {
-    s: Sample;
-    slab: CatalogSlab;
-  }
   interface Shown {
     s: Sample;
     /** the stain its picture shows, and it opens with */
@@ -778,45 +799,30 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
   /** the cards of the list from top to bottom */
   let cards: Shown[] = [];
-  const slabsOf = (from: readonly Sample[]): Slab[] =>
-    withAssumedPositions(
-      from.flatMap((s) =>
-        s.stains.map((slab) => {
-          const p = slab.entry ? undefined : positions[s.sub]?.[s.sample];
-          const e = slab.entry?.facts;
-          return {
-            id: slab.entry ? `${s.dataset}/${slab.entry.id}` : `${s.key}/${slab.stain}`,
-            path: slab.entry?.path || `${s.key}/${slab.stain}`,
-            props: {
-              dataset: s.dataset,
-              subject: s.sub,
-              ...(s.region ? { region: s.region } : {}),
-              ...(s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}),
-            },
-            facts: {
-              section: e?.section ?? s.sample,
-              contrast: slab.stain || undefined,
-              ...(p ? { position: p[0], from: p[1] } : e?.position !== undefined ? { position: e.position, from: e.from } : {}),
-            },
-            s,
-            slab,
-          };
-        }),
-      ),
-    );
   const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
   function rows(): Node[] {
-    const all = slabsOf(samples);
+    const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
     // a gap is one in the tissue, not in what the filters leave: it shows where the section before it stands before it
-    const sections = sectionsOf(all, COMPARE);
-    const gaps = arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>();
-    const before = new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key]));
+    const along = (l: readonly Row[]) => {
+      const sections = sectionsOf(l, COMPARE);
+      return {
+        gaps: arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>(),
+        before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key])),
+      };
+    };
+    const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
+    // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
+    const byStain = arrangement.group.includes('contrast');
+    const all = byStain
+      ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
+      : filters.stain === PHOTO
+        ? photos
+        : ofSlabs;
     const keep = new Set(shown);
-    const items = all.filter(
-      (x) => keep.has(x.s) && (!arrangement.group.includes('contrast') || !filters.stain || x.slab.stain === filters.stain),
-    );
-    const leaf = (g: Group<Slab>, stain?: string): Node[] => {
+    const items = all.filter((x) => keep.has(x.s) && (!byStain || !filters.stain || x.slab.stain === filters.stain));
+    const leaf = (g: Group<Row>, stain?: string): Node[] => {
       const seen = new Set<Sample>();
+      const { gaps, before } = (stain ?? filters.stain) === PHOTO ? photosAlong : slabsAlong;
       let last = '';
       return g.items.flatMap((x) => {
         if (seen.has(x.s)) return [];
@@ -832,7 +838,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         return [card(c)];
       });
     };
-    const walk = (g: Group<Slab>, depth: number, stain?: string): Node[] => {
+    const walk = (g: Group<Row>, depth: number, stain?: string): Node[] => {
       const st = g.key === 'contrast' ? g.value : stain;
       const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
       if (!g.key) return inner;
@@ -976,11 +982,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       ),
     );
     const line = index.find((x) => x.id === BUILT_IN.id);
+    const photos = await get(BUILT_IN.entries)
+      .then((j) => parseEntries(j, BUILT_IN.id).entries)
+      .catch(() => []); // the slabs stand without them
     datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
     datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    pictures = slabsOfEntries(photos);
     othersThere = true;
-    samples = [...own, ...samplesOf(others)];
+    joinLists();
     fillFilters();
     renderList();
   }
@@ -1049,12 +1059,20 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!s) return;
     channels = ch;
     vTitle.textContent = nameOf(s);
+    vImages.replaceChildren(...(s.stains.length > 1 ? chips(s, primary) : []));
+    vNote.textContent = notesOf(s);
+    vNote.hidden = !vNote.textContent;
     const rows: [string, string][] = [
       ['Dataset', datasets.length > 1 ? nameOfSet(s.dataset) : ''],
       ['Subject', s.sub],
       ['Sample', s.sample],
-      ['Main stain', primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : '')],
-      ['All stains', s.stains.map((x) => x.stain).join(', ')],
+      ['Main stain', primary.stain === PHOTO ? '' : primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : '')],
+      [
+        'All stains',
+        stainsOf(s)
+          .map((x) => x.stain)
+          .join(', '),
+      ],
       ['Acquired', primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(', ')],
       ['Strips', primary.entry ? '' : String(primary.strips)],
       ['Voxel', formatVoxel(primary.voxel)],
@@ -1064,6 +1082,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ];
     vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
     sideHead.hidden = vSide.hidden = !!primary.entry;
+    chanHead.hidden = chans.hidden = !!primary.entry; // one image, one layer
     if (primary.entry) return renderChannels();
     vSide.replaceChildren(h('dd', { className: 'note' }, 'Loading…'));
     void sidecar(primary.sidecar).then((j) => {
@@ -1104,6 +1123,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       channels = [];
       vMeta.replaceChildren();
       vSide.replaceChildren();
+      vImages.replaceChildren();
+      vNote.hidden = true;
+      chanHead.hidden = chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
@@ -1121,8 +1143,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let loading = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
-    own = samplesOf(cat.slabs);
-    samples = [...own, ...samplesOf(others)];
+    slabs = cat.slabs;
+    own = samplesOf(slabs);
+    joinLists();
     const o = filterOptions(own);
     fillFilters();
     intro.textContent =

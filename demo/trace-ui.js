@@ -602,8 +602,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // ---- export / import (label schema JSON)
   const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
   }
+  /** how the file says that its planes are turned: all places are those of the turned image, as it is shown (docs/labels/SCHEMA.md) */
+  const turned = (g) => { const o = ((g.z.file && g.z.file.planes) || []).map((p) => p.orientation || 1); return o.some((v) => v !== 1) ? { orientation: o } : {}; };
   // anonymous (issue #76, "Omit my current name"): the records this export adds name "anonymous" instead of the current annotator,
   // in the provenance and as the author of the shapes drawn here under that name
   const pixelAxes = (g) => (g.z.file ? ['z', 'y', 'x'].filter((_, a) => g.z.file.voxel[a] === null) : []);   // axes without a known size: 1 stands for a pixel
