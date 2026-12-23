@@ -45,6 +45,8 @@ const S = [
   ['bad_codec.ome.zarr', { ...small, codecName: 'packbits' }],
   ['bad_data.ome.zarr', { ...small, damage: true }],
   ['dark_DF.ome.zarr', { axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: dim }],
+  // 0.6 files that also put a slide into the space of another image: nearly as it is, and turned by 90 degrees
+  ...[['linked_BF', [[1, 0, 0, 0], [0, 1.02, -0.05, 90], [0, 0.05, 0.99, -40]]], ['quarter_BF', [[1, 0, 0, 0], [0, 0.01, -1, 300], [0, 1, 0.01, 20]]]].map(([n, affine]) => [`${n}.ome.zarr`, { version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: slide(1), into: { name: 'other', affine } }]),
   ['bad_plain.zarr', new Map([['zarr.json', Buffer.from('{"zarr_format":3,"node_type":"array","shape":[4,4]}')]])],
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
@@ -106,7 +108,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /22 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /24 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -155,7 +157,7 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 22 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 24 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };
@@ -181,6 +183,11 @@ await openOne(A, 'dark_DF'); U = await up(A, 'dark_DF'); { const said = async (p
   await A.click('#plane-bright'); const u = await said(A); check('one click shows the stored values', u === 'Shown as stored: make brighter', u); check('   on screen', ...(await color(A, 500, 420, 0, raw)));
   { const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), w = await up(B, 'dark_DF'); check('a link keeps the stored values', w.wait && !w.fail && (await said(B)) === u, await said(B)); await B.context().close(); }
   await A.click('#plane-bright'); check('and one click makes it brighter again', (await said(A)) === t); }
+// a slide whose file also puts it into the space of another image: its own pixels as they are stored, with the size that its own system states
+for (const n of ['linked_BF', 'quarter_BF']) {
+  await openOne(A, n); U = await up(A, n); I = await info(A); check(`${n}: a slide that is linked to another image keeps its own pixel size`, U.wait && !U.fail && I.voxel.slice(1).join() === '0.5,0.5' && I.size.join() === '1,480,640' && /lies in another space/.test(I.notes.join()), JSON.stringify([U, I]));
+  for (const [x, y] of [[60, 60], [600, 100], [100, 440], [600, 440]]) check(`   its color at pixel ${x}, ${y}`, ...(await color(A, x, y, 0, at(slide(1), x, y))));
+}
 await openOne(A, 'two_SPIM'); U = await up(A, 'two_SPIM'); I = await info(A); const two = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls)); check('two channels, each with its brightness', U.wait && !U.fail && !I.rgb && two.length === 2 && two[0].value.range[1] < 200 && two[1].value.range[0] > 900, JSON.stringify([U, two]));
 // 16-bit stains in red, green and blue are no color photo
 await openOne(A, 'stains_FLUO'); U = await up(A, 'stains_FLUO'); const lit = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls.value.range)); check('three 16-bit stains have a brightness each', U.wait && !U.fail && lit.length === 3 && lit.every((r, c) => r[0] >= 100 + 200 * c && r[1] <= 164 + 200 * c), JSON.stringify([U, lit])); { const c = await seen(A, 60, 30); check('   and are on screen, not black', c.every((v) => v > 180), c.join()); }
