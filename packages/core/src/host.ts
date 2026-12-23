@@ -47,6 +47,8 @@ export class VolumeError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** not a failure: nothing is counted or said */
+    readonly quiet = false,
   ) {
     super(message);
     this.name = 'VolumeError';
@@ -56,7 +58,8 @@ export class VolumeError extends Error {
 /** One virtual volume: its precomputed `info`, and raw chunks (box clipped to the scale, x fastest). */
 export interface VolumeProvider {
   info(): Promise<PrecomputedInfo>;
-  chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo): Promise<ArrayBufferView>;
+  /** `signal` fires when nobody waits for the chunk any more */
+  chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo, signal?: AbortSignal): Promise<ArrayBufferView>;
 }
 
 /** A page's claim on a volume: its rank, and whether it is blocked (shows the volume, may not compute it yet). */
@@ -109,6 +112,8 @@ export interface WorkerContainerLike {
 }
 export interface PortLike {
   postMessage(msg: unknown, transfer?: Transferable[]): void;
+  /** the worker's word that nobody waits for the reply any more (hw-cancel) */
+  onmessage?: ((ev: MessageEvent) => void) | null;
 }
 export interface WorkerMessage {
   data: unknown;
@@ -200,7 +205,7 @@ export class VolumeHost {
    * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
-  async serve(req: VolumeRequest, minRank?: ClaimRank): Promise<VolumeReply> {
+  async serve(req: VolumeRequest, minRank?: ClaimRank, signal?: AbortSignal): Promise<VolumeReply> {
     const st = this.stat(req);
     st.requests++;
     let r: VolumeReply;
@@ -225,7 +230,7 @@ export class VolumeHost {
           const box = zarrChunkBox(scale, z.at);
           if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
           expected = zarrChunkBytes(info, scale);
-          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info)));
+          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info, signal)));
         }
       } else if (req.which !== 'slab' && ZARR_PROBE.test(req.path)) {
         return errorReply(404, `no ${req.path}`); // Neuroglancer looks for it and goes on without
@@ -237,10 +242,12 @@ export class VolumeHost {
         const box = clipToScale(ch.box, scale);
         if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
         expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info));
+        r = chunkReply(await p.chunk(scale, box, info, signal));
       }
       r = checkReply(r, req, expected);
     } catch (e) {
+      if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
+      if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume
       transient = (e as { transient?: boolean } | null)?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
@@ -290,7 +297,16 @@ export class VolumeHost {
       else if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string')
         port.postMessage(this.claimReply(m.which, m.id, token));
       else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : undefined);
+        const gone = new AbortController();
+        port.onmessage = (q) => {
+          if ((q.data as { kind?: unknown } | null)?.kind === 'hw-cancel') gone.abort();
+        };
+        const r = await this.serve(
+          { which: m.which, id: m.ids, path: m.path, token },
+          isClaimRank(m.rank) ? m.rank : undefined,
+          gone.signal,
+        );
+        port.onmessage = null;
         port.postMessage(r, [r.body]);
       } else if (m.kind === 'hw-volume-error' && onNotice && (token === null || this.isMine(token))) onNotice(m as VolumeErrorNotice);
     };
@@ -338,11 +354,13 @@ export interface SlabLike {
 export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   return {
     info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box) {
+    async chunk(scale, box, _info, signal) {
       const z = await open();
       const [x0, x1, y0, y1, z0, z1] = box;
       const l = Number(scale.key);
-      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
+      return z.counts
+        ? z.counts(l, z0, z1, y0, y1, x0, x1, signal)
+        : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, undefined, signal));
     },
   };
 }
