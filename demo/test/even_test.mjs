@@ -93,8 +93,8 @@ const pe = await open(link({ sub: 'MITU01', stain: 'NN', sample: '23', mode: 'sl
 check('a slab with a strip that holds no image data is corrected', (await pe.textContent('#evenstate')) === 'even', t); await pe.close();
 
 // a strip whose file is a copy of another stain (#295)
-const pk = await open(link({ sub: 'MITU01', stain: 'YO', sample: '12', mode: 'slab', even: true })); t = await note(pk, 'is a copy of LEC');
-check('a strip that is a copy of another stain is named and not shown', /Strip 2 of YO is missing in the archive: its file is a copy of LEC\. It is not shown/.test(t), t); await pk.close();
+const pk = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '12', mode: 'slab', even: true })); t = await note(pk, 'is a copy of YO');
+check('a strip that is a copy of another stain is named and not shown', /Strip 2 of LEC is missing in the archive: the file is a copy of YO\. Not shown here/.test(t), t); await pk.close();
 
 const p4 = await open(link({ ...HELD, mode: 'slab', even: true })); t = await note(p4, 'No correction');
 check('a slab without a correction: the reason is shown', /No correction for YO: held out/.test(t) && (await p4.textContent('#evenstate')) === 'no correction', t);

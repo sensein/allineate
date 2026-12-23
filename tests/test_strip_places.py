@@ -36,7 +36,7 @@ def test_stains_of_a_slab_share_one_page():
     """Tissue at one true place is on the page at one place in every stain, in every slab: only then can stains be compared."""
     n = 0
     for key, e in TABLE["slabs"].items():
-        slabs = {st: slab_of(key, st) for st in e["stains"]}
+        slabs = {st: slab_of(key, st) for st in e["stains"] if e["stains"][st]["strips"]}
         for st, p in slabs.items():
             for chunk, at in p.place.items():
                 mid = (1024, 1024, 15000)
@@ -50,7 +50,7 @@ def test_stains_of_a_slab_share_one_page():
 
 def test_seams_show_the_same_tissue_from_both_strips():
     for key, e in TABLE["slabs"].items():
-        for st in e["stains"]:
+        for st in (st for st in e["stains"] if e["stains"][st]["strips"]):
             p = slab_of(key, st)
             for (a, b), cut in zip(zip(p.order, p.order[1:]), p.cuts):
                 y = int(cut)

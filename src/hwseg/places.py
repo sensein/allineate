@@ -38,12 +38,13 @@ class StripPlaces:
         self.sp = next(iter(self.strips.values()))[1]
         self.origin = np.min([s[0] for s in self.strips.values()], axis=0)
         self.place = {int(r[0]): np.array(r[1:4], float) for r in own["strips"] if int(r[0]) in self.strips}
+        self.height = {int(r[0]): float(r[4]) if len(r) > 4 else self.h for r in own["strips"]}
         self.order = sorted(self.place, key=lambda c: self.place[c][1])
         self.cuts = []   # row of the slab from which on the next strip is shown
         cut = {(int(r[0]), int(r[1])): r[2] for r in own["seams"]}
         for a, b in zip(self.order, self.order[1:]):
             ya, yb, na = self.place[a][1], self.place[b][1], self.strips[a][2][1]
-            y = ya + cut[(a, b)] * self.h if (a, b) in cut else (ya + na * self.h + yb) / 2
+            y = ya + cut[(a, b)] * self.height[a] if (a, b) in cut else (ya + na * self.height[a] + yb) / 2
             self.cuts.append((self._page_y(y) - self.origin[1]) / self.sp[1])
 
     def warp(self, y_um: float) -> np.ndarray:
@@ -73,7 +74,7 @@ class StripPlaces:
         yc = self.origin[1] + (y + 0.5) * self.sp[1]
         w, p = self.warp(yc), self.place[chunk]
         z, x = (math.floor((p[a] - w[a] - self.origin[a]) / self.sp[a] + 0.5) for a in (0, 2))
-        return np.array([z, y - math.floor((yc + w[1] - p[1]) / self.h + 1e-6), x])
+        return np.array([z, y - math.floor((yc + w[1] - p[1]) / self.height[chunk] + 1e-6), x])
 
     def voxel_at(self, page) -> tuple[int, tuple[int, int, int]]:
         """A voxel of the page -> number of the strip on screen there, and its stored voxel (may lie outside the strip)."""
@@ -84,7 +85,7 @@ class StripPlaces:
 
     def page_of(self, chunk: int, voxel) -> tuple[int, int, int]:
         """A stored voxel of a strip -> its place on the page (the nearest row, where a row is left out or shown twice)."""
-        y_um = self._page_y(self.place[chunk][1] + (voxel[1] + 0.5) * self.h)
+        y_um = self._page_y(self.place[chunk][1] + (voxel[1] + 0.5) * self.height[chunk])
         y = math.floor((y_um - self.origin[1]) / self.sp[1] + 1e-6)
         s = self._shift(chunk, y)
         return int(voxel[0] + s[0]), y, int(voxel[2] + s[2])
@@ -96,5 +97,5 @@ class StripPlaces:
 
     def true_um(self, chunk: int, voxel) -> tuple[float, float, float]:
         """The center of a stored voxel -> its true place as measured (um; z, y, x)."""
-        size = np.array([self.sp[0], self.h, self.sp[2]])
+        size = np.array([self.sp[0], self.height[chunk], self.sp[2]])
         return tuple(float(v) for v in self.place[chunk] + (np.array(voxel) + 0.5) * size)

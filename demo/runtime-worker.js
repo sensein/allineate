@@ -90,7 +90,7 @@ var StripJoin = class {
     this.org = org ?? [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q2) => q2[0] === s.chunk);
-      return r ? { i, at: [r[1], r[2], r[3]] } : null;
+      return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;
     });
     const top = this.places.filter((p) => !!p).sort((a, b) => a.at[1] - b.at[1]);
     this.order = top.map((p) => p.i);
@@ -98,8 +98,7 @@ var StripJoin = class {
       const a = top[k];
       const [ca, cb] = [strips[a.i], strips[b.i]];
       const r = stain.seams.find((q2) => q2[0] === ca.chunk && q2[1] === cb.chunk);
-      const h = stain.h;
-      const y = r ? a.at[1] + r[2] * h : (a.at[1] + ca.shape[1] * h + b.at[1]) / 2;
+      const y = r ? a.at[1] + r[2] * a.h : (a.at[1] + ca.shape[1] * a.h + b.at[1]) / 2;
       return { cut: (this.pageY(y) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
     });
   }
@@ -154,7 +153,7 @@ var StripJoin = class {
     const w = this.warp(Y);
     return [
       Math.round((p.at[0] - w[0] - this.org[0]) / sz / f),
-      y - Math.floor((Y + w[1] - p.at[1]) / this.stain.h / f + 1e-6),
+      y - Math.floor((Y + w[1] - p.at[1]) / p.h / f + 1e-6),
       Math.round((p.at[2] - w[2] - this.org[2]) / sx / f)
     ];
   }
@@ -184,7 +183,7 @@ var StripJoin = class {
     for (const i of this.order) {
       const { shape } = this.strips[i];
       const p = this.places[i];
-      const rows = Math.ceil((this.pageY(p.at[1] + shape[1] * this.stain.h) - this.org[1]) / this.sp[1]);
+      const rows = Math.ceil((this.pageY(p.at[1] + shape[1] * p.h) - this.org[1]) / this.sp[1]);
       const at0 = this.shift(i, 0, Math.max(0, rows - shape[1]));
       const at1 = this.shift(i, 0, rows - 1);
       [Math.max(at0[0], at1[0]) + shape[0], rows, Math.max(at0[2], at1[2]) + shape[2]].forEach(
@@ -210,7 +209,7 @@ var StripJoin = class {
   pageOf(i, voxel) {
     const p = this.places[i];
     if (!p) return at3((a) => at(voxel, a) + this.shift(i, 0, 0)[a]);
-    const y = Math.floor((this.pageY(p.at[1] + (voxel[1] + 0.5) * this.stain.h) - this.org[1]) / this.sp[1] + 1e-6);
+    const y = Math.floor((this.pageY(p.at[1] + (voxel[1] + 0.5) * p.h) - this.org[1]) / this.sp[1] + 1e-6);
     const s = this.shift(i, 0, y);
     return [voxel[0] + s[0], y, voxel[2] + s[2]];
   }
@@ -221,7 +220,7 @@ var StripJoin = class {
   /** The center of a stored voxel of strip `i` -> its true place as measured (um; z, y, x); null if that is not known. */
   trueOf(i, voxel) {
     const p = this.places[i];
-    const size = [this.sp[0], this.stain.h, this.sp[2]];
+    const size = [this.sp[0], p?.h ?? 0, this.sp[2]];
     return p ? at3((a) => at(p.at, a) + (at(voxel, a) + 0.5) * at(size, a)) : null;
   }
   /** Seams that could not be measured, as pairs of strip numbers. */
@@ -287,7 +286,7 @@ function faultOf(knots, s) {
   if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 4))) return "knots";
   if (knots.some((k, i) => i && k[0] <= knots[i - 1][0])) return "order of the knots";
   if (!(s.h > 1 && s.h < 10)) return "voxel height";
-  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4))) return "strips";
+  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4) || isNumbers(r, 5) && r[4] > 1 && r[4] < 10)) return "strips";
   if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return "a strip twice";
   if (!(s.copies ?? []).every((r) => Array.isArray(r) && isNumbers([r[0]], 1) && /^\w{1,20}$/.test(r[1]))) return "copies";
   if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return "seams";
@@ -317,6 +316,10 @@ function joinOf(slab, table, assets) {
   if (strips.filter(known).length < 2) return null;
   return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp], table.places, org);
 }
+function copiesIn(slab, table, assets) {
+  const a = assets.find((q2) => q2.zarr === slab.ids[0]);
+  return (a && table.slabs[[a.sub, a.session, a.sample].join("/")]?.stains?.[a.stain]?.copies) ?? [];
+}
 var Joins = class {
   constructor(base, assets) {
     this.base = base;
@@ -337,6 +340,9 @@ var Joins = class {
   /** Rejects when the table can't be used. */
   async of(slab) {
     return joinOf(slab, await this.read(), await this.assets());
+  }
+  async copies(slab) {
+    return copiesIn(slab, await this.read(), await this.assets());
   }
 };
 
