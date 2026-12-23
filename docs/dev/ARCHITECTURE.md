@@ -78,6 +78,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `volumes.ts` | virtual-volume URLs and ids (with the page token), `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
+| `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
@@ -389,6 +390,13 @@ address) without asking. Over 20, the prompt says that drawing loads Python.
 Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before):
 `CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
 (`packages/core/test/chunk-cache.test.ts`).
+
+**Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
+wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
+also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps
+loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
+view needs, and reads on when a view comes back. What Neuroglancer gives up itself reaches the page through the service
+worker (`hw-cancel`) and is not read either.
 
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).

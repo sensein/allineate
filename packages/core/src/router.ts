@@ -52,7 +52,8 @@ export interface RouterEnv {
   /** window clients of this origin, including uncontrolled ones */
   windows(): Promise<ClientLike[]>;
   get(id: string): Promise<ClientLike | undefined>;
-  ask(client: ClientLike, msg: unknown, timeoutMs: number): Promise<unknown>;
+  /** `signal`: nobody waits for the reply any more, which the client is told (hw-cancel); it still replies */
+  ask(client: ClientLike, msg: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown>;
   sleep(ms: number): Promise<void>;
   now(): number;
 }
@@ -99,7 +100,8 @@ interface Owner {
 const short = (id: string) => (id.length > 24 ? id.slice(0, 12) + '...' + id.slice(-8) : id);
 
 export interface Router {
-  route(req: VolumeRequest): Promise<VolumeReply>;
+  /** `signal`: the request was given up (Neuroglancer's view moved on) */
+  route(req: VolumeRequest, signal?: AbortSignal): Promise<VolumeReply>;
   /**
    * A message a window posted to the worker (`event.source`, `event.data`): binds the page token of a hw-register message
    * to that window. False when refused (not a Neuroglancer page of this site, a bad token, or a token another open window has).
@@ -258,11 +260,12 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return box ? expectedBytes(box, info) : null;
   }
 
-  async function routeOnce(req: VolumeRequest & { token: string }): Promise<VolumeReply> {
+  async function routeOnce(req: VolumeRequest & { token: string }, signal?: AbortSignal): Promise<VolumeReply> {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
       const found = await findOwner(req);
       if ('error' in found) return found.error;
+      if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more');
       const owner = found.client;
       const msg: ServeRequest = {
         kind: 'virtual',
@@ -275,7 +278,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
       };
       let raw: unknown;
       try {
-        raw = await env.ask(owner, msg, o.serveTimeoutMs);
+        raw = await env.ask(owner, msg, o.serveTimeoutMs, signal);
       } catch (e) {
         owners.delete(key);
         const r = errorReply(
@@ -303,7 +306,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
 
-  async function route(req: VolumeRequest): Promise<VolumeReply> {
+  async function route(req: VolumeRequest, signal?: AbortSignal): Promise<VolumeReply> {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -314,7 +317,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
     try {
-      return await routeOnce({ ...req, token });
+      return await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }

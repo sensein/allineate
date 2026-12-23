@@ -34,12 +34,15 @@ const own = (url: string) => scopedPath(url, sw.registration.scope);
 const env: RouterEnv = {
   windows: async () => (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => own(c.url) !== null),
   get: (id) => sw.clients.get(id),
-  ask: (client, msg, timeoutMs) =>
+  ask: (client, msg, timeoutMs, signal) =>
     new Promise((resolve, reject) => {
       const ch = new MessageChannel();
       const t = setTimeout(() => reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+      const cancel = () => ch.port1.postMessage({ kind: 'hw-cancel' });
+      signal?.addEventListener('abort', cancel, { once: true });
       ch.port1.onmessage = (ev) => {
         clearTimeout(t);
+        signal?.removeEventListener('abort', cancel);
         resolve(ev.data);
       };
       client.postMessage(msg, [ch.port2]);
@@ -75,7 +78,7 @@ sw.addEventListener('fetch', (e) => {
   }
   e.respondWith(
     router
-      .route(req)
+      .route(req, e.request.signal) // Neuroglancer gives up the chunks a view left behind
       .then(toResponse)
       .catch(
         (err: unknown) =>
