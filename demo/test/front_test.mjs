@@ -63,13 +63,23 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?ui=modes', '?app=workbench
   check('the first dataset opens in Explore on its slab', up && at.mode === 'explore' && at.sub === s.sub && at.sample === s.sample, JSON.stringify(at));
   await q.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === 3; }, null, { timeout: 120000 });
   check('with three stains, and no question about the link', await q.evaluate(() => !document.querySelector('dialog[open]') && !(window.__stateGuard && window.__stateGuard.last && window.__stateGuard.last.refused.length)));
+  check('with the slabs of that dataset beside it', await q.waitForFunction(() => document.body.dataset.hwList === 'thumbs' && document.querySelectorAll('.hw-panel[data-for="explore"] img, .hw-panel[data-for="explore"] canvas').length > 0, null, { timeout: 30000 }).then(() => true, () => false));
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, 'front-opened.png') });
   await q.click('a.hw-brand'); await front(q); check('the name in the top bar leads to the page', await sees(q, '#front h1')); await q.context().close(); }
+
+for (const d of f.datasets.filter((x) => x.entries && x.front.browse)) { const q = await open(BASE); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go a:not(.f-button)`); await shell(q);
+  const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length; await q.waitForTimeout(6000); const t = await q.evaluate(() => document.body.innerText);
+  check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); await q.screenshot({ path: path.join(OUT, `front-browse-${d.id}.png`) }); await q.context().close(); }
 
 // 6. a folder and a project file open the app in place
 { const q = await open(BASE); await front(q); await q.click('#f-folder'); const up = await shell(q); await q.waitForSelector('dialog[open]', { timeout: 90000 });
   check('"Choose a folder" opens the app with its dialog', up && /folder/i.test(await q.textContent('dialog[open]')) && !(await sees(q, '#front')) && q.url().endsWith('?app=explore'));
   await q.goBack(); await front(q); check('and back leads to the front page', await sees(q, '#front h1')); await q.context().close(); }
+// back with unsaved work: the browser asks; a person who stays keeps the app and its address
+{ const q = await open(BASE); q.removeAllListeners('dialog'); let asked = 0; q.on('dialog', (d) => { if (d.type() === 'beforeunload') { asked++; d.dismiss().catch(() => {}); } else d.accept().catch(() => {}); });
+  await front(q); await q.click('#f-folder'); await shell(q); await q.waitForSelector('dialog[open]', { timeout: 90000 }); await q.keyboard.press('Escape'); await q.mouse.click(700, 20);
+  await q.evaluate(() => addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; })); await q.evaluate(() => history.back()); await q.waitForTimeout(3000);
+  check('back, then stay: the app and its address stay', asked === 1 && q.url().endsWith('?app=explore') && await sees(q, '#hw-top') && !(await sees(q, '#front')), `${asked} ${q.url()}`); await q.context().close(); }
 { const q = await open(BASE); await front(q); await q.setInputFiles('#f-project', { name: 'x.allineate.zip', mimeType: 'application/zip', buffer: Buffer.from('not a project') });
   const said = await q.waitForFunction(() => window.__project && window.__project.last && window.__project.last.msg, null, { timeout: 120000 }).then((h) => h.jsonValue(), () => '');
   check('a project file goes to the app, which reads it', /\S/.test(said), said); await q.context().close(); }
@@ -79,6 +89,11 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?ui=modes', '?app=workbench
   check('a phone needs no sideways scrolling', w[0] <= w[1], w.join('/'));
   const small = await q.$$eval('#front .f-button, #front button:not(.f-link)', (l) => l.map((e) => e.getBoundingClientRect().height).filter((x) => x < 36)); check('buttons are large enough for a finger', !small.length, small.join());
   await q.evaluate(async () => { for (const i of document.querySelectorAll('#front img')) { i.loading = 'eager'; await i.decode(); } }); await q.screenshot({ path: path.join(OUT, 'front-phone.png'), fullPage: true }); await q.context().close(); }
+for (const scheme of ['light', 'dark']) { const q = await open(BASE, { width: 390, height: 844 }, scheme); await front(q);
+  const low = await q.evaluate(() => { const rgb = (s) => s.match(/[\d.]+/g).map(Number), lum = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const back = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] === 1) return c; if (c[3] > 0) return c.slice(0, 3).map((v) => v * c[3] + 255 * (1 - c[3])); } return [255, 255, 255]; };   // over a picture: as over white, the worst case
+    return [...document.querySelectorAll('#front *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length).map((e) => { const [a, b] = [lum(rgb(getComputedStyle(e).color)), lum(back(e))].sort((x, y) => y - x); return [+((a + 0.05) / (b + 0.05)).toFixed(2), e.textContent.trim().slice(0, 30)]; }).filter((x) => x[0] < 4.5); });
+  check(`text stands out by at least 4.5 to 1 (${scheme})`, !low.length, JSON.stringify(low)); await q.context().close(); }
 { const c = await browser.newContext(), q = await c.newPage(); await q.route('**/collections/index.json', (r) => r.fulfill({ status: 404 })); await q.goto(BASE); await front(q);
   check('without the list the page says so and the other ways in stay', /could not be loaded/.test(await q.textContent('#front')) && await sees(q, '#f-dandi')); await c.close(); }
 

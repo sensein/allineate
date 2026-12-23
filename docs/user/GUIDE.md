@@ -58,7 +58,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 
 ![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
 
-1. Narrow the list with **Subject**, **Stain**, **Region** or **Search** (a sample id). The line under the filters counts
+1. Narrow the list with **Dataset** (when there are several), **Subject**, **Stain**, **Region** or **Search** (a sample id). The line under the filters counts
    what is left. **Clear filters** shows everything again.
 2. **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
@@ -73,6 +73,8 @@ The opened sample replaces the list with its own panel: the channels (the other 
 the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
 list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
 and the page says so. The browser remembers the groups and the order.
+A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
+**Opens in Neuroglancer**.
 
 **Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample

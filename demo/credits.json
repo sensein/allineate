@@ -72,7 +72,7 @@
    "pinned_in": "scripts/build_neuroglancer.sh",
    "citation": null,
    "licence_url": "https://github.com/google/neuroglancer/blob/547848ac653071f5b0d4600d18d6117bb1eb0967/LICENSE",
-   "used_for": "The viewer: our build of the pinned commit, with three patches (scripts/neuroglancer/), served under ng/"
+   "used_for": "The viewer: our build of the pinned commit, with four patches (scripts/neuroglancer/), served under ng/"
   },
   {
    "id": "ng-numcodecs",
@@ -91,6 +91,15 @@
    "url": "https://github.com/rii-mango/NIFTI-Reader-JS",
    "bundled_in": "neuroglancer",
    "used_for": "NIfTI reading inside Neuroglancer"
+  },
+  {
+   "id": "ng-jxl-oxide",
+   "name": "jxl-oxide",
+   "version": "0.11.4",
+   "licence": "MIT OR Apache-2.0",
+   "url": "https://github.com/tirr-c/jxl-oxide",
+   "bundled_in": "neuroglancer",
+   "used_for": "JPEG XL decoding inside Neuroglancer (WebAssembly), where the browser cannot do it"
   },
   {
    "id": "ng-gl-matrix",

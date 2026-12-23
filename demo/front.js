@@ -267,7 +267,10 @@ async function show() {
   }
   document.body.append(page(f));
   const follow = () => {
-    if (wantsFront(location) !== (document.documentElement.dataset.page === "front")) location.reload();
+    if (wantsFront(location) === (document.documentElement.dataset.page === "front")) return;
+    if (!entered) return location.reload();
+    history.pushState(null, "", "?app=explore");
+    location.replace("./");
   };
   addEventListener("hashchange", follow);
   addEventListener("popstate", follow);

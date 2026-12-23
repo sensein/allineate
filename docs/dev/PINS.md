@@ -80,7 +80,7 @@ downloads the locked distributions afresh (about 300 MB, most of it CPU torch) a
 `scripts/build_neuroglancer.sh` fetches exactly the pinned commit and checks it out over the build checkout
 (`checkout --force`, then `git clean`, so an earlier run's patches and untracked files go). It checks
 `git rev-parse HEAD` against the full SHA and that no tracked file is modified, and only then patches, installs and
-builds: `annotation-to-json.patch` and `no-eval.patch` to the source, `npm ci --ignore-scripts`,
+builds: `annotation-to-json.patch`, `no-eval.patch` and `zarr3-jpegxl.patch` to the source, `npm ci --ignore-scripts`,
 `numcodecs-no-eval.patch` to the installed numcodecs, `no_eval_test.mjs`, `npm run build`, `check_ng_eval.mjs`
 (`docs/dev/ARCHITECTURE.md`, "Neuroglancer without code from strings"). It refuses a short SHA, a tag or a branch name.
 `--fetch-only` stops after the checks; the CI `build` job uses it to key the build cache on the commit, Neuroglancer's

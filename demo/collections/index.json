@@ -62,7 +62,7 @@
     "can": "View, compare stains and outline structures.",
     "facts_from": {
      "text": "Description of the dandiset: \"1 mm sections of human brain tissue\", YOYO1, anti-NeuN, lectin",
-     "samples": "Counted on 2026-12-22 in the paths of the draft: subject and sample of each *_SPIM.ome.zarr outside derivatives, without the stain that sub-U01hm15x carries in its sample names. The summary of the archive says 147 samples because it counts a name once for all subjects",
+     "samples": "Counted on 2026-12-22 in the paths of the draft: subject and sample of each *_SPIM.ome.zarr outside derivatives. samples.tsv of the dandiset lists as many. The data table of this page still has older names for sub-U01hm15x, one per stain. The summary of the archive says 147 samples because it counts a name once for all subjects",
      "bytes": "Size of the draft, DANDI API, 2026-12-22",
      "voxel": "OME-Zarr metadata of the slabs of MITU01; other subjects differ a little",
      "license": "License field of the dandiset"
@@ -79,7 +79,12 @@
         "sample": "90",
         "session": "20210919h18m20s55",
         "mode": "slab",
-        "even": true
+        "even": true,
+        "explore": {
+         "filter": {
+          "dataset": "000108"
+         }
+        }
        },
        "ng": {
         "dimensions": {
@@ -246,7 +251,8 @@
       }
      }
     },
-    "license_url": "https://creativecommons.org/licenses/by/4.0/"
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the volumes"
    }
   },
   {
@@ -371,7 +377,8 @@
     "license_url": "https://creativecommons.org/licenses/by/4.0/",
     "cite_also": [
      "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
-    ]
+    ],
+    "browse": "Browse the volumes"
    }
   },
   {

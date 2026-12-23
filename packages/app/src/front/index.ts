@@ -200,7 +200,11 @@ async function show(): Promise<void> {
   document.body.append(page(f));
   // an address with a view typed or pasted here, and "back" from the app: what it names is opened by a fresh page
   const follow = () => {
-    if (wantsFront(location) !== (document.documentElement.dataset.page === 'front')) location.reload();
+    if (wantsFront(location) === (document.documentElement.dataset.page === 'front')) return;
+    if (!entered) return location.reload();
+    // from the app: a person with unsaved work may stay, so the app gets its address back before the page is left
+    history.pushState(null, '', '?app=explore');
+    location.replace('./');
   };
   addEventListener('hashchange', follow);
   addEventListener('popstate', follow);

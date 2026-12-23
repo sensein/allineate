@@ -23,7 +23,8 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
 // what the list must show, from the same catalog the page reads
 const cat = JSON.parse(fs.readFileSync(path.join(ROOT, 'catalog.json'), 'utf8'));
 const samples = new Map();
-for (const s of cat.slabs) { const k = `${s.sub}/${s.sample}`; if (!samples.has(k)) samples.set(k, { sub: s.sub, sample: s.sample, stains: [], region: null }); const x = samples.get(k); x.stains.push(s.stain); x.region ??= s.region; }
+const tissue = (s) => (s.sample.toLowerCase().endsWith('_' + s.stain.toLowerCase()) ? s.sample.slice(0, -s.stain.length - 1) : s.sample);   // sub-U01hm15x writes the stain into the name
+for (const s of cat.slabs) { const k = `${s.sub}/${tissue(s)}`; if (!samples.has(k)) samples.set(k, { sub: s.sub, sample: tissue(s), stains: [], region: null }); const x = samples.get(k); x.stains.push(s.stain); x.region ??= s.region; }
 const expect = (f) => [...samples.values()].filter(f).length;
 const SIDECAR = { PixelSize: [2.564, 3.625, 2.564], PixelSizeUnits: 'um', FieldOfView: [108639.244, 7424.0, 5251.072], BodyPart: 'BRAIN', BodyPartDetails: 'Entire brain',
   SampleFixation: 'PFA (stubbed sidecar)', SampleEmbedding: 'hydrogel', StationName: 'oSPIM1', Magnification: 2, NumericalAperture: 0.1, SliceThickness: 1000, Pathology: '<b>none</b>' };
@@ -67,6 +68,8 @@ await ctx.route((u) => u.hostname === 'dandiarchive.s3.amazonaws.com' && u.pathn
   const pre = new URL(route.request().url()).searchParams.get('prefix'), keys = ['0/0/0/0/0/0', '1/.zarray', '1/0/0/0/0/0'].map((k) => pre + k);
   return route.fulfill({ status: 200, contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` });
 });
+// only the built-in dataset: others that the site lists are explore_datasets_test's
+await ctx.route('**/collections/index.json', (route) => route.fulfill({ json: { v: 1, datasets: [] } }));
 // the DANDI API listing (paged as the API pages it)
 const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
 const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
@@ -154,6 +157,8 @@ await page.click('#hw-ex-clear');
 await page.fill('#hw-ex-text', '112O');
 cs = await cards();
 check('the text filter matches sample ids', cs.length === expect((s) => `${s.sub} ${s.sample}`.toLowerCase().includes('112o')) && cs.length > 0);
+await page.click('#hw-ex-clear'); await pick('#hw-ex-sub', 'U01hm15x'); cs = await cards();
+check('a slab whose names carry the stain is one sample: 175 slabs in all', samples.size === 175 && cs.length === 15 && cs.every((c) => c.stains.length === 3) && cs[0].sample === tissue({ sample: `${cs[0].sample}_YO`, stain: 'YO' }), `${samples.size}, ${cs.length}, ${JSON.stringify(cs[0] && [cs[0].sample, cs[0].stains])}`);
 await page.click('#hw-ex-clear');
 check('clearing the filters lists every sample again', (await cards()).length === samples.size);
 await page.waitForTimeout(1500);
@@ -166,7 +171,7 @@ const list_ = () => page.$$eval('#hw-ex-list > li', (l) => l.map((e) => (e.class
 await pick('#hw-ex-sub', 'MITU01'); let ls_ = await list_(); const at_ = (s) => ls_.findIndex((x) => x.startsWith(`MITU01/${s}/`));
 check('along the brain: the measured order, not that of the numbers', at_('57') < at_('53') && at_('50') < at_('57') && at_('153') < at_('155') && at_('155') < at_('159') && at_('159') < at_('158'), `${ls_.slice(at_('50'), at_('50') + 4)}`);
 check('a gap in the tissue is said where it is', /^Gap: about \d+ sections missing$/.test(await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap')) && !(await page.$('#hw-ex-list li[data-sample="11"] .hw-ex-gap')), await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap'));
-check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
+check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Six samples of MITU01 are placed by the samples beside them. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
 await pick('#hw-ex-order', 'section'); ls_ = await list_(); check('by number, without gaps', at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')));
 await pick('#hw-ex-order', 'position'); await page.click('#hw-ex-clear'); check('the second group waits for the first', await page.isDisabled('#hw-ex-group2'));
 await pick('#hw-ex-group', 'contrast'); await pick('#hw-ex-group2', 'subject'); ls_ = await list_(); const heads = ls_.filter((x) => x[0] === '#');
@@ -209,10 +214,19 @@ const order_ = await page.evaluate(() => [...document.querySelectorAll('#hw-ex-l
 for (let i = i147; i < iR2; i++) await page.keyboard.press('j'); const atR2 = await stepTo(async () => {}, '150R2 YO'); const lacksNote = await page.textContent('#hw-ex-said'); await shot('step'); await page.keyboard.press('j');
 check('a sample without the chosen stain shows another and says so; the next one has the chosen stain again', atR2 && /150R2 has no NN: YO is shown/.test(lacksNote) && await stepTo(async () => {}, `${order_[iR2 + 1]} NN`), `${lacksNote} then ${await now_()}`);
 await page.keyboard.press('k'); await stepTo(async () => {}, '150R2 YO'); await page.keyboard.press('k'); check('... and on the way back', await stepTo(async () => {}, `${order_[iR2 - 1]} NN`), await now_());
+// another stain chosen for the same sample: the walk goes on with it, not with the one before
+const here_ = (await now_()).split(' ')[0]; await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'LEC' }), here_); await stepTo(async () => {}, `${here_} LEC`); await page.waitForTimeout(500); await page.keyboard.press('k');
+check('a stain chosen elsewhere for the same sample is kept by the next step', await stepTo(async () => {}, `${order_[order_.indexOf(here_) - 1]} LEC`), await now_());
+await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(500);
+// a slab whose names carry the stain opens by the name of the archive, and is found again in the list
+await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'U01hm15x'); await page.click('#hw-ex-list li[data-sample="mEhm11206x15R2"] .hw-ex-stain[data-stain="IBA1"]');
+check('... and each stain opens', await stepTo(async () => {}, 'mEhm11206x15R2_IBA1 IBA1') && await until(() => document.querySelector('#hw-ex-list [aria-current]')?.dataset.sample === 'mEhm11206x15R2', null, 5000), await now_()); await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'MITU01');
+await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(800);
 // a sample that cannot be shown does not end the walk
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
 await page.keyboard.press('j'); check('after a sample that could not be shown, J goes on', lost && await stepTo(async () => {}, `${order_[iNow + 2]} NN`), `${order_[iNow]} -> ${await now_()}`);
-{ const lk = await page.evaluate(() => window.__shell.shareUrl()), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
+// (the link without the filters of this page: with them it would show the list)
+{ const lk = await page.evaluate(() => { const u = new URL(window.__shell.shareUrl()), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s')); delete s.ui.explore; u.hash = 's=' + encodeURIComponent(JSON.stringify(s)); return u.href; }), p = await ctx.newPage(); await p.goto(lk); await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const from = await p.evaluate(() => window.__shell.current.at.sample); await p.click('#hw-ex-next');
   const ok = await p.waitForFunction((w) => { const c = window.__shell.current; return !!c && c.at.sample === w; }, order_[order_.indexOf(from) + 1], { timeout: 60000 }).then(() => true, () => false); check('on a page opened from a link, Next loads the list and goes on', ok, `${from} -> ${await p.evaluate(() => window.__shell.current && window.__shell.current.at.sample)}; ${await p.textContent('#hw-ex-said')}`); await p.close(); }
 await page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['NN', 'LEC'] })); await stepTo(async () => {}, '90 YO'); await page.waitForTimeout(800);
 await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3, null, 10000);

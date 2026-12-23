@@ -4,14 +4,18 @@
 [data-page="front"], [data-page="front"] body { height:auto; }
 [data-page="front"] body { display:block; }
 #front { font-size:16px; line-height:1.5; max-width:1200px; margin:0 auto; padding:0 24px 32px; }
-#front a { color:var(--accent); }
+/* links: --accent is too light for text on the page color */
+#front { --link:#1f5bb8; }
+@media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) #front { --link:var(--accent); } }
+:root[data-theme="dark"] #front { --link:var(--accent); }
+#front a { color:var(--link); }
 #front :focus-visible, .hw-brand:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 #front h1, #front h2, #front h3, #front p, #front ul, #front figure { margin:0; padding:0; }
 #front ul { list-style:none; }
 .f-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 24px; padding:10px 0; }
 #front .f-brand { font-weight:650; font-size:18px; color:var(--ink); text-decoration:none; }
 .f-top nav { display:flex; flex-wrap:wrap; align-items:center; gap:4px 20px; font-size:15px; }
-#front .f-link { width:auto; margin:0; padding:0; border:0; background:none; color:var(--accent); text-decoration:underline; }
+#front .f-link { width:auto; margin:0; padding:0; border:0; background:none; color:var(--link); text-decoration:underline; }
 .f-lead { padding:10px 0 16px; max-width:860px; }
 #front h1 { font-size:clamp(30px, 4.4vw, 46px); line-height:1.1; font-weight:650; letter-spacing:-.02em; margin-bottom:12px; }
 #front .f-lead > p { font-size:18px; }
@@ -21,7 +25,7 @@
 .f-zoom > a { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
 .f-zoom > a > span { position:relative; display:block; overflow:hidden; border-radius:6px; background:#000; }
 #front img { display:block; width:100%; height:auto; background:#000; }
-.f-width { position:absolute; left:8px; bottom:8px; padding:1px 8px; border-radius:4px; background:rgba(0, 0, 0, .72); color:#fff; font-size:13px; }
+.f-width { position:absolute; left:8px; bottom:8px; padding:1px 8px; border-radius:4px; background:rgba(0, 0, 0, .85); color:#fff; font-size:13px; }
 .f-zoom img { aspect-ratio:8/5; object-fit:cover; }
 .f-zoom figcaption { margin-top:6px; color:var(--muted); font-size:14px; }
 .f-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap:20px; }
