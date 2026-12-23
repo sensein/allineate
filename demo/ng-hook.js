@@ -10,6 +10,7 @@ import { Zarr, Slab, clamp } from './zarr.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
+import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
@@ -481,7 +482,9 @@ const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!trace
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
-  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
+  const aligning = () => { const v = views.on && views.info(); return !!(v && v.align); };
+  installTouch({ on: (target) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
