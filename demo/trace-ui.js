@@ -226,7 +226,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const TOO_SMALL = 'Too small to keep. Zoom in, or draw it larger.';
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } }
-  async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
+  async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false, into = null } = {}) {
     failWhy = '';
     // which image the label was drawn on (#273), kept with the shape's parameters; a link's redrawn shapes keep what they say
     const image = redraw ? null : imageOnScreen(), onImage = image ? { image } : {};
@@ -263,6 +263,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
+    if (into) { into.push(e); return e; }                                        // accepted together with others: the caller adds them as one step
     if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
     const s = e.shape; if (!redraw) { drawnOn.set(s.id, Math.floor(points[0][(idx || dimIdx())[axis]])); if (!sel) pick(s.id, true); }
     last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
@@ -493,7 +494,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     let s = cur && cur.shape, h = s && sel.panel && sel.panel.element === panel.element && showsPlane(panel, s) ? hitShape(panel, s, p) : null, fresh = false;
     if (!h) {
       const pick = pickShape(panel, p);
-      if (!pick) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }   // the press is Neuroglancer's (pan)
+      if (!pick) { const q = props.filter((p_) => zShown(p_.z) && panelAxis(panel) === 'z' && pointInPolygon(p_.points.map((v) => clientOf(panel, propGlobal(p_, v))), p)).pop(); if (q) { stop(ev); if (sel) select(null); api.chooseProposal(q.id); return; } if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }   // the press is Neuroglancer's (pan)
       s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
       note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or press on the outline to add one.`);
     }
@@ -582,6 +583,78 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
     note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, sentence(what));
     return last;
+  }
+
+  // ---- proposals: what a model or Python found (the Run tool), drawn with dashes until the person accepts it. They are in this page only:
+  // not in the store, so in no file, link, export, count of unsaved shapes or undo step. Accept makes ordinary shapes of them. What comes in is
+  // checked numbers and texts of our own (ng-hook.js, proposals.js): a run cannot name its labels.
+  let props = [], at = null, propRev = 0, propOv = null, propRaf = 0, propKey = '';
+  const PROPOSED = '#4dd8ff';
+  const chosenSpec = () => ({ task: opt.task, cls: opt.cls, label: labelFor({ task: opt.task, cls: opt.cls }) });
+  /** the label a proposal gets: its own (the model's class, or what the person gave it), else the one that is chosen for new shapes now */
+  const specOf = (p) => p.own || chosenSpec();
+  const zShown = (z) => { const g = grid ? planeSlab(Math.floor((z - grid.off[0]) / factorAt(grid.f, 'z')), grid.off[0], factorAt(grid.f, 'z')) : null, v = core.position()[dimIdx().z] ?? NaN; return g ? inSlab(v, g) : Math.floor(v) === Math.floor(z); };
+  const setProps = (list) => { props = list; propRev++; if (!props.some((p) => p.id === at)) at = null; if (props.length && !propRaf) propRaf = requestAnimationFrame(drawProposals); if (!props.length && propOv) { propOv.remove(); propOv = null; } heard(); };
+  function drawProposals() {
+    propRaf = 0; if (!props.length) return; propRaf = requestAnimationFrame(drawProposals);
+    const panel = [...core.viewer.display.panels].filter((q) => q.sliceView && q.element).map((q) => slicePanelAt(q.element)).find((q) => q && panelAxis(q) === 'z'), NS = 'http://www.w3.org/2000/svg';
+    if (!propOv) {
+      propOv = document.createElement('div'); propOv.setAttribute('data-trace-proposals', ''); propOv.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9999;overflow:hidden';
+      const svg = document.createElementNS(NS, 'svg'); svg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%'; propOv.append(svg); document.body.append(propOv); propKey = '';
+    }
+    const r = panel && panel.element.getBoundingClientRect(), here = r && props.map((p) => +zShown(p.z)).join('');
+    const key = JSON.stringify([here, r && [r.left, r.top, r.width, r.height], panel && [...panel.projection().invViewMatrix], propRev, at, opt.task, opt.cls, opt.label && opt.label.text]); if (key === propKey) return; propKey = key;
+    const svg = propOv.firstChild; propOv.style.clipPath = r ? `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px)` : '';
+    svg.replaceChildren(...(!panel ? [] : props).filter((p) => zShown(p.z)).map((p) => {
+      const q = document.createElementNS(NS, 'polygon'), on = p.id === at; q.dataset.id = p.id;
+      q.setAttribute('points', p.points.map((v) => clientOf(panel, propGlobal(p, v)).map((c) => c.toFixed(1)).join(',')).join(' '));
+      q.setAttribute('fill', outlineColor(specOf(p)) + (on ? '40' : '1f')); q.setAttribute('stroke', PROPOSED); q.setAttribute('stroke-width', on ? '3' : '1.5'); q.setAttribute('stroke-dasharray', on ? '9 4' : '6 4'); return q;
+    }));
+  }
+  const propGlobal = (p, [y, x]) => { const g = core.position().slice(), d = dimIdx(); g[d.x] = x; g[d.y] = y; g[d.z] = p.z; return g; };
+  let nextProp = 1;
+  /** take in outlines of a run: { z, items: [{ points: [[y, x]] in global voxels, cls: a class of `task` or null, from, um2, holes, cut }], task, run }. They join those that are still open. */
+  function propose({ z, items, task, run, image = null }) {
+    const known = (c) => Number.isInteger(c) && (TRACE_TASKS[task] || []).includes(c), num = (v) => Number.isFinite(v);
+    if (!num(z)) throw new Error('the plane of the result is not known');
+    const add = items.filter((q) => q.points.length >= 3 && q.points.length <= MAX_VERTICES && q.points.every((v) => num(v[0]) && num(v[1])))
+      .map((q) => ({ id: 'p' + nextProp++, z, points: q.points, own: known(q.cls) ? { task, cls: q.cls, label: listLabel(task, q.cls, className(q.cls)), by: 'model' } : null, from: String(q.from || '').slice(0, 120), um2: q.um2, holes: q.holes, cut: !!q.cut, run, image }));
+    setProps([...props, ...add]); return add.length;
+  }
+  const propList = (ids) => (ids ? props.filter((p) => ids.includes(p.id)) : props.slice());
+  let accepting = false;
+  /** make shapes of proposals (all of them, or those with `ids`), in one undo step. What cannot be kept stays a proposal; the result says why. */
+  async function accept(ids = null) {
+    const take = propList(ids).sort((a, b) => b.um2 - a.um2); if (!take.length || accepting) return { kept: 0, bad: [] };   // the largest first: a smaller one inside it is drawn over it
+    if (drawing || drag) { note('trace: finish the shape first (Enter), or cancel it (Esc), then accept', 'Finish the shape first (Enter), or cancel it (Esc). Then accept.', 'hint'); return { kept: 0, bad: [] }; }
+    accepting = true; refills++; adding++; heard();
+    const slow = setTimeout(() => note('trace: filling the accepted shapes', 'Filling the shapes. The first time takes a few seconds.', 'hint'), 700);
+    const work_ = (async () => {
+      const edits = [], done = [], bad = [], s0 = store, had = grid;
+      for (const p of take) {
+        const s = specOf(p), own = !!p.own;
+        const e = await addShape(p.points.map((v) => propGlobal(p, v)), 'z', { task: s.task, cls: s.cls, mode: 'add' }, { kind: 'freehand', fill: true, simplify: 0, smooth: 0, quiet: true, refresh: false, into: edits,
+          meta: { label: s.label, params: { run: { ...p.run, label_from: own ? p.own.by : 'person', accepted: ids ? 'one by one' : 'all at once', ...(p.holes ? { holes_filled: p.holes } : {}), ...(p.cut ? { cut_by_the_edge: true } : {}) }, ...(p.image ? { image: p.image } : {}) } } });
+        if (e) { drawnOn.set(e.shape.id, Math.floor(p.z)); done.push(p.id); } else bad.push(failWhy);
+      }
+      if (store !== s0 || (had && grid !== had)) throw new Error('the labels were cleared meanwhile');
+      if (edits.length) {
+        store.add(...edits); const i = props.findIndex((p) => done.includes(p.id)), rest = props.filter((p) => !done.includes(p.id));
+        if (ids) at = rest.length ? rest[Math.min(i, rest.length - 1)].id : null;   // the next one in the list
+        setProps(rest); refreshLayers();
+      }
+      const n = edits.length, one = n === 1 && edits[0].shape;
+      note(`trace: accepted ${n} shape${n === 1 ? '' : 's'} of a run${bad.length ? `; ${bad.length} not kept: ${bad[0]}` : ''}`, `${one ? `Accepted: ${named(one.label)}, plane z ${planeOf(one)}.` : `Accepted: ${n} shapes.`}${bad.length ? ` ${bad.length} could not be kept: ${bad[0]}.` : ''}`, bad.length ? 'error' : '');
+      return { kept: n, bad };
+    })();
+    try { return await track(work_); }
+    catch (e) { note('trace error: ' + (e.message || e), `Not accepted: ${pyWhy(e)}.`, 'error'); return { kept: 0, bad: [pyWhy(e)] }; }
+    finally { clearTimeout(slow); accepting = false; refills--; if (!--adding) next = null; heard(); }
+  }
+  function discard(ids = null) {
+    const gone = new Set(propList(ids).map((p) => p.id)); if (!gone.size) return 0;
+    const i = props.findIndex((p) => gone.has(p.id)), rest = props.filter((p) => !gone.has(p.id)); if (ids && rest.length) at = rest[Math.min(i, rest.length - 1)].id;
+    setProps(rest); return gone.size;
   }
 
   // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is this page's default
@@ -781,7 +854,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     drop() { if (drawing && !drawing.clicks) endDrawing(); drag = null; },
     undo() { return step('undo'); }, redo() { return step('redo'); },
     thickness,
-    clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(drawing.kind)), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
@@ -820,6 +893,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (on === hidden.has(id)) return on; if (on) hidden.add(id); else hidden.delete(id); hideRev++; refreshLayers(); return on;
     },
     listen(f) { heard = f; },
+    propose, accept, discard,
+    /** open proposals, the largest first of each run, with the label each would get now */
+    proposals: () => props.map((p) => { const s = specOf(p); return { id: p.id, label: named(s.label), color: outlineColor(s), own: !!p.own, from: p.from, um2: p.um2, holes: p.holes, cut: p.cut, plane: Math.floor(p.z), here: zShown(p.z), chosen: p.id === at, kind: p.run.kind, name: p.run.name }; }),
+    get accepting() { return accepting; },
+    chooseProposal(id) { at = props.some((p) => p.id === id) ? id : null; if (at) pick(null); heard(); },
+    /** give a proposal the label that is chosen for new shapes */
+    labelProposal(id) { const p = props.find((q) => q.id === id); if (p) { p.own = { ...chosenSpec(), by: 'person' }; propRev++; heard(); } },
     /** the list picked a shape: it is outlined on the image, and Edit selects it */
     choose(id) { if (!store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); if (opt.on && opt.tool === 'edit') select(id, null); else pick(id); return id; },
     goTo(id) {                                                                   // move the view to the shape's plane, centred on it
