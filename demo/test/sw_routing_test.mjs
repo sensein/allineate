@@ -85,7 +85,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TOKEN = /^[0-9a-f]{32}$/;
 
 /** a shell tab on `url`, once its hook is ready */
-async function openShell(tag, url = `${BASE}index.html`) {
+async function openShell(tag, url = `${BASE}index.html?app=explore`) {
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`[${tag}] pageerror: ${e.message}`));
   await page.goto(url);

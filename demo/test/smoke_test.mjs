@@ -38,7 +38,7 @@ const step = async (name, fn) => {   // a timed check; fn returns [ok, detail], 
   check(name, r[0], r[1], (Date.now() - ts) / 1000);
 };
 const ngLayers = () => page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).map((l) => l.name));
-await page.goto(base);
+await page.goto(base + '?app=explore');
 try { await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); check('page loads and the Neuroglancer hook is ready', true); } catch (e) { check('page loads and the Neuroglancer hook is ready', false); }
 await page.waitForTimeout(8000);
 check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));

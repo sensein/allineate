@@ -1,0 +1,91 @@
+{
+ "v": 1,
+ "dataset": "000026",
+ "version": "draft",
+ "entries": [
+  {
+   "id": "ead846ff-77d2-4984-be40-6259148527ed",
+   "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere MRI"
+   },
+   "facts": {
+    "contrast": "MRI"
+   },
+   "thumb": "000026/ead846ff.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "ead846ff-77d2-4984-be40-6259148527ed",
+      "dandiset": "000108",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ba3ddf40-4acc-4d45-8c7d-39d1aa80ffbd",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere LEC"
+   },
+   "facts": {
+    "contrast": "LEC"
+   },
+   "thumb": "000026/ba3ddf40.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "ba3ddf40-4acc-4d45-8c7d-39d1aa80ffbd",
+      "dandiset": "000108",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "86434b1f-29c2-423b-9de0-6a5fc2bcf252",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere NN"
+   },
+   "facts": {
+    "contrast": "NN"
+   },
+   "thumb": "000026/86434b1f.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "86434b1f-29c2-423b-9de0-6a5fc2bcf252",
+      "dandiset": "000108",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "09ae6daa-3215-4308-ab79-d71a4d8b89af",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere YO"
+   },
+   "facts": {
+    "contrast": "YO"
+   },
+   "thumb": "000026/09ae6daa.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "09ae6daa-3215-4308-ab79-d71a4d8b89af",
+      "dandiset": "000108",
+      "version": "draft"
+     }
+    ]
+   }
+  }
+ ]
+}
