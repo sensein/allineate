@@ -90,6 +90,12 @@ const openSeries =
     const uneven = heads.some((q) => q.size[1] !== h || q.size[2] !== w);
     const gray = heads.some((q) => q.channels.length < nc);
     const same = (k: 1 | 2) => (heads.every((q) => q.voxel[k] === a.voxel[k]) ? a.voxel[k] : null);
+    const voxel: VolumeInfo['voxel'] = same(1) === null || same(2) === null ? [null, null, null] : [null, same(1), same(2)];
+    // the sizes differ, or one file does not say its own: each image keeps what its file says (square pixels only: a view can be turned)
+    const pixel = (q: Described): number | null => {
+      const [y, x] = [q.voxel[1], q.voxel[2]];
+      return voxel[2] === null && x !== null && y !== null && Math.abs(x - y) <= 1e-3 * x ? x : null;
+    };
     const formats = [...new Set(heads.map((q) => q.format))];
     return {
       info: {
@@ -98,12 +104,13 @@ const openSeries =
         shape: 'sections',
         shapeUnknown: true,
         size: [files.length, h, w],
-        voxel: same(1) === null || same(2) === null ? [null, null, null] : [null, same(1), same(2)],
+        voxel,
         notes: [...new Set([...heads.flatMap((q) => q.notes), ...(uneven ? [UNEVEN] : []), ...(gray ? [GRAY] : [])])],
         planes: files.map((f, i) => ({
           name: f.name,
           ...(heads[i]!.planes?.[0]?.orientation ? { orientation: heads[i]!.planes![0]!.orientation! } : {}),
           ...(uneven ? { size: [heads[i]!.size[1], heads[i]!.size[2]] as [number, number] } : {}),
+          ...(pixel(heads[i]!) !== null ? { pixel: pixel(heads[i]!)! } : {}),
         })),
       },
       plane: async (z) => {
@@ -194,8 +201,8 @@ const AT_ONCE = { local: 1, remote: 4 };
 export class OpenedImage {
   private readonly cache = new Map<string, Plane | Promise<Plane>>();
   private bytes = 0;
-  /** the plane on screen, when the page has said it */
-  private shown: number | null = null;
+  /** the planes on screen, or soon, in the order they matter, when the page has said it */
+  private shown: readonly number[] = [];
   private decoding = 0;
   private readonly queue: { z: number; start: () => void }[] = [];
   readonly levels: VolumeLevel[];
@@ -254,18 +261,23 @@ export class OpenedImage {
     );
   }
 
-  /** the plane on screen: it is decoded before the planes that wait, and stays in memory */
-  look(z: number): void {
+  /** the planes on screen: they are decoded before the planes that wait; the first stays in memory, the others while there is room */
+  look(z: readonly number[]): void {
     this.shown = z;
     this.next();
   }
-  /** starts what waits: the plane on screen at once, then the ones next to it, a few at a time */
+  /** how late a plane is wanted: the ones on screen in their order, then the ones next to them */
+  private far(z: number): number {
+    const at = this.shown.indexOf(z);
+    if (at >= 0) return at;
+    return this.shown.length ? this.shown.length + Math.min(...this.shown.map((s) => Math.abs(z - s))) : 0;
+  }
+  /** starts what waits: the first plane on screen at once, then the others, a few at a time */
   private next(): void {
-    const far = (z: number) => (this.shown === null ? 0 : Math.abs(z - this.shown));
     while (this.queue.length) {
       let best = 0;
-      this.queue.forEach((q, i) => far(q.z) < far(this.queue[best]!.z) && (best = i));
-      if (this.decoding >= this.atOnce && this.queue[best]!.z !== this.shown) return;
+      this.queue.forEach((q, i) => this.far(q.z) < this.far(this.queue[best]!.z) && (best = i));
+      if (this.decoding >= this.atOnce && this.queue[best]!.z !== this.shown[0]) return;
       this.decoding++;
       this.queue.splice(best, 1)[0]!.start();
     }
@@ -290,15 +302,17 @@ export class OpenedImage {
       });
     }
   }
-  /** makes room: never from the plane on screen; the largest levels of the planes farthest from it go first */
+  /** makes room: never from the first plane on screen; the planes that are not on screen go first, their largest levels before the others */
   private trim(key: string): void {
     if (this.bytes <= READ_LIMITS.cacheBytes) return;
-    const far = (k: string) => (this.shown === null ? 0 : Math.abs(Number(k.split('/')[1]) - this.shown));
+    const plane = (k: string) => Number(k.split('/')[1]);
+    const far = (k: string) => this.far(plane(k));
+    const seen = (k: string) => +this.shown.includes(plane(k));
     const old = [...this.cache].filter((e): e is [string, Plane] => !(e[1] instanceof Promise) && e[0] !== key);
-    old.sort(([a, p], [b, q]) => q.data.byteLength - p.data.byteLength || far(b) - far(a));
+    old.sort(([a, p], [b, q]) => seen(a) - seen(b) || q.data.byteLength - p.data.byteLength || far(b) - far(a));
     for (const [k, v] of old) {
       if (this.bytes <= READ_LIMITS.cacheBytes) break;
-      if (this.shown !== null && !far(k)) continue;
+      if (plane(k) === this.shown[0]) continue;
       this.cache.delete(k);
       this.bytes -= v.data.byteLength;
     }

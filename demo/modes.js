@@ -1742,7 +1742,39 @@ var WORKER = {
 };
 
 // packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/app/src/compare/align.ts
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
 
 // packages/app/src/dandi.ts
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
@@ -1789,7 +1821,15 @@ function readSpec(x) {
   const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
     const o = isObj(q) ? q : {};
     const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
-    return { section: text(o.section, 80), contrast: text(o.contrast, 80), position: num(o.position), error: num(o.error), from };
+    return {
+      section: text(o.section, 80),
+      contrast: text(o.contrast, 80),
+      position: num(o.position),
+      error: num(o.error),
+      from,
+      pixel: size2(o.pixel) ?? void 0,
+      align: readAlign(o.align)
+    };
   }) : void 0;
   return {
     v: 1,
@@ -4564,15 +4604,16 @@ async function installModes(o) {
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
-    if (plan.layout !== null) setLayout(v, plan.layout);
+    if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
     setUiVisibility(v, plan.ui);
+    shell.modeViews?.(session.mode);
   }
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
     if (from === "compare" && to !== "compare") unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" ? compareNow() : "xy");
+    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" && !shell.ownsLayout ? compareNow() : "xy");
     session = plan.session;
     applyViewer(plan);
     render2();
@@ -5162,7 +5203,7 @@ async function installModes(o) {
       parkedHidden.clear();
       presetShown.clear();
       parked = [];
-      applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" ? compareNow() : "xy"));
+      applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy"));
       if (session.mode === "annotate") enterAnnotate();
       if (session.mode === "review") enterReview();
       if (session.mode === "compare") renderPickers(true);
@@ -5177,7 +5218,7 @@ async function installModes(o) {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === "compare" && tick % 2 === 0) {
+    if (session.mode === "compare" && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();
       renderPresets();
     }
