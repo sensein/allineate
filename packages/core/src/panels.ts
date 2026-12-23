@@ -105,6 +105,23 @@ export function viewsLayout(n: number, layers: readonly string[], tall = false):
 }
 
 /**
+ * Whether every part of the image that a view shows has come. Labels do not count: they are drawn over the image when they come. Neuroglancer
+ * asks this of all layers at once, so the others are put aside for the question.
+ */
+export function imageReady(slice: SliceViewLike, isImage: (renderLayer: unknown) => boolean): boolean {
+  slice.isReady(); // takes up new layers and places
+  const all = slice.visibleLayers;
+  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images.size) return false;
+  slice.visibleLayers = images;
+  try {
+    return slice.isReady();
+  } finally {
+    slice.visibleLayers = all;
+  }
+}
+
+/**
  * A view without a panel. It asks for the data that a view at another place would show, after everything that is on screen, and
  * Neuroglancer keeps it as long as there is room.
  */
@@ -112,7 +129,10 @@ export class AheadView {
   private readonly nav: NavigationLike;
   private readonly slice: SliceViewLike;
   private readonly stop: () => void;
-  constructor(private readonly panel: SlicePanelLike) {
+  constructor(
+    private readonly panel: SlicePanelLike,
+    private readonly isImage: (renderLayer: unknown) => boolean,
+  ) {
     type Make = new (...a: unknown[]) => never;
     const of = (x: unknown) => (x as { constructor: Make }).constructor;
     const s = panel.sliceView;
@@ -132,9 +152,9 @@ export class AheadView {
     this.slice.projectionParameters.setViewport(this.panel.renderViewport);
     this.slice.flushBackendProjectionParameters();
   }
-  /** everything this view would show is there */
+  /** the image is there whole, as this view would show it */
   ready(): boolean {
-    return this.slice.isReady() && [...this.slice.visibleLayers.values()].some((l) => l.visibleSources.length > 0);
+    return imageReady(this.slice, this.isImage);
   }
   dispose(): void {
     this.stop();

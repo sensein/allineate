@@ -4,6 +4,7 @@
 import {
   AheadView,
   cameraOf,
+  imageReady,
   lookFrom,
   samePlace,
   slicePanels,
@@ -351,6 +352,12 @@ export function installViews(o: ViewsOptions) {
   }
 
   // ------------------------------------------------------------ loading ahead
+  const isImage = (layer: unknown): boolean => {
+    const { managedLayers } = core.viewer.layerManager as unknown as {
+      managedLayers: { layer: { renderLayers: readonly unknown[]; constructor: { type?: string } } | null }[];
+    };
+    return managedLayers.some((m) => m.layer?.constructor.type === 'image' && m.layer.renderLayers.includes(layer));
+  };
   let ahead: { plane: number; view: AheadView }[] = [];
   let aheadTimer: ReturnType<typeof setTimeout> | undefined;
   function dropAhead(): void {
@@ -390,7 +397,7 @@ export function installViews(o: ViewsOptions) {
     const c = camera({ ...views[active]!, plane });
     if (!panel || !c) return null;
     let a = ahead.find((x) => x.plane === plane);
-    if (!a) ahead.push((a = { plane, view: new AheadView(panel) }));
+    if (!a) ahead.push((a = { plane, view: new AheadView(panel, isImage) }));
     a.view.look(c);
     return a.view;
   }
@@ -1309,6 +1316,8 @@ export function installViews(o: ViewsOptions) {
     },
     /** for tests: where the placed points are, in pixels of their images */
     match: (): Match | null => align && align.match,
+    /** for tests: the image of view `i` is there whole */
+    imageReady: (i: number): boolean => !stale() && !!panels[i] && imageReady(panels[i]!.panel.sliceView, isImage),
     aheadReady: (): number[] => ahead.filter((a) => a.view.ready()).map((a) => a.plane),
   };
   return api;

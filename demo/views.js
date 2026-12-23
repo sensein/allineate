@@ -58,9 +58,22 @@ function viewsLayout(n, layers, tall = false) {
   const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
   return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
 }
+function imageReady(slice, isImage) {
+  slice.isReady();
+  const all = slice.visibleLayers;
+  const images = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images.size) return false;
+  slice.visibleLayers = images;
+  try {
+    return slice.isReady();
+  } finally {
+    slice.visibleLayers = all;
+  }
+}
 var AheadView = class {
-  constructor(panel) {
+  constructor(panel, isImage) {
     this.panel = panel;
+    this.isImage = isImage;
     const of = (x) => x.constructor;
     const s = panel.sliceView;
     const n = s.navigationState;
@@ -74,6 +87,7 @@ var AheadView = class {
     this.stop = this.slice.visibility.add({ value: 0, changed: { add: () => () => true, remove: () => true } });
   }
   panel;
+  isImage;
   nav;
   slice;
   stop;
@@ -82,9 +96,9 @@ var AheadView = class {
     this.slice.projectionParameters.setViewport(this.panel.renderViewport);
     this.slice.flushBackendProjectionParameters();
   }
-  /** everything this view would show is there */
+  /** the image is there whole, as this view would show it */
   ready() {
-    return this.slice.isReady() && [...this.slice.visibleLayers.values()].some((l) => l.visibleSources.length > 0);
+    return imageReady(this.slice, this.isImage);
   }
   dispose() {
     this.stop();
@@ -787,6 +801,10 @@ function installViews(o) {
       layout();
     else draw();
   }
+  const isImage = (layer) => {
+    const { managedLayers } = core.viewer.layerManager;
+    return managedLayers.some((m) => m.layer?.constructor.type === "image" && m.layer.renderLayers.includes(layer));
+  };
   let ahead = [];
   let aheadTimer;
   function dropAhead() {
@@ -824,7 +842,7 @@ function installViews(o) {
     const c = camera({ ...views[active], plane });
     if (!panel || !c) return null;
     let a = ahead.find((x) => x.plane === plane);
-    if (!a) ahead.push(a = { plane, view: new AheadView(panel) });
+    if (!a) ahead.push(a = { plane, view: new AheadView(panel, isImage) });
     a.view.look(c);
     return a.view;
   }
@@ -1670,6 +1688,8 @@ function installViews(o) {
     },
     /** for tests: where the placed points are, in pixels of their images */
     match: () => align && align.match,
+    /** for tests: the image of view `i` is there whole */
+    imageReady: (i) => !stale() && !!panels[i] && imageReady(panels[i].panel.sliceView, isImage),
     aheadReady: () => ahead.filter((a) => a.view.ready()).map((a) => a.plane)
   };
   return api;

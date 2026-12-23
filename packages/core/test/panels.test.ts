@@ -1,6 +1,6 @@
 // Views side by side in one Neuroglancer viewer (issue #280).
 import { describe, expect, it } from 'vitest';
-import { cameraOf, lookFrom, refillGroups, viewsLayout, type NavigationLike } from '../src/panels.js';
+import { cameraOf, imageReady, lookFrom, refillGroups, viewsLayout, type NavigationLike } from '../src/panels.js';
 import { isValidLayout } from '../src/layout.js';
 
 const nav = (p: number[], names = ['x', 'y', 'z']) => {
@@ -61,6 +61,27 @@ describe('panels', () => {
     refillGroups({ subsets: new Set([old, same, less]) }, list);
     expect([old.got, same.got, less.got]).toEqual([['image', 'trace'], null, ['image', 'trace']]);
     refillGroups({}, list);
+  });
+  it('waits for the image alone: labels that are still coming do not hold up a flip', () => {
+    const [image, labels] = [
+      { done: true, visibleSources: [1] },
+      { done: false, visibleSources: [1] },
+    ];
+    const slice = {
+      visibleLayers: new Map<unknown, typeof image>([
+        ['image', image],
+        ['labels', labels],
+      ]),
+      isReady() {
+        return [...this.visibleLayers.values()].every((l) => l.done);
+      },
+    };
+    const ready = () => imageReady(slice as unknown as Parameters<typeof imageReady>[0], (l) => l === 'image');
+    expect([ready(), slice.isReady(), slice.visibleLayers.size]).toEqual([true, false, 2]);
+    image.done = false;
+    expect(ready()).toBe(false);
+    [image.done, image.visibleSources] = [true, []]; // not taken up yet: it asks for nothing
+    expect(ready()).toBe(false);
   });
   it('lays out one to four views in ways the build restores', () => {
     expect(viewsLayout(1, ['image'])).toBe('xy');
