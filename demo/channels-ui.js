@@ -74,8 +74,8 @@ export function installChannels(o) {
       + 'The first channel is the main stain and the model input.'),
     el('div', { class: 'ch-stains', id: 'ch-stains' }),
     el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p, title: `preset: ${p}` }, PRESET_LABEL[p]))),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
-      ' additive blending (off: each channel over the ones before it)'),
+    el('label', { class: 'check', title: 'Off: each channel covers the ones before it' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
+      ' Add the channels up'),
     el('div', { id: 'ch-rows' }),
     el('div', { id: 'ch-ovs' }),
     el('p', { class: 'note', id: 'ch-status' }));

@@ -266,6 +266,9 @@ a plane navigator below and the annotation panel on the right.
   them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
   corners of a polygon. The points stay on the tissue.
+- **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
+  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Pan, one finger moves the image.
+  Change the plane with the slider. A pen draws; while it is in use the hand does not, and for a minute after it a finger moves the image.
 
 **Choose the label first.** A shape gets the label that is current when you draw it.
 
