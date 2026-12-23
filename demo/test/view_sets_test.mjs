@@ -39,6 +39,12 @@ const ng = (page) => page.frames().find((f) => /\/ng\/index\.html/.test(f.url())
 const views = async (page) => {
   await page.waitForFunction(() => { const h = window.__shell.hook(), d = document.getElementById('ng').contentDocument; return h.sets.on && d.querySelectorAll('.hwv-head').length === h.sets.info().seen.length; }, null, { timeout: 30000 });
   await page.waitForTimeout(500);
+  // after the page's layout has moved, names and bars follow within half a second; a slow machine needs longer
+  await page.waitForFunction(() => {
+    const d = document.getElementById('ng').contentDocument, at = (e) => e.getBoundingClientRect(), near = (a, b) => Math.abs(a - b) < 1;
+    const panels = [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).map((p) => at(p.element)), boxes = [...d.querySelectorAll('.hwv')].map(at);
+    return [...d.querySelectorAll('.hwv-head')].map(at).every((h) => panels.some((p) => near(p.left, h.left) && near(p.top, h.bottom) && boxes.some((b) => near(b.left, p.left) && near(b.top, p.top))));
+  }, null, { timeout: 30000 });
   return ng(page).evaluate(() => {
     const v = window.__hwNg.core.viewer, panels = [...v.display.panels].filter((p) => p.sliceView).map((p) => ({ p, r: p.element.getBoundingClientRect() }));
     const cs = v.coordinateSpace.value, um = Math.min(...['x', 'y', 'z'].map((k) => cs.scales[cs.names.indexOf(k)])) * 1e6;
@@ -143,7 +149,7 @@ try {
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); const w = await views(page); seen.push(right(w) ? names(w) : 'wrong image'); }
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
   check('F steps through the stains and round', new Set(seen).size === 3 && seen[0] === seen[3], seen.join(' > ')); await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
