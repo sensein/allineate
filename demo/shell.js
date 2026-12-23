@@ -188,11 +188,13 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
   return made.filter(Boolean);
 }
 
-// The plane a slab opens on: inside the tissue, when its correction file says where that is (issue #273), else the middle of the grid. The
-// file is small and the viewer reads it anyway; a slow answer is not waited for.
+// The plane a slab opens on: inside the tissue, and the same for all stains of the acquisition, when their correction
+// files say where that is (issue #273), else the middle of the grid. The files are small (about 30 KB); a slow answer is not waited for.
 async function openingPlane(src) {
   const L = src.levels[0], mid = L.shape[0] / 2; if (!src.ids) return mid;
-  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), find = evenFiles.of(strips).then((a) => a.field && a.field.bestDepth(strips), () => null);
+  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), me = assets.find((a) => a.zarr === src.ids[0]) || {}, others = new Map();
+  for (const a of assets) if (a.sub === me.sub && a.session === me.session && a.sample === me.sample && a.stain !== me.stain && !others.has(a.stain)) others.set(a.stain, a.zarr);
+  const find = evenFiles.openingDepth(strips, [...others.values()]).catch(() => null);
   const um = await Promise.race([find, sleep(1500)]);
   return um == null ? mid : Math.floor(um / L.sp[0]) + 0.5;
 }
@@ -322,7 +324,7 @@ function admitView(ng, what, src, ids, base) {
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
-const looked = new Set(), only = new Map();                                       // zarr id -> the levels that hold an image, for a strip whose coarsest has none (null: not known)
+const looked = new Set();
 const names = (n) => `strip${n.length > 1 ? 's' : ''} ${n.join(', ').replace(/, (\d+)$/, ' and $1')}`;
 async function updateLacking(on) {
   const lines = [];
@@ -333,17 +335,15 @@ async function updateLacking(on) {
       .map((q) => new Zarr(q.zarr).init().then(() => looked.add(q.zarr), () => {})));
     await Promise.all(s.ids.filter((id) => !looked.has(id) && !lacking.has(id)).map(async (id) => {
       let z = current && current.members.find((m) => m.base.endsWith(id));
-      try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) { only.set(id, await z.levelsWith()); lacking.set(id, 'image'); } else looked.add(id); } catch (e) { /* not known: said nowhere */ }
+      try { if (!z) { z = new Zarr(id); await z.init(); } const has = await z.held(); if (has === 'none') lacking.set(id, 'image'); else if (has === 'part') lacking.set(id, 'part'); else if (has) looked.add(id); } catch (e) { /* not known: said nowhere */ }
     }));
     for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
-    const bare = rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === 'image').sort((x, y) => x.chunk - y.chunk), groups = new Map();
-    for (const q of bare) { const l = only.get(q.zarr), k = l ? l.join(', ').replace(/, (\d+)$/, ' and $1') : '?'; groups.set(k, [...(groups.get(k) || []), q.chunk]); }
-    for (const [k, n] of groups) lines.push(k === '' ? `The archive has no image data for ${names(n)} of this slab (${a.stain}): the place stays black where no other strip covers it.`
-      : k === '?' ? `The archive has no image at the coarsest level for ${names(n)} of this slab (${a.stain}): the place is black when you zoom out.`
-        : `The archive has ${names(n)} of this slab (${a.stain}) only at resolution level${/\D/.test(k) ? 's' : ''} ${k} (0 is the finest): at other zooms the place is black where no other strip covers it.`);
+    const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
+    if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
+    if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
   }
   return lines.join(' ');
 }
