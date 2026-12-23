@@ -333,7 +333,8 @@ function createRouter(env2, options = {}) {
     }
     return { owner: mine && pickOwner([mine]), cannot: !!mine && mine.rank <= 0, silent, client: c };
   }
-  async function findOwner(req) {
+  const givenUp = () => errorReply(499, "nobody waits for this chunk any more");
+  async function findOwner(req, signal) {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
@@ -343,6 +344,7 @@ function createRouter(env2, options = {}) {
     }
     const t0 = env2.now();
     for (; ; ) {
+      if (signal?.aborted) return { error: givenUp() };
       const { owner, cannot, silent, client } = await claimRound(req);
       if (owner && client) {
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
@@ -385,11 +387,12 @@ function createRouter(env2, options = {}) {
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
-  async function routeOnce(req) {
+  async function routeOnce(req, signal) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const found = await findOwner(req);
+      const found = await findOwner(req, signal);
       if ("error" in found) return found.error;
+      if (signal?.aborted) return givenUp();
       const owner = found.client;
       const msg = {
         kind: "virtual",
@@ -403,8 +406,9 @@ function createRouter(env2, options = {}) {
       };
       let raw;
       try {
-        raw = await env2.ask(owner, msg, o.serveTimeoutMs);
+        raw = await env2.ask(owner, msg, o.serveTimeoutMs, signal);
       } catch (e) {
+        if (signal?.aborted) return givenUp();
         owners.delete(key);
         const r2 = errorReply(
           504,
@@ -430,7 +434,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
-  async function route(req) {
+  async function route(req, signal) {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -440,7 +444,7 @@ function createRouter(env2, options = {}) {
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
     try {
-      return await routeOnce({ ...req, token });
+      return await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }
@@ -454,11 +458,28 @@ var own = (url) => scopedPath(url, sw.registration.scope);
 var env = {
   windows: async () => (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((c) => own(c.url) !== null),
   get: (id) => sw.clients.get(id),
-  ask: (client, msg, timeoutMs) => new Promise((resolve, reject) => {
+  ask: (client, msg, timeoutMs, signal) => new Promise((resolve, reject) => {
     const ch = new MessageChannel();
-    const t = setTimeout(() => reject(new Error(`no answer in ${Math.round(timeoutMs / 1e3)} s`)), timeoutMs);
-    ch.port1.onmessage = (ev) => {
+    const end = () => {
       clearTimeout(t);
+      clearInterval(alive);
+      signal?.removeEventListener("abort", cancel);
+    };
+    const fail = (why) => {
+      end();
+      reject(new Error(why));
+    };
+    const cancel = () => {
+      ch.port1.postMessage({ kind: "hw-cancel" });
+      fail("nobody waits for it any more");
+    };
+    const t = setTimeout(() => fail(`no answer in ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const alive = setInterval(() => {
+      void sw.clients.get(client.id).then((c) => c || fail("the page was closed"));
+    }, 3e3);
+    signal?.addEventListener("abort", cancel, { once: true });
+    ch.port1.onmessage = (ev) => {
+      end();
       resolve(ev.data);
     };
     client.postMessage(msg, [ch.port2]);
@@ -491,7 +512,7 @@ sw.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(
-    router.route(req).then(toResponse).catch(
+    router.route(req, e.request.signal).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
         headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }
