@@ -20,7 +20,7 @@ import {
 } from './folder.js';
 import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
 import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
-import { listedFacts } from './entries.js';
+import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
@@ -273,6 +273,11 @@ export function installOpenData(o: OpenDataOptions) {
   let picked: Item[] = [];
   /** what the person said about an image, by its id; the rest comes from its name */
   let said = new Map<string, Facts>();
+  /** what the site's own list of the dandiset says (demo/collections), by the image's id */
+  let listed = new Map<string, Facts>();
+  let siteFacts: ReturnType<typeof factsIn> | null = null;
+  /** images of the dandiset that this list does not have, such as maps made from the others: shown on request */
+  let others: Item[] = [];
   /** the images for which it is held in the list only: not in a remembered folder or a project file */
   let unkept = new Set<string>();
   /** stands for the list: another folder or dandiset is another one, the same folder chosen again is the same */
@@ -298,9 +303,18 @@ export function installOpenData(o: OpenDataOptions) {
       ...(s !== undefined ? { section: String(s) } : {}),
       ...(contrast !== undefined ? { contrast: String(contrast) } : {}),
       ...(typeof position === 'number' ? { position } : {}),
+      ...listed.get(i.id),
       ...said.get(i.id),
     };
   };
+  const COLLECTIONS = new URL('collections/', import.meta.url).href;
+  /** notes what the site's list says about images */
+  function lookIn(l: readonly { id: string; path: string }[]): void {
+    for (const i of l) {
+      const f = siteFacts?.(i);
+      if (f) listed.set(i.id, f);
+    }
+  }
   /** what would be lost with the list, in words */
   const lost = (): string[] =>
     unkept.size
@@ -319,6 +333,9 @@ export function installOpenData(o: OpenDataOptions) {
     items = [];
     picked = [];
     said = new Map();
+    listed = new Map();
+    siteFacts = null;
+    others = [];
     unkept = new Set();
     listKey = {};
     collection = dir = keptKey = null;
@@ -332,7 +349,11 @@ export function installOpenData(o: OpenDataOptions) {
     renderList();
     for await (const part of c.items(mine.signal)) {
       if (mine.signal.aborted) return false;
-      items.push(...part.items);
+      lookIn(part.items);
+      // a list of the site shows its images; a folder that the person named shows all it holds
+      const whole = !siteFacts || (c instanceof DandiCollection && !!c.under);
+      items.push(...(whole ? part.items : part.items.filter((i) => listed.has(i.id))));
+      if (!whole) others.push(...part.items.filter((i) => !listed.has(i.id)));
       const { total } = part;
       if (part.items.length) renderList();
       tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ''} images…`);
@@ -346,15 +367,26 @@ export function installOpenData(o: OpenDataOptions) {
     if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
     if (!(await mayReplace())) return;
     const mine = begin();
-    keepBox.hidden = furtherButton.hidden = true;
+    keepBox.hidden = furtherButton.hidden = othersButton.hidden = true;
     tell('Asking the archive…');
     try {
       const r = await openTarget(t, get, thumbnail);
       if (mine.signal.aborted) return;
       const c = r.collection;
       collection = c;
+      const own = c ? await siteEntries(COLLECTIONS, c.info.id) : [];
+      if (mine.signal.aborted) return;
+      if (own.length) siteFacts = factsIn(own);
+      if (r.item) lookIn([r.item]);
       if (r.item) return void (await examine([r.item]));
       if (!c || !(await list(c, mine))) return;
+      if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
+        sort = 'position';
+        renderList();
+      }
+      if (!items.length) showOthers();
+      othersButton.hidden = !others.length;
+      othersButton.textContent = `Show the ${others.length} other images too`;
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
@@ -452,7 +484,7 @@ export function installOpenData(o: OpenDataOptions) {
   };
   void showKept(kept, readFolder);
   async function readOn(c: FolderCollection, mine: AbortController) {
-    furtherButton.hidden = true;
+    furtherButton.hidden = othersButton.hidden = true;
     tell(`Reading the names in "${c.title}"…`);
     try {
       if (!(await list(c, mine))) return;
@@ -479,6 +511,13 @@ export function installOpenData(o: OpenDataOptions) {
     },
     'Look at more files',
   );
+  function showOthers() {
+    items.push(...others);
+    others = [];
+    othersButton.hidden = true;
+    renderList();
+  }
+  const othersButton = h('button', { type: 'button', id: 'od-others', hidden: true, onclick: showOthers });
   const keepTick: HTMLInputElement = h('input', { type: 'checkbox', id: 'od-keep', onchange: () => void keep(true) });
   const keepBox = h(
     'div',
@@ -573,7 +612,7 @@ export function installOpenData(o: OpenDataOptions) {
     h('p', { className: 'od-note' }, 'Pick one image, or several to open them as one stack in the order of the list.'),
     facts.element,
     rows,
-    h('div', { className: 'od-row' }, moreButton, furtherButton),
+    h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
     keepBox,
   );
 
@@ -596,7 +635,7 @@ export function installOpenData(o: OpenDataOptions) {
     const value = (n: number, key: string) =>
       key === 'section' || key === 'position' || key === 'contrast' ? f[n]![key] : items[n]!.props[key];
     // sections that are only the samples under another name are offered once
-    const own = items.some((i) => i.props.section !== undefined || said.has(i.id));
+    const own = items.some((i) => i.props.section !== undefined || said.has(i.id) || listed.has(i.id));
     const have = (collection?.properties ?? []).filter(
       (p) => (p.key !== 'section' || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1,
     );
@@ -643,7 +682,7 @@ export function installOpenData(o: OpenDataOptions) {
     return [
       f.section !== undefined ? `section ${f.section}` : '',
       f.contrast,
-      f.position !== undefined ? `at ${f.position} µm` : '',
+      f.position !== undefined ? `at ${f.position} µm${f.from === 'assumed' ? ' (assumed)' : ''}` : '',
       i.props.acquisition,
       i.props.format,
       i.size !== undefined ? mb(i.size) : '',
@@ -768,7 +807,7 @@ export function installOpenData(o: OpenDataOptions) {
           const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
           return { ...r.planes[i], ...(pixel !== undefined ? { pixel } : {}) };
         }),
-        list.map((i) => said.get(i.id)),
+        list.map((i) => ({ ...listed.get(i.id), ...said.get(i.id) })),
       );
       const sizes = voxel[2] === null && list.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
       if (sizes.length) {
@@ -1015,7 +1054,7 @@ export function installOpenData(o: OpenDataOptions) {
         s,
         files,
         await listedFacts(
-          new URL('collections/', import.meta.url).href,
+          COLLECTIONS,
           files.map((f) => f.dandi?.asset ?? ''),
         ),
       );

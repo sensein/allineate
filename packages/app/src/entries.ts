@@ -138,25 +138,37 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
   return { entries, dropped: rows.length - entries.length };
 }
 
-/** What the lists of the site say about these assets, one by one; undefined for those they do not have. `base`: the folder of index.json. */
-export async function listedFacts(base: string, assets: readonly string[]): Promise<(Facts | undefined)[]> {
+/** The entries that the site has for a dataset, or for all (`''`); none when a file is missing or cannot be read. `base`: the folder of index.json. */
+export async function siteEntries(base: string, dataset = ''): Promise<Entry[]> {
   const get = async (file: string): Promise<unknown> => {
     const r = await fetch(new URL(file, base).href);
     return r.ok ? r.json() : null;
   };
-  const found = new Map<string, Facts>();
   try {
     const all = await Promise.all(
       parseIndex(await get('index.json'))
-        .filter((d) => d.entries)
+        .filter((d) => d.entries && (!dataset || d.id === dataset))
         .map(async (d) => parseEntries(await get(d.entries), d.id).entries)
         .map((p) => p.catch(() => [])),
     );
-    for (const e of all.flat()) if ('assets' in e.open && e.open.assets.length === 1) found.set(e.open.assets[0]!.asset, e.facts);
+    return all.flat();
   } catch {
-    /* no lists: nothing is said */
+    return [];
   }
+}
+/** What the lists of the site say about these assets, one by one; undefined for those they do not have. */
+export async function listedFacts(base: string, assets: readonly string[]): Promise<(Facts | undefined)[]> {
+  const found = new Map<string, Facts>();
+  for (const e of await siteEntries(base))
+    if ('assets' in e.open && e.open.assets.length === 1) found.set(e.open.assets[0]!.asset, e.facts);
   return assets.map((a) => found.get(a));
+}
+/** What a dataset's list says about an image of the archive: by its asset, else by its path (a file that was uploaded again has another asset). */
+export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string }) => Facts | undefined {
+  const one = entries.filter((e) => 'assets' in e.open && e.open.assets.length === 1);
+  const byAsset = new Map(one.map((e) => [(e.open as { assets: SpecAsset[] }).assets[0]!.asset, e.facts]));
+  const byPath = new Map(one.filter((e) => e.path).map((e) => [e.path, e.facts]));
+  return (i) => byAsset.get(i.id) ?? byPath.get(i.path);
 }
 
 /**
@@ -168,7 +180,8 @@ export function differsFromName(e: Entry, same: Record<string, readonly string[]
   const stain = /_(?:stain|ce)-/.test(e.path) ? String(own.contrast) : '';
   const said = e.facts.contrast ?? '';
   const out: string[] = [];
-  if (stain && said && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
+  // a tracer in bright and dark field: the list may tell the images apart by how they were taken, which the file name ends with
+  if (stain && said && said !== own.suffix && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
     out.push(`contrast ${said}, file ${stain}`);
   const number = (x: unknown) => /^\D*0*(\d+)$/.exec(String(x ?? ''))?.[1];
   const [a, b] = [number(e.facts.section), number(own.sample)];
