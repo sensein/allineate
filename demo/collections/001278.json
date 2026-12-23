@@ -1,0 +1,364 @@
+{
+ "v": 1,
+ "dataset": "001278",
+ "version": "draft",
+ "entries": [
+  {
+   "id": "7afd1b88-e4e5-4a58-ab1d-b93f1956ac2b",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-overview_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi ICblock overview"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/7afd1b88.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "7afd1b88-e4e5-4a58-ab1d-b93f1956ac2b",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "c8ea74d8-b1f2-4897-ad14-e5a9e85cb148",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-zoom1_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi ICblock zoom1"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/c8ea74d8.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "c8ea74d8-b1f2-4897-ad14-e5a9e85cb148",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "4a6795b9-4607-4491-be47-bb43b0f0deaa",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-zoom2_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi ICblock zoom2"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/4a6795b9.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "4a6795b9-4607-4491-be47-bb43b0f0deaa",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "dfeee0ab-f532-4879-97d6-b6fb0eb1ea74",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-zoom3_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi ICblock zoom3"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/dfeee0ab.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "dfeee0ab-f532-4879-97d6-b6fb0eb1ea74",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "735d0369-1b51-4b90-b02e-7ce1b2d100df",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi_acq-overview_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi overview"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/735d0369.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "735d0369-1b51-4b90-b02e-7ce1b2d100df",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "948213e8-7f3b-4a01-b12e-a9510c7d2120",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi_acq-zoom1_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi zoom1"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/948213e8.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "948213e8-7f3b-4a01-b12e-a9510c7d2120",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "8214dca2-42ae-47d0-9f84-0df3ea944e81",
+   "path": "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi_acq-zoom2_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi zoom2"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/8214dca2.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "8214dca2-42ae-47d0-9f84-0df3ea944e81",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "0ce760ad-d592-4d10-8e19-bae29305db00",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-overview_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi STNblock overview"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/0ce760ad.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "0ce760ad-d592-4d10-8e19-bae29305db00",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "cfdfd094-8596-48dd-8040-a8174718edc8",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-zoom1_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi STNblock zoom1"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/cfdfd094.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "cfdfd094-8596-48dd-8040-a8174718edc8",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a6740ce3-f0e0-47f1-a797-8a8d0b5d22c7",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-zoom2_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi STNblock zoom2"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/a6740ce3.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "a6740ce3-f0e0-47f1-a797-8a8d0b5d22c7",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "f852e642-62c6-4a44-a1c9-fed2b1064fab",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-zoom3_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi STNblock zoom3"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/f852e642.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "f852e642-62c6-4a44-a1c9-fed2b1064fab",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "e45884a9-a78c-4f0f-940b-ee17055c8afc",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+posteriorSlab+middleSlab_acq-overview_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi posteriorSlab middleSlab overview"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/e45884a9.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "e45884a9-a78c-4f0f-940b-ee17055c8afc",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "942e9b36-5a1b-4595-ac45-303f4b2afb94",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi overview"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/942e9b36.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "942e9b36-5a1b-4595-ac45-303f4b2afb94",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "83f8d1e3-a15c-4bc2-81d6-308b5c536fcc",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom1_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi zoom1"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/83f8d1e3.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "83f8d1e3-a15c-4bc2-81d6-308b5c536fcc",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "71bc4633-957a-48dd-980f-ad3ee1a06f82",
+   "path": "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom2_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi zoom2"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/71bc4633.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "71bc4633-957a-48dd-980f-ad3ee1a06f82",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "22c5dabb-11b3-4b06-b95e-c00c79b606a3",
+   "path": "derivatives/sub-Hb1/micr/sub-Hb1_sample-lefthemi_acq-overview_desc-masked_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb1",
+    "sample": "lefthemi overview masked"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/22c5dabb.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "22c5dabb-11b3-4b06-b95e-c00c79b606a3",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  },
+  {
+   "id": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+   "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
+   "props": {
+    "subject": "Hb2",
+    "sample": "leftHemi overview masked"
+   },
+   "facts": {
+    "contrast": "HiP-CT"
+   },
+   "thumb": "001278/521153a6.webp",
+   "open": {
+    "assets": [
+     {
+      "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+      "dandiset": "001278",
+      "version": "draft"
+     }
+    ]
+   }
+  }
+ ]
+}
