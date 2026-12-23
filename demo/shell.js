@@ -114,7 +114,9 @@ function savePoint(h, all = true) {
 async function shapesDone(h, say, what) {
   const t = h && h.trace; if (!t || !t.busy) return;
   say('finishing the last shape …'); const slow = setTimeout(() => say(`still finishing the last shape. The first one loads Python. The ${what} is made when it is done`), 8000);
-  try { await t.settled(); } finally { clearTimeout(slow); }
+  // the shapes are made in the viewer's frame. When another image is opened the frame goes, and its promise never settles: this page's own timer sees that
+  let look; const gone = new Promise((_, no) => { look = setInterval(() => { if (hook() !== h) no(new Error('another image was opened meanwhile')); }, 250); });
+  try { await Promise.race([t.settled(), gone]); } finally { clearTimeout(slow); clearInterval(look); }
   if (hook() !== h) throw new Error('another image was opened meanwhile');
 }
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
