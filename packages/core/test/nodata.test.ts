@@ -326,15 +326,42 @@ describe('strips the archive does not hold completely', () => {
     await expect(new Zarr(u('a')).init()).rejects.toThrow(/does not hold all files/);
     await expect(new Slab(['a', 'c', 'e'].map(u)).init()).rejects.toThrow(/HTTP 500/);
   });
-  it('a strip with metadata and no image data is empty; one chunk is enough, and a failed read tells nothing', async () => {
+  it('tells a whole strip from one with missing parts and one without any image; a failed listing tells nothing', async () => {
     const z = strip(u('f'), 0, 1, []);
-    for (const [here, status, want] of [
-      ['none', 404, true],
-      ['0/0/1/1', 404, false],
-      ['none', 500, false],
-    ] as const) {
-      vi.stubGlobal('fetch', async (url: string) => new Response(null, { status: url.endsWith(here) ? 200 : status }));
-      expect(await z.empty()).toBe(want);
-    }
+    const chunks = (l: { path: string; shape: number[]; chunks: number[] }) => {
+      const [nz, ny, nx] = l.shape.map((v, a) => Math.ceil(v / l.chunks[a]!)) as [number, number, number];
+      const out: string[] = [`${l.path}/.zarray`];
+      for (let a = 0; a < nz; a++) for (let b = 0; b < ny; b++) for (let c = 0; c < nx; c++) out.push(`${l.path}/0/0/${a}/${b}/${c}`);
+      return out;
+    };
+    z.levels = Array.from({ length: 5 }, (_, l) => ({ ...z.levels[0]!, path: String(l), shape: [128, 256, 256], chunks: [64, 64, 64] }));
+    const whole = z.levels.flatMap((l) => chunks(l as never));
+    const at = (keys: string[], fail = false) =>
+      vi.stubGlobal('fetch', async (url: string) => {
+        const q = new URL(url).searchParams;
+        const root = q.get('prefix')!.match(/^zarr\/[^/]+\//)![0];
+        const hit = keys
+          .map((k) => root + k)
+          .sort()
+          .filter((k) => k.startsWith(q.get('prefix')!) && k > (q.get('start-after') ?? ''));
+        const page = hit.slice(0, Number(q.get('max-keys') ?? 1000));
+        const more = page.length < hit.length;
+        const rows = page.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('');
+        return fail
+          ? new Response(null, { status: 503 })
+          : new Response(
+              `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${rows}</ListBucketResult>`,
+            );
+      });
+    at(whole);
+    expect(await z.held()).toBe('all');
+    at(whole.filter((k) => k !== '3/0/0/1/2/1')); // one chunk of a coarse level
+    expect(await z.held()).toBe('part');
+    at(whole.filter((k) => /zarray|^0\/0\/0\/0\/0\/0$/.test(k))); // one chunk of the finest level is all there is
+    expect(await z.held()).toBe('part');
+    at(whole.filter((k) => k.endsWith('.zarray')));
+    expect(await z.held()).toBe('none');
+    at(whole, true);
+    expect(await z.held()).toBeNull();
   });
 });
