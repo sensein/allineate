@@ -1,1 +1,12 @@
-{ "v": 1, "datasets": [] }
+{
+  "v": 1,
+  "datasets": [
+    {
+      "id": "001762",
+      "name": "Macaque brain sections, Nissl and tracer",
+      "entries": "001762.json",
+      "license": "CC-BY-4.0",
+      "citation": "Celestine, Marina Rita; Ghosh, Satrajit; Gunalan, Kabilar; Haber, Suzanne; Lehman, Julia; Maffei, Chiara (2026) Haber Lab Connectome - Public data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001762/draft"
+    }
+  ]
+}

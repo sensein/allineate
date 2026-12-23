@@ -2302,20 +2302,31 @@ function parseEntries(json, dataset) {
   });
   return { entries, dropped: rows.length - entries.length };
 }
-async function listedFacts(base, assets) {
+async function siteEntries(base, dataset = "") {
   const get = async (file) => {
     const r = await fetch(new URL(file, base).href);
     return r.ok ? r.json() : null;
   };
-  const found = /* @__PURE__ */ new Map();
   try {
     const all = await Promise.all(
-      parseIndex(await get("index.json")).filter((d) => d.entries).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
+      parseIndex(await get("index.json")).filter((d) => d.entries && (!dataset || d.id === dataset)).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
     );
-    for (const e of all.flat()) if ("assets" in e.open && e.open.assets.length === 1) found.set(e.open.assets[0].asset, e.facts);
+    return all.flat();
   } catch {
+    return [];
   }
+}
+async function listedFacts(base, assets) {
+  const found = /* @__PURE__ */ new Map();
+  for (const e of await siteEntries(base))
+    if ("assets" in e.open && e.open.assets.length === 1) found.set(e.open.assets[0].asset, e.facts);
   return assets.map((a) => found.get(a));
+}
+function factsIn(entries) {
+  const one = entries.filter((e) => "assets" in e.open && e.open.assets.length === 1);
+  const byAsset = new Map(one.map((e) => [e.open.assets[0].asset, e.facts]));
+  const byPath = new Map(one.filter((e) => e.path).map((e) => [e.path, e.facts]));
+  return (i) => byAsset.get(i.id) ?? byPath.get(i.path);
 }
 
 // packages/app/src/known.ts
@@ -2734,6 +2745,9 @@ function installOpenData(o) {
   let items = [];
   let picked = [];
   let said2 = /* @__PURE__ */ new Map();
+  let listed = /* @__PURE__ */ new Map();
+  let siteFacts = null;
+  let others = [];
   let unkept = /* @__PURE__ */ new Set();
   let listKey = {};
   const madeOf = /* @__PURE__ */ new Map();
@@ -2754,9 +2768,17 @@ function installOpenData(o) {
       ...s !== void 0 ? { section: String(s) } : {},
       ...contrast !== void 0 ? { contrast: String(contrast) } : {},
       ...typeof position === "number" ? { position } : {},
+      ...listed.get(i.id),
       ...said2.get(i.id)
     };
   };
+  const COLLECTIONS = new URL("collections/", import.meta.url).href;
+  function lookIn(l) {
+    for (const i of l) {
+      const f = siteFacts?.(i);
+      if (f) listed.set(i.id, f);
+    }
+  }
   const lost = () => unkept.size ? [
     `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ${dir ? '"Remember this folder", or ' : ""}"Save project" once the images are open)`
   ] : [];
@@ -2769,6 +2791,9 @@ function installOpenData(o) {
     items = [];
     picked = [];
     said2 = /* @__PURE__ */ new Map();
+    listed = /* @__PURE__ */ new Map();
+    siteFacts = null;
+    others = [];
     unkept = /* @__PURE__ */ new Set();
     listKey = {};
     collection = dir = keptKey = null;
@@ -2781,7 +2806,10 @@ function installOpenData(o) {
     renderList();
     for await (const part of c.items(mine.signal)) {
       if (mine.signal.aborted) return false;
-      items.push(...part.items);
+      lookIn(part.items);
+      const whole = !siteFacts || c instanceof DandiCollection && !!c.under;
+      items.push(...whole ? part.items : part.items.filter((i) => listed.has(i.id)));
+      if (!whole) others.push(...part.items.filter((i) => !listed.has(i.id)));
       const { total } = part;
       if (part.items.length) renderList();
       tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ""} images…`);
@@ -2794,15 +2822,26 @@ function installOpenData(o) {
     if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
     if (!await mayReplace()) return;
     const mine = begin();
-    keepBox.hidden = furtherButton.hidden = true;
+    keepBox.hidden = furtherButton.hidden = othersButton.hidden = true;
     tell("Asking the archive…");
     try {
       const r = await openTarget(t, get, thumbnail);
       if (mine.signal.aborted) return;
       const c = r.collection;
       collection = c;
+      const own = c ? await siteEntries(COLLECTIONS, c.info.id) : [];
+      if (mine.signal.aborted) return;
+      if (own.length) siteFacts = factsIn(own);
+      if (r.item) lookIn([r.item]);
       if (r.item) return void await examine([r.item]);
       if (!c || !await list3(c, mine)) return;
+      if (items.some((i) => listed.get(i.id)?.position !== void 0)) {
+        sort = "position";
+        renderList();
+      }
+      if (!items.length) showOthers();
+      othersButton.hidden = !others.length;
+      othersButton.textContent = `Show the ${others.length} other images too`;
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
@@ -2893,13 +2932,13 @@ function installOpenData(o) {
   };
   void showKept(kept, readFolder);
   async function readOn(c, mine) {
-    furtherButton.hidden = true;
+    furtherButton.hidden = othersButton.hidden = true;
     tell(`Reading the names in "${c.title}"…`);
     try {
       if (!await list3(c, mine)) return;
       furtherButton.hidden = !c.more;
-      const others = c.othersText();
-      const rest = others ? ` ${others}` : "";
+      const others2 = c.othersText();
+      const rest = others2 ? ` ${others2}` : "";
       const looked = c.more ? ` The first ${c.seen} files were looked at.` : "";
       if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
       else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
@@ -2920,6 +2959,13 @@ function installOpenData(o) {
     },
     "Look at more files"
   );
+  function showOthers() {
+    items.push(...others);
+    others = [];
+    othersButton.hidden = true;
+    renderList();
+  }
+  const othersButton = h("button", { type: "button", id: "od-others", hidden: true, onclick: showOthers });
   const keepTick = h("input", { type: "checkbox", id: "od-keep", onchange: () => void keep(true) });
   const keepBox = h(
     "div",
@@ -3013,7 +3059,7 @@ function installOpenData(o) {
     h("p", { className: "od-note" }, "Pick one image, or several to open them as one stack in the order of the list."),
     facts.element,
     rows,
-    h("div", { className: "od-row" }, moreButton, furtherButton),
+    h("div", { className: "od-row" }, moreButton, furtherButton, othersButton),
     keepBox
   );
   const inOrder = (l) => {
@@ -3030,7 +3076,7 @@ function installOpenData(o) {
     twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
     const f = items.map(factsOf);
     const value = (n, key) => key === "section" || key === "position" || key === "contrast" ? f[n][key] : items[n].props[key];
-    const own = items.some((i) => i.props.section !== void 0 || said2.has(i.id));
+    const own = items.some((i) => i.props.section !== void 0 || said2.has(i.id) || listed.has(i.id));
     const have = (collection?.properties ?? []).filter(
       (p) => (p.key !== "section" || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1
     );
@@ -3075,7 +3121,7 @@ function installOpenData(o) {
     return [
       f.section !== void 0 ? `section ${f.section}` : "",
       f.contrast,
-      f.position !== void 0 ? `at ${f.position} µm` : "",
+      f.position !== void 0 ? `at ${f.position} µm${f.from === "assumed" ? " (assumed)" : ""}` : "",
       i.props.acquisition,
       i.props.format,
       i.size !== void 0 ? mb(i.size) : ""
@@ -3191,7 +3237,7 @@ function installOpenData(o) {
           const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
           return { ...r.planes[i], ...pixel !== void 0 ? { pixel } : {} };
         }),
-        list4.map((i) => said2.get(i.id))
+        list4.map((i) => ({ ...listed.get(i.id), ...said2.get(i.id) }))
       );
       const sizes = voxel[2] === null && list4.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
       if (sizes.length) {
@@ -3412,7 +3458,7 @@ function installOpenData(o) {
         s,
         files,
         await listedFacts(
-          new URL("collections/", import.meta.url).href,
+          COLLECTIONS,
           files.map((f) => f.dandi?.asset ?? "")
         )
       );

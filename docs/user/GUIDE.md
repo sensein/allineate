@@ -96,6 +96,7 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
 - The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
+  Color images open as stored; the panel has sliders for brightness and gamma, for example for dark-field images.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
@@ -105,6 +106,10 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
 images yet. A page address that ends in `?data=001278` lists the images of
 that dandiset ([Links to a dandiset](SHARING.md#links-to-a-dandiset-or-one-of-its-images)).
+
+For some dandisets the site knows the sections, their stains and their order, such as `?data=001762`: brain sections of a macaque.
+Their list has only these images; **Show the other images too** adds the rest, such as maps made from them. A position marked
+"assumed" was not measured.
 
 ### Open images on your computer
 

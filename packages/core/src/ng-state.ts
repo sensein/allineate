@@ -113,8 +113,13 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
 
 // ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
 
-const FILE_RGB_SHADER = `void main() {
-  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
+/** Color as stored; a person can brighten it: a dark-field image is almost black as it is. At 1 and 1 the pixels are those of the file. */
+const FILE_RGB_SHADER = `#uicontrol float brightness slider(min=1, max=20, step=0.1, default=1)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+void main() {
+  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));
+  v = min(v * brightness, vec3(1.0));
+  emitRGB(gamma == 1.0 ? v : pow(v, vec3(gamma)));
 }`;
 export const FILE_CHANNELS_MAX = 8;
 /** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */

@@ -1,7 +1,7 @@
 // The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { differsFromName, parseEntries, parseIndex } from '../src/entries.js';
+import { differsFromName, factsIn, parseEntries, parseIndex } from '../src/entries.js';
 import { canOpen, filterSamples, openStain, samplesOf, slabsOfEntries, STAIN_WORDS } from '../src/modes/catalog.js';
 
 const A = '11111111-0000-4000-8000-111111111111';
@@ -56,6 +56,23 @@ describe('what an entry says, against its file name', () => {
     expect(one({})).toEqual([]);
     expect(one({ contrast: 'NeuN' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual([]);
     expect(one({ contrast: 'nuclei' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual(['contrast nuclei, file NN']);
+  });
+});
+
+describe('a tracer in bright and dark field', () => {
+  it('may be told apart by the end of the file name, and by nothing else', () => {
+    const one = (contrast: string) =>
+      differsFromName(read(entry({ path: 'sub-A_sample-c1s2_stain-FS_DF.ome.zarr', facts: { section: 'c1s2', contrast } })).entries[0]!);
+    expect([one('DF'), one('FS'), one('BF')]).toEqual([[], [], ['contrast BF, file FS']]);
+  });
+});
+describe('what a list says about an image of the archive', () => {
+  it('goes by the asset, then by the path; a stack says nothing about its images', () => {
+    const B = A.replace(/1/g, '2');
+    const facts = factsIn(read(entry(), entry({ id: 's', path: 'stack', open: { assets: [{ asset: B }, { asset: A }] } })).entries);
+    const nissl = { section: '12', contrast: 'Nissl', position: 4800, from: 'measured' };
+    expect([facts({ id: A, path: 'x' }), facts({ id: B, path: 'sub-M1/a.ome.zarr' })]).toEqual([nissl, nissl]);
+    expect([facts({ id: B, path: 'x' }), facts({ id: B, path: 'stack' })]).toEqual([undefined, undefined]);
   });
 });
 
