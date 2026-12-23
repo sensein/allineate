@@ -337,14 +337,13 @@ describe('the table', () => {
 });
 
 describe('names', () => {
-  it('~j: with even illumination, at corrected places; ~e of older links is the same', () => {
+  it('~j: with even illumination, at corrected places', () => {
     expect(slabVolumeId([id(0), id(1)], 'joined')).toBe(`${id(0)}+${id(1)}~j`);
     expect(parseSlabId(`${id(0)}~j`)).toEqual({ ids: [id(0)], seams: false, even: true, joined: true });
-    expect(parseSlabId(`${id(0)}~e`)).toEqual({ ids: [id(0)], seams: false, even: true, joined: true });
+    expect(parseSlabId(`${id(0)}~e`)).toBeNull();
     expect(checkSlabId(`${id(0)}~j`)).toMatchObject({ joined: true });
     const layer = (v: string) => [{ type: 'image', name: 'a', source: `precomputed://https://x.org/virtual/slab/${id(0)}+${id(1)}${v}` }];
     expect(imageSource(layer('~j'))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false, joined: true });
-    expect(imageSource(layer('~e'))).toEqual(imageSource(layer('~j')));
     expect(imageSource(layer(''))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false });
   });
 });
