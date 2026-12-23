@@ -16,6 +16,7 @@ import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protoc
 import { ReadError, type Input, type Samples } from './types.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
+export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr } from './omezarr.js';
 
 export interface WorkerLike {
   postMessage(m: unknown, transfer?: Transferable[]): void;

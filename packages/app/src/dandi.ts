@@ -1,7 +1,7 @@
 // The images of a public dandiset as a collection (issue #269): what a person may paste, the listing from the DANDI API, side files and
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
-import { type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
+import { ZARR_BASE, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
@@ -33,16 +33,34 @@ export const getJson: Get = async (url, signal) => {
 };
 
 /** What a person may paste: a dandiset (with a folder or a file in it), or one asset. */
-export type DandiTarget = { dandiset: string; version?: string; path?: string } | { asset: string; dandiset?: string; version?: string };
+export type DandiTarget =
+  { dandiset: string; version?: string; path?: string } | { asset: string; dandiset?: string; version?: string } | { zarr: string };
+/** a place inside a Zarr is the Zarr */
+const inZarr = (path: string): string => path.replace(/(\.zarr)\/.*$/i, '$1');
+/** `location` of an address of the archive's file browser: a plus is a plus (names of samples have them), and a Zarr is one image, not a folder */
+function locationOf(query: string): string | undefined {
+  const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
+  if (!raw) return undefined;
+  let at: string;
+  try {
+    at = decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+  return inZarr(at.replace(/^\/+/, ''));
+}
 /**
- * `000108`, `DANDI:000108/0.2.3`, pages and API addresses of the archive (dandiset, file browser with `location`, asset), or an asset id.
- * Null when it is none of these.
+ * `000108`, `DANDI:000108/0.2.3`, `000108/<path>` (with or without a version before the path), pages and API addresses of the archive
+ * (dandiset, file browser with `location`, asset), an asset id, or the address of a Zarr in the archive's storage, as Neuroglancer shows
+ * it. Null when it is none of these.
  */
 export function parseTarget(text: string): DandiTarget | null {
   const t = text.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?$/i);
-  if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2].toLowerCase() } : {}) };
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2].toLowerCase() } : {}), ...(m[3] ? { path: inZarr(m[3]) } : {}) };
   if (IS_UUID.test(t)) return { asset: t };
+  const zarr = zarrIdOf(t.replace(/\/?$/, '/'));
+  if (zarr) return { zarr };
   let u: URL;
   try {
     u = new URL(t);
@@ -62,9 +80,9 @@ export function parseTarget(text: string): DandiTarget | null {
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
-    const at = u.searchParams.get('location') ?? new URLSearchParams(u.hash.split('?')[1] ?? '').get('location') ?? undefined;
+    const at = locationOf(u.search) ?? locationOf(u.hash);
     if (a) return { asset: a, ...(m ? { dandiset: m[1]!, ...(m[2] ? { version: m[2] } : {}) } : {}) };
-    if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2] } : {}), ...(at ? { path: at.replace(/^\/+/, '') } : {}) };
+    if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2] } : {}), ...(at ? { path: at } : {}) };
   }
   if (host === 'identifiers.org' || host === 'doi.org') {
     m = u.pathname.match(/(?:dandi[:.])(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?/i);
@@ -95,33 +113,35 @@ export async function dandisetInfo(id: string, version: string | undefined, get:
   return { id, version: v, title: str(meta.name, 300) || str(latest.name, 300) || `Dandiset ${id}`, license };
 }
 
-const IMAGE = /\.(tiff?|btf|png|jpe?g)$/i;
+const IMAGE = /\.(tiff?|btf|png|jpe?g|zarr)$/i;
 /** the archive's search takes one pattern at a time (capital letters or not) */
-const GLOBS = ['*.tif', '*.tiff', '*.btf', '*.jpg', '*.jpeg', '*.png'];
+const GLOBS = ['*.tif', '*.tiff', '*.btf', '*.jpg', '*.jpeg', '*.png', '*.zarr'];
 export const LIST_LIMIT = 20000;
 const PAGE = 500;
 
 interface Row {
   asset: string;
-  blob: string;
+  /** one of these: the id of the file's content, or of the Zarr */
+  blob?: string;
+  zarr?: string;
   path: string;
   size: number;
   date: string;
 }
 function row(x: unknown): Row | null {
   const a = obj(x);
-  const [asset, blob, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.path, 1000)];
-  if (!IS_UUID.test(asset) || !IS_UUID.test(blob) || !path || !Number.isSafeInteger(a.size) || (a.size as number) <= 0) return null;
-  return { asset, blob, path, size: a.size as number, date: str(a.modified ?? a.created, 40).slice(0, 10) };
+  const [asset, blob, zarr, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.zarr, 40), str(a.path, 1000)];
+  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path || !Number.isSafeInteger(a.size) || (a.size as number) <= 0) return null;
+  return { asset, ...(zarr ? { zarr } : { blob }), path, size: a.size as number, date: str(a.modified ?? a.created, 40).slice(0, 10) };
 }
 export const blobUrl = (blob: string): string => `${BLOBS}/${blob.slice(0, 3)}/${blob.slice(3, 6)}/${blob}`;
 const item = (r: Row): DandiItem => ({
   id: r.asset,
-  kind: 'file',
+  kind: r.zarr ? 'zarr' : 'file',
   name: r.path.slice(r.path.lastIndexOf('/') + 1),
   path: r.path,
   props: { ...bidsProperties(r.path), size: r.size, ...(r.date ? { date: r.date } : {}) },
-  url: blobUrl(r.blob),
+  url: r.zarr ? `${ZARR_BASE}${r.zarr}/` : blobUrl(r.blob!),
   size: r.size,
 });
 export interface DandiItem extends CollectionItem {
@@ -133,15 +153,20 @@ export interface DandiItem extends CollectionItem {
 export async function assetOf(id: string, get: Get = getJson, signal?: AbortSignal): Promise<{ item: DandiItem; digest: string }> {
   if (!IS_UUID.test(id)) throw new DandiError('not an asset id');
   const a = obj(await get(`${API}/assets/${id}/info/`, signal));
-  if (a.zarr) throw new DandiError(`${str(a.path)} is an OME-Zarr; this page opens those soon`);
   const r = row(a);
   if (!r) throw new DandiError('the archive describes this asset in a way this page does not understand');
+  if (r.zarr) {
+    // the checksum of all files of the Zarr: an image whose content changed is another one
+    const sum = str(obj(obj(a.metadata).digest)['dandi:dandi-zarr-checksum'], 100);
+    if (!/^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
+    return { item: item(r), digest: `dandi-zarr:${sum}` };
+  }
   const etag = str(obj(obj(a.metadata).digest)['dandi:dandi-etag'], 80);
   if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
 
-const ADDRESS = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+const ADDRESS = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);
 export interface Listed {
   path: string;
   asset: string;
@@ -248,12 +273,26 @@ export class DandiCollection implements Collection {
   }
 }
 
+/** The asset of a Zarr of the archive, known by the id in its address. */
+async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
+  const z = obj(await get(`${API}/zarr/${id}/`));
+  const [dandiset, path] = [str(z.dandiset, 10), str(z.name, 1000)];
+  if (!/^\d{6}$/.test(dandiset) || !path) throw new DandiError('the archive does not say where this Zarr belongs');
+  // the published version may not have it yet
+  for (const version of [undefined, 'draft']) {
+    const c = new DandiCollection(await dandisetInfo(dandiset, version, get), path, get);
+    for await (const p of c.items())
+      for (const i of p.items) if (zarrIdOf(i.url) === id) return { asset: i.id, dandiset, version: c.info.version };
+  }
+  throw new DandiError(`dandiset ${dandiset} does not list this Zarr any more`);
+}
 /** The collection a target names, and the one image when it names one (without a collection for a bare asset id: then no side file is known). */
 export async function openTarget(
   t: DandiTarget,
   get: Get = getJson,
   thumb?: ConstructorParameters<typeof DandiCollection>[3],
 ): Promise<{ collection: DandiCollection | null; item?: DandiItem }> {
+  if ('zarr' in t) return openTarget(await assetOfZarr(t.zarr, get), get, thumb);
   if ('asset' in t) {
     const { item: one } = await assetOf(t.asset, get);
     return {
