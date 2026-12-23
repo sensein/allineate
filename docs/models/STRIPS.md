@@ -17,11 +17,11 @@ We measured two things: how neighboring strips of one image fit together, and ho
 - **Voxel height.** From November 2021 on, YO is about 7 % taller than NN in the same tissue, also within single strips. That ratio is measured. Which of the two heights is right is inferred from photos of the slabs.
 - **Turned images.** In ten YO images from December 2021 the image is turned by about 0.5 degrees against NN and LEC.
 
-Same tissue in two stains, 2,835 strips in two stains of one slab, difference in z / y / x:
+Same tissue in two stains, 2,825 strips in two stains of one slab, difference in z / y / x:
 
 | | Half of them within | 90 % within | More than 40 µm apart |
 |---|---|---|---|
-| as stated | 2 / 4 / 3 µm | 57 / 375 / 62 µm | 738 |
+| as stated | 2 / 4 / 3 µm | 58 / 375 / 62 µm | 732 |
 | on the page | 0 / 0 / 0 µm | 3 / 4 / 3 µm | 51 |
 
 In ten of these pairs the stains are more than 20 µm further apart than stated along one axis. Eight of the ten are in sample 76.
@@ -40,7 +40,7 @@ With **even illumination** switched on, the page also joins the strips:
 Not repaired, and said on the page:
 
 - **Copies of another stain.** A few files hold a copy of another stain, such as strip 2 of LEC in sample 12 (session of 16 March 2022), which is a copy of YO. The joined view leaves them out.
-- **Joints that were not measured.** 98 joints use the usual step of the image. 81 joints in 27 images are not known; the page names them.
+- **Joints that were not measured.** 111 joints use the usual step of the image. 63 joints in 21 images are not known; the page names them.
 - **Turned images.** Their strips cannot meet exactly: about 40 µm remain at each joint.
 - **Images that are not in the table** keep the stated places. The table has 153 acquisitions with 393 images.
 
@@ -53,7 +53,7 @@ How far tissue moves on screen against the stated places, in z / y / x:
 | to 11 June 2021 | 1 / 4 / 0 µm | 7 / 128 / 5 | 2 / 4 / 3 | 8 / 141 / 5 |
 | 12 June to 11 September 2021 | 0 / 4 / 0 µm | 3 / 9 / 3 | 13 / 4 / 13 | 18 / 11 / 18 |
 | 15 September to 26 October 2021 | 1 / 5 / 1 µm | 4 / 15 / 4 | 1 / 5 / 1 | 5 / 18 / 10 |
-| from November 2021 | 1 / 216 / 2 µm | 89 / 1,680 / 107 | 7 / 190 / 23 | 89 / 1,674 / 117 |
+| from November 2021 | 1 / 223 / 2 µm | 89 / 1,369 / 105 | 7 / 193 / 23 | 89 / 1,435 / 111 |
 
 **Why not the true places?** They look the same at a joint. But they would move tissue in the last strips by about half a millimeter against shapes, links and the MRI, all of which use the stated places. The price is that the slab keeps a slant of about 0.4 degrees against its true shape.
 
@@ -63,7 +63,7 @@ How far tissue moves on screen against the stated places, in z / y / x:
 
 At 55 joints, the joined view read 8 % fewer chunks from the archive than the average of both strips at full size, 5 % fewer at level 1 and the same at level 3.
 
-The brightness of the same tissue in the two strips differs by 29 % (median) in the stored values and by 6 % with even illumination alone; at the cut, 5 % is left. In one block of ten it is still more than 35 %.
+The brightness of the same tissue in the two strips differs by 27 % (median) in the stored values and by 3 % with even illumination alone; at the cut, 2 % is left. In one block of ten it is still more than 11 %. In dark blocks without tissue it differs more, so a step can show there.
 
 ## Three places, and how to convert
 
@@ -98,12 +98,12 @@ places.true_um(chunk, voxel)
 
 ## Which places a file uses
 
-The places have a version, the one of the list they come from (now 3.3). A shape made with one version can lie beside the tissue with another.
+The places have a version, the one of the list they come from (now 3.4). A shape made with one version can lie beside the tissue with another.
 
 | Where | Says |
 |---|---|
 | volume id of a slab | `~j`: page places with even illumination. Nothing: stated |
-| a shape, `properties.params.places` | `corrected 3.3`, `stated`, or `mixed` when the visible channels differ |
+| a shape, `properties.params.places` | `corrected 3.4`, `stated`, or `mixed` when the visible channels differ |
 | a label file, `volume.places` | the same. Files at different places are not merged |
 | a link, `ui.places` | the version, when the corrected places were on screen |
 | in the page, `__hwNg.places()` | version, heights, and what is not known, for each slab on screen |
@@ -133,9 +133,9 @@ To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
 ```
 python3 scripts/seams/measure.py demo/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
-python3 scripts/build_joins.py --version 3.3 strip_corrections.tsv out/part*.jsonl demo/joins.json
+python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl demo/joins.json
 node scripts/seams/brightness.mjs out/part*.jsonl out/b0.jsonl        # needs the cuts
-python3 scripts/build_joins.py --version 3.3 strip_corrections.tsv out/part*.jsonl out/b*.jsonl demo/joins.json
+python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl out/b*.jsonl demo/joins.json
 ```
 
 ## Limits

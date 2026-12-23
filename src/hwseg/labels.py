@@ -489,7 +489,7 @@ class VolumeRef:
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
     orientation: tuple[int, ...] = ()  # EXIF orientation of each z plane's file; places are of the turned image (issue #272)
     pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
-    places: str | None = None  # strips of a slab: "corrected 3.3" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, hwseg.places)
+    places: str | None = None  # strips of a slab: "corrected 3.4" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, hwseg.places)
 
     def to_dict(self) -> dict:
         d = {"shape": list(self.shape), "voxel_size_um": list(self.voxel_size_um), "origin_um": list(self.origin_um),
