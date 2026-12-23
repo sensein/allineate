@@ -266,7 +266,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (on) byId('proj-save')?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
-  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  const top = h(
+    'header',
+    { id: 'hw-top' },
+    h('a', { className: 'hw-brand', href: './', title: 'Front page' }, 'allineate'),
+    switcher,
+    dataLine,
+    status,
+  );
   const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
   if (even) top.append(even);
   if (copy) {

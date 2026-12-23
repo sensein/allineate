@@ -1,0 +1,71 @@
+{
+ "v": 1,
+ "dataset": "000026",
+ "version": "draft",
+ "entries": [
+  {
+   "id": "ead846ff-77d2-4984-be40-6259148527ed",
+   "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere"
+   },
+   "facts": {
+    "contrast": "MRI"
+   },
+   "thumb": "000026/ead846ff.webp",
+   "open": {
+    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%2C%22t%22%3A%5B1%2C%22s%22%5D%7D%2C%22position%22%3A%5B5273.6%2C23402.5%2C-10737.1%2C0%5D%2C%22crossSectionScale%22%3A256.0%2C%22projectionScale%22%3A230400%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B13.57%2C%2061.49%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
+    "why": "allineate cannot open this volume yet."
+   }
+  },
+  {
+   "id": "ba3ddf40-4acc-4d45-8c7d-39d1aa80ffbd",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere"
+   },
+   "facts": {
+    "contrast": "vessels"
+   },
+   "thumb": "000026/ba3ddf40.webp",
+   "open": {
+    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%2C%22t%22%3A%5B1%2C%22s%22%5D%7D%2C%22position%22%3A%5B5273.6%2C23402.5%2C-10737.1%2C0%5D%2C%22crossSectionScale%22%3A256.0%2C%22projectionScale%22%3A230400%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/93b56b07-2ff7-438d-ad89-3ed46bf29ebc/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B96.62%2C%202429%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
+    "why": "allineate cannot open this volume yet."
+   }
+  },
+  {
+   "id": "86434b1f-29c2-423b-9de0-6a5fc2bcf252",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere"
+   },
+   "facts": {
+    "contrast": "NeuN"
+   },
+   "thumb": "000026/86434b1f.webp",
+   "open": {
+    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%2C%22t%22%3A%5B1%2C%22s%22%5D%7D%2C%22position%22%3A%5B5273.6%2C23402.5%2C-10737.1%2C0%5D%2C%22crossSectionScale%22%3A256.0%2C%22projectionScale%22%3A230400%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/15af0974-845d-4684-80c3-b5f37a13b6a3/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B368.5%2C%201767%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
+    "why": "allineate cannot open this volume yet."
+   }
+  },
+  {
+   "id": "09ae6daa-3215-4308-ab79-d71a4d8b89af",
+   "path": "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr",
+   "props": {
+    "subject": "MITU01",
+    "sample": "hemisphere"
+   },
+   "facts": {
+    "contrast": "nuclei"
+   },
+   "thumb": "000026/09ae6daa.webp",
+   "open": {
+    "neuroglancer": "https://neuroglancer-demo.appspot.com/#!%7B%22dimensions%22%3A%7B%22x%22%3A%5B1e-06%2C%22m%22%5D%2C%22y%22%3A%5B1e-06%2C%22m%22%5D%2C%22z%22%3A%5B1e-06%2C%22m%22%5D%2C%22t%22%3A%5B1%2C%22s%22%5D%7D%2C%22position%22%3A%5B5273.6%2C23402.5%2C-10737.1%2C0%5D%2C%22crossSectionScale%22%3A256.0%2C%22projectionScale%22%3A230400%2C%22layout%22%3A%22xy%22%2C%22showDefaultAnnotations%22%3Afalse%2C%22crossSectionBackgroundColor%22%3A%22%23000000%22%2C%22layers%22%3A%5B%7B%22type%22%3A%22image%22%2C%22name%22%3A%22image%22%2C%22source%22%3A%22https%3A//dandiarchive.s3.amazonaws.com/zarr/50551cd5-1e92-456f-8425-f72ea51d1b50/%7Czarr3%3A%22%2C%22shader%22%3A%22%23uicontrol%20invlerp%20normalized%28range%3D%5B370.4%2C%201433%5D%29%5Cnvoid%20main%28%29%20%7B%20emitGrayscale%28normalized%28%29%29%3B%20%7D%22%7D%5D%7D",
+    "why": "allineate cannot open this volume yet."
+   }
+  }
+ ]
+}

@@ -29,6 +29,11 @@ window.
 
 Open <https://sensein.github.io/allineate/> in a recent desktop browser.
 
+The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view. A dataset
+that the app cannot open yet opens in Neuroglancer, another site. Below the datasets you can open images of a dandiset, a
+folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
+skips it.
+
 - **Service workers must be allowed.** The app stitches the strips of a slab into one volume through a service worker.
   Some private-browsing modes block service workers.
 - **WebGPU** (recent Chrome or Edge) is needed for most models. ONNX models run on the CPU without it, more slowly.

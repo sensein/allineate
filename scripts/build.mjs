@@ -30,6 +30,8 @@ const MODULES = {
   'packages/core/src/csp.ts': 'demo/csp.js',
   'packages/app/src/modes/index.ts': 'demo/modes.js',
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
+  'packages/app/src/front/start.ts': { out: 'demo/start.js', format: 'iife' },
+  'packages/app/src/front/index.ts': 'demo/front.js',
   'packages/app/src/channels.ts': 'demo/channels.js',
   'packages/readers/src/index.ts': 'demo/readers.js',
   'packages/app/src/image.ts': 'demo/image.js',

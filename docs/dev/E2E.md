@@ -89,7 +89,8 @@ without editing the script. Each test gets these variables, and the rest of the 
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
@@ -114,7 +115,7 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | 1 | smoke (first), preview_path, vendor, shapes, link_restore, about, state_guard | ~250 s, plus state_guard (~2 min) |
 | 2 | trace, trace_plane, channels, onnx_csp (#109: 23 s in its first CI run) | ~445 s |
 | 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg, review_panel, draw_plane | ~340 s, plus review_panel (~70 s) |
-| 4 | csp, shape_edit, regions_list, fresh_link, py_demos, link_contents | ~270 s, plus link_contents (~2 min) |
+| 4 | front, csp, shape_edit, regions_list, fresh_link, py_demos, link_contents | ~270 s, plus link_contents (~2 min) |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~780 s |
 
