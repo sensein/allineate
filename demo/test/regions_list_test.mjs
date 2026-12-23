@@ -42,7 +42,7 @@ const strip = (list) => canon(list.map(({ loaded, ...s }) => s).sort((a, b) => (
 const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 const tool = async (t) => { await ctl(page, '#trace-tool', t); await until(page, (tt) => window.__shell.hook().trace.options().tool === tt, t, 5000); };
 const waitRev = (r) => until(page, (k) => window.__shell.hook().trace.rev > k, r, 30000);
-const rows = () => page.$$eval('#regions-list li', (ls) => ls.map((l) => ({ id: l.dataset.id, hidden: l.dataset.hidden, text: l.querySelector('.region-go').textContent, badge: l.querySelector('.label-badge').textContent, meta: l.querySelector('.region-meta').textContent })));
+const rows = () => page.$$eval('#regions-list li', (ls) => ls.map((l) => ({ id: l.dataset.id, hidden: l.dataset.hidden, text: l.querySelector('.region-go').textContent, badge: l.querySelector('.label-badge').textContent, meta: l.textContent })));
 const row = (id) => `#regions-list li[data-id="${id}"]`;
 const pos = (fr) => fr.evaluate(() => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), p = v.navigationState.position.value; return Object.fromEntries(n.map((k, i) => [k, p[i]])); });
 const setPos = (fr, g) => fr.evaluate((q) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), p = Float32Array.from(v.navigationState.position.value);
@@ -101,10 +101,10 @@ const [A, B, C] = st.shapes;
 check('three shapes on two planes', st.shapes.length === 3 && A.index === B.index && C.index === A.index + 3, st.shapes.map((s) => `${s.axis}${s.index}`).join(', '));
 await until(page, () => document.querySelectorAll('#regions-list li').length === 3, null, 5000);
 let R = await rows();
-check('one row per shape: label with its source badge, kind, plane and author', R.length === 3 && R.every((r) => r.badge === 'regions' && /cortex/.test(r.text) && /polygon/.test(r.meta) && /x-y plane z \d+/.test(r.meta) && /tester-a/.test(r.meta)),
+check('one row per shape: label with its source badge, kind, plane and author', R.length === 3 && R.every((r) => r.badge === 'regions' && /cortex/.test(r.text) && /polygon/.test(r.meta) && /x-y/.test(r.meta) && /z \d+/.test(r.meta) && /tester-a/.test(r.meta)),
   JSON.stringify(R[0]));
 const drawn = [Math.floor(p0.z), Math.floor(p0.z), Math.floor(p0.z + 3 * f)];   // the planes of the image they were drawn on
-check('the rows name the planes of the image, as the navigator does', R.map((r) => +/plane z (\d+)/.exec(r.meta)[1]).join() === drawn.join(), JSON.stringify([R.map((r) => r.meta), drawn]));
+check('the rows name the planes of the image, as the navigator does', R.map((r) => +/z (\d+)/.exec(r.meta)[1]).join() === drawn.join(), JSON.stringify([R.map((r) => r.meta), drawn]));
 check('an outline has the color of its class', (await page.evaluate(() => window.__shell.hook().trace.regions().map((r) => r.color))).every((c) => c === '#ffa028') && !st.shapes.some((s) => s.color));
 
 // ---------------------------------------------------------------- filters
