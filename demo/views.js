@@ -597,6 +597,7 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-head { display:flex; gap:8px; align-items:center; white-space:nowrap; }
 .hwv-head select { flex:0 1 auto; min-width:6em; text-overflow:ellipsis; } .hwv-head button { flex:none; }
 .hwv-head span { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.hwv-head select { flex-shrink:4; } .hwv-head span:last-of-type { flex-shrink:8; }
 .hwv-head :is(select, button) { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
 .hwv-head :is(select, button) { border-radius:5px; padding:1px 6px; max-width:100%; }
 .hwv-head select { font-weight:600; }
