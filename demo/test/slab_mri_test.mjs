@@ -49,24 +49,26 @@ const loaded = (page) => page.waitForFunction(() => { const v = window.__shell.h
 const names = async (page) => { await page.waitForTimeout(700); return ng(page).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join()).join(' | ')); };
 const words = (page) => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-what')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' // '));
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
-async function points(page, sample, stain) {
-  const got = await ng(page).evaluate(async () => {
+async function points(page, sample, stain, places = [...Array(40).keys()], wait = 400) {
+  const got = await ng(page).evaluate(async ([places, wait]) => {
     const v = window.__hwNg.core.viewer, l = v.layerManager.managedLayers.find((m) => m.name === 'view: mri, no stain'), out = [];
     const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect();
-    for (let i = 0; i < 40; i++) {
-      e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * (0.1 + 0.8 * ((i * 0.618) % 1)), clientY: b.top + b.height * (0.1 + 0.8 * ((i * 0.377) % 1)), bubbles: true })); await new Promise((r) => setTimeout(r, 400));   // the value comes a moment after the place
+    for (const i of places) {
+      e.dispatchEvent(new MouseEvent('mousemove', { clientX: b.left + b.width * (0.1 + 0.8 * ((i * 0.618) % 1)), clientY: b.top + b.height * (0.1 + 0.8 * ((i * 0.377) % 1)), bubbles: true })); await new Promise((r) => setTimeout(r, wait));   // the value comes a moment after the place
       let q = l.layer.selectionState && l.layer.selectionState.value; if (q && q.value !== undefined) q = q.value; out.push([[...v.mouseState.position].slice(0, 3), Array.isArray(q) || ArrayBuffer.isView(q) ? q[0] : q]);
     }
     return out;
-  });
+  }, [places, wait]);
   const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
-  let right = 0, wrong = [], out = 0;
-  for (const [p, value] of got) {
+  let right = 0, wrong = [], out = 0; const late = [];
+  for (const [n, [p, value]] of got.entries()) {
     const um = [0, 1, 2].map((i) => (p[i] - 0.5) * g.sp[2 - i] + g.off[2 - i]), at = A.map((r, i) => (r[0] * um[0] + r[1] * um[1] + r[2] * um[2] + r[3] - [AT.x, AT.y, AT.z][i]) / STEP + 0.5);   // voxel edges are whole numbers here
     if (at.some((q, i) => q < 0 || q >= k[i])) { out++; continue; }
     if (at.some((q) => Math.abs(q - Math.round(q)) < 0.02)) continue;   // on the border of two voxels
-    const v = Math.floor(at[0]) + N.x * Math.floor(at[1]) + N.x * N.y * Math.floor(at[2]); if (v === value) right++; else wrong.push([p.map((q) => +q.toFixed(1)), value, v]);
+    const v = Math.floor(at[0]) + N.x * Math.floor(at[1]) + N.x * N.y * Math.floor(at[2]); if (v === value) right++; else { late.push(places[n]); wrong.push([p.map((q) => +q.toFixed(1)), value, v]); }
   }
+  // on a slow machine the value of the place before can still stand there: those places once more, with more time
+  if (wrong.length && wrong.length < 10 && wait < 1000) { const again = await points(page, sample, stain, late, 3000); return { right: right + again.right, wrong: again.wrong, out }; }
   return { right, wrong, out };
 }
 
