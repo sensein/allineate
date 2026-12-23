@@ -50,9 +50,11 @@ function patchLayerSpec(spec, patch) {
   else if (patch.visible === true) delete out.visible;
   return out;
 }
-function imageSource(layers) {
+function imageSource(layers, opened) {
   const L = (layers ?? []).find((l) => l.type === "image");
   if (!L) throw new Error("no image layer");
+  const own = opened?.(L.source);
+  if (own) return { ids: [own], virtual: true, seams: false };
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
     const file = v && v.which === "vol" ? parseFileVolumeAddress(v.id) : null;
@@ -181,7 +183,7 @@ var isPlainShader = (shader) => typeof shader === "string" && /#uicontrol float 
 function channelKind(l) {
   return isChannelShader(l.shader) ? "channel" : isPlainShader(l.shader) ? "plain" : "custom";
 }
-function zarrIdsOf(l) {
+function zarrIdsOf2(l) {
   try {
     return imageSource([{ ...l, type: "image" }]).ids;
   } catch {
@@ -465,7 +467,7 @@ function channelVolume(l) {
     const t = (i) => Number(m[i]?.[3] ?? 0) || 0;
     return { kind: "virtual", url: u.replace(/^precomputed:\/\//, ""), offset: [t(0), t(1), t(2)] };
   }
-  const ids = zarrIdsOf(l);
+  const ids = zarrIdsOf2(l);
   return ids.length ? { kind: "zarr", ids } : null;
 }
 var SP_TOL = 2e-4;
@@ -564,5 +566,5 @@ export {
   setSolo,
   stainFromName,
   statedGap,
-  zarrIdsOf
+  zarrIdsOf2 as zarrIdsOf
 };

@@ -292,6 +292,17 @@ def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
                 and np.allclose(oa, ob, rtol=0, atol=_TOL))
 
 
+def _orientation(vols: Sequence[VolumeRef], origin: np.ndarray, vs: np.ndarray, planes: int) -> tuple[int, ...]:
+    """The orientation of each plane of the merged grid, from the inputs that state one; empty if none does."""
+    out = [1] * planes
+    for v in vols:
+        for i, o in enumerate(v.orientation):
+            z = int(round((v.origin_um[0] + i * v.voxel_size_um[0] - origin[0]) / vs[0]))
+            if 0 <= z < planes:
+                out[z] = o
+    return tuple(out) if any(v.orientation for v in vols) else ()
+
+
 def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     """The grid a merge works on: the finest voxel size among the inputs (ties: the lowest level, then the first
     input), anchored on that input's origin, covering the union of the inputs' extents.
@@ -314,7 +325,8 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     return VolumeRef(shape=tuple(int(s) for s in stop - start), voxel_size_um=tuple(float(x) for x in vs),
                      origin_um=tuple(float(x) for x in origin), dandiset=ref.dandiset, asset=ref.asset,
                      level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None,
-                     pixel_axes=fine.pixel_axes, places=fine.places)
+                     orientation=_orientation(vols, origin, vs, int((stop - start)[0])), pixel_axes=fine.pixel_axes,
+                     places=fine.places)
 
 
 def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:

@@ -74,54 +74,82 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/join.ts
 var BLEND_UM = 30;
 var SPREAD = 0.5;
+var EVEN_FROM = 0.01;
 var FADE_UM = 800;
 var at = (a, i) => a[i];
+var clip = (t) => Math.min(1, Math.max(0, t));
 var StripJoin = class {
+  constructor(strips, knots, stain, sp) {
+    this.knots = knots;
+    this.stain = stain;
+    this.sp = sp;
+    this.strips = strips;
+    this.half = BLEND_UM / sp[1];
+    this.fade = FADE_UM / sp[1];
+    this.org = [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
+    this.places = strips.map((s, i) => {
+      const r = stain.strips.find((q2) => q2[0] === s.chunk);
+      return r && !r[4] ? { i, at: [r[1], r[2], r[3]] } : null;
+    });
+    const top = this.places.filter((p) => !!p).sort((a, b) => a.at[1] - b.at[1]);
+    this.order = top.map((p) => p.i);
+    this.seams = top.slice(1).map((b, k) => {
+      const a = top[k];
+      const [ca, cb] = [strips[a.i], strips[b.i]];
+      const r = stain.seams.find((q2) => q2[0] === ca.chunk && q2[1] === cb.chunk);
+      const h = stain.h;
+      const y = r ? a.at[1] + r[2] * h : (a.at[1] + ca.shape[1] * h + b.at[1]) / 2;
+      const jump = this.jumpBetween(a, b);
+      return { cut: ((jump ?? this.pageY(y)) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
+    });
+  }
+  knots;
+  stain;
+  sp;
+  /** the strips of the slab, in its order */
   strips;
-  /** seams[i]: between strips i and i + 1 */
+  /** strips with a known place, as positions in `strips`, from top to bottom */
+  order;
+  /** seams[k]: between order[k] and order[k + 1] */
   seams;
-  /** middle row of each strip, in the slab */
-  mid;
-  /** what the true place of a strip adds to its stated one */
-  sum;
-  /** half width of the blend in rows */
+  org;
+  /** true places by position in `strips`; null: as stated, below the others */
+  places;
   half;
   fade;
-  /** `strips` from top to bottom; `rows`: the seams of this image, in any order. A seam without a row is left as stated. */
-  constructor(strips, rows, voxelY_um) {
-    this.strips = strips;
-    this.half = BLEND_UM / voxelY_um;
-    this.fade = FADE_UM / voxelY_um;
-    this.mid = strips.map((s) => s.at[1] + s.shape[1] / 2);
-    this.sum = [[0, 0, 0]];
-    const seams = [];
-    for (let i = 0; i + 1 < strips.length; i++) {
-      const a = strips[i];
-      const b = strips[i + 1];
-      const r = rows.find((q2) => q2[0] === a.chunk && q2[1] === b.chunk);
-      const add = r ? [r[2], r[3], r[4]] : [0, 0, 0];
-      const row = r ? r[5] : (b.at[1] - a.at[1] + a.shape[1]) / 2;
-      const y = a.at[1] + row;
-      const t = this.part((y - at(this.mid, i)) / (at(this.mid, i + 1) - at(this.mid, i)));
-      seams.push({ add, cut: y - add[1] * t, how: r ? r[6] : 0, light: r ? [r[7], r[8]] : [0, 0] });
-      const s = this.sum[i];
-      this.sum.push([s[0] + add[0], s[1] + add[1], s[2] + add[2]]);
+  /** the page y (um) at which the warp jumps between the middles of two strips, if it does */
+  jumpBetween(a, b) {
+    const mid = (p) => p.at[1] + this.strips[p.i].shape[1] * this.stain.h / 2;
+    const [ya, yb] = [mid(a), mid(b)];
+    for (const [k, q2] of this.knots.entries()) {
+      const next = this.knots[k + 1];
+      if (next && q2[4] && q2[4] + q2[2] > ya && q2[4] + next[2] < yb) return q2[4];
     }
-    this.seams = seams;
+    return null;
   }
-  /** share of a step (0 to 1) done at a place between the middles of two strips (0 to 1) */
-  part(t) {
-    return Math.min(1, Math.max(0, (t - 0.5) / SPREAD + 0.5));
+  /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
+  warp(y) {
+    const K = this.knots;
+    let i = 0;
+    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+    const a = K[i];
+    const b = K[i + 1];
+    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+    if (a[4]) return y < a[4] ? [a[1], a[2], a[3]] : [b[1], b[2], b[3]];
+    const t = (y - a[0]) / (b[0] - a[0]);
+    const near = clip((t - 0.5) / SPREAD + 0.5);
+    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
+    return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
   }
-  /** What the page adds to the stated place of strip `i` at row `y` of the slab (not rounded). */
-  moved(i, y) {
-    const m = at(this.mid, i);
-    const up = y < m;
-    const s = this.seams[up ? i - 1 : i];
-    if (!s) return [0, 0, 0];
-    const gap = up ? m - at(this.mid, i - 1) : at(this.mid, i + 1) - m;
-    const t = this.part(Math.abs(m - y) / gap) * (up ? 1 : -1);
-    return [s.add[0] * t, s.add[1] * t, s.add[2] * t];
+  /** the page y (um) that shows the true y `t` (um); near a jump the closest there is */
+  pageY(t) {
+    let y = t - this.warp(t)[1];
+    for (let k = 0; k < 30; k++) {
+      const d = y + this.warp(y)[1] - t;
+      if (Math.abs(d) < 1e-3) break;
+      y -= d;
+    }
+    return y;
   }
   /**
    * Whole voxels of level `l` between the slab and strip `i` at row `y` of that level: strip voxel = slab voxel - shift. Every
@@ -129,30 +157,41 @@ var StripJoin = class {
    */
   shift(i, l, y) {
     const f = 2 ** l;
-    const d = this.moved(i, (y + 0.5) * f);
-    const a = this.strips[i].at;
-    return [Math.round((a[0] + d[0]) / f), Math.round((a[1] + d[1]) / f), Math.round((a[2] + d[2]) / f)];
+    const [sz, sy, sx] = this.sp;
+    const p = this.places[i];
+    if (!p) return at3((a) => Math.round((at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a) / f));
+    const Y = this.org[1] + (y + 0.5) * f * sy;
+    const w = this.warp(Y);
+    return [
+      Math.round((p.at[0] - w[0] - this.org[0]) / sz / f),
+      y - Math.floor((Y + w[1] - p.at[1]) / this.stain.h / f + 1e-6),
+      Math.round((p.at[2] - w[2] - this.org[2]) / sx / f)
+    ];
   }
   /** The share (0 to 1) of strip `i` in the picture at row `y` of level `l`; the shares of all strips sum to 1. */
   share(i, l, y) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 0;
     const row = (y + 0.5) * 2 ** l;
     const up = (s, none) => {
       if (!s) return none;
-      const t = Math.min(1, Math.max(0, (row - s.cut) / (2 * this.half) + 0.5));
+      const t = clip((row - s.cut) / (2 * this.half) + 0.5);
       return t * t * (3 - 2 * t);
     };
-    return Math.min(up(this.seams[i - 1], 1), 1 - up(this.seams[i], 0));
+    return Math.min(up(this.seams[k - 1], 1), 1 - up(this.seams[k], 0));
   }
   /** What the counts of strip `i` are multiplied with at row `y` of level `l`, so that its brightness meets its neighbors' at the cuts. */
   gain(i, l, y, even) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 1;
     const row = (y + 0.5) * 2 ** l;
     const part = (s) => s ? s.light[even ? 1 : 0] / 2 * Math.max(0, 1 - Math.abs(row - s.cut) / this.fade) : 0;
-    return Math.exp(part(this.seams[i]) - part(this.seams[i - 1]));
+    return Math.exp(part(this.seams[k]) - part(this.seams[k - 1]));
   }
   /** The strip shown at row `y` of level `l`: the one with the larger share. */
   stripAt(l, y) {
-    let best = 0;
-    for (let i = 1; i < this.strips.length; i++) if (this.share(i, l, y) > this.share(best, l, y)) best = i;
+    let best = this.order[0];
+    for (const i of this.order) if (this.share(i, l, y) > this.share(best, l, y)) best = i;
     return best;
   }
   /** A level-0 voxel of the page (z, y, x) -> the strip on screen there and the voxel of that strip as stored (may lie outside it). */
@@ -164,61 +203,93 @@ var StripJoin = class {
   }
   /** A stored voxel of strip `i` -> its place on the page. The nearest row, where a row is left out or shown twice. */
   pageOf(i, voxel) {
-    const a = this.strips[i].at;
-    let y = Math.round(voxel[1] + a[1]);
-    for (let k = 0; k < 4; k++) y = voxel[1] + this.shift(i, 0, y)[1];
-    let best = y;
-    let off = Infinity;
-    for (const q2 of [y, y - 1, y + 1, y - 2, y + 2]) {
-      const d = Math.abs(q2 - this.shift(i, 0, q2)[1] - voxel[1]);
-      if (d < off) [best, off] = [q2, d];
-    }
-    const s = this.shift(i, 0, best);
-    return [voxel[0] + s[0], best, voxel[2] + s[2]];
+    const p = this.places[i];
+    if (!p) return at3((a) => at(voxel, a) + this.shift(i, 0, 0)[a]);
+    const y = Math.floor((this.pageY(p.at[1] + (voxel[1] + 0.5) * this.stain.h) - this.org[1]) / this.sp[1] + 1e-6);
+    const s = this.shift(i, 0, y);
+    return [voxel[0] + s[0], y, voxel[2] + s[2]];
   }
-  /** A stored voxel of strip `i` -> where the archive states it. */
+  /** A stored voxel of strip `i` -> where the archive states it: voxel of the slab. */
   statedOf(i, voxel) {
-    const a = this.strips[i].at;
-    return [voxel[0] + a[0], voxel[1] + a[1], voxel[2] + a[2]];
+    return at3((a) => at(voxel, a) + (at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a));
   }
-  /** A stored voxel of strip `i` -> its true place in the slab, as measured (the first strip stays where it is stated). */
+  /** The center of a stored voxel of strip `i` -> its true place as measured (um; z, y, x); null if that is not known. */
   trueOf(i, voxel) {
-    const p = this.statedOf(i, voxel);
-    const s = this.sum[i];
-    return [p[0] + s[0], p[1] + s[1], p[2] + s[2]];
+    const p = this.places[i];
+    const size = [this.sp[0], this.stain.h, this.sp[2]];
+    return p ? at3((a) => at(p.at, a) + (at(voxel, a) + 0.5) * at(size, a)) : null;
   }
-  /** Seams whose place is not known: the strips are joined where the archive states them. As pairs of strip numbers. */
+  /** Seams that stay as the archive states them, and strips without a known place. As pairs of strip numbers. */
   get unknown() {
-    return this.seams.flatMap((s, i) => s.how ? [] : [[this.strips[i].chunk, this.strips[i + 1].chunk]]);
+    const n = (i) => this.strips[i].chunk;
+    return this.seams.flatMap((s, k) => s.how ? [] : [[n(this.order[k]), n(this.order[k + 1])]]);
   }
-  /** The largest move of anything on the page against its stated place, in level-0 voxels per axis. */
+  /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
+  get left() {
+    return this.strips.filter((_, i) => !this.places[i]).map((s) => s.chunk);
+  }
+  /** The largest move of anything on screen against its stated place (um; z, y, x). A strip that was out of order is not counted. */
   get largest() {
-    return [0, 1, 2].map((a) => Math.max(0, ...this.seams.map((s) => Math.abs(at(s.add, a)) / 2)));
+    const most = [0, 0, 0];
+    for (const i of this.order) {
+      const { um, shape } = this.strips[i];
+      const k = this.order.indexOf(i);
+      const rows = [this.seams[k - 1]?.cut ?? 0, this.seams[k]?.cut ?? Infinity];
+      for (let v = 0; v <= shape[1]; v += 16) {
+        const p = this.pageOf(i, [0, v, 0]);
+        if (p[1] < rows[0] || p[1] > rows[1]) continue;
+        const d = [0, 1, 2].map((a) => Math.abs(at(this.org, a) + at(p, a) * at(this.sp, a) - at(um, a) - (a === 1 ? v * this.sp[1] : 0)));
+        if (d[1] > shape[1] * this.sp[1] / 2) break;
+        d.forEach((q2, a) => most[a] = Math.max(at(most, a), q2));
+      }
+    }
+    return most;
+  }
+  /** The largest change of size along y, as a share: where it is above 0, rows are left out or shown twice. */
+  get stretch() {
+    let most = Math.abs(this.sp[1] / this.stain.h - 1);
+    this.knots.slice(0, -1).forEach((a, k) => {
+      if (a[4]) return;
+      const b = this.knots[k + 1];
+      const s = (b[2] - a[2]) / (b[0] - a[0]);
+      most = Math.max(most, Math.abs((1 + (Math.abs(s) > EVEN_FROM ? s : s / SPREAD)) * (this.sp[1] / this.stain.h) - 1));
+    });
+    return most;
   }
 };
+var at3 = (f) => [f(0), f(1), f(2)];
+var isNumbers = (r, n) => Array.isArray(r) && r.length === n && r.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e7);
+function checkJoins(t) {
+  const o = t && typeof t === "object" ? t : {};
+  if (o.v !== 2) throw new Error(`joins.json: version ${String(o.v)}, this page reads version 2`);
+  if (!o.slabs || typeof o.slabs !== "object") throw new Error("joins.json: no slabs");
+  return o;
+}
+function faultOf(knots, s) {
+  if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 5))) return "knots";
+  if (knots.some((k, i) => i && k[0] <= knots[i - 1][0])) return "order of the knots";
+  if (!(s.h > 1 && s.h < 10)) return "voxel height";
+  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 5))) return "strips";
+  if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return "a strip twice";
+  if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return "seams";
+  return null;
+}
 function joinOf(slab, table, assets) {
-  if (table.v !== 1) throw new Error(`joins.json: unknown version ${String(table.v)}`);
   const rows = slab.ids.map((id) => assets.find((a) => a.zarr === id));
   const first = rows[0];
   if (!first || rows.some((r) => !r) || slab.members.length < 2) return null;
-  const seams = table.joins[[first.sub, first.session, first.sample, first.stain].join("/")];
-  if (!seams) return null;
-  const org = [0, 1, 2].map((a) => Math.min(...slab.members.map((m) => at(m.levels[0].tr, a))));
-  const sp = slab.members[0].levels[0].sp;
+  const key = [first.sub, first.session, first.sample].join("/");
+  const entry = table.slabs[key];
+  const stain = entry?.stains?.[first.stain];
+  if (!entry || !stain) return null;
+  const fault = faultOf(entry.knots, stain);
+  if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
   const strips = slab.members.map((m, i) => {
     const L = m.levels[0];
-    return {
-      id: slab.ids[i],
-      chunk: rows[i].chunk,
-      at: [0, 1, 2].map((a) => (at(L.tr, a) - at(org, a)) / at(sp, a)),
-      shape: [...L.shape]
-    };
+    return { id: slab.ids[i], chunk: rows[i].chunk, um: [...L.tr], shape: [...L.shape] };
   });
-  for (let i = 0; i + 1 < strips.length; i++) {
-    const step = strips[i + 1].at[1] - strips[i].at[1];
-    if (step <= strips[i].shape[1] / 2 || strips[i + 1].shape[1] <= strips[i].shape[1] / 2) return null;
-  }
-  return new StripJoin(strips, seams, at(sp, 1));
+  if (strips.filter((s) => stain.strips.some((r) => r[0] === s.chunk && !r[4])).length < 2) return null;
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp]);
 }
 var Joins = class {
   constructor(base, assets) {
@@ -229,13 +300,15 @@ var Joins = class {
   assets;
   table = null;
   read() {
-    this.table ??= fetch(new URL("joins.json", this.base), { signal: AbortSignal.timeout(15e3) }).then((r) => {
+    const get = async () => {
+      const r = await fetch(new URL("joins.json", this.base), { signal: AbortSignal.timeout(15e3) });
       if (!r.ok) throw new Error(`joins.json: HTTP ${r.status}`);
-      return r.json();
-    });
-    this.table.catch(() => this.table = null);
+      return checkJoins(await r.json());
+    };
+    this.table ??= get().catch(get);
     return this.table;
   }
+  /** Rejects when the table can't be used. */
   async of(slab) {
     return joinOf(slab, await this.read(), await this.assets());
   }
@@ -1370,8 +1443,10 @@ var Volumes = class {
           const s = new Slab(src.ids);
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
-          const join = src.virtual && src.joined ? await this.joins.of(s) : null;
-          return join ? s.joined(join) : s;
+          const join = src.virtual && src.joined ? await this.joins.of(s).catch((e) => {
+            throw new Error(`the corrected places of the strips could not be read (${e.message}); reload the page`);
+          }) : null;
+          return join ? s.joined(join, true) : s;
         }
         const z = new Zarr(src.ids[0]);
         await z.init();

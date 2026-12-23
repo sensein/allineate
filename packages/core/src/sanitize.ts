@@ -9,6 +9,7 @@ import type { ImageSource, LayerSpec } from './layers.js';
 import { isFileShader, NG_SHADER } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import type { ViewState } from './view.js';
+import { zarrIdsOf } from './zarrimage.js';
 import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
 import {
   ONNX_BACKENDS,
@@ -37,6 +38,8 @@ export const STATE_LIMITS = {
   layers: 100,
   nameChars: 200,
   sourcesPerLayer: 16,
+  /** slides of one stack (OME-Zarr) */
+  slides: 500,
   urlChars: 131_072,
   annotationsPerLayer: 50_000,
   /** annotations of all layers together */
@@ -223,6 +226,8 @@ export interface RunContext {
   zarrIds: ReadonlySet<string>;
   /** ids of the images this page has opened from files (source.ts, FILE_VOLUME_ID): no other file image may be named (#269) */
   fileIds?: ReadonlySet<string>;
+  /** the OME-Zarrs of the images this page has opened (#242), by the archive's id: an image layer may read them */
+  openZarrs?: { has(id: string): boolean };
   /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
   stains?: ReadonlySet<string>;
   /** model ids: models/index.json keys and registry ids (families are model ids too) */
@@ -637,7 +642,8 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
   }
   if (u.hostname === DANDI_HOST && transport === 'https' && (fmt === null || ZARR_FORMATS.has(fmt))) {
     const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
-    if (z && UUID.test(z[1]!) && ctx.zarrIds.has(z[1]!) && !u.search && !u.hash) return { kind: 'zarr', id: z[1]!, url };
+    if (z && UUID.test(z[1]!) && (ctx.zarrIds.has(z[1]!) || ctx.openZarrs?.has(z[1]!)) && !u.search && !u.hash)
+      return { kind: 'zarr', id: z[1]!, url };
     return { kind: 'host', host: u.host, url, note: 'not a DANDI zarr this site lists' };
   }
   if (isLocalNetworkHost(u.hostname) && !isLocalNetworkHost(new URL(ctx.site).hostname))
@@ -780,7 +786,10 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     }
     // sources
     const list: unknown[] = l.source === undefined ? [] : Array.isArray(l.source) ? l.source : [l.source];
-    if (list.length > limits.sourcesPerLayer) {
+    // a stack of slides has one source per slide, all of an image that is open here
+    const slides =
+      type === 'image' && !!ctx.openZarrs && list.length <= limits.slides && !!zarrIdsOf(list)?.every((id) => ctx.openZarrs!.has(id));
+    if (list.length > limits.sourcesPerLayer && !slides) {
       refuse(`${list.length} sources (limit ${limits.sourcesPerLayer})`);
       continue;
     }

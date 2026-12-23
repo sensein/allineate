@@ -5,6 +5,16 @@ var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
 var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+function planeLevels(size2, voxel, target = 1024) {
+  const [nz, ny, nx] = size2;
+  const out = [];
+  for (let f = 1; ; f *= 2) {
+    const shape = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
+    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
+    if (Math.max(shape[1], shape[2]) <= target) return out;
+  }
+}
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
@@ -14,6 +24,15 @@ var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/vir
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
+var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
+function imageLevels(v) {
+  if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
+  return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
+}
 
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
@@ -71,10 +90,819 @@ var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMat
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/readers/src/types.ts
+function turned(p, o, channels) {
+  if (o === 1) return p;
+  const { width: w, height: h2, data } = p;
+  const swap = o >= 5;
+  const W = swap ? h2 : w;
+  const H = swap ? w : h2;
+  const out = new data.constructor(data.length);
+  const [start, right, down] = {
+    2: [w - 1, -1, w],
+    3: [w * h2 - 1, -1, -w],
+    4: [(h2 - 1) * w, 1, -w],
+    5: [0, w, 1],
+    6: [(h2 - 1) * w, -w, 1],
+    7: [w * h2 - 1, -w, -1],
+    8: [w - 1, w, -1]
+  }[o];
+  for (let c = 0, i = 0; c < channels; c++)
+    for (let y = 0; y < H; y++) for (let x = 0, q = c * w * h2 + start + y * down; x < W; x++, i++, q += right) out[i] = data[q];
+  return { width: W, height: H, data: out };
+}
+var asOrientation = (v) => Number.isInteger(v) && v >= 1 && v <= 8 ? v : 1;
+var READ_LIMITS = {
+  files: 5e3,
+  /** a PNG or JPEG file: it is loaded whole */
+  wholeFileBytes: 3e8,
+  /** pixels of one plane and its bytes with all channels */
+  planePixels: 18e7,
+  planeBytes: 72e7,
+  planes: 2e4,
+  /** pages of a TIFF, and strips or tiles of one plane */
+  pages: 6e4,
+  blocks: 1e5,
+  /** a JPEG needs far more memory to decode than its pixels take */
+  jpegPixels: 64e6,
+  jpegScans: 200,
+  /** planes that an OME description may name, all series together */
+  omePlanes: 2e5,
+  channels: 8,
+  /** decoded planes and their coarser levels kept in memory */
+  cacheBytes: 768e6,
+  xmlChars: 16e6
+};
 var ReadError = class extends Error {
   constructor(message) {
     super(message);
     this.name = "ReadError";
+  }
+};
+var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
+function checkSize(width, height, planes, channels, dtype) {
+  const L = READ_LIMITS;
+  const n = width * height;
+  if (!(width > 0 && height > 0 && planes > 0)) throw new ReadError("the image has no pixels");
+  if (channels > L.channels) throw new ReadError(`the image has ${channels} channels (this page reads up to ${L.channels})`);
+  if (planes > L.planes) throw new ReadError(`the image has ${planes} planes (this page reads up to ${L.planes})`);
+  if (n > L.planePixels || n * channels * (BYTES[dtype] ?? 8) > L.planeBytes)
+    throw new ReadError(
+      `a plane has ${width} x ${height} pixels: too large for this page (up to ${Math.round(L.planePixels / 1e6)} million pixels)`
+    );
+}
+var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].some((d) => Math.abs(dpi - d) < 0.6);
+function hintFromUm(um, why) {
+  return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
+}
+
+// packages/readers/src/blocks.ts
+var Collect = class {
+  constructor(limit) {
+    this.limit = limit;
+    this.out = new Uint8Array(limit);
+  }
+  limit;
+  out;
+  n = 0;
+  get full() {
+    return this.n >= this.limit;
+  }
+  add(b) {
+    const k = Math.min(b.length, this.limit - this.n);
+    this.out.set(b.subarray(0, k), this.n);
+    this.n += k;
+  }
+};
+var PIECE = 1 << 14;
+async function inflateUpTo(data, limit, kind = "zlib") {
+  const c = new Collect(limit);
+  let ended = false;
+  const add = (b, last) => {
+    if (b) c.add(b);
+    if (last) ended = true;
+  };
+  let push;
+  if (kind === "zlib") {
+    const { Unzlib } = await import("./vendor/fflate.js");
+    const u = new Unzlib(add);
+    push = (b, last) => u.push(b, last);
+  } else {
+    const { Decompress } = await import("./vendor/fzstd.js");
+    const u = new Decompress(add);
+    push = (b, last) => u.push(b, last);
+  }
+  let step = 1 << 10;
+  for (let i = 0; i < data.length && !c.full && !ended; i += step) {
+    if (i) step = Math.min(PIECE, step * 2);
+    const piece = data.subarray(i, i + step);
+    try {
+      push(piece, i + step >= data.length);
+    } catch (e) {
+      if (c.full) break;
+      throw new ReadError(`the compressed data are cut short or damaged (${e.message})`);
+    }
+  }
+  return c.out.subarray(0, c.n);
+}
+
+// packages/readers/src/png.ts
+var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+var DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+var COLOR = { 0: "gray", 2: "color", 3: "palette", 4: "gray and transparency", 6: "color and transparency" };
+function checkPngKind(b, name) {
+  const [depth, type, packing, filter, interlace] = [b[24], b[25], b[26], b[27], b[28]];
+  const no = (what) => {
+    throw new ReadError(`${name}: a PNG with ${what} is not read`);
+  };
+  if (!DEPTHS[type]) no(`color type ${type}`);
+  if (!DEPTHS[type].includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
+  if (packing) no(`compression method ${packing}`);
+  if (filter) no(`filter method ${filter}`);
+  if (interlace > 1) no(`interlace method ${interlace}`);
+}
+async function decodePng(b, name, channels) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
+  checkPngKind(b, name);
+  const spp = SAMPLES[type];
+  let palette = null;
+  const parts = [];
+  let total = 0;
+  for (let i = 33; i + 8 <= b.length; ) {
+    const n2 = v.getUint32(i);
+    const t = v.getUint32(i + 4);
+    const d = b.subarray(i + 8, Math.min(b.length, i + 8 + n2));
+    if (t === 1229209940) {
+      parts.push(d);
+      total += d.length;
+    } else if (t === 1347179589) palette = d;
+    else if (t === 1229278788) break;
+    i += n2 + 12;
+  }
+  if (type === 3 && !palette) throw new ReadError(`${name} has no color table`);
+  const bpp = Math.max(1, spp * depth / 8);
+  const rowBytes = (w) => Math.ceil(w * spp * depth / 8);
+  const passes = interlaced ? [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2]
+  ] : [[0, 0, 1, 1]];
+  const dims = passes.map(([x0, y0, dx, dy]) => [Math.ceil((width - x0) / dx), Math.ceil((height - y0) / dy)]);
+  const need = dims.reduce((s, [w, h2]) => s + (w > 0 && h2 > 0 ? h2 * (1 + rowBytes(w)) : 0), 0);
+  const packed = new Uint8Array(total);
+  parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
+  const raw = await inflateUpTo(packed, need);
+  if (raw.length < need) throw new ReadError(`${name} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
+  const n = width * height;
+  const out = depth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
+  let at = 0;
+  passes.forEach(([x0, y0, dx, dy], k) => {
+    const [w, h2] = dims[k];
+    if (w <= 0 || h2 <= 0) return;
+    const rb = rowBytes(w);
+    let prev = new Uint8Array(rb);
+    for (let y = 0; y < h2; y++) {
+      const filter = raw[at];
+      const r = raw.subarray(at + 1, at + 1 + rb);
+      at += 1 + rb;
+      if (filter > 4) throw new ReadError(`${name} is damaged`);
+      for (let i = 0; i < rb; i++) {
+        const a = i >= bpp ? r[i - bpp] : 0;
+        const u = prev[i];
+        const c = i >= bpp ? prev[i - bpp] : 0;
+        let add = 0;
+        if (filter === 1) add = a;
+        else if (filter === 2) add = u;
+        else if (filter === 3) add = a + u >> 1;
+        else if (filter === 4) {
+          const p = a + u - c;
+          const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - u), Math.abs(p - c)];
+          add = pa <= pb && pa <= pc ? a : pb <= pc ? u : c;
+        }
+        r[i] = r[i] + add;
+      }
+      prev = r;
+      let o = (y0 + y * dy) * width + x0;
+      for (let x = 0; x < w; x++, o += dx) {
+        const s = x * spp;
+        const sample = (q) => {
+          if (depth === 8) return r[q];
+          if (depth === 16) return r[2 * q] << 8 | r[2 * q + 1];
+          return r[q * depth >> 3] >> 8 - depth - (q * depth & 7) & (1 << depth) - 1;
+        };
+        if (type === 3) {
+          const e = 3 * sample(s);
+          for (let q = 0; q < 3; q++) out[q * n + o] = palette[e + q] ?? 0;
+        } else for (let q = 0; q < channels; q++) out[q * n + o] = sample(s + q);
+      }
+    }
+  });
+  return { width, height, data: out };
+}
+
+// packages/readers/src/planes.ts
+var bytes = async (f, n = f.size) => {
+  if (n === f.size && n > READ_LIMITS.wholeFileBytes)
+    throw new ReadError(
+      `${f.name} has ${Math.round(f.size / 1e6)} MB: PNG and JPEG files are read up to ${READ_LIMITS.wholeFileBytes / 1e6} MB`
+    );
+  return new Uint8Array(await f.slice(0, n).arrayBuffer());
+};
+function pngHead(b, name) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name} is not a complete PNG`);
+  const type = b[25];
+  const depth = b[24];
+  checkPngKind(b, name);
+  let hint;
+  let clear = type === 4 || type === 6;
+  let moving = false;
+  for (let i = 8; i + 12 <= b.length; ) {
+    const n = v.getUint32(i);
+    const t = v.getUint32(i + 4);
+    if (t === 1229209940) break;
+    if (t === 1951551059) clear = true;
+    if (t === 1633899596) moving = true;
+    if (t === 1883789683 && i + 21 <= b.length && b[i + 16] === 1)
+      hint = hintFromUm(1e6 / v.getUint32(i + 8), "from the resolution in the PNG file, which may be meant for printing");
+    i += n + 12;
+  }
+  const notes = [
+    clear ? "The transparency of the image is left out." : "",
+    moving ? "The file is an animation: only its first picture is shown." : "",
+    depth < 8 && type === 0 ? `The image has ${depth} bit per pixel: values 0 to ${2 ** depth - 1}.` : ""
+  ].filter(Boolean);
+  return {
+    width: v.getUint32(16),
+    height: v.getUint32(20),
+    channels: type === 0 || type === 4 ? 1 : 3,
+    dtype: depth === 16 ? "uint16" : "uint8",
+    orientation: 1,
+    ...hint ? { hint } : {},
+    ...notes.length ? { note: notes.join(" ") } : {}
+  };
+}
+function jpegHead(b, name) {
+  let orientation = 1;
+  for (let i = 2; i + 9 < b.length; ) {
+    if (b[i] !== 255) break;
+    const m = b[i + 1];
+    const n = b[i + 2] << 8 | b[i + 3];
+    if (m === 255) {
+      i++;
+      continue;
+    }
+    if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) {
+      const comps = b[i + 9];
+      if (b[i + 4] !== 8 || m !== 192 && m !== 193 && m !== 194)
+        throw new ReadError(`${name}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
+      if (comps !== 1 && comps !== 3)
+        throw new ReadError(`${name}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
+      const w = b[i + 7] << 8 | b[i + 8];
+      const h2 = b[i + 5] << 8 | b[i + 6];
+      if (w * h2 > READ_LIMITS.jpegPixels)
+        throw new ReadError(`${name} has ${w} x ${h2} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
+      const [width, height] = orientation >= 5 ? [h2, w] : [w, h2];
+      return { width, height, channels: comps, dtype: "uint8", orientation };
+    }
+    if (m === 225) orientation = exifOrientation(b.subarray(i + 4, i + 2 + n)) ?? orientation;
+    i += 2 + n;
+  }
+  throw new ReadError(`${name} is not a JPEG this page can read`);
+}
+function exifOrientation(a) {
+  if (String.fromCharCode(...a.subarray(0, 4)) !== "Exif" || a.length < 20) return null;
+  const v = new DataView(a.buffer, a.byteOffset + 6, a.byteLength - 6);
+  const le = v.getUint16(0) === 18761;
+  const at = v.getUint32(4, le);
+  if (at + 2 > v.byteLength) return null;
+  for (let k = 0, n = v.getUint16(at, le); k < n && at + 14 + 12 * k <= v.byteLength; k++)
+    if (v.getUint16(at + 2 + 12 * k, le) === 274) return asOrientation(v.getUint16(at + 10 + 12 * k, le));
+  return null;
+}
+var pngPlane = async (f, h2) => decodePng(await bytes(f), f.name, h2.channels);
+async function jpegPlane(f, h2) {
+  const data = await bytes(f);
+  let scans = 0;
+  for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
+  if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const m = await import("./vendor/jpeg-js.js");
+  const decode = m.decode ?? m.default.decode;
+  const mp = READ_LIMITS.jpegPixels / 1e6;
+  let p;
+  try {
+    p = decode(data, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: mp, maxMemoryUsageInMB: 3e3 });
+  } catch (e) {
+    throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
+  }
+  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
+  if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
+  const n = p.width * p.height;
+  const out = new Uint8Array(n * h2.channels);
+  for (let c = 0; c < h2.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
+  return turned({ width: p.width, height: p.height, data: out }, h2.orientation, h2.channels);
+}
+var UNEVEN = "The planes have different sizes: each stands at the upper left, with 0 around it.";
+var opener = (format, head, headBytes, plane) => async (files) => {
+  const f = files[0];
+  const h2 = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
+  checkSize(h2.width, h2.height, 1, h2.channels, h2.dtype);
+  const turn = h2.orientation > 1;
+  return {
+    info: {
+      format,
+      shape: "plane",
+      dtype: h2.dtype,
+      channels: h2.channels === 3 ? ["red", "green", "blue"].map((name) => ({ name })) : [{ name: "image" }],
+      rgb: h2.channels === 3,
+      size: [1, h2.height, h2.width],
+      voxel: [null, null, null],
+      notes: [
+        ...h2.note ? [h2.note] : [],
+        ...turn ? ["Turned as the camera noted in the file; all coordinates are those of the turned image."] : []
+      ],
+      ...turn ? { planes: [{ name: f.name, orientation: h2.orientation }] } : {},
+      ...h2.hint ? { hint: h2.hint } : {}
+    },
+    plane: () => plane(f, h2)
+  };
+};
+var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
+var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
+
+// packages/readers/src/omezarr.ts
+var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var list = (x) => Array.isArray(x) ? x : [];
+var text = (x, n = 80) => typeof x === "string" ? x.slice(0, n) : "";
+var numbers = (x, n) => Array.isArray(x) && x.length === n && x.every((v) => typeof v === "number" && Number.isFinite(v)) ? x : null;
+var ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500 };
+var VERSIONS = { 2: ["0.4", "0.5-dev"], 3: ["0.4", "0.5-dev", "0.5", "0.6.dev1", "0.6.dev3", "0.6"] };
+var PREFIX = [
+  ["yotta", 24],
+  ["zetta", 21],
+  ["exa", 18],
+  ["peta", 15],
+  ["tera", 12],
+  ["giga", 9],
+  ["mega", 6],
+  ["kilo", 3],
+  ["hecto", 2],
+  ["deca", 1],
+  ["", 0],
+  ["deci", -1],
+  ["centi", -2],
+  ["milli", -3],
+  ["micro", -6],
+  ["nano", -9],
+  ["pico", -12],
+  ["femto", -15],
+  ["atto", -18],
+  ["zepto", -21],
+  ["yocto", -24]
+];
+var UM = new Map([
+  ...PREFIX.map(([p, e]) => [`${p}meter`, 10 ** (e + 6)]),
+  ["angstrom", 1e-4],
+  ["inch", 25400],
+  ["foot", 304800],
+  ["yard", 914400]
+]);
+var eye = (n) => Array.from({ length: n }, (_, i) => Array.from({ length: n + 1 }, (_2, j) => +(i === j)));
+var after = (a, b) => a.map((r) => {
+  const n = r.length - 1;
+  return Array.from({ length: n + 1 }, (_, j) => r.slice(0, n).reduce((s, v, k) => s + v * b[k][j], j === n ? r[n] : 0));
+});
+function transform(x, n, bad, inner = false) {
+  const t = obj(x);
+  const m = eye(n);
+  switch (t.type) {
+    case "identity":
+      return m;
+    case "scale": {
+      const v = numbers(t.scale, n);
+      if (!v || v.some((s) => !(s > 0))) return bad("a scale is not a list of numbers above 0");
+      v.forEach((s, i) => m[i][i] = s);
+      return m;
+    }
+    case "translation": {
+      const v = numbers(t.translation, n) ?? bad("a translation is not a list of numbers");
+      v.forEach((s, i) => m[i][n] = s);
+      return m;
+    }
+    case "rotation":
+    case "affine": {
+      const wide = t.type === "affine" ? n + 1 : n;
+      const rows = list(t[t.type]).map((r) => numbers(r, wide));
+      if (rows.length !== n || rows.some((r) => !r)) return bad(`its ${t.type} is not a matrix`);
+      return rows.map((r) => wide === n ? [...r, 0] : r);
+    }
+    case "mapAxis": {
+      const v = numbers(t.mapAxis, n);
+      if (!v || new Set(v).size !== n || v.some((i) => !Number.isInteger(i) || i < 0 || i >= n))
+        return bad("its order of axes is not clear");
+      return v.map((k) => eye(n)[k]);
+    }
+    case "sequence":
+      if (inner) return bad("a sequence of transforms stands in another one");
+      return transforms(t.transformations, n, bad, true);
+    default:
+      return bad(`it uses the transform "${text(t.type, 40) || "without a type"}"`);
+  }
+}
+var transforms = (x, n, bad, inner = false) => list(x).reduce((m, t) => after(transform(t, n, bad, inner), m), eye(n));
+function readAxes(x, bad) {
+  const all = list(x).map((q) => ({ name: text(obj(q).name), type: text(obj(q).type), unit: obj(q).unit }));
+  if (!all.length || all.length > ZARR_LIMITS.rank) return bad("it does not name its axes");
+  if (new Set(all.map((a) => a.name)).size !== all.length || all.some((a) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(a.name)))
+    return bad("its axes have names this page cannot use");
+  const space = all.filter((a) => a.type === "space" || !a.type && /^[xyz]$/i.test(a.name));
+  if (space.length < 2 || space.length > 3) return bad(`it has ${space.length} axes in space, not 2 or 3`);
+  const named = space.every((a) => /^[xyz]$/i.test(a.name)) && space.some((a) => /x/i.test(a.name)) && space.some((a) => /y/i.test(a.name));
+  const kinds = ["z", "y", "x"].slice(3 - space.length);
+  const channel = all.find((a) => a.type === "channel") ?? all.find((a) => !a.type && /^c$/i.test(a.name));
+  return all.map((a) => {
+    const i = space.indexOf(a);
+    const kind = i >= 0 ? named ? a.name.toLowerCase() : kinds[i] : a === channel ? "c" : "rest";
+    let um = null;
+    if (i >= 0 && a.unit !== void 0 && a.unit !== null) {
+      um = UM.get(String(a.unit)) ?? null;
+      if (um === null) return bad(`it gives sizes in "${text(a.unit, 30)}", which the viewer does not know`);
+    }
+    return { name: a.name, kind, um, viewer: a.type === "channel" ? `${a.name}'` : a.name };
+  });
+}
+var TYPES = {
+  u1: "uint8",
+  i1: "int8",
+  u2: "uint16",
+  i2: "int16",
+  u4: "uint32",
+  i4: "int32",
+  u8: "uint64",
+  f4: "float32"
+};
+var V2_NAMES = { b1: "bool", i8: "int64", f8: "float64", f2: "float16", c8: "complex64" };
+var CODECS = ["bytes", "blosc", "gzip", "zstd", "crc32c", "transpose", "sharding_indexed", "jpegxl", "imagecodecs_jpegxl"];
+var COMPRESSORS = ["blosc", "gzip", "zlib", "zstd"];
+function readArray(x, v, name) {
+  const a = obj(x);
+  const bad = (why) => {
+    throw new ReadError(`${name}: ${why}`);
+  };
+  const shape = list(a.shape);
+  if (!shape.length || shape.length > ZARR_LIMITS.rank || !shape.every((n) => Number.isSafeInteger(n) && n > 0))
+    return bad("a level has no size");
+  if (shape.some((n) => n > ZARR_LIMITS.size)) return bad(`a level is ${Math.max(...shape)} pixels long: too large for this page`);
+  const stored = (type) => bad(
+    `its values are stored as ${type || "a type this page does not know"}; the viewer shows whole numbers of 8, 16 and 32 bits and 32-bit floats`
+  );
+  let chunk;
+  let dtype;
+  if (v === 2) {
+    const t = text(a.dtype, 20).replace(/^[<>|=]/, "");
+    dtype = TYPES[t] ?? stored(V2_NAMES[t] ?? t);
+    chunk = a.chunks;
+    const c = a.compressor === null || a.compressor === void 0 ? null : text(obj(a.compressor).id, 40);
+    if (c !== null && !COMPRESSORS.includes(c)) return bad(`it is compressed with "${c}", which this page cannot read`);
+    if (list(a.filters).length) return bad(`it uses the filter "${text(obj(list(a.filters)[0]).id, 40)}", which this page cannot read`);
+  } else {
+    const t = text(a.data_type, 40);
+    dtype = Object.values(TYPES).find((d) => d === t) ?? stored(t);
+    const grid = obj(a.chunk_grid);
+    if (grid.name !== "regular") return bad("its parts have different sizes, which this page cannot read");
+    chunk = obj(grid.configuration).chunk_shape;
+    const look = (codecs) => {
+      for (const c of list(codecs)) {
+        const q = typeof c === "string" ? { name: c } : obj(c);
+        const id = text(q.name, 60);
+        if (!CODECS.includes(id)) return bad(`it is compressed with "${id}", which this page cannot read`);
+        if (id === "sharding_indexed") {
+          chunk = obj(obj(c).configuration).chunk_shape;
+          look(obj(obj(c).configuration).codecs);
+        }
+      }
+    };
+    look(a.codecs);
+  }
+  const parts = numbers(chunk, shape.length);
+  if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad("the size of its parts is not clear");
+  return { shape, chunk: parts, dtype };
+}
+var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 25e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
+var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
+function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
+  const [across, down, c] = [...plane, "c"].map((a) => axes.indexOf(a));
+  const space = axes.flatMap((a, d) => a === "x" || a === "y" || a === "z" && levels[0].shape[d] > 1 ? [d] : []);
+  const most = { parts: 0, bytes: 0 };
+  let until = Infinity;
+  for (let l = levels.length - 1; l >= 0; l--) {
+    const [L, next] = [levels[l], levels[l + 1]];
+    if (next) {
+      const coarser = space.filter((d) => next.pixel[d] > 1.01 * L.pixel[d]);
+      if (coarser.length) until = Math.min(until, Math.max(...coarser.map((d) => (L.pixel[d] + next.pixel[d]) / 2)));
+    }
+    const on = (d, screen) => Math.ceil(Math.min(L.shape[d], screen * until / L.pixel[d]) / L.chunk[d]);
+    const parts = on(across, VIEW_COST.screen[0]) * on(down, VIEW_COST.screen[1]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]));
+    most.parts = Math.max(most.parts, parts);
+    most.bytes = Math.max(most.bytes, parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4));
+  }
+  return most;
+}
+var gb = (n) => n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+var thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+function costOfView({ parts, bytes: bytes2 }) {
+  const { ask } = VIEW_COST;
+  if (parts > ask.parts)
+    return `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has too few small versions of the image or is stored in large parts. It opens slowly.` : "";
+}
+var COLOR2 = ["ff0000", "00ff00", "0000ff"];
+async function readOmeZarr(ref, get) {
+  const { name } = ref;
+  const bad = (why) => {
+    throw new ReadError(`${name}: ${why}`);
+  };
+  const zarr = zarrIdOf(ref.url);
+  if (!zarr) return bad("only OME-Zarrs of the DANDI archive are read");
+  const notes = [];
+  const group = async (url2) => {
+    const [three, attrs, two] = await Promise.all(["zarr.json", ".zattrs", ".zarray"].map((f) => get(url2 + f)));
+    if (three && attrs) return bad("it holds the metadata of Zarr v2 and of v3, and the viewer does not choose between them");
+    if (three) return { v: 3, attrs: obj(obj(three).attributes), array: obj(three).node_type === "array" };
+    return attrs || two ? { v: 2, attrs: obj(attrs), array: !!two } : null;
+  };
+  let url = ref.url.endsWith("/") ? ref.url : `${ref.url}/`;
+  let root = await group(url);
+  if (!root) return bad("it has no Zarr metadata at its top");
+  let ome = obj(root.attrs.ome ?? root.attrs);
+  if (ome.plate) return bad("it is a plate of wells, which this page cannot open yet");
+  if (!list(ome.multiscales).length && (root.attrs["bioformats2raw.layout"] ?? ome["bioformats2raw.layout"]) !== void 0) {
+    url += "0/";
+    root = await group(url) ?? bad("its first image is missing");
+    ome = obj(root.attrs.ome ?? root.attrs);
+    notes.push("The file can hold several images: the first one is shown.");
+  }
+  const { v } = root;
+  const many = list(ome.multiscales);
+  const ms = obj(many[0]);
+  if (!many.length)
+    return bad(
+      root.array ? "it is a plain Zarr array: it does not say what its axes are or how large a pixel is" : "it is a Zarr, but not an OME-Zarr image"
+    );
+  if (many.length > 1) notes.push(`The file holds ${many.length} images: the first one is shown.`);
+  const version = text(ome.version ?? ms.version, 20);
+  if (!VERSIONS[v].includes(version))
+    return bad(
+      version ? `it is OME-Zarr ${version} in Zarr v${v}, which the viewer does not read (0.4, 0.5 and 0.6 are)` : "it does not say which version of OME-Zarr it is"
+    );
+  const old = ["0.4", "0.5-dev", "0.5"].includes(version);
+  const systems = list(ms.coordinateSystems).map(obj);
+  const sets = list(ms.datasets).map(obj);
+  if (!sets.length || sets.length > ZARR_LIMITS.levels)
+    return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
+  const nameOf = (x2) => typeof x2 === "string" ? x2 : text(obj(x2).name);
+  let then = ms.coordinateTransformations;
+  let axesJson = ms.axes;
+  if (systems.length) {
+    const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
+    const next = list(then).map(obj).find((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
+    then = next ? [next] : [];
+    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad("its coordinate system is not described")).axes;
+  }
+  const stated = readAxes(axesJson, bad);
+  const n = stated.length;
+  const last = transforms(then, n, bad);
+  const arrays = await Promise.all(
+    sets.map(async (d) => {
+      const path = text(d.path, 200);
+      if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split("/").some((p) => /^\.+$/.test(p)))
+        return bad("the path of a level is not clear");
+      const a = await get(`${url}${path}/${v === 3 ? "zarr.json" : ".zarray"}`) ?? bad(`its level ${path} is missing`);
+      return { ...readArray(a, v, name), m: after(last, transforms(d.coordinateTransformations, n, bad)) };
+    })
+  );
+  const top = arrays[0];
+  if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
+  if (arrays.some((a) => a.dtype !== top.dtype)) return bad("its levels do not have the same type of values");
+  const col = (m, j) => m.map((r) => r[j]);
+  const along = Array.from({ length: n }, (_, j) => {
+    const c2 = col(top.m, j).map(Math.abs);
+    return c2.indexOf(Math.max(...c2));
+  });
+  if (new Set(along).size !== n) return bad("its axes are turned so that none of them can be told apart");
+  const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
+  if (size0.some((s) => !(s > 0))) return bad("the size of its pixels is not clear");
+  const straight = along.every((i, j) => i === j && col(top.m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * size0[j]));
+  if (old && !straight) return bad("it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow");
+  if (!straight || along.some((i, j) => top.m[i][j] < 0))
+    notes.push("The file also states how the image is turned in space. It is shown along its own rows and columns.");
+  const axes = along.map((i) => stated[i]);
+  const levels = arrays.map((a) => {
+    const factor = Array.from({ length: n }, (_, j) => {
+      const [p, q] = [col(a.m, j), col(top.m, j)];
+      const f = p.reduce((s, v_, k) => s + v_ * q[k], 0) / size0[j] ** 2;
+      if (p.some((v_, k) => Math.abs(v_ - f * q[k]) > 1e-6 * size0[j] * Math.max(1, f)))
+        return bad("its levels are turned against each other");
+      return f;
+    });
+    return { shape: a.shape, factor, t: col(a.m, n) };
+  });
+  const off = straight ? Math.max(
+    ...levels.flatMap(
+      (L) => axes.map(
+        (a, j) => a.kind === "c" || a.kind === "rest" ? 0 : Math.abs((L.t[j] - levels[0].t[j]) / size0[j] - (L.factor[j] - 1) / 2) / L.factor[j]
+      )
+    )
+  ) : 0;
+  const dim = (k) => axes.findIndex((a) => a.kind === k);
+  const [z, y, x, c] = [dim("z"), dim("y"), dim("x"), dim("c")];
+  const zyx = [z, y, x];
+  const out = levels.map((L) => ({
+    shape: zyx.map((d) => d < 0 ? 1 : L.shape[d]),
+    factor: zyx.map((d) => d < 0 ? 1 : L.factor[d])
+  }));
+  if (out.some((L) => L.factor.some((f) => f < 0.999))) return bad("its first level is not the finest one");
+  if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a] - out[0].shape[a]) > 2.5 * L.factor[a])))
+    notes.push("The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.");
+  else if (off > 0.6) notes.push("The file puts its coarser levels beside the finest one: check outlines at full zoom.");
+  else if (off > 0.2)
+    notes.push(
+      "The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a pixel of that zoom: check it at full zoom."
+    );
+  const voxel = zyx.map((d) => d < 0 || axes[d].um === null ? null : +(size0[d] * axes[d].um).toPrecision(12));
+  if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad("the size of its pixels is not possible");
+  const omero = list(obj(ome.omero).channels).map(obj);
+  const nc = c < 0 ? 1 : top.shape[c];
+  const colors = omero.map((q) => text(q.color, 6).toLowerCase());
+  const red = top.dtype === "uint8" && (!omero.length || COLOR2.every((k, i) => colors[i] === k));
+  const rgb = red && (nc === 3 || nc === 4 && (!omero.length || omero[3]?.active === false));
+  const shown = rgb ? 3 : Math.min(nc, READ_LIMITS.channels);
+  const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
+  if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
+  const kinds = axes.map((a) => a.kind);
+  const costly = arrays.map((a, l) => ({ ...a, pixel: levels[l].factor.map((f, j) => f * size0[j] * (axes[j].um ?? 1e6)) }));
+  const cost = viewCost(costly, kinds, shown, top.dtype);
+  if (out[0].shape[0] > 1) {
+    const cut = Math.max(...["x", "y"].map((a) => viewCost(costly, kinds, shown, top.dtype, [a, "z"]).parts));
+    if (cut > VIEW_COST.ask.parts && cost.parts <= VIEW_COST.ask.parts)
+      notes.push(
+        `The planes xz and yz, and "all", open slowly: a view across the planes of this file can need ${thousands(cut)} requests.`
+      );
+  }
+  if (cost.parts > VIEW_COST.refuse.parts)
+    return bad(
+      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has too few small versions of the image. That is too much for this page`
+    );
+  if (cost.bytes > VIEW_COST.refuse.bytes)
+    return bad(
+      `one view of it would need ${gb(cost.bytes)} of memory, because it has too few small versions of the image or is stored in very large parts. That is too much for this page`
+    );
+  axes.forEach((a, j) => {
+    if (a.kind === "rest" && top.shape[j] > 1) notes.push(`Only the first of its ${top.shape[j]} values of "${a.name}" is shown.`);
+  });
+  if (ome["image-label"] !== void 0) notes.push("This file holds labels (a number per structure). They are shown as gray values.");
+  const window2 = Array.from({ length: shown }, (_, i) => {
+    const w = obj(omero[i]?.window);
+    const p = numbers([w.start, w.end], 2);
+    return p && p[1] > p[0] ? [p[0], p[1]] : null;
+  });
+  return {
+    format: `OME-Zarr ${version} (Zarr v${v})`,
+    dtype: top.dtype,
+    channels: Array.from({ length: shown }, (_, i) => ({
+      name: text(omero[i]?.label) || (shown > 1 ? `channel ${i + 1}` : "gray"),
+      ...shown > 1 && !rgb && /^[0-9a-f]{6}$/.test(colors[i] ?? "") ? { color: `#${colors[i]}` } : {}
+    })),
+    rgb,
+    apart,
+    cost,
+    size: out[0].shape,
+    voxel,
+    notes,
+    window: window2,
+    part: {
+      zarr,
+      url,
+      names: stated.map((a) => a.viewer),
+      axes: axes.map((a) => a.kind === "c" && nc === 1 ? "rest" : a.kind),
+      // Neuroglancer keeps the stated place up to 0.5, and moves it into the layer's own transform from 0.6 on; both count from voxel centers
+      shift: Array.from({ length: n }, (_, j) => old ? 0.5 - levels[0].t[j] / size0[j] : 0.5),
+      levels: out
+    }
+  };
+}
+async function openOmeZarrs(files, get, id = sha256) {
+  if (files.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const all = new Array(files.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, files.length) }, async () => {
+      while (next < files.length) {
+        const i = next++;
+        all[i] = await readOmeZarr({ name: files[i].name, url: files[i].url ?? "" }, get);
+      }
+    })
+  );
+  const a = all[0];
+  const one = all.length === 1;
+  all.forEach((q, i) => {
+    const say = (why) => {
+      throw new ReadError(`${files[i].name} and ${files[0].name} cannot stand in one stack: ${why}. Open them one by one`);
+    };
+    if (!one && q.size[0] > 1)
+      throw new ReadError(`${files[i].name} is a volume of ${q.size[0]} planes. A stack is made of single planes: open the volume alone`);
+    if (q.dtype !== a.dtype) say(`the values of one are ${q.dtype}, of the other ${a.dtype}`);
+    if (q.channels.length !== a.channels.length || q.rgb !== a.rgb) say("they do not have the same channels");
+  });
+  const size2 = one ? a.size : [all.length, Math.max(...all.map((q) => q.size[1])), Math.max(...all.map((q) => q.size[2]))];
+  const uneven = all.some((q) => q.size[1] !== size2[1] || q.size[2] !== size2[2]);
+  const near = (p, q) => p === q || p !== null && q !== null && Math.abs(p - q) <= 1e-6 * p;
+  const same = all.every((q) => near(q.voxel[1], a.voxel[1]) && near(q.voxel[2], a.voxel[2]));
+  const voxel = one ? a.voxel : same ? [null, a.voxel[1], a.voxel[2]] : [null, null, null];
+  const planes = files.map((f, i) => {
+    const [, py, px] = all[i].voxel;
+    return {
+      name: f.name,
+      ...uneven ? { size: [all[i].size[1], all[i].size[2]] } : {},
+      ...!same && px !== null && py !== null && Math.abs(px - py) <= 1e-3 * px ? { pixel: px } : {}
+    };
+  });
+  const formats = [...new Set(all.map((q) => q.format))];
+  const info = {
+    id: await id(identityText(files, {})),
+    name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
+    format: formats.join(", "),
+    shape: size2[0] === 1 ? "plane" : one ? "volume" : "sections",
+    dtype: a.dtype,
+    channels: a.channels,
+    rgb: a.rgb,
+    size: size2,
+    voxel,
+    range: null,
+    files: [...files],
+    options: {},
+    notes: [.../* @__PURE__ */ new Set([...all.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : []])],
+    ...size2[0] === 1 || !one ? { planes } : {},
+    zarr: all.map((q) => q.part),
+    ...all.some((q) => q.apart) ? { apart: true } : {}
+  };
+  return {
+    opened: { info, ...one ? {} : { shapeUnknown: true } },
+    levels: imageLevels(info),
+    windows: a.window,
+    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? "",
+    heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
+  };
+}
+async function sha256(s) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
+}
+var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (url) => {
+  if (!zarrIdOf(url.slice(0, url.lastIndexOf("/") + 1))) throw new ReadError("only OME-Zarrs of the DANDI archive are read");
+  for (let t = 0; ; t++) {
+    let why;
+    try {
+      const r = await ask(url);
+      if (r.status === 404) return null;
+      if (r.ok) {
+        const s = await textUpTo(r, ZARR_LIMITS.jsonBytes);
+        if (s === null) throw new ReadError("the metadata of the Zarr are too large for this page");
+        try {
+          return JSON.parse(s);
+        } catch {
+          throw new ReadError(`the metadata of the Zarr are damaged (${url.slice(url.lastIndexOf("/") + 1)})`);
+        }
+      }
+      why = `HTTP ${r.status}`;
+    } catch (e) {
+      if (e instanceof ReadError) throw e;
+      why = e.message;
+    }
+    if (t >= wait.length) throw new Error(`the archive did not answer (${why}); try again`);
+    await new Promise((r) => setTimeout(r, wait[t]));
   }
 };
 
@@ -295,22 +1123,22 @@ function ordered(items, key) {
 // packages/app/src/side-files.ts
 var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
-var inParts = async (list2, n, f) => {
-  const out = new Array(list2.length);
+var inParts = async (list3, n, f) => {
+  const out = new Array(list3.length);
   let k = 0;
   await Promise.all(
-    Array.from({ length: Math.min(n, list2.length) }, async () => {
-      while (k < list2.length) {
+    Array.from({ length: Math.min(n, list3.length) }, async () => {
+      while (k < list3.length) {
         const i = k++;
-        out[i] = await f(list2[i], i);
+        out[i] = await f(list3[i], i);
       }
     })
   );
   return out;
 };
 var SideFiles = class {
-  constructor(list2, read) {
-    this.list = list2;
+  constructor(list3, read) {
+    this.list = list3;
     this.read = read;
   }
   list;
@@ -396,11 +1224,25 @@ var getJson = async (url, signal) => {
     await new Promise((r) => setTimeout(r, WAIT[t]));
   }
 };
-function parseTarget(text3) {
-  const t = text3.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?$/i);
-  if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {} };
+var inZarr = (path) => path.replace(/(\.zarr)\/.*$/i, "$1");
+function locationOf(query) {
+  const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
+  if (!raw) return void 0;
+  let at;
+  try {
+    at = decodeURIComponent(raw);
+  } catch {
+    return void 0;
+  }
+  return inZarr(at.replace(/^\/+/, ""));
+}
+function parseTarget(text4) {
+  const t = text4.trim();
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {}, ...m[3] ? { path: inZarr(m[3]) } : {} };
   if (IS_UUID.test(t)) return { asset: t };
+  const zarr = zarrIdOf(t.replace(/\/?$/, "/"));
+  if (zarr) return { zarr };
   let u;
   try {
     u = new URL(t);
@@ -414,9 +1256,9 @@ function parseTarget(text3) {
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
-    const at = u.searchParams.get("location") ?? new URLSearchParams(u.hash.split("?")[1] ?? "").get("location") ?? void 0;
+    const at = locationOf(u.search) ?? locationOf(u.hash);
     if (a) return { asset: a, ...m ? { dandiset: m[1], ...m[2] ? { version: m[2] } : {} } : {} };
-    if (m) return { dandiset: m[1], ...m[2] ? { version: m[2] } : {}, ...at ? { path: at.replace(/^\/+/, "") } : {} };
+    if (m) return { dandiset: m[1], ...m[2] ? { version: m[2] } : {}, ...at ? { path: at } : {} };
   }
   if (host === "identifiers.org" || host === "doi.org") {
     m = u.pathname.match(/(?:dandi[:.])(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?/i);
@@ -424,59 +1266,63 @@ function parseTarget(text3) {
   }
   return null;
 }
-var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var str = (x, n = 500) => typeof x === "string" ? x.slice(0, n) : "";
 async function dandisetInfo(id, version, get = getJson) {
-  const d = obj(await get(`${API}/dandisets/${id}/`));
+  const d = obj2(await get(`${API}/dandisets/${id}/`));
   if (d.embargo_status !== void 0 && d.embargo_status !== "OPEN")
     throw new DandiError(`dandiset ${id} is embargoed: only public data can be opened`);
-  const latest = obj(d.most_recent_published_version ?? d.draft_version);
+  const latest = obj2(d.most_recent_published_version ?? d.draft_version);
   const v = version ?? (str(latest.version, 40) || "draft");
   if (!/^(draft|\d+\.\d+\.\d+)$/.test(v)) throw new DandiError("the archive gave a version this page does not understand");
-  const meta = obj(await get(`${API}/dandisets/${id}/versions/${v}/`));
+  const meta = obj2(await get(`${API}/dandisets/${id}/versions/${v}/`));
   const license = (Array.isArray(meta.license) ? meta.license : []).map((l) => str(l, 60).replace(/^spdx:/, "")).join(", ");
   return { id, version: v, title: str(meta.name, 300) || str(latest.name, 300) || `Dandiset ${id}`, license };
 }
-var IMAGE = /\.(tiff?|btf|png|jpe?g)$/i;
-var GLOBS = ["*.tif", "*.tiff", "*.btf", "*.jpg", "*.jpeg", "*.png"];
+var IMAGE = /\.(tiff?|btf|png|jpe?g|zarr)$/i;
+var GLOBS = ["*.tif", "*.tiff", "*.btf", "*.jpg", "*.jpeg", "*.png", "*.zarr"];
 var LIST_LIMIT = 2e4;
 var PAGE = 500;
 function row(x) {
-  const a = obj(x);
-  const [asset, blob, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.path, 1e3)];
-  if (!IS_UUID.test(asset) || !IS_UUID.test(blob) || !path || !Number.isSafeInteger(a.size) || a.size <= 0) return null;
-  return { asset, blob, path, size: a.size, date: str(a.modified ?? a.created, 40).slice(0, 10) };
+  const a = obj2(x);
+  const [asset, blob, zarr, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.zarr, 40), str(a.path, 1e3)];
+  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path || !Number.isSafeInteger(a.size) || a.size <= 0) return null;
+  return { asset, ...zarr ? { zarr } : { blob }, path, size: a.size, date: str(a.modified ?? a.created, 40).slice(0, 10) };
 }
 var blobUrl = (blob) => `${BLOBS}/${blob.slice(0, 3)}/${blob.slice(3, 6)}/${blob}`;
 var item = (r) => ({
   id: r.asset,
-  kind: "file",
+  kind: r.zarr ? "zarr" : "file",
   name: r.path.slice(r.path.lastIndexOf("/") + 1),
   path: r.path,
   props: { ...bidsProperties(r.path), size: r.size, ...r.date ? { date: r.date } : {} },
-  url: blobUrl(r.blob),
+  url: r.zarr ? `${ZARR_BASE}${r.zarr}/` : blobUrl(r.blob),
   size: r.size
 });
 async function assetOf(id, get = getJson, signal) {
   if (!IS_UUID.test(id)) throw new DandiError("not an asset id");
-  const a = obj(await get(`${API}/assets/${id}/info/`, signal));
-  if (a.zarr) throw new DandiError(`${str(a.path)} is an OME-Zarr; this page opens those soon`);
+  const a = obj2(await get(`${API}/assets/${id}/info/`, signal));
   const r = row(a);
   if (!r) throw new DandiError("the archive describes this asset in a way this page does not understand");
-  const etag = str(obj(obj(a.metadata).digest)["dandi:dandi-etag"], 80);
+  if (r.zarr) {
+    const sum = str(obj2(obj2(a.metadata).digest)["dandi:dandi-zarr-checksum"], 100);
+    if (!/^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
+    return { item: item(r), digest: `dandi-zarr:${sum}` };
+  }
+  const etag = str(obj2(obj2(a.metadata).digest)["dandi:dandi-etag"], 80);
   if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
-var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
+var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);
 var FOLDER_PAGES = 20;
 async function folderFiles(dandiset, version, folder, get, signal) {
   const out = [];
   for (let page = 1; page <= FOLDER_PAGES; page++) {
     const q = new URLSearchParams({ path_prefix: folder, page: String(page), page_size: "1000" });
-    const r = obj(await get(`${API}/dandisets/${dandiset}/versions/${version}/assets/paths/?${q}`, signal));
+    const r = obj2(await get(`${API}/dandisets/${dandiset}/versions/${version}/assets/paths/?${q}`, signal));
     for (const x of Array.isArray(r.results) ? r.results : []) {
-      const a = obj(obj(x).asset);
-      const [path, asset, url, size2] = [str(obj(x).path, 1e3), str(a.asset_id, 40), str(a.url, 300), obj(x).aggregate_size];
+      const a = obj2(obj2(x).asset);
+      const [path, asset, url, size2] = [str(obj2(x).path, 1e3), str(a.asset_id, 40), str(a.url, 300), obj2(x).aggregate_size];
       if (folderOf(path) === folder && IS_UUID.test(asset) && ADDRESS2.test(url)) out.push({ path, asset, url, size: Number(size2) || 0 });
     }
     if (!r.next) break;
@@ -520,14 +1366,14 @@ var DandiCollection = class {
     let total = 0;
     if (IMAGE.test(this.under)) {
       const q = new URLSearchParams({ path: this.under, page_size: "50" });
-      const r = obj(await this.get(`${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`, signal));
+      const r = obj2(await this.get(`${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`, signal));
       const one = (Array.isArray(r.results) ? r.results : []).map(row).filter((x) => x?.path === this.under);
       yield { items: one.map(item), total: one.length };
       return;
     }
     for (const g of GLOBS)
       for (let page = 1; seen.size < LIST_LIMIT; page++) {
-        const r = obj(await this.get(this.url(g, page), signal));
+        const r = obj2(await this.get(this.url(g, page), signal));
         if (page === 1) total += typeof r.count === "number" ? r.count : 0;
         const rows = (Array.isArray(r.results) ? r.results : []).map(row).filter((x) => !!x && IMAGE.test(x.path) && !seen.has(x.asset));
         for (const x of rows) seen.add(x.asset);
@@ -564,7 +1410,19 @@ var DandiCollection = class {
     return { files, planes, ...together(side) };
   }
 };
+async function assetOfZarr(id, get) {
+  const z = obj2(await get(`${API}/zarr/${id}/`));
+  const [dandiset, path] = [str(z.dandiset, 10), str(z.name, 1e3)];
+  if (!/^\d{6}$/.test(dandiset) || !path) throw new DandiError("the archive does not say where this Zarr belongs");
+  for (const version of [void 0, "draft"]) {
+    const c = new DandiCollection(await dandisetInfo(dandiset, version, get), path, get);
+    for await (const p of c.items())
+      for (const i of p.items) if (zarrIdOf(i.url) === id) return { asset: i.id, dandiset, version: c.info.version };
+  }
+  throw new DandiError(`dandiset ${dandiset} does not list this Zarr any more`);
+}
 async function openTarget(t, get = getJson, thumb) {
+  if ("zarr" in t) return openTarget(await assetOfZarr(t.zarr, get), get, thumb);
   if ("asset" in t) {
     const { item: one } = await assetOf(t.asset, get);
     return {
@@ -604,8 +1462,8 @@ var OTHERS = new RegExp(
   "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
   "gi"
 );
-var only = (text3, x) => {
-  const all = Array.from(text3.matchAll(x), (m) => String(Number(m[1])));
+var only = (text4, x) => {
+  const all = Array.from(text4.matchAll(x), (m) => String(Number(m[1])));
   return all.length === 1 ? all[0] : void 0;
 };
 function guessSection(parts) {
@@ -735,13 +1593,13 @@ var isTyping = (t) => {
 };
 
 // packages/app/src/numbers.ts
-var positive = (text3) => {
-  const t = text3.trim();
+var positive = (text4) => {
+  const t = text4.trim();
   const v = Number(t.replace(",", "."));
   return t && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
 };
-var twoWays = (text3) => {
-  const m = text3.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
+var twoWays = (text4) => {
+  const m = text4.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
   return m ? [m[1] + m[2], String(Number(`${m[1]}.${m[2]}`))] : null;
 };
 
@@ -1200,7 +2058,7 @@ function readAlign(x) {
 // packages/app/src/image-spec.ts
 var SPEC_FILES = 5e3;
 function specOf(v) {
-  const planes = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
+  const all = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
     section,
     contrast,
     position,
@@ -1209,6 +2067,8 @@ function specOf(v) {
     pixel,
     align
   }));
+  const first = JSON.stringify(all?.[0]);
+  const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
     v: 1,
     id: v.id,
@@ -1228,13 +2088,13 @@ function specOf(v) {
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
-var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
+var text2 = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
 var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
 var localFiles = (s) => "path" in s.files[0] ? s.files : null;
 function readLocal(f) {
   const o = isObj(f) ? f : {};
-  const { path, size: bytes, digest } = o;
-  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+  const { path, size: bytes2, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes2) && bytes2 > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes2, digest } : null;
 }
 function readSpec(x) {
   const bad = (why) => {
@@ -1264,8 +2124,8 @@ function readSpec(x) {
     const o = isObj(q) ? q : {};
     const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
     return {
-      section: text(o.section, 80),
-      contrast: text(o.contrast, 80),
+      section: text2(o.section, 80),
+      contrast: text2(o.contrast, 80),
       position: num(o.position),
       error: num(o.error),
       from,
@@ -1277,7 +2137,7 @@ function readSpec(x) {
     v: 1,
     id: x.id,
     files: own ?? assets,
-    ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
+    ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
@@ -1352,8 +2212,9 @@ function planeText(v, z) {
   const p = v.planes?.[z];
   const twice = p?.name !== void 0 && v.planes.some((q, i) => i !== z && q.name === p.name);
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : void 0);
+  const block = v.size[0] > 1 && v.files.length === 1;
   const what = [
-    p?.section ? `section ${p.section}` : "",
+    p?.section && !block ? `section ${p.section}` : "",
     p?.contrast ?? "",
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
     twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
@@ -1368,61 +2229,61 @@ var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
-var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-var text2 = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
-var list = (x) => Array.isArray(x) ? x.slice(0, MAX) : [];
+var obj3 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var text3 = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
+var list2 = (x) => Array.isArray(x) ? x.slice(0, MAX) : [];
 function parseIndex(json) {
-  const o = obj2(json);
+  const o = obj3(json);
   const seen = /* @__PURE__ */ new Set();
-  return (o.v === 1 ? list(o.datasets) : []).map(obj2).flatMap((d) => {
-    const id = text2(d.id, 40);
-    const entries = d.entries === void 0 ? "" : text2(d.entries, 200);
+  return (o.v === 1 ? list2(o.datasets) : []).map(obj3).flatMap((d) => {
+    const id = text3(d.id, 40);
+    const entries = d.entries === void 0 ? "" : text3(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith(".json");
     if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
-    const citations = [d.citation, ...list(d.cite_also), ...list(obj2(d.front).cite_also)].map((c) => text2(c, 4e3)).filter(Boolean);
+    const citations = [d.citation, ...list2(d.cite_also), ...list2(obj3(d.front).cite_also)].map((c) => text3(c, 4e3)).filter(Boolean);
     return [
       {
         id,
-        name: text2(d.name, 120) || `DANDI:${id}`,
+        name: text3(d.name, 120) || `DANDI:${id}`,
         entries,
-        license: text2(d.license, 80),
+        license: text3(d.license, 80),
         citations: [...new Set(citations)].slice(0, 10)
       }
     ];
   });
 }
 function parseOpen(x, dataset, version) {
-  const o = obj2(x);
+  const o = obj3(x);
   if (Array.isArray(o.assets)) {
-    const assets = o.assets.map(obj2).map((a) => {
-      const [asset, d, v] = [text2(a.asset, 40), text2(a.dandiset, 40) || dataset, text2(a.version, 40) || version];
+    const assets = o.assets.map(obj3).map((a) => {
+      const [asset, d, v] = [text3(a.asset, 40), text3(a.dandiset, 40) || dataset, text3(a.version, 40) || version];
       return UUID3.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
     });
     return assets.length && assets.every((a) => a) ? { assets } : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
-    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text2(o.why, 200) } : null;
+    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text3(o.why, 200) } : null;
   } catch {
     return null;
   }
 }
 function parseEntries(json, dataset) {
-  const o = obj2(json);
+  const o = obj3(json);
   if (o.v !== 1 || o.dataset !== dataset) throw new Error(`the entries of ${dataset} are not in the form this page reads`);
-  const version = VERSION.test(text2(o.version, 40)) ? text2(o.version, 40) : "draft";
-  const rows = list(o.entries);
+  const version = VERSION.test(text3(o.version, 40)) ? text3(o.version, 40) : "draft";
+  const rows = list2(o.entries);
   const seen = /* @__PURE__ */ new Set();
-  const entries = rows.map(obj2).flatMap((e) => {
-    const [p, f] = [obj2(e.props), obj2(e.facts)];
-    const [id, subject, path, name] = [text2(e.id, 200), text2(p.subject, 80), text2(e.path, 1e3), text2(e.name, 120)];
-    const [section, contrast] = [text2(f.section, 80), text2(f.contrast, 80)];
-    const sample = text2(p.sample, 80) || section || name || path.slice(path.lastIndexOf("/") + 1);
+  const entries = rows.map(obj3).flatMap((e) => {
+    const [p, f] = [obj3(e.props), obj3(e.facts)];
+    const [id, subject, path, name] = [text3(e.id, 200), text3(p.subject, 80), text3(e.path, 1e3), text3(e.name, 120)];
+    const [section, contrast] = [text3(f.section, 80), text3(f.contrast, 80)];
+    const sample = text3(p.sample, 80) || section || name || path.slice(path.lastIndexOf("/") + 1);
     const open2 = parseOpen(e.open, dataset, version);
     if (!id || seen.has(id) || !subject || !sample || !open2) return [];
     seen.add(id);
-    const [date, thumb] = [text2(p.date, 40), text2(e.thumb, 300)];
+    const [date, thumb] = [text3(p.date, 40), text3(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
     const facts = {
       ...section ? { section } : {},
@@ -1433,7 +2294,8 @@ function parseEntries(json, dataset) {
     return [
       {
         ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
-        region: text2(p.region, 80) || null,
+        region: text3(p.region, 80) || null,
+        note: text3(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
       }
@@ -1461,16 +2323,16 @@ async function listedFacts(base, assets) {
 var NOTHING_KNOWN = { examples: [], pixels: /* @__PURE__ */ new Map() };
 function readKnown(x) {
   const j = x && typeof x === "object" ? x : {};
-  const list2 = (v) => Array.isArray(v) ? v : [];
+  const list3 = (v) => Array.isArray(v) ? v : [];
   const pixels = /* @__PURE__ */ new Map();
-  for (const g of list2(j.pixel_sizes)) {
+  for (const g of list3(j.pixel_sizes)) {
     const how = typeof g?.how === "string" ? g.how.slice(0, 200) : "";
     for (const [id, v] of Object.entries(g?.assets ?? {}))
       if (Array.isArray(v) && v.length === 2 && v.every((q) => typeof q === "number" && q >= 1e-6 && q <= 1e6))
         pixels.set(id, { um: [v[0], v[1]], how });
   }
   return {
-    examples: list2(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
+    examples: list3(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
     pixels
   };
 }
@@ -1500,7 +2362,7 @@ function installCompareBar(o) {
     const v = o.views();
     return v?.on ? v : null;
   };
-  const button = (text3, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text3);
+  const button = (text4, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text4);
   const counts = [1, 2, 3, 4].map((n) => {
     const b = button(String(n), `cmp-${n}`, n === 1 ? "One image" : `${n} images side by side`, () => api()?.setCount(n));
     b.setAttribute("aria-label", n === 1 ? "One view" : `${n} views`);
@@ -1530,9 +2392,9 @@ function installCompareBar(o) {
   const what = h("b", { id: "cmp-what" });
   const say = h("span", { id: "cmp-say", role: "status" });
   const how = h("span", { id: "cmp-how" });
-  const way = (k, text3) => {
+  const way = (k, text4) => {
     const r = h("input", { type: "radio", name: "cmp-way", id: `cmp-way-${k}`, onchange: () => api()?.align.way(k) });
-    return { r, label: h("label", { className: "check" }, r, text3) };
+    return { r, label: h("label", { className: "check" }, r, text4) };
   };
   const points = way("points", "Match points");
   const move = way("move", "Drag and turn");
@@ -1698,6 +2560,22 @@ function installCompareBar(o) {
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
 var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 2e8 };
+var isZarr2 = (f) => f.url !== void 0 && zarrIdOf(f.url) !== null;
+var WHOLE = { say: 2e7, most: 5e8 };
+var ZARR_LOADS = "OME-Zarr loads only what is on the screen.";
+function costText(files) {
+  const whole = files.filter((f) => !f.local && !isZarr2(f));
+  const n = whole.reduce((s, f) => s + f.size, 0);
+  if (n < WHOLE.say) return "";
+  return whole.length === 1 ? `This file is ${mb(n)} and is loaded as a whole. ${ZARR_LOADS}` : `These ${whole.length} files are ${mb(n)} together. Each is loaded as a whole when it is shown. ${ZARR_LOADS}`;
+}
+function refuseTooLarge(files) {
+  const large = files.find((f) => !isZarr2(f) && f.size > WHOLE.most);
+  if (large)
+    throw new ReadError(
+      `${large.name} is ${mb(large.size)}. TIFF, PNG and JPEG images are loaded as a whole, and more than ${mb(WHOLE.most)} is too much for a normal laptop. ${ZARR_LOADS}`
+    );
+}
 function installOpenData(o) {
   const { doc } = o;
   const get = o.get ?? getJson;
@@ -1706,6 +2584,16 @@ function installOpenData(o) {
   const thumbs = new Reader(start);
   const checker = new Reader(start);
   let handle = null;
+  const zarrJson = archiveJson(o.fetch);
+  async function openFiles(files, options = {}) {
+    const zarrs = files.filter(isZarr2).length;
+    refuseTooLarge(files);
+    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot stand in one stack: open them apart");
+    const z = await openOmeZarrs(files, zarrJson);
+    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {
+    }, cost: z.cost, heavy: z.heavy };
+  }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
   function small(of, nx, ny, px) {
     const f = Math.min(1, px / Math.max(nx, ny));
@@ -1762,7 +2650,10 @@ function installOpenData(o) {
       im.close();
     }
   }
-  const thumbnail = (i, px, signal) => picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  const thumbnail = async (i, px, signal) => {
+    if (i.kind === "zarr") throw new Error("OME-Zarr images have no small picture yet");
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  };
   let checking = () => {
   };
   const tools = {
@@ -1836,8 +2727,8 @@ function installOpenData(o) {
     void look();
   };
   let closed = null;
-  const tell = (text3, bad = false) => {
-    say.textContent = text3;
+  const tell = (text4, bad = false) => {
+    say.textContent = text4;
     say.className = bad ? "od-bad" : "";
   };
   let collection = null;
@@ -1886,7 +2777,7 @@ function installOpenData(o) {
     more = SHOW2;
     return busy;
   }
-  async function list2(c, mine) {
+  async function list3(c, mine) {
     listBox.hidden = false;
     renderList();
     for await (const part of c.items(mine.signal)) {
@@ -1912,13 +2803,13 @@ function installOpenData(o) {
       const c = r.collection;
       collection = c;
       if (r.item) return void await examine([r.item]);
-      if (!c || !await list2(c, mine)) return;
+      if (!c || !await list3(c, mine)) return;
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
       );
       if (!items.length)
-        tell(`Dandiset ${info.id} has no TIFF, PNG or JPEG images${c.under ? ` in ${c.under}` : ""}. OME-Zarr and NIfTI come later.`, true);
+        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ""}. NIfTI comes later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
     }
@@ -2006,7 +2897,7 @@ function installOpenData(o) {
     furtherButton.hidden = true;
     tell(`Reading the names in "${c.title}"…`);
     try {
-      if (!await list2(c, mine)) return;
+      if (!await list3(c, mine)) return;
       furtherButton.hidden = !c.more;
       const others = c.othersText();
       const rest = others ? ` ${others}` : "";
@@ -2044,14 +2935,14 @@ function installOpenData(o) {
   async function keep(changed = false) {
     try {
       if (keepTick.checked && dir) {
-        const list3 = listKey;
+        const list4 = listKey;
         const d = dir;
         const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
-        if (list3 !== listKey) return;
+        if (list4 !== listKey) return;
         keptKey = key;
         const now = [...said2];
         await keepFolder({ key, name: d.name, handle: d, facts: now });
-        if (list3 === listKey) {
+        if (list4 === listKey) {
           for (const [k, f] of now) if (said2.get(k) === f) unkept.delete(k);
         }
       } else if (changed && keptKey !== null) {
@@ -2081,11 +2972,11 @@ function installOpenData(o) {
       type: "button",
       id: "od-all",
       onclick: () => {
-        const list3 = shownItems();
+        const list4 = shownItems();
         const none = picked.length > 0;
-        picked = none ? [] : list3.slice(0, PICK);
+        picked = none ? [] : list4.slice(0, PICK);
         renderRows();
-        if (!none && list3.length > PICK) tell(`The first ${PICK} of ${list3.length} images are picked: "Pick all shown" stops there.`);
+        if (!none && list4.length > PICK) tell(`The first ${PICK} of ${list4.length} images are picked: "Pick all shown" stops there.`);
       }
     },
     "Pick all shown"
@@ -2208,10 +3099,10 @@ function installOpenData(o) {
     rows.replaceChildren();
   }
   function renderRows() {
-    const list3 = shownItems();
+    const list4 = shownItems();
     const on = new Set(picked);
     rows.replaceChildren(
-      ...list3.slice(0, more).map((i) => {
+      ...list4.slice(0, more).map((i) => {
         let li = made.get(i.id);
         if (!li) made.set(i.id, li = rowOf(i));
         box(li).checked = on.has(i);
@@ -2221,8 +3112,8 @@ function installOpenData(o) {
         return li;
       })
     );
-    moreButton.hidden = list3.length <= more;
-    moreButton.textContent = `Show more (${list3.length - more} left)`;
+    moreButton.hidden = list4.length <= more;
+    moreButton.textContent = `Show more (${list4.length - more} left)`;
     facts.refresh();
     count();
   }
@@ -2258,23 +3149,31 @@ function installOpenData(o) {
     openButton.textContent = picked.length > 1 ? `Open ${picked.length} as one stack` : "Open";
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
-  async function examine(list3) {
-    if (!list3.length) return;
+  async function examine(list4, newest = o.turn?.() ?? (() => true)) {
+    if (!list4.length) return;
     stop();
     const mine = busy = new AbortController();
-    checking = (t) => !mine.signal.aborted && tell(t);
-    tell(list3.length > 1 ? `Reading the headers of ${list3.length} files…` : `Reading ${list3[0].name}…`);
+    const late = () => mine.signal.aborted || !newest();
+    checking = (t) => !late() && tell(t);
+    tell(list4.length > 1 ? `Reading the headers of ${list4.length} files…` : `Reading ${list4[0].name}…`);
     try {
       const c = collection;
-      const r = c ? await c.resolve(list3, mine.signal) : {
-        files: await filesOfSpec({ files: list3.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
+      const r = c ? await c.resolve(list4, mine.signal) : {
+        files: await filesOfSpec({ files: list4.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
         planes: [],
         voxel: [null, null, null]
       };
-      if (mine.signal.aborted) return;
+      if (late()) return;
       const local = "local" in r ? r.local : void 0;
-      const im = await reader.open(local ? [...local] : r.files.map(inputOf), { known: r.files });
-      if (mine.signal.aborted) return im.close();
+      if (!local) refuseTooLarge(r.files);
+      const cost = local ? "" : costText(r.files);
+      if (cost && !await agreed(cost)) return tell("");
+      if (late()) return;
+      if (cost) tell("Loading…");
+      const im = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      if (late()) return im.close();
+      if (im.cost && !await agreed(im.cost, "Open anyway")) return tell("");
+      if (late()) return;
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
       let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
@@ -2289,36 +3188,38 @@ function installOpenData(o) {
       }
       const each = k && "each" in k ? k.each : [];
       const planes = withFacts(
-        list3.map((_, i) => {
+        list4.map((_, i) => {
           const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
           return { ...r.planes[i], ...pixel !== void 0 ? { pixel } : {} };
         }),
-        list3.map((i) => said2.get(i.id))
+        list4.map((i) => said2.get(i.id))
       );
-      const sizes = voxel[2] === null && list3.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
+      const sizes = voxel[2] === null && list4.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
       if (sizes.length) {
         const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)].map((v2) => +v2.toPrecision(3));
-        const few = sizes.length < list3.length ? `${sizes.length} of the ${list3.length} images give their pixel size` : "The images have their own pixel sizes";
+        const few = sizes.length < list4.length ? `${sizes.length} of the ${list4.length} images give their pixel size` : "The images have their own pixel sizes";
         from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
       }
       const info = describe(im.info, { voxel, planes });
       if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = "thickness" in r ? r.thickness : void 0;
-      const complete = voxel[1] !== null && voxel[2] !== null && (info.size[0] === 1 || voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
+      const sized = voxel[1] !== null && voxel[2] !== null || !!info.planes?.length && info.planes.every((p) => p.pixel !== void 0);
+      const slides = !!info.zarr && info.shape === "sections";
+      const complete = sized && (info.size[0] === 1 || slides || voxel[1] !== null && voxel[2] !== null && voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
       handle = im;
-      if (c) madeOf.set(info.id, { list: listKey, ids: list3.map((i) => i.id) });
-      if (complete) return void await put(info, r.files, local);
+      if (c) madeOf.set(info.id, { list: listKey, ids: list4.map((i) => i.id) });
+      if (complete) return void await put(info, r.files, local, late);
       tell("");
       ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (answer) => {
-        await put(describe(info, answer), r.files, local);
+        await put(describe(info, answer), r.files, local, late);
       });
     } catch (e) {
       const c = collection;
-      if (!mine.signal.aborted) tell(c instanceof FolderCollection && goneText(e, c.title) || String(e.message ?? e), true);
+      if (!late()) tell(c instanceof FolderCollection && goneText(e, c.title) || String(e.message ?? e), true);
     }
   }
-  async function put(info, files, local, late = () => false) {
+  async function put(info, files, local, late) {
     const im = handle;
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     if (late()) return;
@@ -2334,6 +3235,27 @@ function installOpenData(o) {
     const a = answered;
     answered = null;
     a?.(null);
+  }
+  function agreed(cost, go2 = "Load") {
+    return new Promise((res) => {
+      tell("");
+      const ok = h("button", { type: "button", id: "od-load", className: "od-primary" }, go2);
+      ok.onclick = () => {
+        answered = null;
+        leaveAbout();
+        res(true);
+      };
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h("p", { id: "od-cost" }, cost),
+        h("div", { className: "od-row" }, ok, h("button", { type: "button", id: "od-back", onclick: () => leaveAbout() }, "Back"))
+      );
+      dlg.classList.add("od-asking");
+      about.hidden = false;
+      answered = () => res(false);
+      if (!dlg.open) dlg.showModal();
+      ok.focus();
+    });
   }
   function ask(info, known2, then) {
     const [z0, y0, x0] = info.voxel;
@@ -2363,7 +3285,7 @@ function installOpenData(o) {
       info.dtype,
       info.format
     ].join(", ");
-    const use = (to, v, text3) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label2()) }, text3);
+    const use = (to, v, text4) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label2()) }, text4);
     const f = h(
       "form",
       { id: "od-ask" },
@@ -2407,13 +3329,13 @@ function installOpenData(o) {
     if (stack && known2.again) {
       const now = Array.from({ length: info.size[0] }, (_, z) => ({ ...info.planes?.[z] }));
       const same = new Set(now.map((p) => p.name)).size < now.length;
-      const list3 = now.map((p, z) => {
+      const list4 = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? "";
         return { key: String(z), name: `${z + 1}. ${same && path || p.name || "plane"}`, path };
       });
       const editor = factsEditor({
         id: "od-this",
-        rows: () => list3,
+        rows: () => list4,
         get: (k) => now[Number(k)],
         set(changes) {
           for (const [k, v] of changes) now[Number(k)] = { ...now[Number(k)], ...v };
@@ -2472,10 +3394,15 @@ function installOpenData(o) {
     px.select();
   }
   async function shownFrom(s, files, local, note = "") {
-    const im = await reader.open(local ? [...local] : files.map(inputOf), { ...s.options, known: files });
+    const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
     if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
+    }
+    if (im.heavy && im.cost) {
+      const go2 = await agreed(im.cost, "Open anyway");
+      dlg.close();
+      if (!go2) throw new Error("you chose not to open it");
     }
     handle?.close();
     handle = im;
@@ -2492,14 +3419,16 @@ function installOpenData(o) {
       );
     const one = n === 1;
     const other = n ? `The ${local ? "project" : "link or"} file gives ${n} plane${one ? "" : "s"} another section or contrast than the file name${one ? "" : "s"}.` : "";
-    const text3 = [note, other].filter(Boolean).join(" ");
+    const [was, now] = [im.info.voxel[2], info.voxel[2]];
+    const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
+    const text4 = [note, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
       files,
       windows,
       ...local ? { local } : {},
-      ...text3 ? { say: text3 } : {}
+      ...text4 ? { say: text4 } : {}
     };
   }
   function askFolder(s) {
@@ -2561,11 +3490,11 @@ function installOpenData(o) {
   return {
     dialog: dlg,
     /** the dialog, with `text` looked up when given */
-    open(text3 = "") {
+    open(text4 = "") {
       if (!about.hidden) leaveAbout();
       if (!dlg.open) dlg.showModal();
-      if (text3) {
-        input.value = text3;
+      if (text4) {
+        input.value = text4;
         void look();
       } else input.focus();
     },
@@ -2596,22 +3525,44 @@ function installOpenData(o) {
     },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
-     * each. Without a pixel size the image opens in pixels, and the bar under it says so.
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so. The dialog appears only to ask about an image that
+     * costs much. What is opened in the meantime stays: an image that comes late is dropped. Throws when it cannot be opened.
      */
     async openAssets(assets, facts2 = []) {
+      const newest = o.turn?.() ?? (() => true);
       stop();
       const mine = busy = new AbortController();
-      const late = () => mine.signal.aborted;
-      const { dandiset, version } = assets[0];
-      const [set, ...own] = await Promise.all([dandisetInfo(dandiset, version, get), ...assets.map((a) => assetOf(a.asset, get))]);
-      const r = await new DandiCollection(set, "", get).resolve(own.map((g) => g.item));
-      const im = await reader.open(r.files.map(inputOf), { known: r.files });
-      if (late()) return im.close();
-      handle?.close();
-      handle = im;
-      const { voxel: v } = im.info;
-      const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
-      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts2) }), r.files, void 0, late);
+      const late = () => mine.signal.aborted || !newest();
+      const may = async (cost, go2) => {
+        if (!cost || await agreed(cost, go2)) return true;
+        dlg.close();
+        return false;
+      };
+      try {
+        const { dandiset, version } = assets[0];
+        const own = (await Promise.all(assets.map((a) => assetOf(a.asset, get)))).map((g) => g.item);
+        const set = dandiset ? await dandisetInfo(dandiset, version || void 0, get) : null;
+        const r = set ? await new DandiCollection(set, "", get).resolve(own) : { files: await filesOfSpec({ files: assets }, get), planes: [], voxel: [null, null, null] };
+        if (late()) return;
+        refuseTooLarge(r.files);
+        if (!await may(costText(r.files)) || late()) return;
+        const im = await openFiles(r.files);
+        if (late()) return im.close();
+        if (!await may(im.cost, "Open anyway") || late()) return;
+        handle?.close();
+        handle = im;
+        const { voxel: v } = im.info;
+        const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
+        const ids = r.files.map((f) => f.dandi?.asset);
+        const k = voxel[2] === null ? knownPixel(await known, ids, im.info.planes) : null;
+        if (k && "um" in k) [voxel[1], voxel[2]] = k.um;
+        if (late()) return;
+        const info = describe(im.info, { voxel, planes: withFacts(r.planes, facts2) });
+        if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
+        await put(info, r.files, void 0, late);
+      } catch (e) {
+        if (!late()) throw e;
+      }
     },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,
@@ -2646,6 +3597,7 @@ function installOpenData(o) {
   };
 }
 export {
+  costText,
   describe,
   installCompareBar,
   installOpenData,

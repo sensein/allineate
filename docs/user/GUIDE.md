@@ -29,6 +29,11 @@ window.
 
 Open <https://sensein.github.io/allineate/> in a recent desktop browser.
 
+The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view,
+with its other images in the list beside it. **Details** has size, license and how to cite it. Under "Open something else" you can
+open images of a dandiset, a folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
+skips it.
+
 - **Service workers must be allowed.** The app stitches the strips of a slab into one volume through a service worker.
   Some private-browsing modes block service workers.
 - **WebGPU** (recent Chrome or Edge) is needed for most models. ONNX models run on the CPU without it, more slowly.
@@ -71,6 +76,11 @@ and the page says so. The browser remembers the groups and the order.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
 **Opens in Neuroglancer**.
 
+**Photos of the slabs.** For 107 slabs of MITU01 the button **photo** opens the photo of the section on a ruled mat, next to the
+buttons of the stains. Draw on it as on any other image. It is shown upright, as the camera noted. For 103 photos the scale is known from
+the ruled mat under the slab; the others count pixels. For six numbers (57, 81, 150, 151, 165, 166) the slab and the photo show
+different sections, and the page says so.
+
 **Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
 on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
@@ -80,19 +90,31 @@ strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 
 ### Open other images
 
-**Open data** in the top bar opens images of any public dandiset: TIFF, OME-TIFF, PNG and JPEG.
+**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
 
-1. Paste a dandiset number, a link to the DANDI archive or an asset id, or take one of the examples, and press **Look up**.
-   The list shows the images with small pictures (none for large files). Filter it, or put it in another order.
+1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
 2. Pick one image, or several to open them as one stack in the order of the list, and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
+
+**OME-Zarr is the best format for large images.** The page loads only what is on the screen, at the zoom you look at. A TIFF, PNG or
+JPEG file is loaded as a whole: from 20 MB on, the page says how large it is before it loads it, and it does not open files above
+500 MB.
+
+- **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
+  **all**: the three planes and 3-D.
+- **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
+- The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
+- OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
+  is shown. When a file cannot be opened, the page says why.
 
 The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
 
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
-images yet. A page address that ends in `?data=001345` opens the dialog with that dandiset.
+images yet. A page address that ends in `?data=001278` lists the images of
+that dandiset ([Links to a dandiset](SHARING.md#links-to-a-dandiset-or-one-of-its-images)).
 
 ### Open images on your computer
 

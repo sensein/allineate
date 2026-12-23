@@ -85,7 +85,7 @@ async function panAndZoom(t) {
 const labeledIn = (msgs, re) => { for (const m of msgs) { const x = m.match(re); if (x) return +x[1]; } return null; };
 
 // ---- tab A: a Python segmentation on the stitched slab, and the links to it
-const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html`);
+const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html?app=explore`);
 const fA = await hookOf(A);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)

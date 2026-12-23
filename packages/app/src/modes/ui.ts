@@ -7,7 +7,7 @@
 // The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
 // start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
 import type { LayerSpec } from '../../../core/src/layers.js';
-import type { ViewState } from '../../../core/src/view.js';
+import { cutAxis, type ViewState } from '../../../core/src/view.js';
 import {
   getLayout,
   setCamera,
@@ -151,6 +151,8 @@ export interface ShellLike extends ExploreShell {
     shape: number[];
     channels?: Channel[];
     at?: SlabName;
+    /** the panels of the link or project file that this view came with */
+    layout?: Layout;
     /** an opened image (#269) */
     image?: { files: readonly { dandi?: { asset: string } }[] };
   } | null;
@@ -212,6 +214,8 @@ const SHAPE_TOOLS: [string, string, string][] = [
 ];
 const PLANNED_TOOLS = ['Brush', 'Erase', 'Fill', 'Point'];
 const PLANE_AXIS: Record<string, string> = { xy: 'z', xz: 'y', yz: 'x' };
+/** Neuroglancer's name for the three planes and 3-D together */
+const ALL_PLANES = '4panel';
 const SHAPE_INDEX: Record<string, number> = { z: 0, y: 1, x: 2 }; // the shell's level-0 shape and spacing are z, y, x
 
 export interface InstallOptions {
@@ -300,7 +304,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (on) byId('proj-save')?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
-  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  const top = h(
+    'header',
+    { id: 'hw-top' },
+    h('a', { className: 'hw-brand', href: './', title: 'Front page' }, 'allineate'),
+    switcher,
+    dataLine,
+    status,
+  );
   const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
   if (even) top.append(even);
   if (copy) {
@@ -471,8 +482,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   tool('Pan', 'pan', true, 'Pan and zoom: no drawing');
   for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
   for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
-  const planeSel = h('select', { id: 'hw-plane', title: 'Panel: the plane to draw on', onchange: () => setPlane(planeSel.value) });
+  const planeSel = h('select', {
+    id: 'hw-plane',
+    title: 'Panel: the plane to draw on; all: the three planes and 3-D',
+    onchange: () => setPlane(planeSel.value),
+  });
   for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
+  planeSel.add(new Option('all', ALL_PLANES));
+  planeSel.lastElementChild!.setAttribute('title', 'All three planes, and 3-D');
   rail.append(h('span', { className: 'hw-grow' }), planeSel);
   app.append(rail);
   let currentTool = 'freehand';
@@ -1101,9 +1118,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
     editSec.hidden = currentTool !== 'edit';
   }
+  /** a view that is turned goes back to straight */
+  function straighten() {
+    (viewer() as { navigationState?: { pose?: { orientation?: { reset(): void } } } } | null)?.navigationState?.pose?.orientation?.reset();
+  }
   function setPlane(p: string) {
     const v = viewer();
-    if (v && PLANE_AXIS[p]) setLayout(v, p);
+    if (v && (PLANE_AXIS[p] || p === ALL_PLANES)) {
+      straighten();
+      setLayout(v, p);
+    }
     updatePlane();
   }
   function refLayers(): LayerSpec[] {
@@ -1177,6 +1201,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderRef();
     if (a.blind) setBlind(true);
     backToReview.hidden = reviewReturn === null;
+    // shapes lie on planes of the image: a view cut at an angle is made straight
+    const now = core()?.state();
+    if (now && cutAxis(now) === null) straighten();
     updatePlane();
   }
   function leaveAnnotate() {
@@ -1262,18 +1289,22 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (!c || !cur) return null;
     const v = c.viewer;
     const lay = getLayout(v);
-    const axis = PLANE_AXIS[typeof lay === 'string' ? lay : 'xy'] ?? 'z';
+    const axis = cutAxis(c.state());
+    if (!axis) return null;
     const names = Object.keys(c.state().dimensions ?? {});
     const d = names.indexOf(axis);
     const si = SHAPE_INDEX[axis]!;
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    return { axis, d, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
     const p = planeInfo();
     if (!p) return;
+    if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
+      // a turned view: the plane that it shows
+      planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis)! : String(p.lay);
     const z = Math.floor(p.pos[p.d] ?? 0);
     planeLabel.textContent = `plane ${p.axis} ${z}`;
     planeRange.textContent = `of ${p.lo} - ${p.hi}`;
@@ -1737,6 +1768,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       parkedHidden.clear(); // the old frame's layers
       presetShown.clear();
       parked = [];
+      // a link or project file brings the panels it was made with
+      const own = shell.current?.layout;
+      if (own !== undefined && !shell.ownsLayout) session.layouts[session.mode] = own;
       const names = new Set(c.layers().map((l) => l.name));
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
       if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
