@@ -324,6 +324,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/state_guard_test.mjs
+      - name: The view keeps its one panel while a person draws (corner button, Space; issue #285)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/one_panel_test.mjs
       # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
