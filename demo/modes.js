@@ -396,38 +396,51 @@ var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
 var running = 0;
-var waiting = [];
+var queue = [];
+var cardOf = /* @__PURE__ */ new Map();
 var listShown = false;
-var shownAgain = [];
 function setListShown(on) {
   listShown = on;
-  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r();
+  pump();
 }
 var idle = () => new Promise((r) => typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 2e3 }) : setTimeout(r, 50));
-async function limited(f) {
-  for (; ; ) {
-    while (!listShown) await new Promise((r) => shownAgain.push(r));
-    if (running >= THUMB_CONCURRENCY) await new Promise((r) => waiting.push(r));
-    else {
-      await idle();
-      if (listShown && running < THUMB_CONCURRENCY) break;
-    }
-  }
-  running++;
-  try {
-    return await f();
-  } finally {
-    running--;
-    waiting.shift()?.();
+function inSight(key) {
+  const li = cardOf.get(key);
+  const r = li?.getBoundingClientRect();
+  const l = li?.parentElement?.getBoundingClientRect();
+  if (!r || !l || !r.width) return false;
+  return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
+}
+function pump() {
+  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+    running++;
+    void idle().then(() => {
+      if (!listShown || !queue.length) return void 0;
+      return queue.splice(
+        Math.max(
+          0,
+          queue.findIndex((q) => inSight(q.key))
+        ),
+        1
+      )[0].run();
+    }).finally(() => {
+      running--;
+      pump();
+    });
   }
 }
-function thumbnail(slab) {
+var limited = (key, f) => new Promise((resolve, reject) => {
+  queue.push({ key, run: () => f().then(resolve, reject) });
+  pump();
+});
+function thumbnail(slab, card) {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
+  cardOf.set(key, card);
   const hit = kept.get("thumb:" + key);
   if (hit && typeof hit.url === "string" && hit.url.startsWith("data:image/")) return Promise.resolve(hit);
   let p = thumbs.get(key);
   if (!p) {
-    p = limited(async () => {
+    p = limited(key, async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? []).filter(
         (a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr)
@@ -498,6 +511,7 @@ function buildExplore(d) {
   const count = h("p", { className: "note", id: "hw-ex-count" });
   const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
   const list = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
+  const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
   const allControls = h(
     "button",
     {
@@ -522,6 +536,7 @@ function buildExplore(d) {
       h("label", { className: "hw-ex-filter" }, h("span", {}, "Search"), fText)
     ),
     h("div", { className: "hw-ex-bar" }, count, clear, allControls),
+    none,
     list
   );
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
@@ -556,6 +571,7 @@ function buildExplore(d) {
     )
   );
   let active = false;
+  let width = "list";
   function show(s) {
     state = s;
     document.body.dataset.hwExplore = s;
@@ -563,12 +579,17 @@ function buildExplore(d) {
     if (s === "view") renderChannels();
     update();
   }
+  function setWidth(w) {
+    width = w;
+    update();
+    mark(true);
+  }
   function setActive(on) {
     active = on;
     update();
   }
   function update() {
-    const on = active && state === "browse";
+    const on = active && (width === "thumbs" || width === "list" && state === "browse");
     setListShown(on);
     if (on) load();
   }
@@ -596,7 +617,20 @@ function buildExplore(d) {
   ) : null;
   function card(s) {
     const primary = openStain(s, filters.stain);
-    const img = h("div", { className: "hw-ex-thumb", title: `${primary.stain}: the coarsest level, middle plane` });
+    const img = h(
+      "button",
+      {
+        type: "button",
+        className: "hw-ex-thumb",
+        title: `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+        "aria-label": `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+        onclick: (e) => {
+          if (e.detail) e.currentTarget.blur();
+          void openNow(s, primary);
+        }
+      },
+      "loading…"
+    );
     const stains = h(
       "div",
       { className: "hw-ex-stains" },
@@ -638,6 +672,7 @@ function buildExplore(d) {
       "li",
       { className: "hw-ex-card", dataset: { sub: s.sub, sample: s.sample } },
       img,
+      h("div", { className: "hw-ex-cap", "aria-hidden": "true" }, `${s.sub} · ${s.sample}`),
       h(
         "div",
         { className: "hw-ex-body" },
@@ -659,13 +694,13 @@ function buildExplore(d) {
         side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(" · ");
         li.dataset.sidecar = j ? "yes" : "no";
       });
-      void thumbnail(primary).then((t) => {
+      void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = "no preview";
           li.dataset.thumb = "none";
           return;
         }
-        img.replaceChildren(h("img", { src: t.url, alt: `${s.sub} sample ${s.sample}, ${primary.stain}` }));
+        img.replaceChildren(h("img", { src: t.url, alt: "" }));
         li.dataset.thumb = "yes";
         meta.append(` · grid ${t.shape.map((n) => n.toLocaleString("en-US")).join(" x ")} voxels`);
       });
@@ -678,8 +713,25 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
+    none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     list.replaceChildren(...shown.map(card));
+    marked = "";
+    mark();
+  }
+  let marked = "";
+  function mark(reveal = false) {
+    const at = d.onScreen();
+    const key = at ? `${at.sub}/${at.sample}` : "";
+    if (key === marked && !reveal) return;
+    const changed = key !== marked;
+    marked = key;
+    for (const li of list.children) {
+      const on = !!at && li.dataset.sub === at.sub && li.dataset.sample === at.sample;
+      if (on) li.setAttribute("aria-current", "true");
+      else li.removeAttribute("aria-current");
+      if (on && width === "thumbs" && (reveal || changed)) li.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
@@ -761,6 +813,7 @@ function buildExplore(d) {
     if (!list2.length) chans.append(h("p", { className: "note" }, "Opening…"));
   }
   function tick() {
+    mark();
     if (state !== "view") return;
     const at = d.onScreen();
     if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
@@ -854,6 +907,7 @@ function buildExplore(d) {
     },
     ready,
     tick,
+    setWidth,
     setActive
   };
 }
@@ -891,6 +945,11 @@ function nudgePane(cur, key, shift, below) {
   if (key === shrink) return cur - step2;
   return null;
 }
+var LIST_KEY = "hw-explore-panel";
+var LIST_WIDTHS = ["list", "thumbs", "closed"];
+var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
+var stepListWidth = (w, by) => LIST_WIDTHS[LIST_WIDTHS.indexOf(w) + by] ?? w;
+var nextListWidth = (w) => LIST_WIDTHS[(LIST_WIDTHS.indexOf(w) + 1) % LIST_WIDTHS.length];
 
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
@@ -1385,7 +1444,60 @@ async function installModes(o) {
       status.append(notice);
     }
   });
-  app.append(explore.browse, explore.view);
+  const listLess = h("button", {
+    type: "button",
+    id: "hw-list-less",
+    "aria-keyshortcuts": "T",
+    onclick: (e) => setListWidth(stepListWidth(listWidth, 1), e.detail > 0)
+  });
+  const listMore = h("button", {
+    type: "button",
+    id: "hw-list-more",
+    "aria-keyshortcuts": "T",
+    onclick: (e) => setListWidth(stepListWidth(listWidth, -1), e.detail > 0)
+  });
+  const listSplit = h("div", { className: "hw-list-split", role: "group", "aria-label": "Width of the left panel" }, listLess, listMore);
+  app.append(listSplit, explore.browse, explore.view);
+  let listWidth = "list";
+  try {
+    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
+  } catch {
+  }
+  const LIST_TEXT = { list: "Show the full panel", thumbs: "Show thumbnails only", closed: "Close the panel" };
+  function applyListWidth() {
+    document.body.dataset.hwList = listWidth;
+    for (const [b, by] of [
+      [listLess, 1],
+      [listMore, -1]
+    ]) {
+      const to = stepListWidth(listWidth, by);
+      b.disabled = to === listWidth;
+      b.title = `${LIST_TEXT[to]} (key T goes through the three widths)`;
+      b.setAttribute("aria-label", LIST_TEXT[to]);
+    }
+    explore.setWidth(listWidth);
+  }
+  function setListWidth(w, mouse = false) {
+    if (w === listWidth) return;
+    const focused = document.activeElement;
+    listWidth = w;
+    applyListWidth();
+    const onHandle = focused === listLess || focused === listMore;
+    if (mouse) {
+      if (onHandle) focused.blur();
+    } else if (onHandle || w === "closed" && (explore.browse.contains(focused) || explore.view.contains(focused))) {
+      const keep = !onHandle || focused.disabled ? focused === listMore ? listLess : listMore : focused;
+      keep.focus();
+      const taken = () => setTimeout(() => document.activeElement?.id === "ng" && keep.focus());
+      keep.addEventListener("blur", taken);
+      setTimeout(() => keep.removeEventListener("blur", taken), 500);
+    }
+    try {
+      localStorage.setItem(LIST_KEY, w);
+    } catch {
+    }
+    ngResize();
+  }
   chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
@@ -1916,6 +2028,7 @@ async function installModes(o) {
   function showData() {
     chooseMode("explore", () => {
       if (session.mode !== "explore") setMode("explore");
+      setListWidth("list");
       explore.show("browse");
       byId("hw-ex-sub")?.focus();
     });
@@ -2406,7 +2519,10 @@ async function installModes(o) {
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (k === "i" && shell.toggleEven) {
+    if (session.mode === "explore" && k === "t" && !e.shiftKey) {
+      used = true;
+      if (!e.repeat) setListWidth(nextListWidth(listWidth));
+    } else if (k === "i" && shell.toggleEven) {
       used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === "annotate") {
@@ -2481,6 +2597,7 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
+  applyListWidth();
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? "view" : "browse");
   render2();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
