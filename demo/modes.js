@@ -3474,7 +3474,10 @@ async function installModes(o) {
   }
   const inFrame = (e) => e.target?.ownerDocument !== document;
   const overImage = () => !!byId("ng")?.matches(":hover") && !shell.hook()?.views?.info?.().align;
-  const onControl = (e) => !inFrame(e) && !!e.target.matches?.(":is(button, a, input, summary):focus-visible");
+  let clicked = false;
+  document.addEventListener("pointerdown", () => clicked = true, true);
+  document.addEventListener("keydown", (e) => e.key === "Tab" && (clicked = false), true);
+  const onControl = (e) => !clicked && !inFrame(e) && !!e.target.matches?.("button, a, input, summary");
   let handHeld = false;
   window.addEventListener(
     "blur",

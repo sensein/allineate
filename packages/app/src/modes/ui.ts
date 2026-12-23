@@ -1735,7 +1735,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const inFrame = (e: Event) => (e.target as Node | null)?.ownerDocument !== document;
   const overImage = () => !!byId('ng')?.matches(':hover') && !shell.hook()?.views?.info?.().align;
   // a control reached by the keyboard keeps Space and Enter; after a click with the mouse the image has them
-  const onControl = (e: Event) => !inFrame(e) && !!(e.target as HTMLElement).matches?.(':is(button, a, input, summary):focus-visible');
+  // (:focus-visible does not tell the two apart here: a key makes it true for a control that was clicked)
+  let clicked = false;
+  document.addEventListener('pointerdown', () => (clicked = true), true);
+  document.addEventListener('keydown', (e) => e.key === 'Tab' && (clicked = false), true);
+  const onControl = (e: Event) => !clicked && !inFrame(e) && !!(e.target as HTMLElement).matches?.('button, a, input, summary');
   let handHeld = false;
   // the key may come up in another window; a click into the viewer's frame also blurs this one, but the page keeps the focus
   window.addEventListener('blur', () =>
