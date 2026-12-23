@@ -12,6 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
+import { outlinesOf, mergeClasses, largest, MAX_PROPOSALS, MAX_PROPOSAL_POINTS, MIN_PIECE } from './proposals.js';
 import {
   createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
@@ -23,7 +24,7 @@ import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
 import { installViews, installSetViews } from './views.js';
-import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
+import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf, sha256Hex } from './review.js';
 
 const LAYER = 'allineate detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -393,7 +394,7 @@ async function pyRead(level, depth, margin) {
     let m = mk(lv); const nzw = Math.max(1, Math.round(depth || 1));
     while (nzw * (m.box[1] - m.box[0]) * (m.box[3] - m.box[2]) > 8e6 && lv < zarr.top) m = mk(++lv);       // keep the crop within memory
     const zl = clamp(Math.floor((fov.c[A.z] - off[0]) / m.f), 0, m.L.shape[0] - 1), zA = clamp(zl - (nzw >> 1), 0, Math.max(0, m.L.shape[0] - nzw)), zB = Math.min(m.L.shape[0], zA + nzw);
-    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx), stain: await stainOf(srcSpec.ids) };
+    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx), stain: await stainOf(srcSpec.ids), at: fov.c[A.z] };
   }
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
@@ -414,7 +415,8 @@ window.__hwPy = {
   async segmentation(flat, shape, name) {
     const view = pyCtx && pyCtx.forced ? pyCtx.forced : lastPyView; if (!view) throw new Error('call ng.read() first');
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
-    if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }   // regenerating: keep it, with its name (the code may make several layers)
+    if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }
+    if (found) found.push({ blocks: [block], level: view.level, zl: view.zl, z: view.at, src: view.src, umPerPx: view.umPerPx, layer: 'py: ' + name });   // regenerating: keep it, with its name (the code may make several layers)
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
     const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx, ...(view.stain ? { stain: view.stain } : {}) } }, id = SegmentationStore.idOf(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
@@ -578,6 +580,7 @@ const NO_GPU = { maxStorageBufferBindingSize: 0, maxBufferSize: 0 };
 const REGION_COLORS = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
 let refInfo = { ep: {} };
+let found = null;                                                                // while the Run tool of Annotate waits for a run: what the run found (blocks of labels, with their place)
 function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
 async function detect(ctx) {
   needRegistry();
@@ -635,6 +638,7 @@ async function detect(ctx) {
   info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
+  if (found && R.blocks && R.blocks.length) found.push({ blocks: R.blocks, level: P.level, zl, z: fov.c[A.z], src: srcSpec, umPerPx: plan.umPerPx, entry, variant: R.variant || null, depth: P.zB2 - P.zA2 || P.zB - P.zA || 1, diamUm, complete: R.complete, points: R.comps ? R.comps.length : 0 });
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
 }
 // composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
@@ -731,6 +735,44 @@ core.onViewSettled(() => {}, { enabled: () => {
   return false;
 } });
 window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); syncRun(); return run(); };
+// ---- the Run tool of Annotate: a run of a model, or of the person's own code, whose label image comes in as proposed shapes (proposals.js, trace-ui.js).
+// Of a Python run only the numbers of its label images are taken; neither its names nor its prints get into a shape. Code that came with a link or file
+// is not run here: it waits in the review panel (#67), and a layer made by it brings no proposals.
+let waiting = null;                                                              // a result that is too large to take without asking
+function outlineRun(parts, what, image) {
+  const task = traceApi.options().task, items = []; let small = 0, z = null, run = null;
+  for (const q of parts) {
+    const f = 2 ** q.level, b = q.blocks, lo = (k) => Math.min(...b.map((x) => x[k])), hi = (k) => Math.max(...b.map((x) => x[k])), x0 = lo('x0'), y0 = lo('y0'), w = hi('x1') - x0, h = hi('y1') - y0;
+    const plane = assembleLabels(b, [x0, x0 + w, y0, y0 + h, q.zl, q.zl + 1], [0, 0, 0]), classes = q.entry && q.entry.outputs.type === 'semantic' ? q.entry.outputs.classes : null;
+    const m = classes ? mergeClasses(plane, classes, task) : { lab: plane, means: new Map() }, r = outlinesOf(m.lab, w, h), sp = q.levels[q.level].sp, um2 = sp[1] * sp[2]; small += r.small; z = q.z;
+    const files = (q.entry && q.entry.files) || [], file = files.find((x) => q.variant && x.precision === q.variant.precision) || files[0];
+    run = { ...what, ...(q.entry ? { model: q.entry.id, ...(file && file.sha256 ? { sha256: file.sha256 } : {}), ...(q.variant && q.variant.ep ? { ran_on: q.variant.ep } : {}), ...(q.diamUm ? { diameter_um: q.diamUm } : {}) } : {}),
+      ...(q.depth ? { planes: q.depth } : {}), level: q.level, um_per_voxel: +sp[2].toFixed(4), um_per_pixel: +(+q.umPerPx || 0).toFixed(4), plane: Math.floor(q.z), box: [y0, y0 + h, x0, x0 + w], smallest_voxels: MIN_PIECE, at: new Date().toISOString() };
+    for (const p of r.pieces) items.push({ points: p.points.map(([y, x]) => [(y0 + y) * f + q.off[1], (x0 + x) * f + q.off[2]]), cls: (m.means.get(p.value) || {}).cls ?? null, from: (m.means.get(p.value) || {}).from || (q.entry ? q.entry.outputs.classes[0] : ''), um2: p.area * um2, holes: p.holes, cut: p.cut });
+  }
+  items.sort((a, b) => b.um2 - a.um2);
+  const points = items.reduce((n, q) => n + q.points.length, 0), few = largest(items), said = { found: items.length, small, holes: items.reduce((n, q) => n + q.holes, 0), cut: items.filter((q) => q.cut).length, unknown: items.some((q) => q.cls === null) && items.some((q) => q.from) && what.kind === 'model' };
+  const take = (list) => ({ ...said, taken: traceApi.propose({ z, items: list, task, run, image }) });
+  if (items.length > MAX_PROPOSALS || points > MAX_PROPOSAL_POINTS) { waiting = () => take(few); return { ...said, points, ask: few.length }; }
+  return { ...take(items), points };
+}
+window.__hwNg.runShapes = async ({ model = null, code = null, depth = 9, diam = 10 } = {}) => {
+  if (found) return { error: 'a run is still going on' };
+  waiting = null; found = []; const from = core.position().join(), before = window.__hwNg.runs, image = imageOnScreen(), said = window.__hwNg.seq; let out = null;
+  try {
+    if (model) { window.__hwNg.setDepth(depth); window.__hwNg.setDiam(diam); await window.__hwNg.runModel(model); } else out = await window.__hwNg.runPython(String(code || ''));
+    const parts = found, printed = out ? { out: out.out } : {}; found = null;
+    if (out && !out.ok) return { error: out.out || 'the code failed' };
+    if (!parts.length) { const e = window.__hwNg.events[window.__hwNg.events.length - 1]; return model ? { error: e && e.n > said ? e.msg.replace(/^error: /, '') : before === window.__hwNg.runs ? 'the model did not run' : 'the model found nothing' } : { ...printed, none: true }; }
+    for (const q of parts) { const src = await openSource(q.src); q.levels = src.z.levels; q.off = src.off; }
+    const r = outlineRun(parts, model ? { kind: 'model' } : { kind: 'python', code_sha256: sha256Hex(String(code)) }, image);
+    // the filled result would hide the image under its outlines: it stays in Results, not shown. One without outlines is all there is to see
+    if (r.found) for (const l of core.layers()) if (parts.some((q) => q.layer === l.name) || (model && isHwLayer(l.name))) core.patchLayer(l.name, { visible: false });
+    return { ...r, ...printed, points_only: !r.found && parts.some((q) => q.points > 0), moved: core.position().join() !== from, partial: parts.some((q) => q.complete === false) };
+  } catch (e) { return { error: String((e && e.message) || e) }; } finally { found = null; }
+};
+/** the person's answer to a large result: take the largest shapes, or none */
+window.__hwNg.runTake = (yes) => { const w = waiting; waiting = null; return yes && w ? w() : null; };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)

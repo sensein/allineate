@@ -5,3 +5,4 @@ export * from './labels.js';
 export * from './jsontext.js';
 export * from './zip.js';
 export * from './project.js';
+export * from './proposals.js';
