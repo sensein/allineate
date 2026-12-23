@@ -118,6 +118,8 @@ If `joins.json` cannot be read, or a number in it is not usable, the page shows 
 
 For each acquisition (`subject/session/sample`):
 
+- `from`: the stain whose stated places the page keeps, at the middles of its strips. Left out when no stain has its strips in order: the page then has the true places
+- `down`: how far the whole page is moved down (y), µm. Left out when it is 0
 - `knots`, shared by all stains: `[page y, z, y, x]`, what to add to a page place to get the true one, in µm
 - for each stain
   - `h`: voxel height, µm

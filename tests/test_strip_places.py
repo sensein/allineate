@@ -111,3 +111,10 @@ def test_the_size_is_not_guessed():
     assert tuple(slab_scale([one, SIZE, other])) == one   # the others differ
     assert tuple(slab_scale([other, SIZE, SIZE])) == other   # another size, but not 1 um
     assert tuple(slab_scale([one])) == one
+
+
+def test_the_stain_whose_places_the_page_keeps():
+    slabs = json.loads((ROOT / "demo/joins.json").read_text())["slabs"]
+    for name, e in slabs.items():
+        assert e.get("from") in e["stains"] or ("from" not in e and len(e["knots"]) == 1), name
+        assert e.get("down", 1) > 0, name
