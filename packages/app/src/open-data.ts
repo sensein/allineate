@@ -4,7 +4,7 @@
 import type { Collection, CollectionItem, FileRef, PlaneInfo, VolumeInfo } from '@hwseg/core';
 import { Reader, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { DandiCollection, getJson, openTarget, parseTarget, type DandiItem, type Get, assetOf, dandisetInfo } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -20,6 +20,7 @@ import {
 } from './folder.js';
 import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
 import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
+import { listedFacts } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
@@ -748,9 +749,10 @@ export function installOpenData(o: OpenDataOptions) {
       if (!mine.signal.aborted) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[]) {
+  async function put(info: VolumeInfo, files: FileRef[], local?: readonly File[], late: () => boolean = () => false) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    if (late()) return;
     dlg.close();
     await o.show({ info, files, windows, ...(local ? { local } : {}) });
   }
@@ -926,7 +928,16 @@ export function installOpenData(o: OpenDataOptions) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
-    const n = renamedPlanes(s, files);
+    let n = renamedPlanes(s, files);
+    if (n && !local)
+      n = renamedPlanes(
+        s,
+        files,
+        await listedFacts(
+          new URL('collections/', import.meta.url).href,
+          files.map((f) => f.dandi?.asset ?? ''),
+        ),
+      );
     const one = n === 1;
     const other = n
       ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`
@@ -943,6 +954,7 @@ export function installOpenData(o: OpenDataOptions) {
   }
   /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
   function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+    stop(); // an image on its way gives way to the question
     const want = localFiles(s)!;
     const name = s.folder ?? 'folder';
     return new Promise((res) => {
@@ -1034,6 +1046,25 @@ export function installOpenData(o: OpenDataOptions) {
         return askFolder(s);
       }
       return shownFrom(s, await filesOfSpec({ files: s.files as SpecAsset[] }, get));
+    },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so.
+     */
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+      stop();
+      const mine = (busy = new AbortController());
+      const late = () => mine.signal.aborted; // a list, a folder or an image was asked for since
+      const { dandiset, version } = assets[0]!;
+      const [set, ...own] = await Promise.all([dandisetInfo(dandiset, version, get), ...assets.map((a) => assetOf(a.asset, get))]);
+      const r = await new DandiCollection(set, '', get).resolve(own.map((g) => g.item));
+      const im = await reader.open(r.files.map(inputOf), { known: r.files });
+      if (late()) return im.close();
+      handle?.close();
+      handle = im;
+      const { voxel: v } = im.info;
+      const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
+      await put(describe(im.info, { voxel, planes: withFacts(r.planes, facts) }), r.files, undefined, late);
     },
     /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
     lost,

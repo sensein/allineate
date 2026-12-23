@@ -64,10 +64,15 @@ export interface ReviewLinkState {
 }
 
 /** what Explore's list can be grouped and ordered by (#272); the first order is where it starts */
-export const EXPLORE_GROUPS = ['subject', 'contrast', 'region', 'month'] as const;
+export const EXPLORE_GROUPS = ['dataset', 'subject', 'contrast', 'region', 'month'] as const;
 /** where the browser keeps the person's groups and order */
 export const ARRANGE_KEY = 'hw-explore-arrange';
 export const EXPLORE_ORDERS = ['position', 'section', 'date'] as const;
+export const EXPLORE_FILTERS = ['dataset', 'subject', 'contrast', 'region', 'text'] as const;
+/** how Explore's list stands, as a link gives it: `ui.explore`, or `?explore=` for the list without a view (entries: entries.ts) */
+export interface ExploreList extends Arrangement {
+  filter: Partial<Record<(typeof EXPLORE_FILTERS)[number], string>>;
+}
 
 export interface ModeSession {
   mode: ModeName;
@@ -76,7 +81,7 @@ export interface ModeSession {
   annotate: AnnotateState;
   compare: CompareState;
   review: ReviewLinkState | null;
-  explore: Arrangement;
+  explore: ExploreList;
 }
 
 export const DEFAULT_ANNOTATE: AnnotateState = { task: 'regions', cls: 5, stroke: 'add', blind: false };
@@ -89,7 +94,7 @@ export function newSession(mode: ModeName = 'explore'): ModeSession {
     annotate: { ...DEFAULT_ANNOTATE },
     compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
     review: null,
-    explore: { group: [], order: EXPLORE_ORDERS[0] },
+    explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} },
   };
 }
 
@@ -105,6 +110,13 @@ const strings = (x: unknown): string[] =>
   (Array.isArray(x) ? x : typeof x === 'string' ? [x] : []).filter((s): s is string => typeof s === 'string').slice(0, 64);
 const obj = (x: unknown): Record<string, unknown> =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+const parsed = (x: string | null): unknown => {
+  try {
+    return x ? (JSON.parse(x) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const int = (x: unknown, lo: number, hi: number): number | null =>
   Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi ? (x as number) : null;
 
@@ -136,9 +148,14 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
-  const ex = obj(u.explore);
+  const ex = obj(u.explore ?? parsed(q.get('explore')));
   session.explore.group = [...new Set(strings(ex.group))].filter((k) => (EXPLORE_GROUPS as readonly string[]).includes(k)).slice(0, 2);
   session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+  const wanted = obj(ex.filter);
+  for (const k of EXPLORE_FILTERS) {
+    const v = wanted[k];
+    if (typeof v === 'string' && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+  }
   return { session, notice };
 }
 
@@ -147,8 +164,10 @@ export function encodeModes(s: ModeSession): Record<string, unknown> {
   const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
   if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
-  if (s.explore.group.length || s.explore.order !== EXPLORE_ORDERS[0])
-    out.explore = { group: [...s.explore.group], order: s.explore.order };
+  const { group, order, filter } = s.explore;
+  const filtered = Object.keys(filter).length > 0;
+  if (group.length || order !== EXPLORE_ORDERS[0] || filtered)
+    out.explore = { group: [...group], order, ...(filtered ? { filter: { ...filter } } : {}) };
   return out;
 }
 

@@ -340,9 +340,20 @@ describe('Neuroglancer layout helpers', () => {
 describe("Explore's groups and order in a link (issue #272)", () => {
   it('are carried when they are not the default, and anything unknown is dropped', () => {
     expect(encodeModes(newSession())).not.toHaveProperty('explore');
-    const s = { ...newSession(), explore: { group: ['contrast', 'region'], order: 'date' } };
+    const s = { ...newSession(), explore: { group: ['contrast', 'region'], order: 'date', filter: { dataset: '001278', text: 'zoom 1' } } };
     expect(decodeModes(encodeModes(s), '').session.explore).toEqual(s.explore);
     const odd = { explore: { group: ['contrast', 'contrast', '__proto__', 7, 'subject', 'region'], order: 'size' } };
-    expect(decodeModes(odd, '').session.explore).toEqual({ group: ['contrast', 'subject'], order: 'position' });
+    expect(decodeModes(odd, '').session.explore).toEqual({ group: ['contrast', 'subject'], order: 'position', filter: {} });
+  });
+  it('come from an address too, with filters; a link with a view has priority', () => {
+    const q =
+      '?explore=' + encodeURIComponent('{"group":["dataset"],"filter":{"dataset":"001278","subject":" M1 ","contrast":7,"zoom":"x"}}');
+    expect(decodeModes(undefined, q).session.explore).toEqual({
+      group: ['dataset'],
+      order: 'position',
+      filter: { dataset: '001278', subject: 'M1' },
+    });
+    expect(decodeModes({ explore: { order: 'date' } }, q).session.explore).toEqual({ group: [], order: 'date', filter: {} });
+    expect(decodeModes(undefined, '?explore={broken').session.explore.filter).toEqual({});
   });
 });
