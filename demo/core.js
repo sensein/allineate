@@ -48,7 +48,12 @@ function sampleRanges(size) {
     return [at2, at2 + b];
   });
 }
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
+  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+]);
+var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -2795,6 +2800,7 @@ export {
   classifySource,
   clipToScale,
   cloneState,
+  contentText,
   countsFromLog,
   createViewerCore,
   crossOriginFramed,

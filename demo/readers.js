@@ -11,7 +11,12 @@ function parseFileVolumeAddress(text2) {
   return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
 }
 var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
+  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+]);
+var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -536,6 +541,22 @@ function transform(x, n, bad, inner = false) {
       return bad(`it uses the transform "${text(t.type, 40) || "without a type"}"`);
   }
 }
+function invertible(m) {
+  const n = m.length;
+  const long = Array.from({ length: n }, (_, j) => Math.hypot(...m.map((r) => r[j])));
+  if (!long.every((s) => Number.isFinite(s) && s > 0) || m.some((r) => !Number.isFinite(r[n]))) return false;
+  const a = m.map((r) => long.map((s, j) => r[j] / s));
+  for (let k = 0; k < n; k++) {
+    const p = a.slice(k).reduce((best, r, i) => Math.abs(r[k]) > Math.abs(a[best][k]) ? k + i : best, k);
+    [a[k], a[p]] = [a[p], a[k]];
+    if (Math.abs(a[k][k]) < 1e-6) return false;
+    for (let i = k + 1; i < n; i++) {
+      const f = a[i][k] / a[k][k];
+      a[i] = a[i].map((v, j) => v - f * a[k][j]);
+    }
+  }
+  return true;
+}
 var transforms = (x, n, bad, inner = false) => list(x).reduce((m, t) => after(transform(t, n, bad, inner), m), eye(n));
 function readAxes(x, bad) {
   const all = list(x).map((q) => ({ name: text(obj(q).name), type: text(obj(q).type), unit: obj(q).unit }));
@@ -692,11 +713,11 @@ async function readOmeZarr(ref, get) {
   let axesJson = ms.axes;
   let ownJson = null;
   if (systems.length) {
-    const own2 = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
-    const next = list(then).map(obj).find((t) => nameOf(t.input) === own2 && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
+    const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
+    const next = list(then).map(obj).find((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
     then = next ? [next] : [];
-    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own2)) ?? bad("its coordinate system is not described")).axes;
-    if (next) ownJson = systems.find((s) => s.name === own2)?.axes ?? null;
+    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad("its coordinate system is not described")).axes;
+    if (next) ownJson = systems.find((s) => s.name === own)?.axes ?? null;
   }
   const stated = readAxes(axesJson, bad);
   const n = stated.length;
@@ -711,11 +732,12 @@ async function readOmeZarr(ref, get) {
       if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split("/").some((p) => /^\.+$/.test(p)))
         return bad("the path of a level is not clear");
       const a = await get(`${url}${path}/${v === 3 ? "zarr.json" : ".zarray"}`) ?? bad(`its level ${path} is missing`);
-      const own2 = transforms(d.coordinateTransformations, n, bad);
-      return { ...readArray(a, v, name), m: measured ? own2 : after(last, own2), out: after(last, own2) };
+      const own = transforms(d.coordinateTransformations, n, bad);
+      return { ...readArray(a, v, name), m: measured ? own : after(last, own), own, out: after(last, own) };
     })
   );
   const top = arrays[0];
+  if (arrays.some((a) => !invertible(a.own) || !invertible(a.out))) return bad("a transform of it cannot be turned back");
   if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
   if (arrays.some((a) => a.dtype !== top.dtype)) return bad("its levels do not have the same type of values");
   const col = (m, j) => m.map((r) => r[j]);
@@ -724,8 +746,7 @@ async function readOmeZarr(ref, get) {
     return c2.indexOf(Math.max(...c2));
   });
   const flat = !stated.some((a, i) => a.kind === "z" && top.shape[nearest(top.out).indexOf(i)] > 1);
-  const own = flat && measured;
-  const along = nearest(own ? top.m : top.out);
+  const along = nearest(flat ? top.own : top.out);
   if (new Set(along).size !== n) return bad("its axes are turned so that none of them can be told apart");
   const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
   if (size0.some((s) => !(s > 0))) return bad("the size of its pixels is not clear");
@@ -735,10 +756,19 @@ async function readOmeZarr(ref, get) {
   const placed = nearest(top.out);
   if (!isStraight(top.out) || placed.some((i, j) => top.out[i][j] < 0))
     notes.push(
-      own || measured && placed.every((i, j) => i === j && top.out[i][j] > 0) ? "The file also states where the image lies in another space. It is shown in its own pixels." : "The file also states how the image is turned in space. It is shown along its own rows and columns."
+      ownJson && (flat || measured && placed.every((i, j) => i === j && top.out[i][j] > 0)) ? "The file also states where the image lies in another space. It is shown in its own pixels." : "The file also states how the image is turned in space. It is shown along its own rows and columns."
     );
   const from = nearest(top.m);
-  const axes = along.map((i, j) => ({ ...(own ? inOwn : stated)[i], um: ruler[from[j]].um }));
+  if (measured) {
+    const there = nearest(top.out).map((i, j) => Math.hypot(...col(top.out, j)) * (stated[i].um ?? NaN));
+    const here = from.map((i, j) => size0[j] * (inOwn[i].um ?? NaN));
+    const most = here.map((s, j) => Math.abs(there[j] / s - 1)).reduce((k, v_, j, l) => v_ > (l[k] || 0) ? j : k, 0);
+    if (Math.abs(there[most] / here[most] - 1) > 0.05)
+      notes.push(
+        `A pixel is ${+here[most].toPrecision(4)} µm wide by the image's own system, and ${+there[most].toPrecision(4)} µm in the other space that the file names. The first is used.`
+      );
+  }
+  const axes = along.map((i, j) => ({ ...(flat ? inOwn : stated)[i], um: ruler[from[j]].um }));
   const levels = arrays.map((a) => {
     const factor = Array.from({ length: n }, (_, j) => {
       const [p, q] = [col(a.m, j), col(top.m, j)];
@@ -871,8 +901,10 @@ async function openOmeZarrs(files, get, id = sha256) {
     };
   });
   const formats = [...new Set(all.map((q) => q.format))];
+  const zarr = all.map((q) => q.part);
   const info = {
-    id: await id(identityText(files, {})),
+    id: await id(identityText(files, {}, zarr)),
+    content: (await id(contentText(files))).slice(1, 17),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size[0] === 1 ? "plane" : one ? "volume" : "sections",
@@ -886,7 +918,7 @@ async function openOmeZarrs(files, get, id = sha256) {
     options: {},
     notes: [.../* @__PURE__ */ new Set([...all.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : []])],
     ...size[0] === 1 || !one ? { planes } : {},
-    zarr: all.map((q) => q.part),
+    zarr,
     ...all.some((q) => q.apart) ? { apart: true } : {}
   };
   return {
