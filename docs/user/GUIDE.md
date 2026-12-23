@@ -186,6 +186,9 @@ a plane navigator below and the annotation panel on the right.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
+While you draw, the view keeps its panels: the Space key does nothing, and a point on the button in the corner of the view
+is a point of your shape. To see several panels, press that button when no shape is begun.
+
 **Edit a shape.** Choose **Edit**, then click a shape on its own plane. Drag a vertex to move it, press on an edge to add
 one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
 **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes vertices, and **Open / close** turns a

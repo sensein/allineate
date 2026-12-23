@@ -237,16 +237,21 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render();
   }
   const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
+  // Neuroglancer's buttons on a panel (its corner changes the layout) keep their own clicks while no shape is being placed (#285)
+  const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
+  let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
   function finish() {
     const d = endDrawing();
     filling++; addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e))).finally(() => { filling--; });
   }
+  window.addEventListener('click', (ev) => { if (pressed) { pressed = false; stop(ev); } }, true);   // else a point placed on a corner button also changes the layout
   window.addEventListener('mousedown', (ev) => {
-    if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
+    pressed = false;
+    if (!opt.on || onButton(ev) || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
     if (drawing && drawing.clicks) {                                             // placing vertices by clicks
-      if (!panel) return; stop(ev);
+      if (!panel) return; stop(ev); pressed = true;
       if (panel.element !== drawing.panel.element) { note('trace: place the vertices on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
       if (drawing.kind === 'polygon' && drawing.pts.length >= 3 && Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y) <= CLOSE_PX) { finish(); return; }
       addPoint(ev); return;
@@ -254,7 +259,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!panel) return;
     if (opt.tool === 'edit') { editDown(ev, panel); return; }
     const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
-    stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
+    stop(ev); pressed = true; if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     { const why = unreadable(axis); if (why) { note('trace: ' + NOTHING_THERE(why)); return; } }
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
     drawing = { panel, axis, kind, clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
@@ -282,6 +287,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
   const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
   window.addEventListener('keydown', (ev) => {
+    if (opt.on && ev.key === ' ' && !typing(ev) && !onButton(ev)) {              // in Neuroglancer, Space changes one panel to four: the next shape would land elsewhere (#285)
+      stop(ev); note('trace: Space does not change the panels while you draw; use the button in the corner of the view'); return;
+    }
     if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
       if (ev.key === 'Delete' || ev.key === 'Backspace') {                       // a chosen vertex; the whole shape only with Shift (or the button)
