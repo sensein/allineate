@@ -114,10 +114,22 @@ var BUILT_IN = {
   name: "Light sheet imaging of the human brain",
   entries: "",
   license: "CC-BY-4.0",
-  citation: "Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+  citations: [
+    "Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+  ]
 };
 var PRIMARY_STAINS = ["YO", "NN", "LEC"];
-var STAIN_NOTES = { YO: "nuclei", NN: "NeuN", LEC: "vessels" };
+var STAIN_NOTES = { YO: "nuclei", NN: "neurons", LEC: "vessels" };
+var STAIN_WORDS = {
+  YO: ["nuclei", "YOYO-1"],
+  NN: ["neurons", "NeuN"],
+  LEC: ["vessels", "blood vessels", "lectin"]
+};
+var stainOf = (e) => {
+  const said = e.facts.contrast ?? "";
+  const file = /_stain-([A-Za-z0-9]+)/.exec(e.path)?.[1] ?? "";
+  return STAIN_WORDS[file]?.includes(said) ? file : said;
+};
 var NO_REGION = "(not stated)";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -184,7 +196,7 @@ function parsePositions(json) {
 var slabsOfEntries = (entries) => entries.map((entry) => ({
   sub: entry.subject,
   sample: entry.sample,
-  stain: entry.facts.contrast ?? "",
+  stain: stainOf(entry),
   sessions: [],
   strips: 0,
   bytes: 0,
@@ -240,7 +252,7 @@ function filterOptions(samples) {
 function filterSamples(samples, f) {
   const text2 = (f.text ?? "").trim().toLowerCase();
   return samples.filter(
-    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || `${s.sub} ${s.sample}`.toLowerCase().includes(text2))
+    (s) => (!f.dataset || s.dataset === f.dataset) && (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text2 || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? "")].join(" ").toLowerCase().includes(text2))
   );
 }
 function openStain(s, wanted) {
@@ -550,10 +562,20 @@ function parseIndex(json) {
   const seen = /* @__PURE__ */ new Set();
   return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
     const id = text(d.id, 40);
-    const entries = text(d.entries, 200);
-    if (!DANDISET.test(id) || !FILE.test(entries) || !entries.endsWith(".json") || seen.has(id)) return [];
+    const entries = d.entries === void 0 ? "" : text(d.entries, 200);
+    const file = FILE.test(entries) && entries.endsWith(".json");
+    if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
-    return [{ id, name: text(d.name, 120) || `DANDI:${id}`, entries, license: text(d.license, 80), citation: text(d.citation, 2e3) }];
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4e3)).filter(Boolean);
+    return [
+      {
+        id,
+        name: text(d.name, 120) || `DANDI:${id}`,
+        entries,
+        license: text(d.license, 80),
+        citations: [...new Set(citations)].slice(0, 10)
+      }
+    ];
   });
 }
 function parseOpen(x, dataset, version) {
@@ -988,7 +1010,9 @@ function buildExplore(d) {
   );
   let arrangement = d.arrangement;
   let datasets = [BUILT_IN];
+  let own = [];
   let others = [];
+  let othersThere = false;
   const nameOfSet = (id) => datasets.find((x) => x.id === id)?.name ?? id;
   function keepList() {
     const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
@@ -999,7 +1023,13 @@ function buildExplore(d) {
   const collectionsUrl = new URL("collections/", d.catalogUrl).href;
   const intro = h("p", { className: "note", id: "hw-ex-intro" }, "Loading the catalog of DANDI 000108…");
   const title = h("h3", { id: "hw-ex-heading" });
-  const about = h("p", { className: "note", id: "hw-ex-dataset" });
+  const about = h("button", {
+    type: "button",
+    id: "hw-ex-dataset",
+    "aria-expanded": "false",
+    title: "Show all of it",
+    onclick: () => about.setAttribute("aria-expanded", String(about.getAttribute("aria-expanded") !== "true"))
+  });
   const fSet = select("hw-ex-set", "Dataset", () => setFilter("dataset", fSet.s.value));
   const fSub = select("hw-ex-sub", "Subject", () => setFilter("sub", fSub.s.value));
   const fStain = select("hw-ex-stain", "Stain", () => setFilter("stain", fStain.s.value));
@@ -1295,6 +1325,7 @@ function buildExplore(d) {
     const names = (l) => l.length > 4 ? `${l.length} subjects` : l.map((x) => x[0].sub).join(", ");
     const but = [...measured, ...stated].map((l) => [l[0].sub, l.filter((s) => !placed(s)).length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x}`).join(" and ");
     const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
+    const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? s.stains[0].entry.facts.section ?? "" : s.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
     const beside = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
     const known = [
@@ -1304,13 +1335,13 @@ function buildExplore(d) {
       tail && `${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.`
     ];
     orderNote.hidden = arrangement.order !== "position" || !of.length;
-    orderNote.textContent = measured.length || stated.length ? known.filter(Boolean).join(" ") : "The place along the brain is not measured: samples stand by their number.";
+    orderNote.textContent = measured.length || stated.length ? known.filter(Boolean).join(" ") : `The place along the brain is not known: samples stand by their ${numbered ? "number" : "name"}.`;
   }
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : "")));
     title.textContent = one ? `DANDI ${one.id}: ${one.name}` : "Samples of all datasets";
-    about.textContent = one ? [one.license && `License: ${one.license}.`, one.citation && `Cite: ${one.citation}`].filter(Boolean).join(" ") : "";
-    about.title = about.textContent;
+    const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : "";
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
@@ -1425,6 +1456,7 @@ function buildExplore(d) {
     };
     return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
   }
+  const LIST_LIMIT_MS = 1e4;
   const PRESSES = 250;
   let asked = null;
   let chosen = "";
@@ -1436,14 +1468,14 @@ function buildExplore(d) {
   const said = h("div", { id: "hw-ex-said", role: "status", hidden: true });
   document.body.append(said);
   let saidTimer;
-  function tell(text3) {
+  function tell(text3, stays = false) {
     clearTimeout(saidTimer);
     said.textContent = text3;
     said.hidden = !text3;
-    if (text3) saidTimer = setTimeout(() => said.hidden = true, 6e3);
+    if (text3 && !stays) saidTimer = setTimeout(() => said.hidden = true, 6e3);
   }
   function go(by2) {
-    if (!samples.length) {
+    if (!own.length || !othersThere) {
       if (!early) {
         tell("Loading the list of samples…");
         void listed.then(() => {
@@ -1499,7 +1531,7 @@ function buildExplore(d) {
     const put = (sel, k, all, values, note = () => "") => {
       const v = filters[k];
       const gone = v && !values.includes(v) ? [v] : [];
-      fill(sel, all, [...gone, ...values], (x) => gone.includes(x) ? " (not in this list)" : note(x));
+      fill(sel, all, [...gone, ...values], (x) => gone.includes(x) ? othersThere ? " (not in this list)" : " (loading…)" : note(x));
       sel.value = v ?? "";
     };
     const sets = datasets.map((x) => x.id);
@@ -1511,21 +1543,28 @@ function buildExplore(d) {
   }
   async function loadCollections() {
     const get = async (file) => {
-      const res = await fetch(new URL(file, collectionsUrl).href);
+      const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     };
-    const index = parseIndex(await get("index.json").catch(() => null)).filter((x) => x.id !== BUILT_IN.id);
+    const index = parseIndex(await get("index.json").catch(() => null));
+    const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
     const got = await Promise.all(
-      index.map(
+      more.map(
         (x) => get(x.entries).then((j) => parseEntries(j, x.id)).catch((e) => {
           tell(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`);
           return null;
         })
       )
     );
-    datasets = [BUILT_IN, ...index.filter((_, i) => got[i])];
+    const line = index.find((x) => x.id === BUILT_IN.id);
+    datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
+    datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    othersThere = true;
+    samples = [...own, ...samplesOf(others)];
+    fillFilters();
+    renderList();
   }
   function fill(sel, all, values, note = () => "") {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
@@ -1545,6 +1584,7 @@ function buildExplore(d) {
     const opening = () => {
       n = ++openings;
       failedAt = "";
+      if (e) tell("");
       opened = s;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
@@ -1554,8 +1594,10 @@ function buildExplore(d) {
     };
     try {
       if (e && "assets" in e.open) {
+        tell(`Opening ${nameOf(s)}…`, true);
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening });
         if (n && n === openings) renderOpened(primary, []);
+        else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
         return;
       }
       const cur = await d.shell.openSample({
@@ -1647,12 +1689,13 @@ function buildExplore(d) {
   }
   let settle;
   let list_;
-  const listed = new Promise((r) => list_ = r);
+  let othersDone;
+  const listed = Promise.all([new Promise((r) => list_ = r), new Promise((r) => othersDone = r)]);
   const ready = new Promise((r) => settle = r);
   let loading = false;
   function showCatalog(cat, snapshot, why) {
     intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
-    const own = samplesOf(cat.slabs);
+    own = samplesOf(cat.slabs);
     samples = [...own, ...samplesOf(others)];
     const o = filterOptions(own);
     fillFilters();
@@ -1663,14 +1706,14 @@ function buildExplore(d) {
   function load() {
     if (loading) return;
     loading = true;
+    void loadCollections().finally(othersDone);
     void (async () => {
       try {
         const [catJson, assetJson, placeJson] = await Promise.all([
           fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
           fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : []),
-          fetch(new URL("positions.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(new URL("positions.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : null).catch(() => null)
           // the order is then that of the numbers
-          loadCollections()
         ]);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? assetJson : [];

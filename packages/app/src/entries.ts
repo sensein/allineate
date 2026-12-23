@@ -2,7 +2,8 @@
 // files. A new dataset needs no code: a line in demo/collections/index.json, and a file with its entries next to it.
 //
 // index.json: { "v": 1, "datasets": [ { "id": "001278", "name": "Short name", "entries": "001278.json", "license": "CC-BY-4.0",
-//   "citation": "as the archive gives it" } ] }. Other fields belong to the front page and are not read here.
+//   "citation": "as the archive gives it" } ] }. A dataset whose images lie in another one has that one's citation in "cite_also": [ "..." ]
+// (also read from the front page's object "front"). Other fields belong to the front page. A line without "entries" has no list here.
 //
 // <dandiset>.json: { "v": 1, "dataset": "001278", "version": "draft", "entries": [ ... ] }. An entry is ONE image: one section or
 // volume in one stain. Images with the same dataset, subject and sample (or section, without a sample) become one card.
@@ -18,6 +19,7 @@
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
 //
 // The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
+import { bidsProperties } from './bids.js';
 import type { Facts } from './facts.js';
 import type { SpecAsset } from './image-spec.js';
 
@@ -27,7 +29,8 @@ export interface Dataset {
   /** the file with its entries, next to index.json; '' for the built-in dataset */
   entries: string;
   license: string;
-  citation: string;
+  /** all that must be cited, the dataset itself first */
+  citations: string[];
 }
 export type EntryOpen = { assets: SpecAsset[] } | { neuroglancer: string; why: string };
 export interface Entry {
@@ -66,10 +69,20 @@ export function parseIndex(json: unknown): Dataset[] {
   const seen = new Set<string>();
   return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
     const id = text(d.id, 40);
-    const entries = text(d.entries, 200);
-    if (!DANDISET.test(id) || !FILE.test(entries) || !entries.endsWith('.json') || seen.has(id)) return [];
+    const entries = d.entries === undefined ? '' : text(d.entries, 200);
+    const file = FILE.test(entries) && entries.endsWith('.json');
+    if (!DANDISET.test(id) || seen.has(id) || (d.entries !== undefined && !file)) return [];
     seen.add(id);
-    return [{ id, name: text(d.name, 120) || `DANDI:${id}`, entries, license: text(d.license, 80), citation: text(d.citation, 2000) }];
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4000)).filter(Boolean);
+    return [
+      {
+        id,
+        name: text(d.name, 120) || `DANDI:${id}`,
+        entries,
+        license: text(d.license, 80),
+        citations: [...new Set(citations)].slice(0, 10),
+      },
+    ];
   });
 }
 
@@ -135,6 +148,7 @@ export async function listedFacts(base: string, assets: readonly string[]): Prom
   try {
     const all = await Promise.all(
       parseIndex(await get('index.json'))
+        .filter((d) => d.entries)
         .map(async (d) => parseEntries(await get(d.entries), d.id).entries)
         .map((p) => p.catch(() => [])),
     );
@@ -143,4 +157,21 @@ export async function listedFacts(base: string, assets: readonly string[]): Prom
     /* no lists: nothing is said */
   }
   return assets.map((a) => found.get(a));
+}
+
+/**
+ * What the file name of an entry says otherwise: its stain, or the number of its section. For the test of the lists (entries.test.ts),
+ * so that a wrong line is seen before people annotate the wrong image. `same`: other words for a stain, by the word in the file name.
+ */
+export function differsFromName(e: Entry, same: Record<string, readonly string[]> = {}): string[] {
+  const own = bidsProperties(e.path);
+  const stain = /_(?:stain|ce)-/.test(e.path) ? String(own.contrast) : '';
+  const said = e.facts.contrast ?? '';
+  const out: string[] = [];
+  if (stain && said && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
+    out.push(`contrast ${said}, file ${stain}`);
+  const number = (x: unknown) => /^\D*0*(\d+)$/.exec(String(x ?? ''))?.[1];
+  const [a, b] = [number(e.facts.section), number(own.sample)];
+  if (a !== undefined && b !== undefined && a !== b) out.push(`section ${a}, file ${b}`);
+  return out;
 }

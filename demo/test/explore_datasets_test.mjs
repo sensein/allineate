@@ -25,7 +25,7 @@ const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
 const entry = (n, section, contrast, open, position) => ({ id: `e${n}`, path: `sub-M1/${n}`, props: { subject: 'M1', region: 'V1' }, facts: { section, contrast, position, from: 'stated' }, open });
 const asset = (n) => ({ assets: [{ asset: id(n) }] });
 const sets = {
-  'index.json': { v: 1, front: {}, datasets: [{ id: '000108', name: 'built in' }, { id: '000001', name: 'Made-up sections', entries: '000001.json', license: 'CC-BY-4.0', citation: 'Nobody (2026). Made-up sections.', front: {} },
+  'index.json': { v: 1, front: {}, datasets: [{ id: '000108', name: 'built in' }, { id: '000001', name: 'Made-up sections', entries: '000001.json', license: 'CC-BY-4.0', citation: 'Nobody (2026). Made-up sections.', front: { cite_also: ['Somebody (2024). The other files.'] } },
     { id: '000002', name: 'Other sections', entries: '000002.json', license: 'CC0-1.0', citation: 'Nobody (2025).' }, { id: '000003', name: 'Broken list', entries: '000003.json' }] },
   // section 2 names an asset that the archive does not have; section 1 has a stain that only Neuroglancer opens
   '000001.json': { v: 1, dataset: '000001', version: '0.1.0', entries: [entry(1, '1', 'Nissl', asset(1), 0), entry(5, '1', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 0), entry(2, '2', 'Nissl', asset(9), 100), entry(3, '3', 'Nissl', asset(3), 200), entry(6, '4', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 300)] },
@@ -33,6 +33,7 @@ const sets = {
   '000003.json': { v: 7 },
 };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+let slow = 0, silent = false;                                                      // ms before an image is answered; the lists never answer
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
   await stubDandiApi(ctx, (r) => {
@@ -43,12 +44,13 @@ async function archive(ctx) {
     if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'); return json(r, { count: 0, next: null, results: files.filter((f) => f.set === ds && f.row.path.startsWith(at)).map((f) => ({ path: f.row.path, aggregate_size: f.row.size, asset: { asset_id: f.row.asset_id, url: `https://dandiarchive.s3.amazonaws.com/blobs/${f.row.blob.slice(0, 3)}/${f.row.blob.slice(3, 6)}/${f.row.blob}` } })) }); }
     return json(r, { count: 0, next: null, results: [] });
   });
-  await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (r) => {
+  await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', async (r) => {
+    if (slow) await new Promise((res) => setTimeout(res, slow));
     const f = files.find((q) => r.request().url().endsWith(q.row.blob)); if (!f) return r.fulfill({ status: 404, headers: cors });
     const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || ''); if (!m) return r.fulfill({ status: 200, headers: cors, contentType: 'application/octet-stream', body: f.body });
     const b = f.body.subarray(+m[1], +m[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${m[1]}-${+m[1] + b.length - 1}/${f.body.length}` }, contentType: 'application/octet-stream', body: b });
   });
-  await ctx.route('**/collections/**', (r) => { const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
+  await ctx.route('**/collections/**', (r) => { if (silent) return undefined; const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
 }
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 async function fresh(at) {
@@ -66,7 +68,8 @@ const shows = (p, n) => until(p, (a) => { const c = window.__shell && window.__s
 const p = await fresh(listLink({ group: ['contrast'], filter: { dataset: '000001' } }));
 check('a link with a dataset opens the list of that dataset', await until(p, () => document.querySelectorAll('#hw-ex-list > li').length === 7) && (await cards(p)).filter((k) => k[0] !== '#').every((k) => k.startsWith('000001:')) && await p.inputValue('#hw-ex-set') === '000001' && await visible(p, '#hw-ex-list'), (await cards(p)).join(' | '));
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
-check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections.', await p.textContent('#hw-ex-dataset'));
+check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
+const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw-ex-dataset')).whiteSpace), short = await line(); await p.click('#hw-ex-dataset'); check('a click unfolds it', short === 'nowrap' && (await line()) === 'normal' && (await p.getAttribute('#hw-ex-dataset', 'aria-expanded')) === 'true', `${short} -> ${await line()}`); await p.click('#hw-ex-dataset');
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
 
@@ -91,6 +94,13 @@ check('an image that the archive does not have: the page says so, and the view s
 await p.keyboard.press('j'); check('J goes on from there', await shows(p, 3)); await p.waitForTimeout(1000);
 await p.keyboard.press('j'); check('what only Neuroglancer opens is passed over: this is the last one', await until(p, () => /last sample/.test(document.getElementById('hw-ex-said').textContent), null, 10000), await p.textContent('#hw-ex-said'));
 
+// an image on its way gives way to whatever is opened after it, a slab too
+slow = 5000; await p.click('#hw-list-less').catch(() => {}); await p.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }); }); await p.waitForTimeout(1000);
+await p.evaluate(() => { window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO' }); }); await until(p, () => { const c = window.__shell.current; return !!c && !c.image; }); await p.evaluate(() => window.__late.catch(() => {})); await p.waitForTimeout(1500); slow = 0;
+check('an image that arrives after a slab was opened does not replace it', await p.evaluate(() => { const c = window.__shell.current; return !!c && !c.image && c.at.sample === '90'; }), await p.evaluate(() => JSON.stringify(window.__shell.current && window.__shell.current.at)));
+slow = 1500; await p.evaluate(() => { if (document.body.dataset.hwList !== 'list') document.getElementById('hw-list-more').click(); }); await p.click('#hw-ex-back'); await p.click('#hw-ex-list .hw-ex-card[data-sample="3"] .hw-ex-open'); check('while an image is on its way, the page says so', await until(p, () => /^Opening M1 · sample 3…$/.test(document.getElementById('hw-ex-said').textContent), null, 1400)); slow = 0;
+check('... and stops when it is there', await shows(p, 3) && await until(p, () => document.getElementById('hw-ex-said').hidden, null, 5000));
+
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
 const link = await p.evaluate(() => window.__shell.shareUrl()), carried = JSON.parse(new URLSearchParams(new URL(link).hash.slice(1)).get('s')).ui.explore;
 check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
@@ -103,5 +113,7 @@ check('the width that the person chose is not changed by it', await q.evaluate((
 const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
 await o.click('#hw-ex-clear'); check('Clear filters shows every sample of every dataset', (await cards(o)).length > 200 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
+// 7. lists that never answer hold up nothing
+silent = true; const z = await fresh(URL0); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 200, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

@@ -34,7 +34,7 @@ try { if ('serviceWorker' in navigator) { await navigator.serviceWorker.register
 // ---- sample selection
 const PRIMARY = ['YO', 'NN', 'LEC'];
 const stains = [...new Set(assets.map((a) => a.stain))].sort((a, b) => (PRIMARY.indexOf(b) + 1) - (PRIMARY.indexOf(a) + 1) || a.localeCompare(b));
-stains.forEach((s) => $('stain').add(new Option(s + ({ YO: ' (nuclei)', NN: ' (NeuN)', LEC: ' (vessels)' }[s] || ''), s)));
+stains.forEach((s) => $('stain').add(new Option(s + ({ YO: ' (nuclei)', NN: ' (neurons)', LEC: ' (vessels)' }[s] || ''), s)));
 const subjects = [...new Set(assets.map((a) => a.sub))].sort((a, b) => (a === 'MITU01' ? -1 : b === 'MITU01' ? 1 : a.localeCompare(b)));   // the BICCN dashboard's subject first
 subjects.forEach((s_) => $('sub').add(new Option(s_, s_)));
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
@@ -243,12 +243,14 @@ const isLocal = (info) => !!info && info.files.some((f) => f.local);            
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name, ...(isLocal(info) ? { local: true } : {}) });
 /** show an opened image ({ info, files, windows }) in a new frame; ng: the view of a link or project file. Null when the person stays. */
 // An image that Explore's list asked for (openEntry), known by its assets: the list stays beside it. So it does for a link with a filter.
-let listed = null;
+let listed = null; const asked = new Map();                         // asked: by its assets, each image still on its way
 const assetsOf = (info) => info.files.map((f) => (f.dandi ? f.dandi.asset : '')).join();
 function showImage(im, ng = null, what = 'link') {
-  const at = imageAt(im.info), { info } = im, own = listed && listed.key === assetsOf(info) ? listed : null, stays = own || (ng && what === 'link' && ui.explore && ui.explore.filter);
+  const at = imageAt(im.info), { info } = im, own = asked.get(assetsOf(info)) || null, stays = own || (ng && what === 'link' && ui.explore && ui.explore.filter);
+  // whatever was opened or chosen after an entry was asked for has replaced it, a slab too: the late image is dropped
+  if (own && own.waits && (own !== listed || own.at !== opens)) { asked.delete(own.key); return null; }
   return leave(at, () => {
-    listed = null; if (own && own.opening) own.opening();
+    if (own) { asked.delete(own.key); listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(planeLevels(info.size, info.voxel), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
@@ -925,8 +927,8 @@ async function openSample(o) {
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each */
 async function openEntry({ assets: files, facts, opening }) {
-  listed = { key: files.map((f) => f.asset).join(), opening };
-  await (await dataPanel()).openAssets(files, facts);
+  const mine = listed = { key: files.map((f) => f.asset).join(), opening, at: opens, waits: true }; asked.set(mine.key, mine);
+  try { await (await dataPanel()).openAssets(files, facts); } finally { mine.waits = false; if (mine !== listed) asked.delete(mine.key); }   // a panel that asks something first shows it later
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);

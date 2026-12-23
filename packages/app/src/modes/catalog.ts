@@ -13,9 +13,10 @@ export const BUILT_IN: Dataset = {
   name: 'Light sheet imaging of the human brain',
   entries: '',
   license: 'CC-BY-4.0',
-  citation:
+  citations: [
     'Park, Juhyuk; et al. (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. ' +
-    'https://dandiarchive.org/dandiset/000108/draft',
+      'https://dandiarchive.org/dandiset/000108/draft',
+  ],
 };
 
 /** One (subject, sample, stain) slab, as the catalog lists it. */
@@ -72,7 +73,18 @@ export interface Filters {
 }
 
 export const PRIMARY_STAINS = ['YO', 'NN', 'LEC'];
-export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'NeuN', LEC: 'vessels' };
+export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels' };
+/** other words for the stains above, so that an image whose file name says "stain-NN" stands with them, however its entry puts it */
+export const STAIN_WORDS: Record<string, readonly string[]> = {
+  YO: ['nuclei', 'YOYO-1'],
+  NN: ['neurons', 'NeuN'],
+  LEC: ['vessels', 'blood vessels', 'lectin'],
+};
+const stainOf = (e: Entry): string => {
+  const said = e.facts.contrast ?? '';
+  const file = /_stain-([A-Za-z0-9]+)/.exec(e.path)?.[1] ?? '';
+  return STAIN_WORDS[file]?.includes(said) ? file : said;
+};
 export const NO_REGION = '(not stated)';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -154,7 +166,7 @@ export const slabsOfEntries = (entries: readonly Entry[]): CatalogSlab[] =>
   entries.map((entry) => ({
     sub: entry.subject,
     sample: entry.sample,
-    stain: entry.facts.contrast ?? '',
+    stain: stainOf(entry),
     sessions: [],
     strips: 0,
     bytes: 0,
@@ -224,7 +236,7 @@ export function filterSamples(samples: readonly Sample[], f: Filters): Sample[] 
       (!f.sub || s.sub === f.sub) &&
       (!f.stain || s.stains.some((x) => x.stain === f.stain)) &&
       (!f.region || (s.region ?? NO_REGION) === f.region) &&
-      (!text || `${s.sub} ${s.sample}`.toLowerCase().includes(text)),
+      (!text || [s.sub, s.sample, ...s.stains.map((x) => x.entry?.name ?? '')].join(' ').toLowerCase().includes(text)),
   );
 }
 

@@ -1,8 +1,8 @@
 // The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseEntries, parseIndex } from '../src/entries.js';
-import { canOpen, openStain, samplesOf, slabsOfEntries } from '../src/modes/catalog.js';
+import { differsFromName, parseEntries, parseIndex } from '../src/entries.js';
+import { canOpen, filterSamples, openStain, samplesOf, slabsOfEntries, STAIN_WORDS } from '../src/modes/catalog.js';
 
 const A = '11111111-0000-4000-8000-111111111111';
 const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
@@ -31,9 +31,31 @@ describe('index.json', () => {
       ],
     };
     expect(parseIndex(j)).toEqual([
-      { id: '001278', name: 'Macaque', entries: '001278.json', license: 'CC-BY-4.0', citation: 'A (2026). B' },
+      { id: '001278', name: 'Macaque', entries: '001278.json', license: 'CC-BY-4.0', citations: ['A (2026). B'] },
+      { id: '000108', name: 'built in, without entries', entries: '', license: '', citations: [] },
     ]);
     expect([null, { v: 2, datasets: j.datasets }, 'x'].map((x) => parseIndex(x).length)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('citations', () => {
+  it('names every dataset the images come from, also as the front page writes it, each once', () => {
+    const d = { id: '000026', entries: '000026.json', citation: 'MRI', cite_also: ['Slabs', 7], front: { cite_also: ['Slabs', 'More'] } };
+    expect(parseIndex({ v: 1, datasets: [d] })[0]!.citations).toEqual(['MRI', 'Slabs', '7', 'More']);
+  });
+});
+
+/** other words for a stain that the lists may use, by the word in the file name: written down on purpose */
+const SAME = STAIN_WORDS;
+describe('what an entry says, against its file name', () => {
+  const path = 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png';
+  const one = (facts: Record<string, unknown>, p = path) => differsFromName(read(entry({ path: p, facts })).entries[0]!, SAME);
+  it('finds another stain or section', () => {
+    expect(one({ section: '1', contrast: 'nissl' })).toEqual([]);
+    expect(one({ section: '77', contrast: 'DAPI' })).toEqual(['contrast DAPI, file Nissl', 'section 77, file 1']);
+    expect(one({})).toEqual([]);
+    expect(one({ contrast: 'NeuN' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual([]);
+    expect(one({ contrast: 'nuclei' }, 'sub-A_sample-hemisphere_stain-NN_SPIM.ome.zarr')).toEqual(['contrast nuclei, file NN']);
   });
 });
 
@@ -56,6 +78,9 @@ describe('entries', () => {
       entry({ id: 'c', open: { assets: [{ asset: 'no id' }] } }),
       entry({ id: 'd', open: { neuroglancer: 'https://example.org/#!' } }),
       entry({ id: 'e', open: { neuroglancer: 'javascript:alert(1)' } }),
+      entry({ id: 'f', open: { neuroglancer: 'https://neuroglancer-demo.appspot.com.example.org/#!' } }),
+      entry({ id: 'g', open: { neuroglancer: 'https://neuroglancer-demo.appspot.com@example.org/#!' } }),
+      entry({ id: 'h', open: { neuroglancer: 'http://neuroglancer-demo.appspot.com/#!' } }),
       'text',
     ];
     expect(read(entry(), entry(), ...bad)).toMatchObject({ entries: [{ id: 'e1' }], dropped: bad.length + 1 });
@@ -81,14 +106,29 @@ describe('entries', () => {
   });
 });
 
+describe('the same stain under several words', () => {
+  it('stands under one name when the file name has it; other files keep their word', () => {
+    const of = (contrast: string, path: string) => slabsOfEntries(read(entry({ facts: { contrast }, path })).entries)[0]!.stain;
+    expect(of('NeuN', 'a_stain-NN_SPIM.ome.zarr')).toBe('NN');
+    expect(of('nuclei', 'a_stain-YO_SPIM.ome.zarr')).toBe('YO');
+    expect(of('nuclei', 'a_stain-DAPI_SPIM.ome.zarr')).toBe('nuclei');
+    expect(of('nuclei', 'a.ome.zarr')).toBe('nuclei');
+  });
+  it('search finds the name of an entry', () => {
+    const all = samplesOf(slabsOfEntries(read(entry({ name: 'Left temporal lobe' })).entries));
+    expect([filterSamples(all, { text: 'temporal' }).length, filterSamples(all, { text: 'frontal' }).length]).toEqual([1, 0]);
+  });
+});
+
 describe('the files of the site', () => {
   const dir = new URL('../../../demo/collections/', import.meta.url);
   const json = (f: string): unknown => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
   it('every dataset has a license and a citation, and every entry checks out, with its picture', () => {
-    for (const d of parseIndex(json('index.json'))) {
-      expect([d.id, !!d.license, !!d.citation]).toEqual([d.id, true, true]);
+    for (const d of parseIndex(json('index.json')).filter((x) => x.entries)) {
+      expect([d.id, !!d.license, !!d.citations.length]).toEqual([d.id, true, true]);
       const { entries, dropped } = parseEntries(json(d.entries), d.id);
       expect([d.id, dropped, entries.length > 0]).toEqual([d.id, 0, true]);
+      expect(entries.map((e) => [e.path, ...differsFromName(e, SAME)]).filter((x) => x.length > 1)).toEqual([]);
       for (const e of entries) if (e.thumb) expect([e.thumb, existsSync(new URL(e.thumb, dir))]).toEqual([e.thumb, true]);
     }
   });

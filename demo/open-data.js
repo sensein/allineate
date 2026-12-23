@@ -1296,10 +1296,20 @@ function parseIndex(json) {
   const seen = /* @__PURE__ */ new Set();
   return (o.v === 1 ? list(o.datasets) : []).map(obj2).flatMap((d) => {
     const id = text2(d.id, 40);
-    const entries = text2(d.entries, 200);
-    if (!DANDISET.test(id) || !FILE.test(entries) || !entries.endsWith(".json") || seen.has(id)) return [];
+    const entries = d.entries === void 0 ? "" : text2(d.entries, 200);
+    const file = FILE.test(entries) && entries.endsWith(".json");
+    if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
-    return [{ id, name: text2(d.name, 120) || `DANDI:${id}`, entries, license: text2(d.license, 80), citation: text2(d.citation, 2e3) }];
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj2(d.front).cite_also)].map((c) => text2(c, 4e3)).filter(Boolean);
+    return [
+      {
+        id,
+        name: text2(d.name, 120) || `DANDI:${id}`,
+        entries,
+        license: text2(d.license, 80),
+        citations: [...new Set(citations)].slice(0, 10)
+      }
+    ];
   });
 }
 function parseOpen(x, dataset, version) {
@@ -1359,7 +1369,7 @@ async function listedFacts(base, assets) {
   const found = /* @__PURE__ */ new Map();
   try {
     const all = await Promise.all(
-      parseIndex(await get("index.json")).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
+      parseIndex(await get("index.json")).filter((d) => d.entries).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
     );
     for (const e of all.flat()) if ("assets" in e.open && e.open.assets.length === 1) found.set(e.open.assets[0].asset, e.facts);
   } catch {

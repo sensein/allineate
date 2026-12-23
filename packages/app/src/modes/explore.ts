@@ -334,7 +334,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let arrangement: ExploreList = d.arrangement;
   /** the built-in dataset, and those of demo/collections/index.json with their entries */
   let datasets: Dataset[] = [BUILT_IN];
+  let own: Sample[] = [];
   let others: CatalogSlab[] = [];
+  let othersThere = false;
   const nameOfSet = (id: string) => datasets.find((x) => x.id === id)?.name ?? id;
   function keepList() {
     const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
@@ -347,7 +349,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ the list
   const intro = h('p', { className: 'note', id: 'hw-ex-intro' }, 'Loading the catalog of DANDI 000108…');
   const title = h('h3', { id: 'hw-ex-heading' });
-  const about = h('p', { className: 'note', id: 'hw-ex-dataset' });
+  // in one line, and in full after a click: people cite from here
+  const about = h('button', {
+    type: 'button',
+    id: 'hw-ex-dataset',
+    'aria-expanded': 'false',
+    title: 'Show all of it',
+    onclick: () => about.setAttribute('aria-expanded', String(about.getAttribute('aria-expanded') !== 'true')),
+  });
   const fSet = select('hw-ex-set', 'Dataset', () => setFilter('dataset', fSet.s.value));
   const fSub = select('hw-ex-sub', 'Subject', () => setFilter('sub', fSub.s.value));
   const fStain = select('hw-ex-stain', 'Stain', () => setFilter('stain', fStain.s.value));
@@ -680,6 +689,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       .map(([x, n]) => `${counted(n)} of ${x}`)
       .join(' and ');
     const rest = [measured.length + stated.length < all.length ? 'other subjects' : '', but].filter(Boolean);
+    const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? (s.stains[0].entry.facts.section ?? '') : s.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : (rest[0] ?? '');
     // placed only by the samples beside them
     const beside = measured
@@ -697,16 +707,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     orderNote.textContent =
       measured.length || stated.length
         ? known.filter(Boolean).join(' ')
-        : 'The place along the brain is not measured: samples stand by their number.';
+        : `The place along the brain is not known: samples stand by their ${numbered ? 'number' : 'name'}.`;
   }
   /** the dataset that the list is filtered to: its name, license and citation */
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : '')));
     title.textContent = one ? `DANDI ${one.id}: ${one.name}` : 'Samples of all datasets';
-    about.textContent = one
-      ? [one.license && `License: ${one.license}.`, one.citation && `Cite: ${one.citation}`].filter(Boolean).join(' ')
-      : '';
-    about.title = about.textContent;
+    const cite = one?.citations.length ? `Cite: ${one.citations.join(' And: ')}` : '';
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ') : '';
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
   }
@@ -853,6 +861,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ next and previous
   // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
   // move on at once and open only where they end. The stain stays the one the person chose, also past samples without it.
+  const LIST_LIMIT_MS = 10000; // for each file of the other datasets: a server that does not answer holds up nothing
   const PRESSES = 250; // ms from the last press until the sample opens
   let asked: Place | null = null;
   let chosen = '';
@@ -864,14 +873,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const said = h('div', { id: 'hw-ex-said', role: 'status', hidden: true });
   document.body.append(said);
   let saidTimer: ReturnType<typeof setTimeout> | undefined;
-  function tell(text: string) {
+  /** `stays`: until the next message */
+  function tell(text: string, stays = false) {
     clearTimeout(saidTimer);
     said.textContent = text;
     said.hidden = !text;
-    if (text) saidTimer = setTimeout(() => (said.hidden = true), 6000);
+    if (text && !stays) saidTimer = setTimeout(() => (said.hidden = true), 6000);
   }
   function go(by: number) {
-    if (!samples.length) {
+    if (!own.length || !othersThere) {
       // a page opened from a link has no list yet
       if (!early) {
         tell('Loading the list of samples…');
@@ -935,7 +945,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const put = (sel: HTMLSelectElement, k: keyof Filters, all: string, values: string[], note: (v: string) => string = () => '') => {
       const v = filters[k];
       const gone = v && !values.includes(v) ? [v] : [];
-      fill(sel, all, [...gone, ...values], (x) => (gone.includes(x) ? ' (not in this list)' : note(x)));
+      fill(sel, all, [...gone, ...values], (x) => (gone.includes(x) ? (othersThere ? ' (not in this list)' : ' (loading…)') : note(x)));
       sel.value = v ?? '';
     };
     const sets = datasets.map((x) => x.id);
@@ -948,13 +958,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   /** the datasets of demo/collections/index.json; one that cannot be read is left out, and the page says so */
   async function loadCollections(): Promise<void> {
     const get = async (file: string): Promise<unknown> => {
-      const res = await fetch(new URL(file, collectionsUrl).href);
+      const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     };
-    const index = parseIndex(await get('index.json').catch(() => null)).filter((x) => x.id !== BUILT_IN.id);
+    const index = parseIndex(await get('index.json').catch(() => null));
+    const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
     const got = await Promise.all(
-      index.map((x) =>
+      more.map((x) =>
         get(x.entries)
           .then((j) => parseEntries(j, x.id))
           .catch((e: unknown) => {
@@ -963,8 +974,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           }),
       ),
     );
-    datasets = [BUILT_IN, ...index.filter((_, i) => got[i])];
+    const line = index.find((x) => x.id === BUILT_IN.id);
+    datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
+    datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    othersThere = true;
+    samples = [...own, ...samplesOf(others)];
+    fillFilters();
+    renderList();
   }
 
   function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
@@ -988,6 +1005,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
       failedAt = '';
+      if (e) tell('');
       opened = s;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
@@ -997,8 +1015,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     };
     try {
       if (e && 'assets' in e.open) {
+        tell(`Opening ${nameOf(s)}…`, true);
         await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening });
         if (n && n === openings) renderOpened(primary, []);
+        else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return;
       }
       const cur = await d.shell.openSample({
@@ -1093,12 +1113,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ load
   let settle!: () => void;
   let list_!: () => void;
-  const listed = new Promise<void>((r) => (list_ = r)); // samples are there: the snapshot, or the live listing
+  let othersDone!: () => void;
+  // samples are there: the built-in ones (the snapshot, or the live listing), and those of the other datasets
+  const listed = Promise.all([new Promise<void>((r) => (list_ = r)), new Promise<void>((r) => (othersDone = r))]);
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
-    const own = samplesOf(cat.slabs);
+    own = samplesOf(cat.slabs);
     samples = [...own, ...samplesOf(others)];
     const o = filterOptions(own);
     fillFilters();
@@ -1117,6 +1139,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function load() {
     if (loading) return;
     loading = true;
+    void loadCollections().finally(othersDone);
     void (async () => {
       try {
         const [catJson, assetJson, placeJson] = await Promise.all([
@@ -1125,7 +1148,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           fetch(new URL('positions.json', d.catalogUrl).href)
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null), // the order is then that of the numbers
-          loadCollections(),
         ]);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
