@@ -89,7 +89,8 @@ without editing the script. Each test gets these variables, and the rest of the 
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
    that `scripts/e2e.sh --list` agrees.
-4. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
+4. The bare address shows the front page (issue #289), which does not start the app: open `?app=explore` for Explore.
+5. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
@@ -104,27 +105,28 @@ runs where headless Chromium cannot reach the Hub.
 
 ## Shards
 
-Issue #182. CI runs the tests in six parallel jobs, `End-to-end shard <k>/6` (job `e2e_shards`, a matrix). Each shard
+Issue #182. CI runs the tests in eight parallel jobs, `End-to-end shard <k>/8` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
-`if: matrix.shard == <k>` names it. One run after another, the tests took 22 to 28 minutes. Split by the step times of
-recent runs (seconds on a typical runner, about 40% more on a slow one):
+`if: matrix.shard == <k>` names it. The times are medians of the test steps in eight passing runs of 23 December 2026,
+open_zarr from its first one (setup adds about half a minute; a slow runner takes up to a third longer):
 
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
-| 1 | smoke (first), preview_path, vendor, shapes, link_restore, about, state_guard | ~250 s, plus state_guard (~2 min) |
-| 2 | trace, trace_plane, channels, onnx_csp (#109: 23 s in its first CI run) | ~445 s |
-| 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg, review_panel, draw_plane, annotate, open_zarr | ~340 s, plus review_panel (~70 s) and open_zarr (~5 min) |
-| 4 | csp, jpegxl, shape_edit, regions_list, fresh_link, py_demos, link_contents, compare_images, align_points | ~270 s, plus link_contents, compare_images and align_points (~2 min each) and jpegxl (~90 s) |
-| 5 | runtime (the segmentation runtime test, alone) | ~350 s |
-| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), fill_wait | ~780 s, plus fill_wait (~3 min) |
+| 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about | ~12 min |
+| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp | ~12 min |
+| 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources | ~10.5 min |
+| 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents | ~11.5 min |
+| 5 | runtime (the segmentation runtime test, alone) | ~14 min |
+| 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~11 min |
+| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane | ~12 min |
+| 8 | open_zarr, front, explore, fill_wait | ~11 min |
 
-With setup, a pull request's CI takes about 16 minutes (build, then the project shard), against 25 to 30 for one run after
-another; without the project test it would be about 8.
+The longest shard, runtime, sets the length of a run: about 15 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
 CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own (the
-project test has one too, as the longest). When a
+project test has one too). When a
 shard grows past the others, move a test: the step times are in each run's job log.
 
 On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its

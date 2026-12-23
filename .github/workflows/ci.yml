@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TREE: ${{ steps.tree.outputs.sha }}
-          E2E_SHARDS: "6"   # the number of e2e_shards jobs below (tests/test_ci_workflows.py checks it)
+          E2E_SHARDS: "8"   # the number of e2e_shards jobs below (tests/test_ci_workflows.py checks it)
         run: python3 scripts/ci_vouch.py --tree "$TREE"
 
   python:
@@ -214,20 +214,20 @@ jobs:
         run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
 
   e2e_shards:
-    # The Playwright tests, split over six parallel jobs (issue #182: one after another they took 22-28 min and were the
+    # The Playwright tests, split over eight parallel jobs (issue #182: one after another they took 22-28 min and were the
     # whole critical path). Each shard downloads the same site artifact from the build job and runs the test steps whose
     # `if` names its number; shards are balanced by the step times of recent runs (docs/dev/E2E.md, "Shards"). A test step
     # names exactly one shard (tests/test_ci_workflows.py). The aggregate job `e2e` below keeps the one check name.
-    name: End-to-end shard ${{ matrix.shard }}/6
+    name: End-to-end shard ${{ matrix.shard }}/8
     needs: [tree, build]
     # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # the longest shard (6, the project file) runs ~14 min, ~19 on a slow runner; a hang stops at E2E_TEST_MINUTES
+    timeout-minutes: 30   # the longest shard (5, the segmentation runtime) runs ~14.5 min, ~16 on a slow runner; a hang stops at E2E_TEST_MINUTES
     strategy:
       fail-fast: false   # every shard reports, so one run shows every failing test
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
@@ -267,7 +267,8 @@ jobs:
         if: steps.weightscache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
-      # -- shard 1: smoke first, then the preview path, vector shapes and the quick ones (~4.2 min of tests)
+      # Each step's `if` names its shard; docs/dev/E2E.md, "Shards", lists them with their times. Smoke comes first in shard 1.
+      # -- smoke, the preview path, vector shapes, opening files, state checks
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -281,7 +282,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/vendor_test.mjs
       - name: Vector shapes on a plane (line, polygon, freehand on x-y / x-z / y-z; fill on its plane only, undo, own-plane display after a dimension reorder, export / reload, links, older files and links; issue #145)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shapes_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
@@ -289,15 +290,15 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
       - name: Even illumination of a whole slab (switch, shared and older links, a slab without one; about a minute)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/even_test.mjs
       - name: Slabs with strips missing in the archive (the others are shown, the page names them; about a minute)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/missing_test.mjs
       - name: The slab on screen is the one the page names, whatever the order of the answers (about two minutes)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/latest_choice_test.mjs
       - name: Unsaved labels and review decisions (the page asks before another slab, the queue stays with its slab; about two minutes)
@@ -305,7 +306,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/unsaved_test.mjs
       - name: Images opened from files (TIFF stack in the worker, served as OME-Zarr with and without a pixel size, traced; about a minute)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/file_volume_test.mjs
       - name: Open data (a made-up dandiset - list, stack, panel, pixel size, link, project, photo, PNG; about three minutes)
@@ -317,7 +318,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/explore_datasets_test.mjs
       - name: A folder on the computer (list, sections and contrasts, stack, project, the folder input; about two minutes)
-        if: matrix.shard == 1
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/folder_test.mjs
       - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
@@ -332,7 +333,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/one_panel_test.mjs
-      # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
+      # -- freehand tracing, traced outlines, channels, and a network with real weights under the policy
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -349,7 +350,7 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
         run: node demo/test/onnx_csp_test.mjs
-      # -- shard 3: viewer core, page-token routing, UI modes, the Python pane, label sources, hierarchical programs (~5 min)
+      # -- viewer core, page-token routing, UI modes, the Python pane, label sources, hierarchical programs, Annotate
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -363,15 +364,15 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/py_pane_test.mjs
       - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
-        if: matrix.shard == 3
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ep_badge_test.mjs
       - name: Explore browses DANDI 000108 (every sample with its stains and metadata; sidecars stubbed and fetched once; filters; open a sample with its channels; issue #150)
-        if: matrix.shard == 3
+        if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/explore_test.mjs
       - name: Compare explained (one line on what it is for, presets that fill both sides in one click, the empty state; issue #151)
-        if: matrix.shard == 3
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/compare_test.mjs
       - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
@@ -390,22 +391,26 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/review_panel_test.mjs
       - name: The plane stays while a shape is drawn (wheel, keys, slider and list during a polygon, a freehand line and an edit; about a minute)
-        if: matrix.shard == 3
+        if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
-        if: matrix.shard == 3
+        if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_zarr_test.mjs
+      - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/front_test.mjs
+      - name: A shape that is still being filled is in every file, link and warning (slowed filling; about three minutes)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/fill_wait_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, reference overlay; about a minute)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/annotate_test.mjs
-      - name: A shape that is still being filled is in every file, link and warning (slowed filling; about three minutes)
-        if: matrix.shard == 6
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/fill_wait_test.mjs
-      # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
+      # -- CSP, JPEG XL, shape editing, regions list, fresh link, Python demos, side by side
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -442,12 +447,12 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
-      # -- shard 5: the segmentation runtime test alone (~5.8 min, up to ~9.5 on a slow runner)
+      # -- the segmentation runtime test, alone in shard 5 (~14 min, up to 16 on a slow runner)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@24" }
         run: node demo/test/runtime_test.mjs
-      # -- shard 6: the project file test alone (~13 min: model runs regenerated in three fresh profiles on software WebGPU)
+      # -- the project file test, alone in shard 6 (~11 min: model runs regenerated in three fresh profiles on software WebGPU)
       - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
