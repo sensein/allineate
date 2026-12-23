@@ -83,6 +83,8 @@ interface TraceLike {
   readonly status: string;
   readonly canUndo?: boolean;
   info?(): { drawing?: boolean };
+  /** true while a shape is drawn: the plane stays, and the person is told why */
+  hold?(): boolean;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike;
@@ -1134,6 +1136,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const p = planeInfo();
     const v = viewer();
     if (!p || !v) return;
+    if (shell.hook()?.trace?.hold?.()) return updatePlane();
     const pos = [...p.pos];
     pos[p.d] = Math.max(p.lo, Math.min(p.hi, Math.floor(z))) + 0.5; // a voxel center: the displayed plane is floor(z)
     setCamera(v, pos);

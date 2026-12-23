@@ -166,6 +166,8 @@ a plane navigator below and the annotation panel on the right.
 | **Edit** | Change a shape (see below). |
 | **Pan** | Pan and zoom without drawing. |
 
+- A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
+  shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The plane menu at the bottom of the tool rail chooses the plane to draw on: `xy`, `xz` or `yz`.
 - The navigator under the viewer moves one plane (‹ ›) or ten planes (« »), or jumps with the slider.
 - **Brush**, **Erase**, **Fill** and **Point** are shown but not built yet.

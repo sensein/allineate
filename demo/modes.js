@@ -2183,6 +2183,7 @@ async function installModes(o) {
     const p = planeInfo();
     const v = viewer();
     if (!p || !v) return;
+    if (shell.hook()?.trace?.hold?.()) return updatePlane();
     const pos = [...p.pos];
     pos[p.d] = Math.max(p.lo, Math.min(p.hi, Math.floor(z))) + 0.5;
     setCamera(v, pos);
