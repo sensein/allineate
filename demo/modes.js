@@ -113,11 +113,6 @@ function download(name, text2, type) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
 }
-var isTyping = (t) => {
-  const el = t;
-  if (!el || typeof el.tagName !== "string") return false;
-  return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true;
-};
 var isTextField = (t) => {
   const el = t;
   if (!el || typeof el.tagName !== "string") return false;
@@ -788,6 +783,44 @@ function encodeModes(s) {
     out.explore = { group: [...group], order, ...filtered ? { filter: { ...filter } } : {} };
   return out;
 }
+var TOOLS = [
+  { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
+  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" },
+  { name: "Edit", id: "edit", key: "e", how: "click a shape; drag its points, press on the outline to add one" }
+];
+var KEY_LIST = [
+  { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
+  {
+    title: "While you draw",
+    keys: [
+      ["Enter", "finish the shape"],
+      ["Backspace", "take back the last point"],
+      ["Esc", "cancel the shape"],
+      ["1 to 9", "choose a class"],
+      ["A or S", "add, or subtract"]
+    ]
+  },
+  {
+    title: "Changes",
+    keys: [
+      ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
+      ["Delete", "Edit: delete the chosen point; with Shift: the shape"],
+      ["Ctrl or Cmd + S", "save the project"]
+    ]
+  },
+  {
+    title: "The image",
+    keys: [
+      ["Space + drag", "move it, with any tool; so does the middle button"],
+      ["Ctrl + wheel", "zoom (or pinch)"],
+      ["Wheel or , .", "next plane, plane before"],
+      ["M", "hide or show model results"],
+      ["I", "even illumination on or off"]
+    ]
+  }
+];
 var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
 function planSwitch(s, to, current, compare) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
@@ -2065,13 +2098,6 @@ var CLASS_COLORS = {
   254: "#c8c8c8",
   255: "#ff3c3c"
 };
-var SHAPE_TOOLS = [
-  ["Freehand", "freehand", "Freehand region: drag on the panel"],
-  ["Polygon", "polygon", "Polygon: click vertices; double-click or Enter finishes, Backspace removes the last, Esc cancels"],
-  ["Line", "line", "Open line: drag, or click vertices"],
-  ["Edit", "edit", "Edit shapes: select one on its plane, drag vertices, insert on an edge, delete"]
-];
-var PLANNED_TOOLS = ["Brush", "Erase", "Fill", "Point"];
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
@@ -2311,18 +2337,36 @@ async function installModes(o) {
   chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
-  const tool = (name, key, on, hint = "") => {
-    const b = h("button", { type: "button", textContent: name, title: hint, dataset: { tool: key }, onclick: () => setTool(key) });
-    if (!on) {
-      b.disabled = true;
-      b.title = `${name}: planned (#21)`;
-    }
-    toolButtons.set(key, b);
+  for (const { name, id, key, how } of TOOLS) {
+    const b = h(
+      "button",
+      { type: "button", title: `${name} (${key.toUpperCase()}): ${how}`, dataset: { tool: id }, onclick: () => setTool(id) },
+      name
+    );
+    b.setAttribute("aria-keyshortcuts", key.toUpperCase());
+    toolButtons.set(id, b);
     rail.append(b);
+  }
+  const keyList = h(
+    "dialog",
+    { id: "hw-keys", "aria-labelledby": "hw-keys-title" },
+    h(
+      "header",
+      {},
+      h("h2", { id: "hw-keys-title" }, "Keys in Annotate"),
+      h("button", { type: "button", id: "hw-keys-close", onclick: () => keyList.close() }, "Close")
+    ),
+    ...KEY_LIST.map(
+      ({ title, keys }) => h("section", {}, h("h3", {}, title), h("dl", {}, ...keys.flatMap(([k, what]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, what)])))
+    )
+  );
+  keyList.addEventListener("keydown", (e) => {
+    if (e.key === "?") keyList.close();
+  });
+  document.body.append(keyList);
+  const showKeys = () => {
+    if (!keyList.open) keyList.showModal();
   };
-  tool("Pan", "pan", true, "Pan and zoom: no drawing");
-  for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
-  for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
   const planeSel = h("select", {
     id: "hw-plane",
     title: "Panel: the plane to draw on; all: the three planes and 3-D",
@@ -2331,7 +2375,13 @@ async function installModes(o) {
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
   planeSel.add(new Option("all", ALL_PLANES));
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
-  rail.append(h("span", { className: "hw-grow" }), planeSel);
+  const keysBtn = h(
+    "button",
+    { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", onclick: showKeys },
+    "Keys ",
+    h("kbd", {}, "?")
+  );
+  rail.append(h("span", { className: "hw-grow" }), keysBtn, planeSel);
   app.append(rail);
   let currentTool = "freehand";
   const backToReview = h(
@@ -2339,25 +2389,36 @@ async function installModes(o) {
     { type: "button", id: "hw-back-review", hidden: true, onclick: () => returnToReview() },
     "Back to Review"
   );
-  const labelSec = section("Label set", true);
-  adopt(labelSec, ["trace-task"]);
   const palette = h("div", { id: "hw-palette", role: "listbox", "aria-label": "Class" });
-  const classSec = section("Class", true, palette);
+  const labelSec = section("Label for new shapes", true);
+  adopt(labelSec, ["trace-task"]);
+  labelSec.append(palette);
+  const found = h("div", { id: "hw-pick-found" });
+  adopt(found, ["trace-label-results", "trace-label-ont", "trace-label-status"]);
+  const searchBox = h("div", { id: "hw-pick-label" });
+  adopt(searchBox, ["trace-label-q"]);
+  searchBox.append(found);
+  const pick = h("div", {}, searchBox);
+  adopt(pick, ["trace-label-current", "trace-label-reset"]);
+  labelSec.append(pick);
+  labelSec.querySelector('label[for="trace-task"]').textContent = "Set";
+  const search = pick.querySelector("#trace-label-q");
+  if (search) {
+    search.placeholder = "Find a label, or type your own";
+    search.title = "Searches your recent labels, the classes and the ontologies. Enter takes the first line.";
+  }
+  const ont = pick.querySelector("#trace-label-ont");
+  if (ont)
+    ont.title = "Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.";
   const addBtn = h("button", { type: "button", id: "hw-add", onclick: () => setStroke("add") }, "Add ", h("kbd", {}, "A"));
   const subBtn = h("button", { type: "button", id: "hw-sub", onclick: () => setStroke("subtract") }, "Subtract ", h("kbd", {}, "S"));
-  const strokeSec = section("Stroke", true, h("div", { className: "hw-row" }, addBtn, subBtn));
-  const undoRow = h("div", { className: "hw-row" });
-  adopt(undoRow, ["trace-undo", "trace-redo"]);
-  strokeSec.append(undoRow);
+  const strokeSec = section("Stroke", true);
+  const strokeRow = h("div", { className: "hw-row", id: "hw-stroke" }, addBtn, subBtn);
+  adopt(strokeRow, ["trace-undo", "trace-redo"]);
+  strokeSec.append(strokeRow);
   adopt(strokeSec, ["trace-fill"]);
-  const pickSec = section("Label", true);
-  adopt(pickSec, ["trace-label-q", "trace-label-ont", "trace-label-results", "trace-label-current"]);
-  const pickRow = h("div", { className: "hw-row" });
-  adopt(pickRow, ["trace-label-reset", "trace-relabel"]);
-  pickSec.append(pickRow);
-  adopt(pickSec, ["trace-label-status"]);
   const editSec = section("Edit shape", true);
-  adopt(editSec, ["trace-edit"]);
+  adopt(editSec, ["trace-edit", "trace-relabel"]);
   editSec.hidden = true;
   const regions = byId("regionspanel");
   if (regions) {
@@ -2371,36 +2432,26 @@ async function installModes(o) {
     "Reference overlay",
     true,
     refList,
-    h("label", { className: "check" }, blind, h("span", {}, h("b", {}, "Blind"), " (gold set: hides model, Python and other labels)")),
     h(
-      "p",
-      { className: "note", id: "hw-blind-note" },
-      'Recording "blind" in the label provenance needs a change in the tracing module (#21).'
+      "label",
+      {
+        className: "check",
+        title: "For a gold set: hides model results, Python layers and other labels. The label file does not say that you labeled blind."
+      },
+      blind,
+      "Label blind"
     )
   );
-  const planeSec = section("On this plane", true);
-  adopt(planeSec, ["trace-status"]);
   const advSec = section("Advanced", false);
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-load"]);
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-load", "trace-status"]);
   const annSec = section("Annotator", true);
   adopt(annSec, ["trace-annotator"]);
+  const annLabel = annSec.querySelector('label[for="trace-annotator"]');
+  if (annLabel) annLabel.textContent = "Your name or initials, for the files you save";
+  const annName = annSec.querySelector("#trace-annotator");
+  if (annName) annName.title = "Kept for this browser tab only, and not checked";
   adopt(annSec, ["trace-export"]);
-  panel(
-    "annotate",
-    "right",
-    backToReview,
-    regions,
-    labelSec,
-    classSec,
-    pickSec,
-    strokeSec,
-    editSec,
-    refSec,
-    chanSlot("annotate"),
-    planeSec,
-    advSec,
-    annSec
-  );
+  panel("annotate", "right", backToReview, regions, labelSec, strokeSec, editSec, refSec, chanSlot("annotate"), advSec, annSec);
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
   const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
@@ -2454,32 +2505,7 @@ async function installModes(o) {
     emptyState,
     h("div", { className: "hw-group" }, h("b", {}, "A"), pickA),
     h("div", { className: "hw-group" }, h("b", {}, "B"), pickB),
-    h(
-      "div",
-      { className: "hw-cmp-actions" },
-      links,
-      h("button", { type: "button", id: "hw-swap", onclick: () => swap() }, "Swap A and B"),
-      h(
-        "button",
-        { type: "button", disabled: true, title: "TODO(#19): run the selected model in each group on the same field of view" },
-        "Run both"
-      ),
-      h(
-        "button",
-        { type: "button", disabled: true, title: "TODO(#19, #16): agree / only A / only B layer from the evaluation harness code" },
-        "Disagreement"
-      )
-    )
-  );
-  panel(
-    "compare",
-    "below",
-    h(
-      "p",
-      { className: "note" },
-      'Each group lists its own layers; position, zoom and plane follow the links. Planned (#19, #16): "run both" and a ',
-      "disagreement overlay with counts and Dice for the view, computed by the evaluation harness code."
-    )
+    h("div", { className: "hw-cmp-actions" }, links, h("button", { type: "button", id: "hw-swap", onclick: () => swap() }, "Swap A and B"))
   );
   const qList = h("ol", { id: "hw-queue" });
   const qProgress = h("p", { className: "note", id: "hw-progress" });
@@ -2797,6 +2823,23 @@ async function installModes(o) {
     setUiVisibility(v, plan.ui);
     shell.modeViews?.(session.mode);
   }
+  const ngButtons = ["explore", "compare", "workbench"].map((m) => {
+    const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
+    b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
+    return [m, b];
+  });
+  explore.view.append(ngButtons[0][1]);
+  byId("hw-swap")?.after(ngButtons[1][1]);
+  displaySec.append(ngButtons[2][1]);
+  function toggleNgPanel() {
+    const l = viewer()?.selectedLayer;
+    if (l) l.visible = !l.visible;
+    renderNgPanel();
+  }
+  function renderNgPanel() {
+    const on = !!viewer()?.selectedLayer?.visible;
+    for (const [, b] of ngButtons) b.setAttribute("aria-pressed", String(on));
+  }
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
@@ -2890,8 +2933,8 @@ async function installModes(o) {
     syncTool();
   }
   function syncTool() {
-    const tool2 = byId("trace-tool")?.value ?? currentTool;
-    if (currentTool !== "pan" && toolButtons.has(tool2)) currentTool = tool2;
+    const tool = byId("trace-tool")?.value ?? currentTool;
+    if (currentTool !== "pan" && toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
     editSec.hidden = currentTool !== "edit";
   }
@@ -3429,9 +3472,29 @@ async function installModes(o) {
     } else if (undo) t.undo?.();
     else t.redo?.();
   }
+  const inFrame = (e) => e.target?.ownerDocument !== document;
+  const overImage = () => !!byId("ng")?.matches(":hover") && !shell.hook()?.views?.info?.().align;
+  const onControl = (e) => !inFrame(e) && !!e.target.matches?.(":is(button, a, input, summary):focus-visible");
+  let handHeld = false;
+  window.addEventListener(
+    "blur",
+    () => setTimeout(() => {
+      if (handHeld && !document.hasFocus()) shell.hook()?.trace?.hand?.(handHeld = false);
+    })
+  );
+  document.addEventListener(
+    "keyup",
+    (e) => {
+      if (e.key !== " " || !handHeld) return;
+      shell.hook()?.trace?.hand?.(handHeld = false);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true
+  );
   function onKey(e) {
     onCommand(e);
-    const typing = isTyping(e.target) && e.target.id !== "even";
+    const typing = isTextField(e.target) || e.target.tagName === "SELECT";
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
@@ -3446,8 +3509,17 @@ async function installModes(o) {
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === "annotate") {
       const cls = classForKey(e.key, classes());
+      const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
+      const t = shell.hook()?.trace;
+      const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
       used = true;
-      if (cls !== null) setClass(cls);
+      if (draft && t?.draftPress?.(e.key)) {
+      } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
+        t?.hand?.(handHeld = true);
+      else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
+      else if (tool) {
+        if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id);
+      } else if (cls !== null) setClass(cls);
       else if (k === "a" || k === "s") setStroke(k === "a" ? "add" : "subtract");
       else if (k === "m") flashReference();
       else used = false;
@@ -3514,11 +3586,17 @@ async function installModes(o) {
       syncTool();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
+      const help = viewer()?.helpPanelState?.location;
+      if (help?.visible) {
+        help.visible = false;
+        showKeys();
+      }
     }
     if (session.mode === "compare" && !shell.ownsLayout && tick % 2 === 0) {
       watchCompare();
       renderPresets();
     }
+    renderNgPanel();
     if (session.mode === "explore" && tick % 2 === 0) explore.tick();
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -3569,12 +3647,14 @@ export {
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
+  KEY_LIST,
   LINK_KEYS,
   MAX_ITEMS,
   MAX_QUEUE_BYTES,
   MODES,
   MODE_SPECS,
   REASONS,
+  TOOLS,
   blindHides,
   clampIndex,
   classForKey,
