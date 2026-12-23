@@ -85,3 +85,16 @@ and #129.
 - The notice does not show the code itself. A link's or a file's code is shown in full in the review panel of the person
   who opens it (issue #67).
 - A link cannot leave out traced outlines; remove that layer first if it should not travel.
+
+## Links to a dandiset or one of its images
+
+For a dataset's own page. These links name only a public dandiset and an image in it:
+
+| Address | What it does |
+|---|---|
+| `https://sensein.github.io/allineate/?data=001278` | lists the images of the dandiset |
+| `...?data=001278/<path>` | opens that image, or lists the folder when the path is one |
+| `...?data=001278/<version>/<path>` | the same in one version, such as `draft` or `0.250521.2344` |
+
+Write the path as the archive shows it. Encode `&`, `#`, `%` and spaces (`%26`, `%23`, `%25`, `%20`). A plus can stay as it is. Without
+a version, the latest published one is used, else the draft. Nothing else in such an address changes what is opened.

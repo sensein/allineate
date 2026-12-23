@@ -45,3 +45,11 @@ export function viewKey(state: ViewState, ignoreLayer: (name: string) => boolean
 
 /** Deep copy through JSON (states are JSON by construction). */
 export const cloneState = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+/** Voxels of x per screen pixel. Neuroglancer's zoom counts the smallest voxel side of the axes on display, which need not be that of x. */
+export function xPerPixel(state: ViewState, zoom = state.crossSectionScale ?? 1): number {
+  const d = state.dimensions ?? {};
+  const shown = Array.isArray(state.displayDimensions) ? state.displayDimensions : ['x', 'y', 'z'];
+  const sides = shown.flatMap((k) => (d[k]?.[0] ? [d[k][0]] : []));
+  return sides.length && d.x?.[0] ? (zoom * Math.min(...sides)) / d.x[0] : zoom;
+}

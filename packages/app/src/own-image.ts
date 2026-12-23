@@ -1,11 +1,14 @@
 // A link or project file names an image and holds a view with layers (issues #247, #269). The two are stored side by side, so they can
 // disagree: the image that is named is the one that shows. Pure.
+import { zarrIdsOf } from '@hwseg/core';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
 const layersOf = (s: Obj): Obj[] => (Array.isArray(s.layers) ? s.layers.filter(isObj) : []);
-/** the part of a virtual volume's address after the page token: which volume, and with which voxel size */
+/** which image a source reads: the part of a virtual volume's address after the page token, or the Zarrs of the archive */
 const volume = (source: unknown): string | null => {
+  const zarrs = zarrIdsOf(source);
+  if (zarrs) return `zarr/${zarrs.join('+')}`;
   const url = typeof source === 'string' ? source : isObj(source) ? source.url : null;
   const m = typeof url === 'string' ? /^zarr:\/\/https?:\/\/[^?#]*\/virtual\/(?:[0-9a-f]{32}\/)?(vol\/[^/?#]+)\/?$/.exec(url) : null;
   return m ? m[1]! : null;
@@ -26,22 +29,31 @@ const sameAxes = (a: unknown, b: unknown): boolean =>
  */
 export function ownImage(ng: unknown, own: unknown): { state: Obj; say: string } {
   const state = isObj(ng) ? { ...ng } : {};
-  const base = layersOf(own as Obj).find((l) => l.type === 'image')!;
-  const want = volume(base.source);
+  // one layer, or one per channel (VolumeInfo.apart)
+  const base = layersOf(own as Obj).filter((l) => l.type === 'image');
+  const want = volume(base[0]!.source);
+  const left = new Set(base);
   let out = 0;
   state.layers = layersOf(state).flatMap((l) => {
     if (l.type !== 'image') return [l];
+    const b =
+      volume(l.source) === want ? ([...left].find((q) => q.name === l.name) ?? (base.length === 1 ? [...left][0] : undefined)) : undefined;
     // the name and the whole source are the page's own: a link gives only how the image is shown
-    if (volume(l.source) === want) return [{ ...l, name: base.name, source: base.source }];
-    out++;
+    if (b) {
+      left.delete(b);
+      const { localDimensions, localPosition } = b;
+      return [{ ...l, name: b.name, source: b.source, ...(localPosition ? { localDimensions, localPosition } : {}) }];
+    }
+    // a second layer of the same image is dropped without a word, as before
+    if (volume(l.source) !== want) out++;
     return [];
   });
+  // a channel that the link left out is there, but not shown
+  if (left.size && left.size < base.length) (state.layers as Obj[]).push(...[...left].map((b) => ({ ...b, visible: false })));
   if (state.dimensions !== undefined && !sameAxes(state.dimensions, (own as Obj).dimensions)) {
     for (const k of ['dimensions', 'displayDimensions', 'position', 'crossSectionScale', 'projectionScale']) delete state[k];
     if (!out) out = 1;
   }
-  const n = layersOf(state).filter((l) => l.type === 'image');
-  if (n.length > 1) state.layers = layersOf(state).filter((l) => l.type !== 'image' || l === n[0]);
   return {
     state,
     say: out ? 'The view in the link or file does not fit the image it names. The named image is shown.' : '',
