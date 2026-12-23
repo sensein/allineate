@@ -1,6 +1,6 @@
 // The project file in the page (issue #22): save this session as one file and load it back, with the button or by dropping
 // the file on the page. In the modes UI (packages/app/src/modes/ui.ts) these controls sit under the top bar's "Project" button,
-// and Annotate's "Save to project" presses "Save project". The format and every check of a file are
+// and Save beside it presses "Save project". The format and every check of a file are
 // packages/annotate/src/project.ts (built to project.js);
 // this module is the page glue. Loading never runs code: Python segmentation layers and the Python editor's code wait in the
 // review panel (demo/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
