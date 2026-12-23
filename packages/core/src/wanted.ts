@@ -70,13 +70,19 @@ export class Wanted {
       this.timer = undefined;
     };
   }
-  /** `run` reads a chunk whose voxels are `voxel` um wide; its signal fires when the chunk is put aside or given up. */
+  /**
+   * `run` reads a chunk whose voxels are `voxel` um wide; its signal fires when the chunk is put aside or given up. Only a chunk that a view
+   * needed since it was asked for is put aside: one that no view needed was asked for by somebody else, and is read.
+   */
   async read<T>(voxel: number, run: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    let needed = this.needs(voxel);
     for (;;) {
-      await this.back(voxel, signal);
+      if (needed) await this.back(voxel, signal);
       const stop = new AbortController();
       const off = this.watch(() => {
-        if (signal?.aborted || !this.needs(voxel)) stop.abort();
+        const now = this.needs(voxel);
+        if (signal?.aborted || (needed && !now)) stop.abort();
+        needed ||= now;
       });
       try {
         return await run(stop.signal);

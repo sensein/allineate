@@ -147,12 +147,29 @@ describe('chunks that no view needs', () => {
   });
   it('are asked again later after a long wait, without a message', async () => {
     const said = vi.fn();
-    const w = new Wanted(() => 1000, 5, 1);
-    const provider = { info: async () => slabInfoOf(), chunk: () => w.read(4, async () => new Uint16Array(1)) };
+    let px = 4;
+    const w = new Wanted(() => px, 5, 1);
+    const run = (signal: AbortSignal) =>
+      new Promise<Uint16Array>((_, no) => {
+        signal.addEventListener('abort', () => no(new Error('stopped')));
+        px = 1000;
+      });
+    const provider = { info: async () => slabInfoOf(), chunk: () => w.read(4, run) };
     const host = new VolumeHost({ provider: () => provider, claim: () => 3 }, { onError: said });
     const r = await host.serve({ which: 'slab', id: 'x', path: '0/0-1_0-1_0-1' });
     expect(r.status).toBe(503);
     expect(said).not.toHaveBeenCalled();
+  });
+  it('one that no view needed when it was asked for is read: somebody else asked for it', async () => {
+    const w = new Wanted(() => 1000, 60_000, 1);
+    let stopped = false;
+    const got = w.read(4, async (signal) => {
+      await new Promise((r) => setTimeout(r, 10));
+      stopped = signal.aborted;
+      return 'chunk';
+    });
+    expect(await got).toBe('chunk');
+    expect(stopped).toBe(false);
   });
   it('a failed read is a failure, and nothing is put aside when the size of a pixel is not known', async () => {
     const w = new Wanted(() => null, 5, 1);
