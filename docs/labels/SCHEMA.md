@@ -177,6 +177,11 @@ issue #8). Arrays in one document all share this shape.
 (issue #269). On these axes one unit is one pixel of the image, so every `_um` value counts pixels, not micrometers. Absent:
 all values are micrometers. A program that uses lengths or areas must look at it.
 
+`orientation` (optional, a list with one number for each z plane): the EXIF orientation that the file of the plane states, for an image
+from "Open data" that a camera marked as turned (issue #272). All places and arrays are of the **turned** image, upright as the page
+shows it. The pixels of the file are not: with 6 or 8, its rows are the columns of the turned image. To use labels with the file, turn
+the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that does. Absent: every plane is as stored.
+
 - When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
   pixels. The same happens when such a file is loaded on the image with another pixel size.
 - `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
