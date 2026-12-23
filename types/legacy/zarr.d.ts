@@ -63,6 +63,13 @@ interface EvenValues {
   correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
 }
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
+/** What Slab.joined asks of a StripJoin (packages/core/src/join.ts) */
+export interface StripPlaces {
+  shift(i: number, level: number, y: number): [number, number, number];
+  share(i: number, level: number, y: number): number;
+  gain(i: number, level: number, y: number, even: boolean): number;
+}
+
 export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
@@ -75,6 +82,8 @@ export class Slab implements VolumeLike {
   lacks: string[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
+  /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even() */
+  joined(join: StripPlaces): Slab;
   /** the box as 16-bit counts, what the viewer shows */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
   /** the seam correction, set only once every pair was estimated */

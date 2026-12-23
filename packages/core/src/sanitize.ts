@@ -9,7 +9,7 @@ import type { ImageSource, LayerSpec } from './layers.js';
 import { isFileShader, NG_SHADER } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import type { ViewState } from './view.js';
-import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
+import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
 import {
   ONNX_BACKENDS,
   PROGRAM_BACKENDS,
@@ -243,11 +243,11 @@ export function runSource(p: unknown): unknown {
 }
 
 /**
- * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~e]`: the former seam correction, or even
- * illumination, #236) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of
+ * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~e|~j]`: the former seam correction, even
+ * illumination, #236, or that with joined strips, #295) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of
  * them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
  */
-export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean; even: boolean } | null {
+export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): SlabId | null {
   const s = parseSlabId(id);
   if (!s || !s.ids.length || s.ids.length > RUN_LIMITS.slabIds) return null;
   return s.ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? s : null;
@@ -271,7 +271,7 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
     return false;
   }
   const ok0 = e.length;
-  for (const k of Object.keys(v)) if (!['ids', 'virtual', 'seams'].includes(k)) e.push(`${where}.${k}: unexpected`);
+  for (const k of Object.keys(v)) if (!['ids', 'virtual', 'seams', 'joined'].includes(k)) e.push(`${where}.${k}: unexpected`);
   if (!Array.isArray(v.ids) || !v.ids.length || v.ids.length > RUN_LIMITS.slabIds)
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
@@ -284,6 +284,8 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== 'boolean') e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== 'boolean') e.push(`${where}.seams: true or false required`);
+  if (v.joined !== undefined && (v.joined !== true || v.virtual !== true || v.seams !== false))
+    e.push(`${where}.joined: only true, for a stitched slab without the former seam correction`);
   return e.length === ok0;
 }
 
@@ -481,7 +483,7 @@ export interface SourceContext extends RunContext {
 export type SourceClass =
   | { kind: 'local'; url: string }
   | { kind: 'zarr'; id: string; url: string }
-  | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; url: string }
+  | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; joined?: true; url: string }
   | { kind: 'seg'; id: string; stamp: string | null; params: Obj; url: string }
   | { kind: 'file'; id: string; url: string }
   | { kind: 'host'; host: string; url: string; note?: string }
@@ -614,7 +616,7 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
     if (v[2] === 'slab') {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: 'slab', ids: s.ids, seams: s.seams, even: s.even, url: at('slab') };
+      return { kind: 'slab', ids: s.ids, seams: s.seams, even: s.even, ...(s.joined ? { joined: s.joined } : {}), url: at('slab') };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);

@@ -6,6 +6,7 @@ export * from './view.js';
 export * from './layers.js';
 export * from './fov.js';
 export * from './volumes.js';
+export * from './join.js';
 export * from './source.js';
 export * from './zarrface.js';
 export * from './collection.js';

@@ -66,7 +66,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, unreadable = () => null }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, unreadable = () => null }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
   const opt = { on: false, tool: 'freehand', task: 'regions', cls: 5, mode: 'add', fill: true, simplify: 0.5, smooth: 0, annotator: 'anonymous', label: null };   // simplify: in label voxels
@@ -169,8 +169,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const fail = (msg) => { failWhy = msg.replace(/^trace: /, ''); note(msg); return null; };
   async function addShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
     failWhy = '';
-    // which image the label was drawn on (#273), kept with the shape's parameters; a link's redrawn shapes keep what they say
-    const image = redraw ? null : imageOnScreen(), drawnOn = image ? { image } : {};
+    // which image the label was drawn on (#273) and where its strips lay (#295, docs/models/STRIPS.md), kept with the shape's parameters; a link's redrawn shapes keep what they say
+    const image = redraw ? null : imageOnScreen(), places = redraw ? null : placesOnScreen(), drawnOn = { ...(image ? { image } : {}), ...(places ? { places } : {}) };
     const g = await ensureGrid(), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
     const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
     if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`);

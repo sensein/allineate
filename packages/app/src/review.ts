@@ -320,6 +320,8 @@ export interface DataScope {
   /** a stitched slab (this site's virtual volume) rather than the zarr itself */
   virtual: boolean;
   seams: boolean;
+  /** the strips at corrected places (issue #295) */
+  joined?: true;
   level: number;
   /** [y0, y1, x0, x1] at that level, ends excluded */
   box: [number, number, number, number];
@@ -343,11 +345,21 @@ export function scopeOf(params: unknown): DataScope | null {
   if (!Array.isArray(box) || box.length !== 4 || !box.every(isIndex)) return null;
   const [y0, y1, x0, x1] = box as number[];
   if (y1! <= y0! || x1! <= x0!) return null;
-  const { ids, virtual, seams } = (src && typeof src === 'object' ? src : {}) as Record<string, unknown>;
+  const { ids, virtual, seams, joined } = (src && typeof src === 'object' ? src : {}) as Record<string, unknown>;
   if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) return null;
   // truthiness, as the page reads them when it opens the source
   const z: [number, number] = [zA, zB];
-  return { ids: [...(ids as string[])], virtual: !!virtual, seams: !!seams, level, box: [y0!, y1!, x0!, x1!], z, zl, umPerPx };
+  return {
+    ids: [...(ids as string[])],
+    virtual: !!virtual,
+    seams: !!seams,
+    ...(joined ? { joined: true as const } : {}),
+    level,
+    box: [y0!, y1!, x0!, x1!],
+    z,
+    zl,
+    umPerPx,
+  };
 }
 
 /**
@@ -360,6 +372,7 @@ export function scopeCovers(a: DataScope, b: DataScope): boolean {
     a.ids.every((id, i) => id === b.ids[i]) &&
     a.virtual === b.virtual &&
     a.seams === b.seams &&
+    !!a.joined === !!b.joined &&
     a.level === b.level &&
     a.box[0] <= b.box[0] &&
     b.box[1] <= a.box[1] &&
@@ -375,8 +388,9 @@ export function scopeCovers(a: DataScope, b: DataScope): boolean {
 /** The data scope in words, for the panel: source, level, planes and box (ends included), and the size in voxels. */
 export function describeScope(s: DataScope | null): string {
   if (!s) return 'Reads: a view that cannot be read as a data scope, so an approval covers this layer only';
+  const how = s.seams ? ' (seams on)' : s.joined ? ' (strips at corrected places)' : '';
   const src = s.virtual
-    ? `the stitched slab of ${s.ids.length === 1 ? 'strip' : 'strips'} ${s.ids.join(', ')}${s.seams ? ' (seams on)' : ''}`
+    ? `the stitched slab of ${s.ids.length === 1 ? 'strip' : 'strips'} ${s.ids.join(', ')}${how}`
     : s.ids.length > 1
       ? `the strips ${s.ids.join(', ')}`
       : `the volume ${s.ids[0]}`;
@@ -390,7 +404,9 @@ export function describeScope(s: DataScope | null): string {
 
 /** A canonical text for a data scope (null: the layer's own id stands for it). */
 const scopeText = (s: DataScope | null, id: string) =>
-  s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx]) : JSON.stringify(['layer', id]);
+  s
+    ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx, ...(s.joined ? ['joined'] : [])])
+    : JSON.stringify(['layer', id]);
 
 export interface ReviewLayer {
   /** the segmentation volume id (run parameters, code included; without the stamp) */

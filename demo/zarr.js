@@ -219,10 +219,57 @@ export class Slab {
     }
     this.seamOn = false;   // the former seam correction (setSeams), only for links that name it: the page offers even illumination now (#236)
     this.field = null;     // even illumination, see even()
+    this.join = null;      // corrected places of the strips, see joined()
   }
   // The same slab with even illumination (issue #236): `field` is an EvenField (illumination.js) that knows every strip. It shares
   // this slab's strips and their chunk cache. Values differ as Python's hwseg.illumination.apply says; no data stays no data.
   even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
+  // The same slab with its strips joined (issue #295): `join` is a StripJoin (packages/core/src/join.ts) made for it. Strips lie at corrected places, and
+  // where two overlap the sharper one is shown, with one brightness at the cut. Alone or with even(); it shares the strips and their chunk cache.
+  joined(join) { const z = Object.create(this); z.join = join; z.seamOn = false; return z; }
+  // Counts of a box of the joined slab, not rounded, 0 = no data. Each strip is read once, for the rows it is shown in, and its voxels
+  // are moved whole; two strips are mixed only in the few rows around a cut. Where the strip on screen has no data, the other fills in.
+  async _joined(level, z0, z1, y0, y1, x0, x1, signal) {
+    const J = this.join, w = x1 - x0, h = y1 - y0, d = z1 - z0, out = new Float32Array(d * h * w), n = this.members.length;
+    const share = Array.from({ length: n }, (_, i) => Float32Array.from({ length: h }, (_, y) => J.share(i, level, y0 + y)));
+    // strip i's values for the rows that `want` names, in one box of the strip, or null: rows [y in the box, shift, part of the strip]
+    const read = async (i, want) => {
+      const m = this.members[i], sh = m.levels[level].shape, rows = []; let b = null;
+      for (let y = 0; y < h; y++) {
+        if (!want(y)) continue;
+        const s = J.shift(i, level, y0 + y), r = y0 + y - s[1], a = [Math.max(0, z0 - s[0]), Math.min(sh[0], z1 - s[0]), r, r + 1, Math.max(0, x0 - s[2]), Math.min(sh[2], x1 - s[2])];
+        if (r < 0 || r >= sh[1] || a[1] <= a[0] || a[5] <= a[4]) continue;
+        rows.push([y, s, a]); b = b ? b.map((v, k) => (k % 2 ? Math.max(v, a[k]) : Math.min(v, a[k]))) : a;
+      }
+      if (!b) return null;
+      const raw = await m.counts(level, ...b, signal);
+      return { i, rows, b, v: this.field ? this.field.corrected(this.ids[i], m.levels[level].sp, b, raw) : raw };
+    };
+    // a strip's rows into the box: how(y) 0 as they are, 1 mixed (logs, by share), 2 only where there is no data yet
+    const place = (g, how) => {
+      const ny = g.b[3] - g.b[2], nx = g.b[5] - g.b[4], v = g.v;
+      for (const [y, s, a] of g.rows) {
+        const k = J.gain(g.i, level, y0 + y, !!this.field), kind = how(y), q = share[g.i][y], len = a[5] - a[4];
+        for (let z = a[0]; z < a[1]; z++) {
+          let src = ((z - g.b[0]) * ny + (a[2] - g.b[2])) * nx + (a[4] - g.b[4]), dst = ((z + s[0] - z0) * h + y) * w + (a[4] + s[2] - x0);
+          for (const e = src + len; src < e; src++, dst++) {
+            const c = v[src]; if (!(c > 0)) continue;
+            const m = c * k < 1 ? 1 : c * k;                                     // a voxel with data never reads as none
+            if (kind === 0) out[dst] = m; else if (kind === 1) { out[dst] += q * Math.log(m + 1); sum[dst] += q; } else if (out[dst] === 0) out[dst] = m;
+          }
+        }
+      }
+    };
+    const got = await Promise.all(this.members.map((_, i) => read(i, (y) => share[i][y] > 0)));
+    const mixed = Uint8Array.from({ length: h }, (_, y) => (share.some((s) => s[y] > 0 && s[y] < 1) ? 1 : 0)), any = mixed.includes(1), sum = any ? new Float32Array(out.length) : null;
+    for (const g of got) if (g) place(g, (y) => mixed[y]);
+    if (any) for (let y = 0; y < h; y++) if (mixed[y]) for (let z = 0; z < d; z++) for (let o = (z * h + y) * w, e = o + w; o < e; o++) if (sum[o] > 0) out[o] = Math.exp(out[o] / sum[o]) - 1;
+    // no data in the strip on screen, although another one covers the row
+    const holes = new Uint8Array(h);
+    for (let y = 0; y < h; y++) for (let z = 0; z < d && !holes[y]; z++) for (let o = (z * h + y) * w, e = o + w; o < e; o++) if (out[o] === 0) { holes[y] = 1; break; }
+    if (holes.includes(1)) for (const g of await Promise.all(this.members.map((_, i) => read(i, (y) => holes[y] && share[i][y] === 0)))) if (g) place(g, () => 2);
+    return out;
+  }
   async setSeams(on, signal) { if (on && !this.seam) await this._seams(signal); this.seamOn = !!on; }
   // Local seam correction: for each neighbouring pair (A above B) estimate the smooth log-intensity difference field
   // D(y, x) = log B - log A inside their overlap (z-averaged over tissue voxels, normalised Gaussian smoothing) at a coarse level.
@@ -272,6 +319,7 @@ export class Slab {
   // rows where strips overlap go through crop(), and so does a slab with the former seam correction.
   async counts(level, z0, z1, y0, y1, x0, x1, signal) {
     const L = this.levels[level], w = x1 - x0, h = y1 - y0, out = new Uint16Array((z1 - z0) * h * w), jobs = [];
+    if (this.join) { const v = await this._joined(level, z0, z1, y0, y1, x0, x1, signal); for (let i = 0; i < v.length; i++) { const c = v[i] + 0.5; out[i] = c > 65535 ? 65535 : c; } return out; }
     const spans = this.members.map((m, i) => [L.offs[i][1], L.offs[i][1] + m.levels[level].shape[1]]);
     const cuts = [...new Set([y0, y1, ...spans.flat().filter((y) => y > y0 && y < y1)])].sort((a, b) => a - b);
     for (let c = 0; c + 1 < cuts.length; c++) {
@@ -299,6 +347,7 @@ export class Slab {
   // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
   // darken the real data of the strip it overlaps; with even illumination the same (without either, the values are the viewer's, unchanged).
   async crop(level, z0, z1, y0, y1, x0, x1, valid, signal) {
+    if (this.join) { const v = await this._joined(level, z0, z1, y0, y1, x0, x1, signal); for (let i = 0; i < v.length; i++) { if (valid && v[i] > 0) valid[i] = 1; v[i] = Math.log(v[i] + 1); } return v; }
     const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n), skip0 = !!valid || !!this.field;
     const feather = Math.max(2, Math.round(780 / L.sp[1])), jobs = [];
     this.members.forEach((m, i) => {

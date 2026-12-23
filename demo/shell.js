@@ -66,7 +66,8 @@ function fillModels() {
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-const slabValues = () => ($('even').checked ? 'even' : false);                   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
+let statedPlaces = false;                                                       // the view was saved before the strips were shown at corrected places (#295): it keeps the old ones
+const slabValues = () => (!$('even').checked ? false : statedPlaces ? 'even' : 'joined');   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
 // The slab on screen, and the one place that names it: `at` (subject, stain, sample, acquisition, mode, strip) is set together with
 // the layers. Null while a slab is being opened or when it could not be: there is then no viewer page either, so models, Python,
 // tracing, links and project files have nothing to work on. The pickers say what was chosen last, not what is on screen.
@@ -205,7 +206,7 @@ async function openingPlane(src) {
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
   const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
-  nameNote = note;
+  nameNote = note; statedPlaces = !!ngOverride && /\/slab\/[0-9a-f+-]+~e/.test(JSON.stringify(ngOverride));
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
@@ -439,7 +440,7 @@ $('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checke
 $('fit').onclick = () => leave(pickers(), () => open());
 // ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
 // the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
-const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'For looking only: models and Python read the stored values.';
+const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'Even illumination is for looking only: models and Python read the stored values, at the same places.';
 const READING = 'reading…', EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
 let evenAgain = false;                                                          // the next look at the layers only asks again
 let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
@@ -463,10 +464,12 @@ async function updateEven(h) {
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
   if (fresh && on.length) $('even').checked = on.some((s) => s.even);            // the switch says what the layers show
+  if (on.some((s) => s.even)) statedPlaces = !on.some((s) => s.joined);          // switched off, it keeps what the view had
   updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
   if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
   evenAgain = false;
+  const at = await Promise.all(on.map((s) => h.places(s.ids).catch(() => ({ known: false, failed: true }))));
   const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, failed: true, reason: e.message.replace(/; try again$/, ''), warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
   const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, slabs = answers.map((s) => ({ ...s, stain: stain(s) })), no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
@@ -477,6 +480,7 @@ async function updateEven(h) {
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
   const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
+  $('joinnow').hidden = !(statedPlaces && at.some((a) => a.known)); const places = placesText(on, at, stain, statedPlaces); if (places) lines.push(places);
   if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
   evenSay(lines.join('\n'), slabs);
 }
@@ -501,6 +505,16 @@ async function updatePlaces(h) {
   }
   $('placenote').textContent = say.length ? `The archive states different positions for these stains; they may not line up: ${say.join(', ')}.` : ''; $('placenote').hidden = !say.length;
 }
+// what the note says about the places of the strips (#295, docs/models/STRIPS.md)
+function placesText(on, at, stain, old) {
+  const known = on.map((s, i) => ({ ...s, ...at[i] })).filter((s) => s.known), um = Math.round(Math.max(0, ...known.flatMap((s) => s.um)));
+  if (at.some((a) => a.failed) && on.some((s) => s.joined)) return 'The places of the strips could not be read; the page tries again when the view moves.';
+  if (!known.length) return '';
+  if (known.every((s) => !s.joined)) return $('even').checked && old ? `This view was saved with the strips where the archive states them, and it still shows them there, so that shapes stay on the tissue they were drawn on. Neighboring strips can be out of place by up to ${2 * um} µm.` : `Switched on, the page also shows the strips where they fit together, which moves tissue near their edges by up to ${um} µm. Shapes do not move.`;
+  const gaps = known.filter((s) => s.joined && s.unknown.length).map((s) => `${stain(s)} ${s.unknown.map((p) => p.join('–')).join(', ')}`);
+  return `The strips are shown where they fit together, and the sharper one where two overlap. Tissue near the edges of a strip lies up to ${um} µm from where the archive states it, and so do shapes drawn at the stated places.${gaps.length ? ` Not known, shown as stated: strips ${gaps.join('; ')}.` : ''}`;
+}
+$('joinnow').onclick = () => { const h = hook(); if (!(h && h.ready)) return; statedPlaces = false; $('even').checked = true; swapEven(h); };
 const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };
 let depthKey = '';
 async function updateDepth(h) {                                                  // how far the plane on screen is from the slab's middle, at the current x and y
