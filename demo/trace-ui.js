@@ -788,7 +788,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
-    unsaved, mark, saved(m) { saved = m; },
+    unsaved, mark, saved(m) { saved = m; heard(); },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
