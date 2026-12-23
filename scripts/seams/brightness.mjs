@@ -5,10 +5,13 @@ import fs from 'node:fs';
 import { Zarr } from '../../demo/zarr.js';
 import { EvenField } from '../../demo/illumination.js';
 const files = process.argv.slice(2), out = fs.createWriteStream(files.pop()), DEMO = new URL('../../demo/', import.meta.url), LEVEL = 2, F = 2 ** LEVEL;
-const { joins } = JSON.parse(fs.readFileSync(new URL('joins.json', DEMO))), images = new Map();
+const { slabs } = JSON.parse(fs.readFileSync(new URL('joins.json', DEMO))), images = new Map();
 for (const line of files.flatMap((f) => fs.readFileSync(f, 'utf8').trim().split('\n'))) {
-  const r = JSON.parse(line), key = [r.sub, r.ses, r.sample, r.stain].join('/'), s = joins[key]?.find((q) => q[0] === r.a && q[1] === r.b);
-  if (s && r.blocks.length) images.set(key, [...(images.get(key) || []), { ...r, d: r.o.map((v, i) => v + s[2 + i]), cut: s[5] }]);
+  const r = JSON.parse(line), slab = [r.sub, r.ses, r.sample].join('/'), key = slab + '/' + r.stain, t = slabs[slab]?.stains[r.stain];
+  const s = t?.seams.find((q) => q[0] === r.a && q[1] === r.b), at = (n) => t.strips.find((q) => q[0] === n);
+  if (!s || !r.blocks.length) continue;
+  const d = [r.sc[0], t.h, r.sc[2]].map((v, i) => (at(r.b)[i + 1] - at(r.a)[i + 1]) / v); // from one strip to the next, in voxels
+  images.set(key, [...(images.get(key) || []), { ...r, d, cut: s[2] }]);
 }
 const stats = (v) => { v.sort(); return [0.05, 0.25, 0.5, 0.75, 0.95, 0.99].map((p) => +Math.log(v[Math.floor(p * (v.length - 1))] + 1).toFixed(3)); };
 for (const [k, [key, seams]] of [...images].entries()) {

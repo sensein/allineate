@@ -35,10 +35,10 @@ const OFF: Vec3[] = [
   [52, -8, -56],
 ];
 const place = (st: Stain, i: number): Vec3 => [OFF[i]![0], i * STEP * 4 + 1024 - 256 * H[st] + OFF[i]![1], OFF[i]![2]];
-const knots = (): KnotRow[] => OFF.map((o, i) => [i * STEP * 4 + 1024, ...o, 0] as KnotRow);
+const knots = (): KnotRow[] => OFF.map((o, i) => [i * STEP * 4 + 1024, ...o] as KnotRow);
 const row = (st: Stain): StainRow => ({
   h: H[st],
-  strips: [0, 1, 2].map((i) => [i + 1, ...place(st, i), 0] as StainRow['strips'][number]),
+  strips: [0, 1, 2].map((i) => [i + 1, ...place(st, i)] as StainRow['strips'][number]),
   seams: [
     [1, 2, 482, 1, 0, 0],
     [2, 3, 488, 2, 0, 0],
@@ -47,7 +47,7 @@ const row = (st: Stain): StainRow => ({
 const table = (change: (e: JoinTable['slabs'][string]) => void = () => {}): JoinTable => {
   const e = { knots: knots(), stains: { NN: row('NN'), YO: row('YO') } };
   change(e);
-  return { v: 2, slabs: { 'S/t/1': e } };
+  return { v: 2, places: 't1', slabs: { 'S/t/1': e } };
 };
 const assetsOf = (st: Stain): JoinAsset[] =>
   [0, 1, 2].map((k) => ({ zarr: id(k), sub: 'S', session: 't', sample: '1', stain: st, chunk: k + 1 }));
@@ -82,7 +82,8 @@ async function slabOf(value: (strip: number, z: number, y: number, x: number) =>
   return s;
 }
 const joinFor = async (st: Stain, t = table()): Promise<StripJoin> => joinOf(await slabOf(imaged(st)), t, assetsOf(st))!;
-const far = (a: readonly number[], b: readonly number[], size: readonly number[]) => Math.max(...a.map((v, k) => Math.abs(v - b[k]!) / size[k]!));
+const far = (a: readonly number[], b: readonly number[], size: readonly number[]) =>
+  Math.max(...a.map((v, k) => Math.abs(v - b[k]!) / size[k]!));
 
 describe.each(['NN', 'YO'] as const)('three strips of one tissue: %s', (st) => {
   it('no value is interpolated: for models and Python, every voxel is the stored one of the strip on screen', async () => {
@@ -164,31 +165,30 @@ describe('two stains of one slab', () => {
 });
 
 describe('strips that can not be joined', () => {
-  it('a jump: both strips stay as stated up to it, and the seam is named', async () => {
-    const jump = 460 * 4 + 104;
-    const t = table((e) => {
-      e.knots = [
-        [1024, 0, 0, 0, jump],
-        [2864, 32, -16, 2000, 0],
-        [4704, 52, -8, 1976, 0],
-      ];
-      for (const s of Object.values(e.stains)) {
-        s.strips = s.strips.map((r) => (r[0] === 1 ? r : [r[0], r[1], r[2], r[3] + 2032, 0]));
-        s.seams[0] = [1, 2, 470, 0, 0, 0];
-      }
-    });
-    for (const st of ['NN', 'YO'] as const) {
-      const j = await joinFor(st, t);
-      expect(j.unknown).toEqual([[1, 2]]);
-      expect(j.seams[0]!.cut).toBeCloseTo(jump / 4, 6);
-      for (const [i, y] of [
-        [0, 480],
-        [1, 490],
-      ] as const)
-        expect([0, 2].map((a) => j.shift(i, 0, y)[a]! + 0)).toEqual([0, 0]);
-      expect(j.voxelAt([0, 480, 0]).strip).toBe(0);
-      expect(j.voxelAt([0, 490, 0]).strip).toBe(1);
-    }
+  it('a seam that could not be measured is named', async () => {
+    const j = await joinFor(
+      'NN',
+      table((e) => (e.stains.NN!.seams[0] = [1, 2, 482, 0, 0, 0])),
+    );
+    expect(j.unknown).toEqual([[1, 2]]);
+  });
+  it('a strip that the slab leaves out, as it is stated on top of another one, comes back where it belongs', async () => {
+    const s = await slabOf(imaged('NN'), [0, 1, 0.2]); // strip 3 is stated on strip 1
+    expect([s.ids, s.dropped]).toEqual([[id(0), id(1)], [id(2)]]);
+    expect(s.levels[0]!.shape[1]).toBe(STEP + 512);
+    const j = joinOf(s, table(), assetsOf('NN'))!;
+    const v = s.joined(j, true);
+    expect([v.ids, v.levels[0]!.shape[1]]).toEqual([[id(0), id(1), id(2)], ROWS]); // on the page the strips keep their stated steps
+    const p = j.voxelAt([30, 1300, 100]);
+    expect(p.chunk).toBe(3);
+    expect((await v.counts(0, 30, 31, 1300, 1301, 100, 101))[0]).toBe(tissue(j.trueOf(p.strip, p.voxel)!));
+    // without a place for it, it stays out
+    const none = joinOf(
+      s,
+      table((e) => e.stains.NN!.strips.pop()),
+      assetsOf('NN'),
+    )!;
+    expect(none.strips.length).toBe(2);
   });
   it('strips that the archive states in the wrong order are put in the right one', async () => {
     const s = await slabOf(imaged('NN'), [2, 1, 0]);
@@ -206,7 +206,7 @@ describe('strips that can not be joined', () => {
     const s = await slabOf((i, z) => (i === 1 && z < 32 ? 0 : 1000 + i));
     const j = joinOf(
       s,
-      table((e) => (e.stains.NN!.strips[2] = [3, 0, 0, 0, 1])),
+      table((e) => e.stains.NN!.strips.pop()),
       assetsOf('NN'),
     )!;
     expect([j.left, j.order.length]).toEqual([[3], 2]);
@@ -241,7 +241,11 @@ describe('what is on screen', () => {
   });
   it('where the strip on screen holds no data, the other one fills in, and only that part of it is read', async () => {
     const s = await slabOf((i, _z, y, x) => (i === 1 && y < 40 && x < 100 ? 0 : 500 + i));
-    const j = joinOf(s, table((e) => e.stains.NN!.seams.splice(0, 1, [1, 2, 465, 1, 0, 0])), assetsOf('NN'))!;
+    const j = joinOf(
+      s,
+      table((e) => e.stains.NN!.seams.splice(0, 1, [1, 2, 465, 1, 0, 0])),
+      assetsOf('NN'),
+    )!;
     const v = await s.joined(j).counts(0, 20, 21, STEP + 16, STEP + 48, 60, 220);
     expect(v[4 * 160 + 5]).toBe(500);
     expect(v[4 * 160 + 100]).toBe(501);
@@ -272,8 +276,14 @@ describe('the table', () => {
   const NAN = Number.NaN;
   it('a slab without an entry, or that this site does not list, has no join', async () => {
     const s = await slabOf(imaged('NN'));
-    expect(joinOf(s, { v: 2, slabs: {} }, assetsOf('NN'))).toBeNull();
-    expect(joinOf(s, table((e) => delete e.stains.NN), assetsOf('NN'))).toBeNull();
+    expect(joinOf(s, { v: 2, places: 't1', slabs: {} }, assetsOf('NN'))).toBeNull();
+    expect(
+      joinOf(
+        s,
+        table((e) => delete e.stains.NN),
+        assetsOf('NN'),
+      ),
+    ).toBeNull();
     expect(joinOf(s, table(), assetsOf('NN').slice(1))).toBeNull();
   });
   it.each([
@@ -287,10 +297,17 @@ describe('the table', () => {
     ['a brightness of e^9', (e) => (e.stains.NN!.seams[0]![4] = 9)],
   ] as [string, (e: JoinTable['slabs'][string]) => unknown][])('an entry with %s is refused', async (_n, change) => {
     const s = await slabOf(imaged('NN'));
-    expect(() => joinOf(s, table((e) => void change(e)), assetsOf('NN'))).toThrow(/^joins\.json: S\/t\/1 NN: /);
+    expect(() =>
+      joinOf(
+        s,
+        table((e) => void change(e)),
+        assetsOf('NN'),
+      ),
+    ).toThrow(/^joins\.json: S\/t\/1 NN: /);
   });
   it('another version, or no table at all, is refused', () => {
-    for (const t of [null, 7, [], {}, { v: 1, joins: {} }, { v: 2 }]) expect(() => checkJoins(t)).toThrow(/^joins\.json: /);
+    for (const t of [null, 7, [], {}, { v: 1, joins: {} }, { v: 2 }, { v: 2, slabs: {} }])
+      expect(() => checkJoins(t)).toThrow(/^joins\.json: /);
   });
   describe('reading it', () => {
     afterEach(() => vi.unstubAllGlobals());
@@ -320,14 +337,15 @@ describe('the table', () => {
 });
 
 describe('names', () => {
-  it('~j: with even illumination, at corrected places; older ids keep the stated ones', () => {
+  it('~j: with even illumination, at corrected places; ~e of older links is the same', () => {
     expect(slabVolumeId([id(0), id(1)], 'joined')).toBe(`${id(0)}+${id(1)}~j`);
     expect(parseSlabId(`${id(0)}~j`)).toEqual({ ids: [id(0)], seams: false, even: true, joined: true });
-    expect(parseSlabId(`${id(0)}~e`)).toEqual({ ids: [id(0)], seams: false, even: true });
+    expect(parseSlabId(`${id(0)}~e`)).toEqual({ ids: [id(0)], seams: false, even: true, joined: true });
     expect(checkSlabId(`${id(0)}~j`)).toMatchObject({ joined: true });
     const layer = (v: string) => [{ type: 'image', name: 'a', source: `precomputed://https://x.org/virtual/slab/${id(0)}+${id(1)}${v}` }];
     expect(imageSource(layer('~j'))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false, joined: true });
-    expect(imageSource(layer('~e'))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false });
+    expect(imageSource(layer('~e'))).toEqual(imageSource(layer('~j')));
+    expect(imageSource(layer(''))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false });
   });
 });
 
@@ -355,10 +373,42 @@ describe('demo/joins.json', () => {
           return { levels: [{ tr: r ? r.slice(1, 4) : [0, 0, 0], sp: [2.56, 3.625, 2.56], shape: [2048, 2048, 30000] }] };
         });
         const j = joinOf({ ids: rows.map((a) => a.zarr), members }, t, list)!;
-        expect(j.seams.every((q, i) => Number.isFinite(q.cut) && (!i || q.cut > j.seams[i - 1]!.cut)), `${k} ${st}`).toBe(true);
+        expect(
+          j.seams.every((q, i) => Number.isFinite(q.cut) && (!i || q.cut > j.seams[i - 1]!.cut)),
+          `${k} ${st}`,
+        ).toBe(true);
         n++;
       }
     }
     expect(n).toBeGreaterThan(300);
+  });
+});
+
+describe('Python (hwseg.places) and this module', () => {
+  // tests/test_strip_places.py checks the same numbers
+  const { slabs } = JSON.parse(fs.readFileSync(new URL('fixtures/strip-places.json', import.meta.url), 'utf8')) as {
+    slabs: {
+      slab: string;
+      stain: string;
+      entry: JoinTable['slabs'][string];
+      strips: Record<string, [Vec3, Vec3, Vec3]>;
+      points: { page: Vec3; chunk: number; voxel: Vec3; back: Vec3; stated: Vec3; um: Vec3 }[];
+    }[];
+  };
+  it.each(slabs)('$slab $stain', ({ slab, stain, entry, strips, points }) => {
+    const [sub, session, sample] = slab.split('/') as [string, string, string];
+    const rows = Object.entries(strips);
+    const j = joinOf(
+      { ids: rows.map(([c]) => c), members: rows.map(([, [tr, sp, shape]]) => ({ levels: [{ tr, sp, shape }] })) },
+      { v: 2, places: 't', slabs: { [slab]: entry } },
+      rows.map(([c]) => ({ zarr: c, sub, session, sample, stain, chunk: +c })),
+    )!;
+    for (const p of points) {
+      const v = j.voxelAt(p.page);
+      expect([v.chunk, v.voxel]).toEqual([p.chunk, p.voxel]);
+      expect(j.pageOf(v.strip, v.voxel)).toEqual(p.back);
+      j.statedOf(v.strip, v.voxel).forEach((q, k) => expect(q).toBeCloseTo(p.stated[k]!, 3));
+      j.trueOf(v.strip, v.voxel)!.forEach((q, k) => expect(q).toBeCloseTo(p.um[k]!, 3));
+    }
   });
 });

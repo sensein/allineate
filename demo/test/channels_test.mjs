@@ -451,7 +451,7 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   // the NN slab as the shell opens it (strip order, levels, where each strip starts in y), and whether even illumination is on
   const g = await P.page.evaluate(async (ids) => {
     const { Slab } = await import('./zarr.js'); const z = new Slab(ids); await z.init();
-    return { ids: z.ids, values: document.getElementById('even').checked ? 'even' : false,
+    return { ids: z.ids, values: document.getElementById('even').checked ? 'joined' : false,
       levels: z.levels.map((L, l) => ({ shape: L.shape, sp: L.sp, start2: L.offs[1][1], end1: L.offs[0][1] + z.members[0].levels[l].shape[1],
         start3: L.offs[2] ? L.offs[2][1] : L.shape[1] })) };
   }, nnRows);

@@ -50,20 +50,18 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
-// values: false = the stored counts, 'joined' = even illumination with the strips at corrected places (issue #295), 'even' = even
-// illumination at the stated places (issue #236; views saved before #295), true = the former seam correction (links made with it),
+// values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
 // 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values) {
   if (values === 'places') return getSlab(ids, false).then(async (z) => joinSlab(z, z, true));
   if (values === 'joined') return getSlab(ids, false).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
-  if (values === 'even') return getSlab(ids, false).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
   const key = slabKey(ids, values); let p = slabs.get(key);
   if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
-const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.even ? 'even' : a.seams }; };
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
@@ -80,7 +78,7 @@ function evenAnswer(z) {
 const joins = new Joins(new URL('./', import.meta.url).href, () => siteAssets()), joinsOf = new WeakMap(), joinViews = [new WeakMap(), new WeakMap()], joinKnown = new Map(), joinFailed = new Map();
 function joinOf(z) {
   let p = joinsOf.get(z);
-  if (!p) { p = joins.of(z).catch((e) => { joinFailed.set(z.asked, e.message); return null; }).then((j) => { joinKnown.set(z.asked, !!j); return j; }); joinsOf.set(z, p); }
+  if (!p) { p = joins.of(z).catch((e) => { joinFailed.set(z.asked, e.message); return null; }).then((j) => { joinKnown.set(z.asked, j ? `corrected ${j.version}` : 'stated'); return j; }); joinsOf.set(z, p); }
   return p;
 }
 async function joinSlab(z, base, own = false) { const j = await joinOf(z); if (!j) return base; const m = joinViews[+own]; let v = m.get(base); if (!v) m.set(base, v = base.joined(j, own)); return v; }
@@ -761,18 +759,18 @@ function imageOnScreen() {
   return imageRecord(on.map((s) => ({ ...s, ...(s.even ? evenKnown.get(slabKey(s.ids)) || { ok: false, retry: true } : { ok: false }) })));
 }
 window.__hwNg.imageOnScreen = imageOnScreen;
-// how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers left as stated, left: strips without a known
-// place, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
-window.__hwNg.places = async (ids) => { const z = await getSlab(ids, false), j = await joinOf(z); return j ? { known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, um: j.largest, stretch: j.stretch } : { known: false, strips: z.ids.length, failed: joinFailed.get(z.asked) || '' }; };
-// which places the slabs on screen use, for a label: 'corrected', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
+// how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers that could not be measured, left: strips without a known
+// place, back: strips that the stored slab leaves out, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
+window.__hwNg.places = async (ids) => { const z = await getSlab(ids, false), j = await joinOf(z); return j ? { known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, back: j.strips.slice(z.ids.length).map((s) => s.chunk), um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, strips: z.ids.length, failed: joinFailed.get(z.asked) || '' }; };
+// which places the slabs on screen use, for a label: 'corrected <version>', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
 function placesOnScreen() {
-  const all = new Set(core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''), s = v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined); return s ? [!s.joined ? 'stated' : joinKnown.has(slabKey(s.ids)) ? (joinKnown.get(slabKey(s.ids)) ? 'corrected' : 'stated') : null] : []; }));
+  const all = new Set(core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''), s = v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined); return s ? [!s.joined ? 'stated' : joinKnown.has(slabKey(s.ids)) ? joinKnown.get(slabKey(s.ids)) : null] : []; }));
   return !all.size || all.has(null) ? null : all.size > 1 ? 'mixed' : [...all][0];
 }
 window.__hwNg.placesOnScreen = placesOnScreen;
 // the places that the visible results and shapes were made with (#295)
 window.__hwNg.resultPlaces = () => {
-  const runs = core.layers().filter((l) => l.type === 'segmentation' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); if (!v || v.which !== 'seg') return []; try { const s = SegmentationStore.paramsOf(v.id).src; return s && s.virtual && !FILE_VOLUME_ID.test(s.ids[0]) ? [s.joined ? 'corrected' : 'stated'] : []; } catch (e) { return []; } });
+  const runs = core.layers().filter((l) => l.type === 'segmentation' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); if (!v || v.which !== 'seg') return []; try { const s = SegmentationStore.paramsOf(v.id).src; return s && s.virtual && !FILE_VOLUME_ID.test(s.ids[0]) ? [(s.joined && joinKnown.get(slabKey(s.ids))) || 'stated'] : []; } catch (e) { return []; } });
   return [...new Set([...runs, ...(traceApi ? traceApi.shapes().map((s) => s.params && s.params.places).filter(Boolean) : [])])].sort();
 };
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.

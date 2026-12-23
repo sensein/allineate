@@ -489,7 +489,7 @@ class VolumeRef:
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
     orientation: tuple[int, ...] = ()  # EXIF orientation of each z plane's file; places are of the turned image (issue #272)
     pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
-    places: str | None = None  # strips of a slab: "corrected", "stated" (as the archive puts them) or "mixed" (issue #295, hwseg.places)
+    places: str | None = None  # strips of a slab: "corrected 3.3" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, hwseg.places)
 
     def to_dict(self) -> dict:
         d = {"shape": list(self.shape), "voxel_size_um": list(self.voxel_size_um), "origin_um": list(self.origin_um),
@@ -1138,8 +1138,8 @@ def validate(d: Any) -> list[str]:
         px = vol.get("pixel_axes", [])
         if not isinstance(px, list) or not all(a in ("z", "y", "x") for a in px) or len(set(map(str, px))) != len(px):
             e.append("volume.pixel_axes: a list of distinct axes (z, y, x) required")
-        if vol.get("places") not in (None, "corrected", "stated", "mixed"):
-            e.append("volume.places: corrected, stated or mixed required")
+        if "places" in vol and not re.fullmatch(r"stated|mixed|corrected [\w.-]{1,20}", str(vol["places"])):
+            e.append("volume.places: stated, mixed, or corrected and the version of the places required")
         turn = vol.get("orientation", [])
         if not isinstance(turn, list) or not all(type(o) is int and 1 <= o <= 8 for o in turn):
             e.append("volume.orientation: a list of EXIF orientations (1 to 8) required")

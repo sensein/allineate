@@ -1,5 +1,5 @@
 // Even illumination of a whole slab (issues #236, #273): on for a new visit, stored for a link that does not say; the switch changes what Neuroglancer shows, in place, and back; a shared link
-// opens with it on, one saved before #295 at the places it was saved with; a link with the former seam option still opens; a slab without a correction says why and shows its stored
+// opens with it on and names the version of the strips' places; a link with the former seam option still opens; a slab without a correction says why and shows its stored
 // values; models and Python read the stored values. Needs the network (DANDI). Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -53,7 +53,7 @@ check('the state says even, and a run that it reads the stored values', (await p
 const draw = () => page.evaluate(async () => {
   const h = window.__shell.hook(), p = h.core.position(), n = h.core.dimensionNames(), at = (dx, dy) => p.map((v, i) => v + (n[i] === 'x' ? dx : n[i] === 'y' ? dy : 0));
   await h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', {}, { kind: 'line' }); return h.trace.shapes().at(-1).params.image; });
-const onEven = await draw(); check('... and the places of its strips', await page.evaluate(() => { const h = window.__shell.hook(); return h.placesOnScreen() === 'corrected' && h.trace.shapes().at(-1).params.places === 'corrected'; })); await page.focus('#even'); await page.keyboard.press('i'); await page.waitForFunction(() => document.getElementById('evenstate').textContent === 'stored', null, { timeout: 30000 }).catch(() => {});
+const onEven = await draw(); check('... and the places of its strips', await page.evaluate(() => { const h = window.__shell.hook(); return /^corrected \d+(\.\d+)+$/.test(h.placesOnScreen()) && h.trace.shapes().at(-1).params.places === h.placesOnScreen(); })); await page.focus('#even'); await page.keyboard.press('i'); await page.waitForFunction(() => document.getElementById('evenstate').textContent === 'stored', null, { timeout: 30000 }).catch(() => {});
 check('the I key switches', !(await page.isChecked('#even')) && (await urls(page)).every((u) => !u.endsWith('~j')));
 const onStored = await draw(), file = await page.evaluate(async () => JSON.parse(await window.__shell.hook().trace.exportJson()).annotations.map((a) => a.properties.params.image).sort());
 check('labels record the image they were drawn on', onEven === 'even' && onStored === 'stored' && file.join() === 'even,stored', `${onEven}, ${onStored}; file: ${file}`);
@@ -68,14 +68,15 @@ const p2 = await open(shared); await note(p2, 'models and Python');
 check('a shared link opens with it on, and shows the same values', (await p2.isChecked('#even')) && (await urls(p2)).some((u) => u.endsWith('~j')) && (await chunk(p2)).mean === even.mean, (await urls(p2)).join(' ').slice(-60));
 await p2.close();
 
-// a view saved before the strips were shown at corrected places (#295): it keeps the stated ones until the person asks for the others
-{ const before = JSON.stringify(JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s'))).replaceAll('~j"', '~e"'), po = await open(`${BASE}index.html#s=` + encodeURIComponent(before));
-  t = await note(po, 'saved with the strips where the archive states them'); const u = await urls(po), v = await view(po);
-  check('an older view keeps the places it was saved with, and the note says so', u.every((q) => q.endsWith('~e')) && /still shows them there/.test(t), t);
-  check('... and labels drawn on it say so', await po.evaluate(async () => { const h = window.__shell.hook(); return h.placesOnScreen(); }) === 'stated');
-  await setEven(po, false); await po.waitForTimeout(1500); await setEven(po, true); await po.waitForTimeout(1500); check('... also after the switch goes off and on', (await urls(po)).every((q) => q.endsWith('~e')));
-  await po.click('#evenstate'); await po.click('#joinnow'); t = await note(po, 'shown where they fit together');
-  check('"Use the corrected places" changes to them, and the view stays', (await urls(po)).every((q) => q.endsWith('~j')) && (await view(po)) === v && !(await po.isVisible('#joinnow')) && /up to \d+ µm from where the archive states it/.test(t), t); await po.close(); }
+// the places have a version (#295): it is in links and shapes, and a link made with another one says so
+{ const made = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')), version = made.ui.places; check('a link carries the version of the places', /^\d+(\.\d+)+$/.test(version || ''), version);
+  made.ui.places = '1.0'; const po = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(made))); t = await note(po, 'version 1.0');
+  check('a link made with another version of the places says so', t.includes(`made with version 1.0 of the corrected places, the page now has version ${version}`), t); await po.close(); }
+// without a usable table: the stated places, and the note says why
+for (const [name, body] of [['is missing', null], ['holds a number that is none', '{"v":2,"places":"9.9","slabs":{"a/b/c":{"knots":[[0,0,0,"x"]],"stains":{}}}}']]) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), po = await ctx.newPage(); await ctx.route(/\/joins\.json/, (r) => r.fulfill(body ? { status: 200, contentType: 'application/json', body } : { status: 404, body: '' }));
+  await po.goto(link({ ...SLAB, mode: 'slab', even: true })); t = await note(po, 'could not be used'); await po.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 120000 }); const c = await chunk(po);
+  check(`the table of the places ${name}: the picture is there, at the stated places, and the note says so`, c.status === 200 && c.mean > 0 && /where the archive states them/.test(t) && await po.evaluate(() => window.__shell.hook().placesOnScreen()) === 'stated', JSON.stringify(c) + ' ' + t); await ctx.close(); }
 // a link made before: ui.seams, and the ~s volume in the Neuroglancer state
 const old = JSON.parse(new URLSearchParams(new URL(shared).hash.slice(1)).get('s')); delete old.ui.even; old.ui.seams = true;
 const p3 = await open(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify(old).replaceAll('~j"', '~s"')));
