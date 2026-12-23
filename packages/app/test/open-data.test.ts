@@ -382,6 +382,11 @@ describe('OME-Zarr of the archive', () => {
     });
     expect(digest).toBe(`dandi-zarr:${sum}`);
   });
+  it('without a checksum it is not opened: nobody could tell later whether it changed', async () => {
+    const odd: Get = async (url) =>
+      url.includes('/info/') ? { ...zarr, metadata: { digest: { 'dandi:dandi-zarr-checksum': 'x' } } } : get(url);
+    await expect(assetOf(id('a'), odd)).rejects.toThrow(/no checksum/);
+  });
   it('is found by its address in the storage', async () => {
     expect((await openTarget({ zarr: id('b') }, get)).item).toMatchObject({ id: id('a'), path: zarr.path });
   });

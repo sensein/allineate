@@ -1691,8 +1691,10 @@ function fileNgState(v, url, panel, windows = null) {
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
-  const step = Math.min(...v.voxel.slice(v.shape === "volume" ? 0 : 1).map((u) => u ?? 1));
-  const extent = v.size.map((s, a) => s * (v.voxel[a] ?? 1) / step);
+  const side = v.voxel.map((u) => dim(u)[0]);
+  const step = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
+  const extent = v.size.map((s, a) => s * side[a] / step);
+  const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const controls = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
@@ -1710,7 +1712,7 @@ function fileNgState(v, url, panel, windows = null) {
     // Neuroglancer's zoom counts the smallest voxel side on display
     crossSectionScale: Math.max(extent[2] / Math.max(panel.width, 300), extent[1] / Math.max(panel.height, 300)) * 1.05,
     // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
-    ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...extent) * 1.3 } : {},
+    ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {},
     layout: "xy",
     showDefaultAnnotations: false,
     layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
@@ -1723,7 +1725,7 @@ function fileNgState(v, url, panel, windows = null) {
       ...i ? { blend: "additive" } : {},
       shader: APART_SHADER,
       shaderControls: {
-        ...v.rgb ? { value: { range: [0, v.dtype === "uint16" ? 65535 : 255] } } : windows ? { value: range(i) } : {},
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
         color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
       }
     })) : [

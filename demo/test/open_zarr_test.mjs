@@ -35,6 +35,9 @@ const S = [
   ['sub-A_sample-j2_BF.ome.zarr', fixture('end')],
   ['planar_BF.ome.zarr', new Map([['.zgroup', Buffer.from('{"zarr_format":2}')], ['.zattrs', Buffer.from('{"bioformats2raw.layout":3}')], ...[...makeZarr({ v: 2, axes: [{ name: 't', type: 'time' }, C, ...['z', 'y', 'x'].map((name) => ({ name, type: 'space' }))], shape: [1, 4, 1, 480, 640], chunk: [1, 1, 1, 200, 200], scale: [1, 1, 1, 1, 1], halve: [false, false, false, true, true], levels: 3, value: ([, c, , y, x]) => (c < 3 ? slide(0)([c, y, x]) : 255), omero: { channels: ['FF0000', '00FF00', '0000FF', 'FF0000'].map((color, i) => ({ label: `Channel${i}`, color, active: i < 3 })) } })].map(([k, b]) => [`0/${k}`, b])])],
   ['two_SPIM.ome.zarr', { axes: [C, um('z'), um('y'), um('x')], shape: [2, 8, 64, 64], chunk: [1, 8, 32, 32], dtype: 'uint16', scale: [1, 1, 1, 1], value: ([c, , y, x]) => (c ? 1000 + 10 * x : 10 + y + x), omero: { channels: [{ label: 'nuclei', color: '00FFFF' }, { label: 'vessels', color: 'FF00FF' }] } }],
+  ['stains_FLUO.ome.zarr', { axes: [C, um('y'), um('x')], shape: [3, 64, 64], chunk: [1, 32, 32], dtype: 'uint16', scale: [1, 1, 1], value: ([c, , x]) => 100 + 200 * c + x, omero: { channels: ['FF0000', '00FF00', '0000FF'].map((color, i) => ({ label: `stain ${i + 1}`, color })) } }],
+  ['fine_BF.ome.zarr', { axes: [um('y'), um('x')], shape: [400, 400], chunk: [8, 8], scale: [1, 1], value: ([y, x]) => (x + y) % 250 }],
+  ['finest_BF.ome.zarr', { axes: [um('y'), um('x')], shape: [160, 160], chunk: [1, 1], scale: [1, 1], gzip: false, value: ([y, x]) => (x + y) % 250 }],
   ['no_size.ome.zarr', { ...small, axes: ['z', 'y', 'x'].map((name) => ({ name, type: 'space' })), scale: [1, 1, 1] }],
   ['bad_type.ome.zarr', { ...small, dtype: 'float64' }],
   ['bad_codec.ome.zarr', { ...small, codecName: 'packbits' }],
@@ -45,7 +48,7 @@ const S = [
 for (const [i, name, bytes] of [[1, 'large.tif', 97e6], [2, 'huge.tif', 1.2e9]]) S.push({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `sub-A/micr/${name}`, size: bytes, modified: '2026-01-02T00:00:00Z' });
 const stores = new Map(S.filter((f) => f.zarr).map((f) => [f.zarr, f.store])), find = (name) => S.find((f) => f.path.includes(name)), row = ({ store, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-let slow = '';   // an asset that the archive describes only after 6 seconds
+let slow = '', answered = 0;   // an asset that the archive describes only after 2 seconds (it is asked for twice), and how often it did
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
   await stubDandiApi(ctx, async (r) => {
@@ -53,7 +56,7 @@ async function archive(ctx) {
     if (p === '/dandisets/000001/') return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
     if (p === '/dandisets/000001/versions/0.1.2/') return json(r, { name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
     if (a && a[1] === 'zarr') { const f = S.find((q) => q.zarr === a[2]); return f ? json(r, { name: f.path, dandiset: '000001' }) : json(r, {}, 404); }
-    if (a) { if (a[2] === slow) await sleep(6000); const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
+    if (a) { if (a[2] === slow) { await sleep(2000); answered++; } const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
     if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'), in_ = S.filter((f) => f.path.slice(0, f.path.lastIndexOf('/') + 1) === at); return json(r, { count: in_.length, next: null, results: in_.map((f) => ({ path: f.path, aggregate_size: f.size, asset: { asset_id: f.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${f.zarr}/` } })) }); }
     if (!p.startsWith('/dandisets/000001/')) return json(r, { count: 0, next: null, results: [] });
     const hit = S.filter((f) => (want ? f.path === want : f.path.endsWith((glob || '').replace(/^.*\*/, '')))); return json(r, { count: hit.length, next: null, results: hit.map(row) });
@@ -100,7 +103,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /17 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /20 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -122,7 +125,9 @@ const range = await A.evaluate(() => window.__shell.hook().viewState().layers.fi
 check('the brightness comes from the data in the middle, without the empty edge', range[0] > 3000 && range[0] <= all[all.length / 10 | 0] && range[1] >= all[all.length * 0.9 | 0] && range[1] < 12500, JSON.stringify([range, all[0], all[all.length - 1]]));
 const gray = (v) => { const g = Math.max(0, Math.min(255, (255 * (v - range[0])) / (range[1] - range[0]))); return [g, g, g]; };
 for (const q of [[60, 50, 30], [200, 150, 45]]) { const c = await seen(A, ...q, 0.2); check(`the gray on screen at voxel ${q}`, near(c, gray(brain([q[2], q[1], q[0]])), 7), JSON.stringify([c, gray(brain([q[2], q[1], q[0]]))])); }
-await frame(A).evaluate(() => window.viewer.layout.restoreState('4panel')); await sleep(2500); check('three planes and 3-D', await frame(A).evaluate(() => [...window.viewer.display.panels].filter((q) => q.sliceView).length === 3 && [...window.viewer.display.panels].length >= 4)); await shot(A, 'four'); await frame(A).evaluate(() => window.viewer.layout.restoreState('xy')); await sleep(1000);
+await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('"all" gives three planes and 3-D', await frame(A).evaluate(() => [...window.viewer.display.panels].filter((q) => q.sliceView).length === 3 && [...window.viewer.display.panels].length >= 4)); await shot(A, 'four'); await A.selectOption('#hw-plane', 'xz'); await sleep(1000);
+{ const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())); await up(B, 'block_XPCT'); await sleep(1500); check('a link made in the xz plane opens in it', (await B.evaluate(() => [window.__shell.hook().viewState().layout, document.getElementById('hw-plane').value].join())) === 'xz,xz', await B.evaluate(() => JSON.stringify(window.__shell.hook().viewState().layout))); await B.context().close(); }
+await A.selectOption('#hw-plane', 'xy'); await sleep(1000);
 check('the page says that no model applies, and Python neither', /None of the models applies to this image/.test(await A.textContent('#modelnote')) && /cannot read this image/.test(await A.textContent('#pyreads')) && await A.evaluate(() => [...document.getElementById('model').options].every((o) => o.disabled || !o.value)) && /none applies/.test(await A.textContent('#info')), await A.textContent('#modelnote'));
 
 // ---- an outline drawn with the mouse, exported in the image's own voxels
@@ -147,7 +152,7 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 17 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 20 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };
@@ -164,9 +169,11 @@ await A.evaluate(() => window.__shell.hook().trace.clear());
 // slides whose channels are stored apart, as most programs write them: a fourth channel, the opacity, is left out
 await openOne(A, 'planar_BF'); await size(A, '0.5'); U = await up(A, 'planar'); I = await info(A); check('a color slide with its channels apart', U.wait && !U.fail && I.rgb && I.size.join() === '1,480,640' && I.voxel[2] === 0.5 && /can hold several images/.test(I.notes.join()), JSON.stringify([U, I])); for (const [x, y] of [[100, 100], [500, 420]]) check(`its color at pixel ${x}, ${y}`, ...(await color(A, x, y, 0, at(slide(0), x, y)))); await shot(A, 'planar');
 await A.click('#plane-size'); await A.fill('#od-px', '2'); await A.click('#od-ok'); await sleep(3000); check('a corrected pixel size keeps the image in its place', ...(await color(A, 500, 420, 0, at(slide(0), 500, 420))));
-{ const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), u = await up(B, 'planar'); check('its link keeps the size and the color', u.wait && !u.fail && (await info(B)).voxel[2] === 2, JSON.stringify(u)); check('   on screen', ...(await color(B, 100, 100, 0, at(slide(0), 100, 100)))); await B.context().close(); }
+{ const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), u = await up(B, 'planar'); check('its link says that its pixel size is not that of the file, only when the file has one', (await B.isHidden('#imagenote'))); check('its link keeps the size and the color', u.wait && !u.fail && (await info(B)).voxel[2] === 2, JSON.stringify(u)); check('   on screen', ...(await color(B, 100, 100, 0, at(slide(0), 100, 100)))); await B.context().close(); }
 // two channels that are not a color image
 await openOne(A, 'two_SPIM'); U = await up(A, 'two_SPIM'); I = await info(A); const two = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls)); check('two channels, each with its brightness', U.wait && !U.fail && !I.rgb && two.length === 2 && two[0].value.range[1] < 200 && two[1].value.range[0] > 900, JSON.stringify([U, two]));
+// 16-bit stains in red, green and blue are no color photo
+await openOne(A, 'stains_FLUO'); U = await up(A, 'stains_FLUO'); const lit = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls.value.range)); check('three 16-bit stains have a brightness each', U.wait && !U.fail && lit.length === 3 && lit.every((r, c) => r[0] >= 100 + 200 * c && r[1] <= 164 + 200 * c), JSON.stringify([U, lit])); { const c = await seen(A, 60, 30); check('   and are on screen, not black', c.every((v) => v > 180), c.join()); }
 // JPEG XL
 await openOne(A, 'j1_BF', 'j2_BF'); await size(A); U = await up(A, 'j1_'); check('slides in JPEG XL', U.wait && !U.fail, JSON.stringify(U)); for (const [x, y, z] of [[20, 40, 0], [120, 70, 1]]) { await go(A, z); check(`   their color at ${x}, ${y}`, ...(await color(A, x, y, z, [(3 * x + y) & 255, (5 * y) & 255, x ^ y]))); }
 
@@ -174,15 +181,21 @@ await openOne(A, 'j1_BF', 'j2_BF'); await size(A); U = await up(A, 'j1_'); check
 const asset = (name) => ({ asset: find(name).asset_id, dandiset: '000001', version: '0.1.2' }), open = (p, names, facts) => p.evaluate(([a, f]) => { window.__shell.dataPanel().then((d) => d.openAssets(a, f)); }, [names.map(asset), facts]);
 { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await B.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 60000 }).catch(() => {});   // the slab of the start is not in this archive
   await open(B, ['two_SPIM'], [{ contrast: 'made up' }]); let u = await up(B, 'two_SPIM'); check('an image opens by its asset, without the dialog and with what is known about it', u.wait && !u.fail && await B.evaluate(() => !document.getElementById('opendata').open && window.__shell.current.image.planes[0].contrast === 'made up'), JSON.stringify(u));
-  slow = find('old_SPIM').asset_id; await open(B, ['old_SPIM']); await sleep(1000); await open(B, ['block_XPCT']); u = await up(B, 'block_XPCT'); await sleep(8000); check('an image that answers late does not replace a newer one', u.wait && /block/.test(await B.evaluate(() => window.__shell.current.image.name)), await B.evaluate(() => window.__shell.current.image.name));
-  await open(B, ['old_SPIM']); await sleep(1000); await B.evaluate(() => { const s = document.getElementById('sample'); s.value = [...s.options].find((q) => q.value !== s.value).value; s.dispatchEvent(new Event('change')); }); await sleep(9000); check('nor a slab that was chosen meanwhile', await B.evaluate(() => !(window.__shell.current && window.__shell.current.image) && !document.getElementById('opendata').open));
-  await open(B, ['old_SPIM']); await sleep(1000); await B.setInputFiles('#proj-load', FILE); u = await up(B, 'block_XPCT'); await sleep(7000); check('nor a project', /block/.test(await B.evaluate(() => window.__shell.current?.image?.name || '')), JSON.stringify(u)); slow = '';
+  slow = find('old_SPIM').asset_id;
+  /** opens the slow image, and something else a second later; the slow one has had all the time it needs when this returns */
+  const late = async (other) => { answered = 0; await open(B, ['old_SPIM']); await sleep(1000); await other(); for (let i = 0; i < 40 && !answered; i++) await sleep(250); await sleep(6000); return B.evaluate(() => (window.__shell.current && window.__shell.current.image && window.__shell.current.image.name) || ''); };
+  { const n = await late(async () => {}); check('the slow image opens when nothing else is opened', /old_SPIM/.test(n) && answered === 2, JSON.stringify([n, answered])); }
+  { const n = await late(() => open(B, ['block_XPCT'])); check('an image that answers late does not replace a newer one', /block/.test(n), n); }
+  { const n = await late(() => B.evaluate(() => { const q = document.getElementById('sample'); q.value = [...q.options].find((k) => k.value !== q.value).value; q.dispatchEvent(new Event('change')); })); check('nor a slab that was chosen meanwhile', !n && !(await B.evaluate(() => document.getElementById('opendata').open)), n); }
+  { const n = await late(() => B.setInputFiles('#proj-load', FILE)); check('nor a project', /block/.test(n), n); } slow = '';
   await B.evaluate(() => window.__shell.hook().trace.clear()); await open(B, ['large.tif']); check('a large whole file asks in the dialog first', await B.waitForSelector('#od-cost', { state: 'visible', timeout: 20000 }).then(() => true, () => false)); await B.context().close(); }
 
 // ---- what is missing or cannot be read is said
 await openOne(A, 'no_size'); check('without units the page asks for the pixel size', (await A.inputValue('#od-px')) === '' && (await A.textContent('#od-ok')) === 'Open in pixels'); await size(A); U = await up(A, 'no_size'); I = await info(A); check('and opens in pixels', U.wait && !U.fail && I.voxel.every((v) => v === null), JSON.stringify([U, I.voxel]));
 for (const [name, want] of [['bad_type', /stored as float64/], ['bad_codec', /compressed with "packbits", which this page cannot read/], ['bad_plain', /a plain Zarr array/]]) { await openOne(A, name); check(`${name}: ${want.source}`, want.test(await say(A)), await say(A)); }
 await openOne(A, 's1_stain-Nissl', 'block_XPCT'); check('a volume does not go into a stack', /is a volume of 61 planes\. A stack is made of single planes/.test(await say(A)), await say(A));
+await openOne(A, 'finest_BF'); check('parts of one pixel: refused, with the reason', /25,600 requests/.test(await say(A)), await say(A));
+await lookUp(A, '000001'); await A.click('#od-rows li:has-text("fine_BF") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); check('small parts and no small version: the page asks first', /can need 2,500 requests/.test(await A.textContent('#od-cost')) && (await A.textContent('#od-load')) === 'Open anyway', await A.textContent('#od-cost')); await A.click('#od-load'); U = await up(A, 'fine_BF'); check('   and opens it then', U.wait && !U.fail, JSON.stringify(U));
 await openOne(A, 'huge.tif'); check('a file that is too large to load whole is refused, with the reason', /huge\.tif is 1\.2 GB\. .* loaded as a whole, and more than 500 MB is too much for a normal laptop/.test(await say(A)), await say(A));
 await lookUp(A, '000001'); await A.click('#od-rows li:has-text("large.tif") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); check('a large file says what it costs before it is loaded', (await A.textContent('#od-cost')) === 'This file is 97 MB and is loaded as a whole. OME-Zarr loads only what is on the screen.', await A.textContent('#od-cost')); await shot(A, 'cost'); await A.click('#od-back'); check('and nothing is loaded after "Back"', await A.isVisible('#od-list') && await A.isVisible('#od-form'));
 await openOne(A, 'bad_data'); U = await up(A, 'bad_data'); check('damaged data are named', /cannot be read: its data could not be decoded/.test(U.fail), JSON.stringify(U)); await shot(A, 'damaged');

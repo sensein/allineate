@@ -90,7 +90,8 @@ strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 JPEG file is loaded as a whole: from 20 MB on, the page says how large it is before it loads it, and it does not open files above
 500 MB.
 
-- **Volumes**, such as HiP-CT and MRI, open in the middle plane. Choose another plane or all three with 3-D at the lower left.
+- **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
+  **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
 - The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point

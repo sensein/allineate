@@ -85,7 +85,10 @@ function refuseTooLarge(files: readonly FileRef[]): void {
 }
 type Item = CollectionItem & { size?: number };
 /** an opened image, as the dialog uses it */
-type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'>;
+type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
+  /** what looking at it costs, in words, when that is much */
+  cost?: string;
+};
 
 /** The answers of the panel about an image. */
 export interface Said {
@@ -110,7 +113,7 @@ export function installOpenData(o: OpenDataOptions) {
     if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot stand in one stack: open them apart');
     const z = await openOmeZarrs(files, zarrJson);
-    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {} };
+    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost };
   }
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
@@ -742,6 +745,8 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost) tell('Loading…');
       const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
       if (late()) return im.close();
+      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      if (late()) return;
       const { voxel: v } = im.info;
       // the file itself first, then its side file
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]] as VolumeInfo['voxel'];
@@ -815,10 +820,10 @@ export function installOpenData(o: OpenDataOptions) {
     a?.(null);
   }
   /** says what the images cost to load; true: go on */
-  function agreed(cost: string): Promise<boolean> {
+  function agreed(cost: string, go = 'Load'): Promise<boolean> {
     return new Promise((res) => {
       tell('');
-      const ok = h('button', { type: 'button', id: 'od-load', className: 'od-primary' }, 'Load');
+      const ok = h('button', { type: 'button', id: 'od-load', className: 'od-primary' }, go);
       ok.onclick = () => {
         answered = null;
         leaveAbout();
@@ -1002,7 +1007,13 @@ export function installOpenData(o: OpenDataOptions) {
     const other = n
       ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`
       : '';
-    const text = [note, other].filter(Boolean).join(' ');
+    // a corrected pixel size is part of a link; when the file states another one, the person hears of both
+    const [was, now] = [im.info.voxel[2], info.voxel[2]];
+    const sized =
+      was !== null && now !== null && Math.abs(was - now) > 1e-6 * was
+        ? `The ${local ? 'project' : 'link or'} file gives ${+now.toPrecision(4)} \u00b5m per pixel; the image itself says ${+was.toPrecision(4)} \u00b5m.`
+        : '';
+    const text = [note, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,

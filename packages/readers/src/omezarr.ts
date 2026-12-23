@@ -190,11 +190,52 @@ function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
   return { shape, chunk: parts, dtype };
 }
 
+/**
+ * What a view of the image costs, counted for the plane it opens in: the parts that Neuroglancer asks for (each is a request) and their bytes
+ * once they are unpacked. The largest of: all of the coarsest level, which is on screen when one zooms out, and a screenful of any level.
+ */
+export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2000, bytes: 1.2e9 }, refuse: { parts: 20000, bytes: 6e9 } } as const;
+export interface ViewCost {
+  parts: number;
+  bytes: number;
+}
+const WIDTH: Partial<Record<DataType, number>> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
+export function viewCost(
+  levels: readonly { shape: readonly number[]; chunk: readonly number[] }[],
+  axes: readonly ZarrAxis[],
+  channels: number,
+  dtype: DataType,
+): ViewCost {
+  const [x, y, c] = (['x', 'y', 'c'] as const).map((a) => axes.indexOf(a)) as [number, number, number];
+  const one = (L: (typeof levels)[number], w: number, h: number): ViewCost => {
+    const parts =
+      Math.ceil(Math.min(L.shape[x]!, w) / L.chunk[x]!) *
+      Math.ceil(Math.min(L.shape[y]!, h) / L.chunk[y]!) *
+      (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]!));
+    return { parts, bytes: parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4) };
+  };
+  const [w, h] = VIEW_COST.screen;
+  const all = [...levels.map((L) => one(L, w, h)), one(levels[levels.length - 1]!, Infinity, Infinity)];
+  return { parts: Math.max(...all.map((q) => q.parts)), bytes: Math.max(...all.map((q) => q.bytes)) };
+}
+const gb = (n: number) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+/** the cost in words; empty when it is small */
+export function costOfView({ parts, bytes }: ViewCost): string {
+  const { ask } = VIEW_COST;
+  if (parts > ask.parts)
+    return `This file is stored in very small parts, or has no small version of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+  return bytes > ask.bytes
+    ? `One view of this file can need ${gb(bytes)} of memory, because it has no small version of the image or is stored in large parts. It opens slowly.`
+    : '';
+}
+
 const COLOR = ['ff0000', '00ff00', '0000ff'];
 type One = Pick<VolumeInfo, 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | 'voxel' | 'notes'> & {
   part: ZarrPart;
   apart: boolean;
   window: ([number, number] | null)[];
+  cost: ViewCost;
 };
 
 /** One OME-Zarr, from its metadata. */
@@ -301,8 +342,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     });
     return { shape: a.shape, factor, t: col(a.m, n) };
   });
-  // how far a coarser level stands from its place, in its own pixels. Many writers leave its offset of half a pixel out: that is less than
-  // half a pixel on screen when it shows
+  // how far a coarser level stands from its place, in its own pixels. Many writers leave its offset of half a pixel out
   const off = straight
     ? Math.max(
         ...levels.flatMap((L) =>
@@ -325,6 +365,11 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a]! - out[0]!.shape[a]!) > 2.5 * L.factor[a]!)))
     notes.push('The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.');
   else if (off > 0.6) notes.push('The file puts its coarser levels beside the finest one: check outlines at full zoom.');
+  else if (off > 0.2)
+    notes.push(
+      'The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a ' +
+        'pixel of that zoom: check it at full zoom.',
+    );
   const voxel = zyx.map((d) => (d < 0 || axes[d]!.um === null ? null : +(size0[d]! * axes[d]!.um!).toPrecision(12))) as VolumeInfo['voxel'];
   if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad('the size of its pixels is not possible');
 
@@ -332,12 +377,25 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   const omero = list(obj(ome.omero).channels).map(obj);
   const nc = c < 0 ? 1 : top.shape[c]!;
   const colors = omero.map((q) => text(q.color, 6).toLowerCase());
-  const red = omero.length ? COLOR.every((k, i) => colors[i] === k) : top.dtype === 'uint8';
+  // only 8 bit is a color photo: 16-bit channels in red, green and blue are stains, each with its own brightness
+  const red = top.dtype === 'uint8' && (!omero.length || COLOR.every((k, i) => colors[i] === k));
   // a fourth channel that the file itself hides is the opacity of a color image
   const rgb = red && (nc === 3 || (nc === 4 && (!omero.length || omero[3]?.active === false)));
   const shown = rgb ? 3 : Math.min(nc, READ_LIMITS.channels);
   const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
+  const kinds = axes.map((a) => a.kind);
+  const cost = viewCost(arrays, kinds, shown, top.dtype);
+  if (cost.parts > VIEW_COST.refuse.parts)
+    return bad(
+      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has no small version of the image. ` +
+        'That is too much for this page',
+    );
+  if (cost.bytes > VIEW_COST.refuse.bytes)
+    return bad(
+      `one view of it would need ${gb(cost.bytes)} of memory, because it has no small version of the image or is stored in very large parts. ` +
+        'That is too much for this page',
+    );
   axes.forEach((a, j) => {
     if (a.kind === 'rest' && top.shape[j]! > 1) notes.push(`Only the first of its ${top.shape[j]} values of "${a.name}" is shown.`);
   });
@@ -356,6 +414,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     })),
     rgb,
     apart,
+    cost,
     size: out[0]!.shape,
     voxel,
     notes,
@@ -377,6 +436,8 @@ export interface OpenedZarr {
   levels: VolumeLevel[];
   /** the brightness the file itself suggests, per channel */
   windows: ([number, number] | null)[];
+  /** what opening it costs, in words, when that is much */
+  cost: string;
 }
 /** The image of one OME-Zarr, or of several slides as one stack. `files`: as the archive lists them, in the order to show. */
 export async function openOmeZarrs(
@@ -441,13 +502,35 @@ export async function openOmeZarrs(
     zarr: all.map((q) => q.part),
     ...(all.some((q) => q.apart) ? { apart: true } : {}),
   };
-  return { opened: { info, ...(one ? {} : { shapeUnknown: true }) } as OpenedInfo, levels: imageLevels(info), windows: a.window };
+  return {
+    opened: { info, ...(one ? {} : { shapeUnknown: true }) } as OpenedInfo,
+    levels: imageLevels(info),
+    windows: a.window,
+    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? '',
+  };
 }
 async function sha256(s: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
   return 'f' + Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** the text of an answer, or null when it is longer than `most` bytes: it is not read to its end then */
+async function textUpTo(r: Response, most: number): Promise<string | null> {
+  const from = r.body?.getReader();
+  if (!from) return '';
+  const words = new TextDecoder();
+  let [out, n] = ['', 0];
+  for (;;) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {});
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
+}
 /** JSON of the archive's storage; null when it is not there. Only the archive is asked. */
 export const archiveJson =
   (ask: typeof fetch = (...a) => fetch(...a), wait: readonly number[] = [300, 1200]): GetJson =>
@@ -459,8 +542,8 @@ export const archiveJson =
         const r = await ask(url);
         if (r.status === 404) return null;
         if (r.ok) {
-          const s = await r.text();
-          if (s.length > ZARR_LIMITS.jsonBytes) throw new ReadError('the metadata of the Zarr are too large for this page');
+          const s = await textUpTo(r, ZARR_LIMITS.jsonBytes);
+          if (s === null) throw new ReadError('the metadata of the Zarr are too large for this page');
           try {
             return JSON.parse(s) as unknown;
           } catch {

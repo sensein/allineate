@@ -566,8 +566,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
 
   // ---- export / import (label schema JSON)
+  const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? {} : { dandiset: '000108' }), asset: g.asset, ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
   }
   // anonymous (issue #76, "Omit my current name"): the records this export adds name "anonymous" instead of the current annotator,
   // in the provenance and as the author of the shapes drawn here under that name

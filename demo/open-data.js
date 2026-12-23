@@ -592,6 +592,26 @@ function readArray(x, v, name) {
   if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad("the size of its parts is not clear");
   return { shape, chunk: parts, dtype };
 }
+var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 12e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
+var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
+function viewCost(levels, axes, channels, dtype) {
+  const [x, y, c] = ["x", "y", "c"].map((a) => axes.indexOf(a));
+  const one = (L, w2, h3) => {
+    const parts = Math.ceil(Math.min(L.shape[x], w2) / L.chunk[x]) * Math.ceil(Math.min(L.shape[y], h3) / L.chunk[y]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]));
+    return { parts, bytes: parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4) };
+  };
+  const [w, h2] = VIEW_COST.screen;
+  const all = [...levels.map((L) => one(L, w, h2)), one(levels[levels.length - 1], Infinity, Infinity)];
+  return { parts: Math.max(...all.map((q) => q.parts)), bytes: Math.max(...all.map((q) => q.bytes)) };
+}
+var gb = (n) => n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+var thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+function costOfView({ parts, bytes: bytes2 }) {
+  const { ask } = VIEW_COST;
+  if (parts > ask.parts)
+    return `This file is stored in very small parts, or has no small version of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has no small version of the image or is stored in large parts. It opens slowly.` : "";
+}
 var COLOR2 = ["ff0000", "00ff00", "0000ff"];
 async function readOmeZarr(ref, get) {
   const { name } = ref;
@@ -701,16 +721,30 @@ async function readOmeZarr(ref, get) {
   if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a] - out[0].shape[a]) > 2.5 * L.factor[a])))
     notes.push("The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.");
   else if (off > 0.6) notes.push("The file puts its coarser levels beside the finest one: check outlines at full zoom.");
+  else if (off > 0.2)
+    notes.push(
+      "The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a pixel of that zoom: check it at full zoom."
+    );
   const voxel = zyx.map((d) => d < 0 || axes[d].um === null ? null : +(size0[d] * axes[d].um).toPrecision(12));
   if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad("the size of its pixels is not possible");
   const omero = list(obj(ome.omero).channels).map(obj);
   const nc = c < 0 ? 1 : top.shape[c];
   const colors = omero.map((q) => text(q.color, 6).toLowerCase());
-  const red = omero.length ? COLOR2.every((k, i) => colors[i] === k) : top.dtype === "uint8";
+  const red = top.dtype === "uint8" && (!omero.length || COLOR2.every((k, i) => colors[i] === k));
   const rgb = red && (nc === 3 || nc === 4 && (!omero.length || omero[3]?.active === false));
   const shown = rgb ? 3 : Math.min(nc, READ_LIMITS.channels);
   const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
+  const kinds = axes.map((a) => a.kind);
+  const cost = viewCost(arrays, kinds, shown, top.dtype);
+  if (cost.parts > VIEW_COST.refuse.parts)
+    return bad(
+      `one view of it would need ${thousands(cost.parts)} requests, because it is stored in very small parts or has no small version of the image. That is too much for this page`
+    );
+  if (cost.bytes > VIEW_COST.refuse.bytes)
+    return bad(
+      `one view of it would need ${gb(cost.bytes)} of memory, because it has no small version of the image or is stored in very large parts. That is too much for this page`
+    );
   axes.forEach((a, j) => {
     if (a.kind === "rest" && top.shape[j] > 1) notes.push(`Only the first of its ${top.shape[j]} values of "${a.name}" is shown.`);
   });
@@ -729,6 +763,7 @@ async function readOmeZarr(ref, get) {
     })),
     rgb,
     apart,
+    cost,
     size: out[0].shape,
     voxel,
     notes,
@@ -800,11 +835,33 @@ async function openOmeZarrs(files, get, id = sha256) {
     zarr: all.map((q) => q.part),
     ...all.some((q) => q.apart) ? { apart: true } : {}
   };
-  return { opened: { info, ...one ? {} : { shapeUnknown: true } }, levels: imageLevels(info), windows: a.window };
+  return {
+    opened: { info, ...one ? {} : { shapeUnknown: true } },
+    levels: imageLevels(info),
+    windows: a.window,
+    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? ""
+  };
 }
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
 }
 var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (url) => {
   if (!zarrIdOf(url.slice(0, url.lastIndexOf("/") + 1))) throw new ReadError("only OME-Zarrs of the DANDI archive are read");
@@ -814,8 +871,8 @@ var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (ur
       const r = await ask(url);
       if (r.status === 404) return null;
       if (r.ok) {
-        const s = await r.text();
-        if (s.length > ZARR_LIMITS.jsonBytes) throw new ReadError("the metadata of the Zarr are too large for this page");
+        const s = await textUpTo(r, ZARR_LIMITS.jsonBytes);
+        if (s === null) throw new ReadError("the metadata of the Zarr are too large for this page");
         try {
           return JSON.parse(s);
         } catch {
@@ -2418,7 +2475,7 @@ function installOpenData(o) {
     if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot stand in one stack: open them apart");
     const z = await openOmeZarrs(files, zarrJson);
     return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {
-    } };
+    }, cost: z.cost };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
   function small(of, nx, ny, px) {
@@ -2998,6 +3055,8 @@ function installOpenData(o) {
       if (cost) tell("Loading…");
       const im = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
       if (late()) return im.close();
+      if (im.cost && !await agreed(im.cost, "Open anyway")) return tell("");
+      if (late()) return;
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
       let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
@@ -3060,10 +3119,10 @@ function installOpenData(o) {
     answered = null;
     a?.(null);
   }
-  function agreed(cost) {
+  function agreed(cost, go2 = "Load") {
     return new Promise((res) => {
       tell("");
-      const ok = h("button", { type: "button", id: "od-load", className: "od-primary" }, "Load");
+      const ok = h("button", { type: "button", id: "od-load", className: "od-primary" }, go2);
       ok.onclick = () => {
         answered = null;
         leaveAbout();
@@ -3229,7 +3288,9 @@ function installOpenData(o) {
     const n = renamedPlanes(s, files);
     const one = n === 1;
     const other = n ? `The ${local ? "project" : "link or"} file gives ${n} plane${one ? "" : "s"} another section or contrast than the file name${one ? "" : "s"}.` : "";
-    const text3 = [note, other].filter(Boolean).join(" ");
+    const [was, now] = [im.info.voxel[2], info.voxel[2]];
+    const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
+    const text3 = [note, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,

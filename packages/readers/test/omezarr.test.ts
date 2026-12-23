@@ -2,7 +2,7 @@
 // Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
-import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson } from '../src/omezarr.js';
+import { archiveJson, costOfView, openOmeZarrs, readOmeZarr, viewCost, type GetJson } from '../src/omezarr.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const URL_ = (c: string) => `https://dandiarchive.s3.amazonaws.com/zarr/${ID(c)}/`;
@@ -16,7 +16,7 @@ const arr3 = (shape: number[], o: Json = {}) => ({
   node_type: 'array',
   shape,
   data_type: 'uint16',
-  chunk_grid: { name: 'regular', configuration: { chunk_shape: shape } },
+  chunk_grid: { name: 'regular', configuration: { chunk_shape: shape.map((n) => Math.min(n, 64)) } },
   codecs: [{ name: 'bytes' }, { name: 'zstd' }],
   ...o,
 });
@@ -130,7 +130,7 @@ describe('volumes', () => {
       '0/.zarray': arr2([30, 20, 10]),
       '1/.zarray': arr2([15, 10, 5]),
     });
-    expect(r).toMatchObject({ format: 'OME-Zarr 0.4 (Zarr v2)', size: [10, 20, 30], voxel: [6, 3, 3], notes: [] });
+    expect(r).toMatchObject({ format: 'OME-Zarr 0.4 (Zarr v2)', size: [10, 20, 30], voxel: [6, 3, 3] });
     expect(r.part.axes).toEqual(['x', 'y', 'z']);
   });
 });
@@ -239,5 +239,96 @@ describe('slides', () => {
   it('levels of one image are those of its file', async () => {
     const { opened } = await openOmeZarrs([file('a')], from({ a: slide(480, 640, 0.5) }));
     expect(imageLevels(opened.info)).toEqual([{ shape: [1, 480, 640], factor: [1, 1, 1], sp: [1, 0.5, 0.5] }]);
+  });
+});
+
+describe('color', () => {
+  const C = { name: 'c', type: 'channel' };
+  const RGB = ['FF0000', '00FF00', '0000FF'].map((color) => ({ color, label: color }));
+  const three = (dtype: string, channels: number, omero: Json) =>
+    v3({ axes: [C, ...um('y', 'x')], datasets: sets([scale(1, 1, 1)]) }, [
+      arr3([3, 64, 64], { data_type: dtype, chunk_grid: { name: 'regular', configuration: { chunk_shape: [channels, 64, 64] } } }),
+    ], '0.5', omero); // prettier-ignore
+  it.each([1, 3])(
+    'only 8 bit is a photo: 16-bit stains in red, green and blue keep their brightness (%i channels in a part)',
+    async (n) => {
+      expect(await read(three('uint8', n, { omero: { channels: RGB } }))).toMatchObject({ rgb: true });
+      const { opened } = await openOmeZarrs([file('a')], from({ a: three('uint16', n, { omero: { channels: RGB } }) }));
+      expect(opened.info).toMatchObject({ rgb: false, channels: [{ color: '#ff0000' }, { color: '#00ff00' }, { color: '#0000ff' }] });
+      const st = fileNgState(opened.info, '', { width: 900, height: 700 });
+      // a control for the brightness of each channel, and no fixed range that would show it black
+      expect(st.layers.every((l) => /invlerp/.test(l.shader))).toBe(true);
+      expect(JSON.stringify(st.layers.map((l) => l.shaderControls))).not.toMatch(/65535|255/);
+    },
+  );
+});
+
+describe('what a view costs', () => {
+  const plane = (n: number, chunk: number, levels = 1): Json =>
+    v3(
+      {
+        axes: um('y', 'x'),
+        datasets: sets(...Array.from({ length: levels }, (_, l) => [scale(2 ** l, 2 ** l), move((2 ** l - 1) / 2, (2 ** l - 1) / 2)])),
+      },
+      Array.from({ length: levels }, (_, l) =>
+        arr3([Math.ceil(n / 2 ** l), Math.ceil(n / 2 ** l)], {
+          data_type: 'uint8',
+          chunk_grid: { name: 'regular', configuration: { chunk_shape: [chunk, chunk] } },
+        }),
+      ),
+    );
+  it('an ordinary pyramid costs nothing worth a word', async () => {
+    const r = await read(plane(30000, 512, 7));
+    expect(r.cost.parts).toBeLessThan(20);
+    expect(costOfView(r.cost)).toBe('');
+  });
+  it('small parts, or no small version: the person is asked', async () => {
+    const r = await read(plane(12000, 256));
+    expect(r.cost.parts).toBe(47 * 47);
+    expect(costOfView(r.cost)).toMatch(/can need 2,209 requests/);
+    expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost).toMatch(/2,209/);
+    expect(costOfView({ parts: 10, bytes: 2.5e9 })).toMatch(/2\.5 GB of memory/);
+  });
+  it('what no page can load is refused', async () => {
+    await expect(read(plane(30000, 64))).rejects.toThrow(/219,961 requests/);
+    await expect(read(plane(9_999_999, 512))).rejects.toThrow(/too much for this page/);
+    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/1,600,000 requests/);
+    await expect(read(plane(90000, 90000))).rejects.toThrow(/8\.1 GB of memory/);
+  });
+  it('channels apart count each', () => {
+    const L = [{ shape: [4, 100, 100], chunk: [1, 50, 50] }];
+    expect(viewCost(L, ['c', 'y', 'x'], 4, 'uint16')).toEqual({ parts: 16, bytes: 80000 });
+    expect(viewCost([{ shape: [4, 100, 100], chunk: [4, 50, 50] }], ['c', 'y', 'x'], 4, 'uint16').parts).toBe(4);
+  });
+});
+
+describe('more of what a file can say', () => {
+  const two = (t: number) =>
+    v3({ axes: um('y', 'x'), datasets: sets([scale(1, 1)], [scale(4, 4), move(t, t)]) }, [arr3([64, 64]), arr3([16, 16])]);
+  it('coarser levels without their offset, and in a wrong place', async () => {
+    expect((await read(two(1.5))).notes).toEqual([]);
+    expect((await read(two(0))).notes.join()).toMatch(/half a pixel beside/);
+    expect((await read(two(9))).notes.join()).toMatch(/beside the finest one: check/);
+  });
+  it('at most 16 levels', async () => {
+    const n = 17;
+    const s = v3(
+      { axes: um('y', 'x'), datasets: sets(...Array.from({ length: n }, () => [scale(1, 1)])) },
+      Array.from({ length: n }, () => arr3([4, 4])),
+    );
+    await expect(read(s)).rejects.toThrow(/17 levels/);
+  });
+  it('metadata that are too long are not read to the end', async () => {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({ pull: (c) => void (sent++, c.enqueue(new Uint8Array(1e6).fill(32))) });
+    await expect(archiveJson(async () => new Response(body), [])(`${URL_('a')}zarr.json`)).rejects.toThrow(/too large/);
+    expect(sent).toBeLessThan(12);
+  });
+  it('slides with a z axis of their own stand at their plane, each dimension under its own name', async () => {
+    const s = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(5, 1, 1)]) }, [arr3([1, 8, 8])]);
+    const { opened } = await openOmeZarrs([file('a'), file('b')], from({ a: s, b: s }));
+    const q = zarrLayerSource(opened.info) as unknown as { transform: { matrix: number[][]; inputDimensions: object } }[];
+    expect(q.map((p) => p.transform.matrix[0]![3])).toEqual([0.5, 1.5]);
+    expect(Object.keys(q[0]!.transform.inputDimensions)).toEqual(['z', 'y', 'x']);
   });
 });
