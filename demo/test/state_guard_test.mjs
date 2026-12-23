@@ -122,7 +122,7 @@ await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l)
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));
 const ui = { ...base.ui, auto: false };
 const img = base.ng.layers.find((l) => l.type === 'image'), imgUrl = String((img.source && img.source.url) || img.source);
-const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~[se])?$/);
+const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~[sej])?$/);
 if (!slab) { check('A: the app opens the stitched slab (a virtual volume)', false, imgUrl); process.exit(1); }
 const src = { ids: slab[1].split('+'), virtual: true, seams: slab[2] === '~s' };
 const info = await fA.evaluate(async (u) => (await fetch(u + '/info')).json(), imgUrl.replace(/^precomputed:\/\//, ''));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Seams between the strips of DANDI:000108 for the page (issue #295): demo/joins.json, read by packages/core/src/join.ts.
 
-Input: one JSON line per seam from scripts/seams/measure_all.py. A seam counts as measured when at least three blocks
+Input: one JSON line per seam from scripts/seams/measure.py. A seam counts as measured when at least three blocks
 agree within 20 um, each with a correlation of 0.4 or more. A seam without a measurement takes the usual step of its image only when that is constant
 (middle half of the measured seams within 3 voxels in every axis, 3 seams or more); otherwise it stays as the archive states it.
 The cut is the row where the upper strip stops to be the sharper one.
