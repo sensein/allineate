@@ -229,7 +229,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false;
+    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; }
     updateInfo(); legend(); return current;
@@ -265,7 +265,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? '&window=auto' : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { arrangement, at, ...(ng && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
+    current = { arrangement, at, ...(ng && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info)); if (!stays && window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
     fillModels(); annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
@@ -302,7 +302,8 @@ const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && win
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab';
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
-const setBar = installSetBar({ bar: $('setbar'), has: () => (isSlab(current) && SET_MODES.includes(modeNow()) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null), views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
+let slabHas = null;                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = isSlab(current) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null; const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
   pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); } });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
 // The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
