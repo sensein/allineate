@@ -42,8 +42,8 @@ export class ImageHandle {
   window(z: number): Promise<[number, number][]> {
     return this.reader.call({ op: 'window', image: this.image, z });
   }
-  /** the plane on screen: it is decoded first */
-  look(z: number): void {
+  /** the planes on screen, or soon, in the order they matter: they are decoded first */
+  look(z: number[]): void {
     void this.reader.call({ op: 'look', image: this.image, z }).catch(() => {});
   }
   close(): void {
@@ -149,7 +149,7 @@ export class FileVolumes {
   private readonly failed = new Map<string, string>();
   /** why the last read of a plane failed; `lasting`: the file is the reason, not the network */
   private readonly badPlanes = new Map<string, Map<number, { why: string; lasting: boolean }>>();
-  private readonly looked = new Map<string, number>();
+  private readonly looked = new Map<string, number[]>();
   constructor(
     private readonly reader: Reader,
     /** the image with this id, if the person has opened it */
@@ -177,9 +177,9 @@ export class FileVolumes {
     }
     return p;
   }
-  /** the plane of an image that is on screen: it is read before its neighbors */
-  look(id: string, z: number): void {
-    if (this.looked.get(id) === z) return;
+  /** the planes of an image that are on screen, or soon, in the order they matter: they are read before their neighbors */
+  look(id: string, z: number[]): void {
+    if (this.looked.get(id)?.join() === z.join()) return;
     this.looked.set(id, z);
     void this.open.get(id)?.then(
       (h) => this.looked.get(id) === z && h.look(z),

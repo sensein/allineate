@@ -1,0 +1,159 @@
+// The cross-section panels of a Neuroglancer viewer, each with its own place, zoom and turn (issue #280): layer groups side by side, a view
+// without a panel that loads data ahead, and layer groups that keep all layers when the layer list is built again. Touches Neuroglancer's
+// internals, as viewer.ts does; typed structurally.
+import type { SliceProjectionLike } from './viewer.js';
+
+interface Signal {
+  add(cb: () => void): () => unknown;
+}
+/** Neuroglancer's NavigationState, the parts used. */
+export interface NavigationLike {
+  changed: Signal;
+  position: { value: ArrayLike<number>; coordinateSpace: { value: { names: readonly string[] } } };
+  pose: {
+    orientation: { orientation: ArrayLike<number>; restoreState(q: unknown): void };
+    displayDimensionRenderInfo: { addRef(): unknown };
+  };
+  zoomFactor: { value: number };
+  depthRange: { addRef(): unknown };
+}
+interface VisibilityLike {
+  value: number;
+  changed: Signal;
+}
+interface SliceViewLike {
+  chunkManager: unknown;
+  layerManager: unknown;
+  wireFrame: unknown;
+  navigationState: NavigationLike;
+  visibility: VisibilityLike & { add(v: VisibilityLike): () => void };
+  projectionParameters: { value: SliceProjectionLike; setViewport(v: unknown): void };
+  visibleLayers: Map<unknown, { visibleSources: readonly unknown[] }>;
+  isReady(): boolean;
+  flushBackendProjectionParameters(): void;
+  dispose(): void;
+}
+export interface SlicePanelLike {
+  element: HTMLElement;
+  sliceView: SliceViewLike;
+  renderViewport: unknown;
+}
+export interface PanelsViewerLike {
+  display: { panels: Iterable<unknown> };
+  navigationState: unknown;
+}
+/** Where a view looks: the global position, the turn (a quaternion) and voxels per screen pixel. */
+export interface Camera {
+  position: number[];
+  orientation: number[];
+  zoom: number;
+}
+
+const near = (a: ArrayLike<number>, b: ArrayLike<number>, tol: number, part = 0) =>
+  a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]!) <= Math.max(tol, part * Math.abs(v)));
+const sameTurn = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  near(a, b, 1e-6) ||
+  near(
+    a,
+    Array.from(b, (v) => -v),
+    1e-6,
+  );
+
+/** the same place, but for what single precision loses */
+export const samePlace = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => near(a, b, 1e-3, 2e-7);
+
+/** Where a navigation state looks, or null while the layers and with them the axes are being built again. */
+export function cameraOf(nav: NavigationLike): Camera | null {
+  const p = Array.from(nav.position.value ?? []);
+  const names = nav.position.coordinateSpace.value.names;
+  const zoom = nav.zoomFactor.value;
+  if (!p.length || p.length !== names.length || !p.every(Number.isFinite) || !(zoom > 0)) return null;
+  return { position: p, orientation: Array.from(nav.pose.orientation.orientation), zoom };
+}
+/** Looks elsewhere; parts that are the same already are left alone, so nothing is told that did not change. */
+export function lookFrom(nav: NavigationLike, c: Camera): void {
+  if (!sameTurn(nav.pose.orientation.orientation, c.orientation)) nav.pose.orientation.restoreState(c.orientation);
+  if (!(Math.abs(nav.zoomFactor.value - c.zoom) <= 1e-7 * c.zoom)) nav.zoomFactor.value = c.zoom;
+  if (!samePlace(nav.position.value, c.position)) nav.position.value = Float32Array.from(c.position);
+}
+
+/** The cross-section panels, from the upper left, line by line. */
+export function slicePanels(viewer: PanelsViewerLike): SlicePanelLike[] {
+  const at = (p: SlicePanelLike) => p.element.getBoundingClientRect();
+  return ([...viewer.display.panels] as SlicePanelLike[])
+    .filter((p) => p.sliceView && p.element)
+    .sort((a, b) => {
+      const [r, s] = [at(a), at(b)];
+      return Math.abs(r.top - s.top) > 4 ? r.top - s.top : r.left - s.left;
+    });
+}
+
+/** All layers in each of `n` views: in a row, or two rows of two. */
+export function viewsLayout(n: number, layers: readonly string[], tall = false): unknown {
+  if (n < 2) return 'xy';
+  const free = (value: unknown) => ({ link: 'unlinked', value });
+  const view = () => ({
+    type: 'viewer',
+    layers: [...layers],
+    layout: 'xy',
+    position: { link: 'unlinked' },
+    crossSectionOrientation: free([0, 0, 0, 1]),
+    crossSectionScale: { link: 'unlinked' },
+  });
+  const line = (k: number, type = 'row') => ({ type, children: Array.from({ length: k }, view) });
+  return n === 4 ? { type: 'column', children: [line(2), line(2)] } : line(n, tall ? 'column' : 'row');
+}
+
+/**
+ * A view without a panel. It asks for the data that a view at another place would show, after everything that is on screen, and
+ * Neuroglancer keeps it as long as there is room.
+ */
+export class AheadView {
+  private readonly nav: NavigationLike;
+  private readonly slice: SliceViewLike;
+  private readonly stop: () => void;
+  constructor(private readonly panel: SlicePanelLike) {
+    type Make = new (...a: unknown[]) => never;
+    const of = (x: unknown) => (x as { constructor: Make }).constructor;
+    const s = panel.sliceView;
+    const n = s.navigationState;
+    const dims = n.pose.displayDimensionRenderInfo;
+    const position = new (of(n.position))(n.position.coordinateSpace);
+    const turn = new (of(n.pose.orientation))();
+    const zoom = new (of(n.zoomFactor))(dims.addRef());
+    const pose = new (of(n.pose))(position, dims.addRef(), turn);
+    this.nav = new (of(n))(pose, zoom, n.depthRange.addRef());
+    this.slice = new (of(s))(s.chunkManager, s.layerManager, this.nav, s.wireFrame);
+    // any finite number: wanted soon, never before what is on screen
+    this.stop = this.slice.visibility.add({ value: 0, changed: { add: () => () => true, remove: () => true } as Signal });
+  }
+  look(c: Camera): void {
+    lookFrom(this.nav, c);
+    this.slice.projectionParameters.setViewport(this.panel.renderViewport);
+    this.slice.flushBackendProjectionParameters();
+  }
+  /** everything this view would show is there */
+  ready(): boolean {
+    return this.slice.isReady() && [...this.slice.visibleLayers.values()].some((l) => l.visibleSources.length > 0);
+  }
+  dispose(): void {
+    this.stop();
+    this.slice.dispose();
+  }
+}
+
+interface Subset {
+  layerManager: { managedLayers: readonly { name: string }[] };
+  restoreState(names: readonly string[]): void;
+}
+/**
+ * When the layer list is built again, layer groups keep the layers from before, which are gone, and Neuroglancer then drops the new ones,
+ * because no group has them. This gives every group all of `layers` (the new list) at once, before Neuroglancer looks. For views that show
+ * the same layers at different places. The layers are compared themselves: a new one has the name of the one before.
+ */
+export function refillGroups(spec: { subsets?: Iterable<unknown> }, layers: readonly { name: string }[]): void {
+  for (const s of (spec.subsets ?? []) as Iterable<Subset>) {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== layers.length || has.some((l, i) => l !== layers[i])) s.restoreState(layers.map((l) => l.name));
+  }
+}

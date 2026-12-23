@@ -20,7 +20,8 @@ import {
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
-import { FileVolumes, Reader, withVoxel } from './readers.js';
+import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
+import { installViews } from './views.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -448,6 +449,10 @@ async function computePy(P) {                                                   
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
+// images of a stack side by side (#280): its listeners come before those of the tracing tools, so that the view under the mouse is the active one
+const views = installViews({ core, room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
+  problem: (z) => { const id = fileOnScreen(), p = id && fileVolumes.problem(id, z); return p && p.lasting ? p.why : null; } });
+window.__hwNg.views = views;
 { const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && fileVolumes.problem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
@@ -713,7 +718,7 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
-window.__hwNg.viewState = () => core.state();
+window.__hwNg.viewState = () => (views.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
 // sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
@@ -742,9 +747,9 @@ window.__hwNg.slabDepth = async (ids) => {
 // The opened image has another voxel size (the app page has changed its description): the same pixels at the same place on screen, axes in
 // the new unit, and the traced shapes at their pixels.
 window.__hwNg.setImage = async (info) => {
-  const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x');
+  views.hold(); const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x');
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
-  st.dimensions = { ...st.dimensions, ...dims };
+  st.dimensions = { ...st.dimensions, ...dims }; if (views.on) st.layout = 'xy';
   st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
     const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
@@ -754,12 +759,12 @@ window.__hwNg.setImage = async (info) => {
   for (let t = 0; t < 40; t++) { await new Promise((r) => setTimeout(r, 50)); if (core.dimensionNames().join() === names.join()) break; }
   viewer.position.restoreState(pos); viewer.navigationState.pose.displayDimensions.restoreState(info.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y']);   // as fileNgState
   if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
-  await traceApi.rescale();
+  await traceApi.rescale(); views.update(info);
 };
 /** the image opened from files that is on screen (its id), and the plane the view is at */
 const fileOnScreen = () => { const l = core && core.layers().find((q) => q.type === 'image' && q.visible !== false), v = l && volumeIdOf(layerSourceUrl(l) || ''), id = v && v.which === 'vol' ? v.id.split('.')[0] : null; return id && fileVolumes.has(id) ? id : null; };
 const planeZ = () => Math.floor(core.position()[core.dimensionNames().indexOf('z')] ?? 0);
-const lookAtPlane = () => { try { const id = fileOnScreen(); if (id) fileVolumes.look(id, planeZ()); } catch (e) { /* the layers are being rebuilt */ } };   // the plane on screen is read before its neighbors
+const lookAtPlane = () => { if (views.on) return; try { const id = fileOnScreen(); if (id) fileVolumes.look(id, [planeZ()]); } catch (e) { /* the layers are being rebuilt */ } };   // the plane on screen is read before its neighbors
 viewer.navigationState.position.changed.add(lookAtPlane); viewer.layerManager.layersChanged.add(lookAtPlane);
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {

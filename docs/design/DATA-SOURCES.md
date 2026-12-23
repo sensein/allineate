@@ -16,7 +16,7 @@ Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwse
 | `dtype`, `channels`, `range` | `uint8`, `uint16`, `int16`, `float32`, ...; names and colors; RGB is one image with three samples |
 | `levels[]` | shape, spacing and **factor per axis** (z, y, x); planes of a stack are never averaged with each other |
 | `voxel` | spacing in µm, or null per axis when it is not known |
-| `planes[]` | per plane: section, contrast, position along the cut, how that is known and how sure, the orientation the file states, its own size. Neighbors in a stack may be one section in two contrasts, or two nearby sections |
+| `planes[]` | per plane: section, contrast, position along the cut, how that is known and how sure, the orientation the file states, its own size in pixels, its own pixel size when the images differ (the stack then counts pixels), and how it is aligned with others (#280). Neighbors in a stack may be one section in two contrasts, or two nearby sections |
 
 A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
@@ -100,6 +100,26 @@ that microscopes use (`DF`, `Nissl`, `section 12`), from a pattern such as `*_{s
 times a distance (then called assumed), or typed. The list can stand in their order, and a stack takes the order of the list. On the
 image on screen they can be corrected too, without a change of the order. Gray and color planes of the same bit depth can stand in
 one stack: gray becomes three equal samples.
+
+## Comparing images (#280)
+
+Stains and sections side by side are planes of one stack, in one Neuroglancer viewer: `packages/app/src/compare`.
+
+- `together.ts`: which images belong to one section, which are neighbors, and the next stain. It knows no views, so a list can use it.
+- `align.ts`: the pose of each image in a common plane (mirror, turn, optional stretch, where its middle lies, in µm), the fit to
+  points, and sets of images that are aligned with each other. An image without a pose lies with its middle on the middle of the others.
+- `arrangement.ts`: which image is in which view and where it looks. In links and project files: `ui.views`, and
+  `ui.image.planes[].align` and `.pixel`.
+- `views.ts` runs in the Neuroglancer page, `bar.ts` in the page around it. `packages/core/src/panels.ts` has the parts that touch
+  Neuroglancer.
+
+**The view is turned, not the image.** Each view is a layer group with its own plane, position, zoom and orientation. A mirrored image is
+seen from behind (half a turn about the vertical axis). So image, label grid, fills and shapes stay in the pixels of the image, and an
+alignment can change at any time. Source transforms per layer would also show the images, but every label layer, outline and pointer
+position would need the same transform.
+
+**Loading ahead** uses a slice view without a panel at the place where the next stain would be shown. Its requests have prefetch
+priority, so they come after what is on screen. As many stains are loaded ahead as fit into the reader's memory limit at the present zoom.
 
 ## Safety
 

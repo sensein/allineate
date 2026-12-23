@@ -39,6 +39,22 @@ export interface ReadOptions {
 /** EXIF and TIFF orientation: 1 as stored, 2 to 8 turned or mirrored. */
 export type Orientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 /**
+ * How an image of a stack is laid on the others (issue #280): images of one `set` share a common plane, in um. Mirrored left to right about
+ * its middle, then turned, then put with its middle at `x`, `y`. The pixels stay as they are: only the view is turned.
+ */
+export interface PlaneAlign {
+  set: number;
+  /** degrees, clockwise on screen */
+  turn: number;
+  mirror?: boolean;
+  /** left out: 1 */
+  scale?: number;
+  x: number;
+  y: number;
+  /** a person laid it; proposed ones come later */
+  how: 'hand';
+}
+/**
  * What is known about one plane of a stack. In a stack of sections some neighbors are the same section in another contrast and some
  * are nearby sections, so an index and one plane distance do not describe it. Everything but the index is optional.
  */
@@ -59,6 +75,9 @@ export interface PlaneInfo {
   orientation?: Orientation;
   /** its own height and width, when the planes of a stack differ: it stands at the upper left, with 0 around it */
   size?: [number, number];
+  /** um per pixel of this image, when the images of a stack have different ones (the stack itself then counts pixels) */
+  pixel?: number;
+  align?: PlaneAlign;
 }
 export interface VolumeInfo {
   /** what labels, runs and approvals are tied to (fileVolumeId) */

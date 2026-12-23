@@ -153,6 +153,40 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 | see every key and mouse binding | `h` |
 | Explore: full panel, thumbnails only, closed | `t` |
 
+### Compare stains and sections
+
+Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Annotate
+and in Compare. You can draw in every view.
+
+![Four views of made-up sections: three stains of one section and a neighboring section, aligned by hand. A shape drawn on the Nissl
+image is an outline in the others.](img/compare-images.jpg)
+
+- **Next stain** (`F`) shows the next image of the same section at the same place and zoom. `Shift+F` goes back. The other stains
+  are loaded ahead. When one is not ready, the image before stays until it is.
+- **Views** `1` to `4` puts images side by side. Choose the image of a view in its header: any stain, any section. The header says
+  what is known: same section, neighboring section, another section, or not known. The view with the blue frame is the active one.
+  The bar, `F`, the wheel and Page Up and Page Down work on it.
+- The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
+  other views. **Let go** moves a view alone, and **Link again** brings it back.
+- **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
+  asks. Each view then has its own scale bar. Lengths in label files count pixels.
+- A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
+  section when you flip. **Outlines of other images** turns this off.
+
+**Align two images.** Without an alignment, images lie center on center, and the header says "not aligned". Press **Align…**. The image
+of the active view is laid on that of the first view (the second view's image when the first is active).
+
+- **Drag and turn:** drag the image, type the turn in degrees, or use the buttons. **Mirror** flips it left to right.
+- **Match points:** click a place in one image and the same place in the other, two or three times, far apart. The page says how well
+  the points fit. Press **Use these points**. Three points also tell whether an image is mirrored. The size stays as it is unless you
+  tick **Also change the size**.
+- **Undo** takes back a step, and **Remove alignment** links by center again. Esc closes the panel.
+
+An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
+then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only
+follow a shift, a turn, a mirror and one size: torn or stretched sections fit in one place at a time.
+
 ## 4. Draw and label regions (Annotate)
 
 Click **Annotate** in the top bar (or on the sample's panel). The viewer shows one large plane, with the tools on the left,
@@ -258,10 +292,13 @@ the same format.
 
 ## 7. Compare two views
 
-**Compare** shows two sets of layers side by side, A on the left and B on the right, linked by position, zoom and plane
+**Compare** shows two sets of layers of one sample side by side, A on the left and B on the right, linked by position, zoom and plane
 orientation.
 
 ![Compare with the preset "Two stains of the same slab": YO on the left, NN on the right.](img/compare.jpg)
+
+For a stack of images from **Open data**, Compare shows two images instead. See
+[Compare stains and sections](#compare-stains-and-sections).
 
 - A **preset** fills both sides at once: *Model output vs your labels*, *Two stains of the same slab* or *Two models*.
   A preset you cannot use yet is grayed out and says what it needs (for example a model result, or your labels).
@@ -354,6 +391,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
+| Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
 | OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 

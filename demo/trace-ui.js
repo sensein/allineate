@@ -39,6 +39,8 @@ const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                          
 //   - on a panel that looks along that axis, while the view's position is inside [plane - half, plane + half), as the label voxel
 //     itself (inSlab): the planes where its fill shows;
 //   - in the 3-D view.
+// An axis that is not displayed (z of sections shown one at a time) has no direction on screen, its column of uSubspaceMatrix is zero, and
+// the one panel looks along it: only the plane decides there (#280).
 // It is hidden on every other panel: the two orthogonal ones (which would show it edge-on, as a line) and oblique ones (the rule
 // for oblique panels: hide). The layer's dimensions keep their order when the global dimension order changes (its source maps
 // them by name), and the layer is rebuilt in its own order (outlineDims), so the axis index stays right. uModelClipBounds (the
@@ -58,7 +60,7 @@ const LINE_SHADER = `void main() {
   if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
     vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
     float na = dot(n, uSubspaceMatrix[a]);
-    if (na * na < 0.98 * dot(n, n)) discard;
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
     float d = uModelClipBounds[a] - prop_trace_plane();
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
@@ -218,7 +220,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const dx = (cx - (r.left + el.clientLeft + el.clientWidth / 2)) * sx, dy = (cy - (r.top + el.clientTop + el.clientHeight / 2)) * sy;
-    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), core.position(), core.displayDimensionIndices());
+    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), panel.position(), core.displayDimensionIndices());
   }
   const DRAG_PX = 4, CLICK_PX = 10, CLOSE_PX = 6, DUP_PX = 2;                                   // a press that moves less is a click; a click this close to a polygon's first vertex closes it; one this close to the last vertex adds none
   function overlay(panel, kind) {
@@ -323,13 +325,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
   function showsPlane(panel, s) {
     if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
-    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
+    return inSlab(panel.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
   }
   function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
     const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const cx = r.left + el.clientLeft + el.clientWidth / 2, cy = r.top + el.clientTop + el.clientHeight / 2;
-    return shapeGlobal({ axis: s.axis, vertices }, core.position(), dimIdx(), grid.off, grid.f).map((g) => {
+    return shapeGlobal({ axis: s.axis, vertices }, panel.position(), dimIdx(), grid.off, grid.f).map((g) => {
       const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [cx + dx / sx, cy + dy / sy];
     });
   }
@@ -631,6 +633,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     refreshLayers(used); if (!n) note('trace: no polylines to fill (draw one with the polyline tool in the "trace outlines" layer)'); return n;
   }
 
+  let outlined = { list: [] };
   const api = {
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
@@ -679,6 +682,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const e = store.shapeEdit(id); if (!e || !grid) throw new Error(`no shape ${id} in this view`); if (hold()) return null;
       const c = shapeCentre(e.shape, grid.off, grid.f); if (!core.moveTo(c)) throw new Error('the view cannot move there yet');
       return c;
+    },
+    /** the shapes of whole planes in pixels of the image (level 0), for drawing them over other images (#280); the same list until something changes */
+    outlines() {
+      const key = `${store.rev}|${hideRev}|${grid && grid.level}`; if (outlined.store === store && outlined.key === key) return outlined.list;
+      const list = !grid ? [] : store.edits.filter((e) => e.shape && e.shape.axis === 'z' && !hidden.has(e.shape.id)).map(({ shape: s }) => ({ id: s.id, plane: s.index, closed: s.closed, color: s.color || OUTLINE_COLOR,
+        points: s.vertices.map(([y, x]) => [(x + 0.5) * factorAt(grid.f, 'x') + grid.off[2], (y + 0.5) * factorAt(grid.f, 'y') + grid.off[1]]) }));
+      outlined = { store, key, list }; return list;
     },
     // the shape's vertices in client coordinates of this frame, as shown on the panel under client point `at`; null when that
     // panel does not show the shape's plane
