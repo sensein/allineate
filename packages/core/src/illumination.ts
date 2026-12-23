@@ -155,6 +155,33 @@ export class EvenField {
     return null;
   }
 
+  /**
+   * The depth (um from the slab's origin) of the plane that lies between the two faces at the most places of the slab. A slab is
+   * bent and tilted, so no plane need be inside everywhere. Where many planes do equally well, the middle of them. Null: unknown.
+   */
+  bestDepth(strips: readonly StripGeometry[]): number | null {
+    const L = strips.map((s) => s.levels[0]!);
+    const lo = [0, 1, 2].map((a) => Math.min(...L.map((l) => at(l.tr, a))));
+    const size = [0, 1, 2].map((a) => Math.max(...L.map((l) => at(l.tr, a) + at(l.shape, a) * at(l.sp, a))) - at(lo, a));
+    const N = 16;
+    const faces: [number, number][] = [];
+    for (let i = 1; i < N; i++)
+      for (let j = 1; j < N; j++) {
+        const f = this.facesAt(strips, (at(size, 1) * i) / N, (at(size, 2) * j) / N);
+        if (f && f[1] > f[0]) faces.push(f);
+      }
+    const planes = 200;
+    let most = 0;
+    let best: number[] = [];
+    for (let k = 0; k < planes; k++) {
+      const z = (at(size, 0) * (k + 0.5)) / planes;
+      const n = faces.filter(([top, bottom]) => z > top && z < bottom).length;
+      if (n > most) [most, best] = [n, []];
+      if (n && n === most) best.push(z);
+    }
+    return best[best.length >> 1] ?? null;
+  }
+
   /** p and q at every row of a strip at a level with rows of `h` um (fine rows are averaged where the level is coarser) */
   private rowsAt(layer: Layer, h: number): Rows {
     const key = h.toFixed(4);

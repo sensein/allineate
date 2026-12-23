@@ -21,6 +21,10 @@ async function open(url, answer) {
     const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
     return status ? r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '<?xml version="1.0"?><Error/>' }) : r.continue();
   });
+  await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => {                 // the listing of one level: empty when the test says its first chunk is missing
+    const [, id, level] = new URL(r.request().url()).searchParams.get('prefix').match(/^zarr\/([0-9a-f-]{36})\/([^/]+)\/0\/$/);
+    return answer(id, `${level}/0/0/0/0/0`) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: '<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>' }) : r.continue();
+  });
   await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
   return page;
 }
@@ -45,6 +49,14 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
+
+p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && /^[34]\/0\//.test(f) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'has no image');
+check('a strip that lacks only its coarse levels: the page names the levels, and says that it shows when zoomed in', new RegExp(`no image at levels 3 and 4 \\(0 is the finest\\) for strip ${NN[1].chunk} of this slab \\(NN\\).*shows when you zoom in`).test(t), t); await p.context().close();
+
+// a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
+p = await open(link({ sub: 'MITU01', stain: 'YO', sample: '128', mode: 'slab' }), () => undefined); await viewer(p);
+await p.waitForFunction(() => /This plane is/.test(document.getElementById('slabdepth').textContent), null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#slabdepth');
+check('a slab opens on a plane inside the tissue', /from the middle of the slab here/.test(t) && !/outside/.test(t), t); await p.screenshot({ path: path.join(SHOTS, 'opens_inside.png') }); await p.context().close();
 
 // Explore opens the other stains as hidden layers: each at its own place, also when its outermost strip is missing
 const LEC = assets.filter((q) => q.sub === 'MITU01h3' && q.sample === '4' && q.stain === 'LEC' && q.session === SLAB.session).map((q) => q.zarr);

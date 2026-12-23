@@ -37,6 +37,7 @@ export class Zarr implements VolumeLike {
   init(): Promise<void>;
   /** the metadata are there but no chunk of the coarsest level is */
   empty(): Promise<boolean>;
+  levelsWithout(): Promise<number[] | null>;
   /**
    * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
    * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)

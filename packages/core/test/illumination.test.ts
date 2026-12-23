@@ -126,6 +126,26 @@ describe('when a field is applied', () => {
     expect(g[1]).toBeLessThan(L.shape[0]! * L.sp[0]!);
     expect(f.facesAt(strips(s), 1e9, 0)).toBeNull();
   });
+  it('finds the plane that is inside the slab at the most places', async () => {
+    const s = strips(await slabOf(d));
+    const f = new EvenField(d);
+    const L = (await slabOf(d)).levels[0]!;
+    const inside = (z: number) => {
+      let n = 0;
+      for (let i = 1; i < 16; i++)
+        for (let j = 1; j < 16; j++) {
+          const g = f.facesAt(s, (L.shape[1]! * L.sp[1]! * i) / 16, (L.shape[2]! * L.sp[2]! * j) / 16);
+          if (g && z > g[0] && z < g[1]) n++;
+        }
+      return n;
+    };
+    const best = f.bestDepth(s)!;
+    const depth = L.shape[0]! * L.sp[0]!;
+    expect(inside(best)).toBeGreaterThan(0);
+    for (let k = 1; k < 20; k++) expect(inside(best)).toBeGreaterThanOrEqual(inside((depth * k) / 20 + 0.01));
+    const none = { ...d, layers: d.layers.map((l) => ({ ...l, error: 'no slab found' })) };
+    expect(new EvenField(none).bestDepth(s)).toBeNull();
+  });
   it('refuses strips it does not know, other places and other voxel sizes, with the reason', async () => {
     const f = new EvenField(d);
     const s = strips(await slabOf(d));

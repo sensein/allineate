@@ -337,4 +337,22 @@ describe('strips the archive does not hold completely', () => {
       expect(await z.empty()).toBe(want);
     }
   });
+  it('tells which levels hold no image, and nothing when a listing fails', async () => {
+    const z = strip(u('f'), 0, 1, []);
+    const levels = z.levels.length;
+    const list = (count: (l: string) => number | null) =>
+      vi.stubGlobal('fetch', async (url: string) => {
+        const l = new URL(url).searchParams.get('prefix')!.match(/\/([^/]+)\/0\/$/)![1]!;
+        const n = count(l);
+        return n === null
+          ? new Response(null, { status: 503 })
+          : new Response(`<ListBucketResult><KeyCount>${n}</KeyCount></ListBucketResult>`);
+      });
+    list((l) => (l === '0' ? 1 : 0));
+    expect(await z.levelsWithout()).toEqual(Array.from({ length: levels - 1 }, (_, k) => k + 1));
+    list(() => 0);
+    expect(await z.levelsWithout()).toHaveLength(levels);
+    list((l) => (l === '0' ? null : 0));
+    expect(await z.levelsWithout()).toBeNull();
+  });
 });
