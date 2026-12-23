@@ -376,7 +376,7 @@ stains of a slab see [Stains of a slab side by side](#stains-of-a-slab-side-by-s
 - **Results**: your labels and what each model or Python run found, each over the same image. It is there when there is a result.
   Under **Over it** in the menu of a view you choose which labels and results are drawn in that view.
 
-![The set Samples: slab 99 on the left and the next slab on the right, turned to the same place.](img/compare.jpg)
+![The set Samples: slab 99 above and the next slab below, turned to the same place.](img/compare.jpg)
 
 Slabs of MITU01 are turned and moved to the same place by their fit to the MRI. This is approximate, and nobody has checked it. Where the
 place is not known, the two lie middle on middle, and the view says so. Shape and size stay as they are in the file. You can draw on the sample
