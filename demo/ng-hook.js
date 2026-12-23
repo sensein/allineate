@@ -12,7 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, darkGain, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -788,16 +788,23 @@ async function lookAtSlide(z) {
 async function startZarr() {
   const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
+  const auto = new URLSearchParams(location.search).has('window'), dark = o.rgb && o.zarr.length === 1;   // a dark color image is made brighter; a stack of color images is not: it has one brightness for all
   try {
     const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
     const now = core.layers().find((q) => q.name === l.spec.name);
-    if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
+    if (o.rgb) { const k = dark && now ? darkGain(w, o.dtype === 'uint16' ? 65535 : 255) : 1; if (auto && k > 1) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, brightness: k } }); }
+    else if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
     else if (auto && now) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, ...Object.fromEntries(w.flatMap((r, c) => (r ? [[o.channels.length > 1 ? `value${c}` : 'value', { range: r }]] : []))) } });
   } catch (e) { zarrBad.set(0, zarrWhy(e)); if (o.zarr.length > 1) { zarrBad.clear(); zarrSeen.clear(); } }
   zarrReady = true;
 }
 startZarr();
+/** a color image: how many times brighter it is shown than stored, and whether it is shown as stored now; `stored` changes that. Null for other images */
+window.__hwNg.bright = (stored) => {
+  const l = core.layers().find((q) => q.type === 'image' && /\bas_stored\b/.test(q.shader || '')), c = l && (l.shaderControls || {}); if (!l) return null;
+  if (stored !== undefined) core.patchLayer(l.name, { shaderControls: { ...c, as_stored: stored } });
+  return { times: c.brightness ?? 1, stored: stored ?? !!c.as_stored };
+};
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }

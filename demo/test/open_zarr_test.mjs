@@ -24,6 +24,7 @@ const old = ([z, y, x]) => Math.floor(10 + x + 0.5 * y + 2 * z);
 const slide = (k) => ([c, y, x]) => [Math.floor(x / 80) * 28, Math.floor(y / 80) * 40, 40 + 80 * k][c];
 const RGB = [C, um('y'), um('x')], fixture = (d) => { const at = path.join(HERE, 'jpegxl', d), out = new Map(); for (const f of fs.readdirSync(at, { recursive: true, withFileTypes: true })) if (f.isFile()) { const p = path.join(f.parentPath, f.name); out.set(path.relative(at, p), fs.readFileSync(p)); } return out; };
 const vol = { axes: [um('z'), um('y'), um('x')], chunk: [16, 32, 32] }, small = { ...vol, shape: [8, 40, 40], scale: [2, 1, 1], value: old };
+const dim = (p) => slide(0)(p) >> 3;   // a dark-field slide: nothing in it is brighter than 31 of 255
 const S = [
   ['sub-A_sample-block_XPCT.ome.zarr', { ...vol, shape: [61, 201, 241], shard: [2, 4, 4], dtype: 'uint16', scale: [20, 10, 10], place: [10, 5, 5], levels: 3, value: brain }],
   ['sub-A_flip-2_VFA.ome.zarr', { version: '0.6', axes: [T, C, um('z'), um('y'), um('x')], shape: [1, 1, 40, 100, 80], chunk: [1, 1, 16, 32, 32], shard: [1, 1, 3, 4, 3], dtype: 'float32', scale: [1, 1, 120, 120, 120], place: [0, 0, -94737.25, -72597.5, 33126.4], levels: 3, value: mri, omero: { channels: [{ label: 'VFA', color: 'FFFFFF', window: { start: 0, end: 9, min: 0, max: 99 } }] } }],
@@ -43,6 +44,7 @@ const S = [
   ['bad_type.ome.zarr', { ...small, dtype: 'float64' }],
   ['bad_codec.ome.zarr', { ...small, codecName: 'packbits' }],
   ['bad_data.ome.zarr', { ...small, damage: true }],
+  ['dark_DF.ome.zarr', { axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: dim }],
   ['bad_plain.zarr', new Map([['zarr.json', Buffer.from('{"zarr_format":3,"node_type":"array","shape":[4,4]}')]])],
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
@@ -104,7 +106,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /21 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /22 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -153,7 +155,7 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 21 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 22 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };
@@ -169,9 +171,16 @@ await go(A, 2); await seen(A, 160, 120, 2, 0.5); await draw(A, 60); D = await sh
 await A.evaluate(() => window.__shell.hook().trace.clear());
 // slides whose channels are stored apart, as most programs write them: a fourth channel, the opacity, is left out
 await openOne(A, 'planar_BF'); await size(A, '0.5'); U = await up(A, 'planar'); I = await info(A); check('a color slide with its channels apart', U.wait && !U.fail && I.rgb && I.size.join() === '1,480,640' && I.voxel[2] === 0.5 && /can hold several images/.test(I.notes.join()), JSON.stringify([U, I])); for (const [x, y] of [[100, 100], [500, 420]]) check(`its color at pixel ${x}, ${y}`, ...(await color(A, x, y, 0, at(slide(0), x, y)))); await shot(A, 'planar');
+check('a color slide that is not dark opens as stored', await A.isHidden('#plane-bright'));
 await A.click('#plane-size'); await A.fill('#od-px', '2'); await A.click('#od-ok'); await sleep(3000); check('a corrected pixel size keeps the image in its place', ...(await color(A, 500, 420, 0, at(slide(0), 500, 420))));
 { const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), u = await up(B, 'planar'); check('its link says that its pixel size is not that of the file, only when the file has one', (await B.isHidden('#imagenote'))); check('its link keeps the size and the color', u.wait && !u.fail && (await info(B)).voxel[2] === 2, JSON.stringify(u)); check('   on screen', ...(await color(B, 100, 100, 0, at(slide(0), 100, 100)))); await B.context().close(); }
 // two channels that are not a color image
+// a dark color slide opens brighter, says so, and shows the stored values with one click; a link keeps that choice
+await openOne(A, 'dark_DF'); U = await up(A, 'dark_DF'); { const said = async (p) => { await sleep(2500); return (await p.isHidden('#plane-bright')) ? '' : p.textContent('#plane-bright'); }, t = await said(A), k = parseFloat(t), raw = at(dim, 500, 420);
+  check('a dark color slide opens brighter and says how much', U.wait && !U.fail && k >= 7 && k <= 20 && /brighter: show as stored$/.test(t), t); check('   on screen', ...(await color(A, 500, 420, 0, raw.map((v) => Math.min(255, v * k))))); await shot(A, 'dark');
+  await A.click('#plane-bright'); const u = await said(A); check('one click shows the stored values', u === 'Shown as stored: make brighter', u); check('   on screen', ...(await color(A, 500, 420, 0, raw)));
+  { const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), w = await up(B, 'dark_DF'); check('a link keeps the stored values', w.wait && !w.fail && (await said(B)) === u, await said(B)); await B.context().close(); }
+  await A.click('#plane-bright'); check('and one click makes it brighter again', (await said(A)) === t); }
 await openOne(A, 'two_SPIM'); U = await up(A, 'two_SPIM'); I = await info(A); const two = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls)); check('two channels, each with its brightness', U.wait && !U.fail && !I.rgb && two.length === 2 && two[0].value.range[1] < 200 && two[1].value.range[0] > 900, JSON.stringify([U, two]));
 // 16-bit stains in red, green and blue are no color photo
 await openOne(A, 'stains_FLUO'); U = await up(A, 'stains_FLUO'); const lit = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls.value.range)); check('three 16-bit stains have a brightness each', U.wait && !U.fail && lit.length === 3 && lit.every((r, c) => r[0] >= 100 + 200 * c && r[1] <= 164 + 200 * c), JSON.stringify([U, lit])); { const c = await seen(A, 60, 30); check('   and are on screen, not black', c.every((v) => v > 180), c.join()); }
