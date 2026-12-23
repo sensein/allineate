@@ -187,6 +187,9 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 - `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
 - `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
   project file lists the asset and path of each file under `sources`.
+- An OME-Zarr keeps its id when its files are changed in the archive, as long as its Zarr id, axes and sizes stay (issue #320). `content`
+  (optional, 16 hexadecimal digits) then says what its files held when the labels were made. When it differs, the page loads the labels
+  and says that the image has changed. `hwseg.merge` keeps it only when all inputs have the same one.
 - Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files

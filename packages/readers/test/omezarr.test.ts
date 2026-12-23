@@ -177,6 +177,52 @@ describe('volumes', () => {
     const s = await read(swapped(undefined, swap.map((q) => q.map((x) => 2 * x)))); // prettier-ignore
     expect(s.voxel).toEqual([400, 600, 200]);
   });
+  // a slide of 400 x 600 pixels, with a system of its own and an affine from there into another space
+  const placed = (affine: number[][], unit?: string, shape = [400, 600]) =>
+    v3(
+      {
+        coordinateSystems: [
+          { name: 'physical', axes: ['y', 'x'].map((q) => space(q, unit)) },
+          { name: 'other', axes: um('y', 'x') },
+        ],
+        datasets: sets([own([0.5, 0.5])]),
+        coordinateTransformations: [into('other', affine)],
+      },
+      [arr3(shape, { data_type: 'uint8' })],
+      '0.6',
+    );
+  it('0.6: a slide is shown as it is stored, also when its own system has no unit', async () => {
+    const r = await read(placed([[0, -2, 90], [2, 0, 10]])); // prettier-ignore
+    expect([r.part.axes, r.size, r.voxel]).toEqual([
+      ['y', 'x'],
+      [1, 400, 600],
+      [null, 1, 1],
+    ]);
+    expect(r.notes.join()).toMatch(/lies in another space/);
+  });
+  it('0.6: two pixel sizes that differ by more than a little are both said', async () => {
+    const at = async (k: number) => (await read(placed([[k, 0, 0], [0, 1, 0]], 'micrometer'))).notes.join(); // prettier-ignore
+    expect(await at(1.2)).toMatch(/0\.5 µm wide by the image's own system, and 0\.6 µm in the other space/);
+    expect(await at(1.04)).not.toMatch(/wide/);
+  });
+  it('0.6: a transform that lays pixels on top of each other is refused', async () => {
+    const flat = { line: [[1, 1, 0], [1, 1, 0]], none: [[0, 0, 0], [0, 1, 0]], nearly: [[1, 2, 0], [2, 4.0000001, 0]] }; // prettier-ignore
+    for (const m of Object.values(flat)) await expect(read(placed(m, 'micrometer'))).rejects.toThrow(/cannot be turned back/);
+    expect((await read(placed([[1e-3, 0, 0], [0, 1e-3, 0]], 'micrometer'))).size).toEqual([1, 400, 600]); // prettier-ignore
+  });
+  it('the id stays when the description changes, and not when the pixels can be others (issue #320)', async () => {
+    const plain = (shape = [400, 600]) =>
+      v3({ axes: um('y', 'x'), datasets: sets([scale(0.5, 0.5)]) }, [arr3(shape, { data_type: 'uint8' })]);
+    const of = async (s: Json, digest: string, c = 'a') => (await openOmeZarrs([{ ...file(c), digest }], from({ [c]: s }))).opened.info;
+    const was = await of(plain(), 'dandi-zarr:1');
+    const now = await of(placed([[1, 0.01, 5], [-0.01, 1, 9]], 'micrometer'), 'dandi-zarr:2'); // prettier-ignore
+    expect([was.format, now.format]).toEqual(['OME-Zarr 0.5 (Zarr v3)', 'OME-Zarr 0.6 (Zarr v3)']);
+    expect(now.id).toBe(was.id);
+    expect([was.content, now.content].every((x) => /^[0-9a-f]{16}$/.test(x!))).toBe(true);
+    expect(now.content).not.toBe(was.content);
+    expect((await of(plain([400, 601]), 'dandi-zarr:1')).id).not.toBe(was.id);
+    expect((await of(plain(), 'dandi-zarr:1', 'b')).id).not.toBe(was.id);
+  });
   it('0.4 in Zarr v2, x first, another scale for all levels', async () => {
     const r = await read({
       '.zattrs': {
@@ -398,6 +444,24 @@ describe('what a view costs', () => {
 describe('more of what a file can say', () => {
   const two = (t: number) =>
     v3({ axes: um('y', 'x'), datasets: sets([scale(1, 1)], [scale(4, 4), move(t, t)]) }, [arr3([64, 64]), arr3([16, 16])]);
+  it('a shard can be as large as its level or larger: a view costs the parts in it', async () => {
+    const at = (shard: number[]) =>
+      arr3([3, 30208, 40192], {
+        data_type: 'uint8',
+        chunk_grid: { name: 'regular', configuration: { chunk_shape: shard } },
+        codecs: [
+          {
+            name: 'sharding_indexed',
+            configuration: { chunk_shape: [3, 256, 256], codecs: [{ name: 'jpegxl' }], index_location: 'start' },
+          },
+        ],
+      });
+    const of = (shard: number[]) =>
+      read(v3({ axes: [{ name: 'c', type: 'channel' }, ...um('y', 'x')], datasets: sets([scale(1, 0.5, 0.5)]) }, [at(shard)]));
+    const [whole, small] = await Promise.all([of([3, 30208, 40192]), of([3, 8192, 8192])]);
+    expect(whole).toEqual(small);
+    expect(await of([3, 65536, 65536])).toEqual(small);
+  });
   it('coarser levels without their offset, and in a wrong place', async () => {
     expect((await read(two(1.5))).notes).toEqual([]);
     expect((await read(two(0))).notes.join()).toMatch(/half a pixel beside/);

@@ -4,7 +4,7 @@
 import { zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
 import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { assetOf, DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -19,7 +19,17 @@ import {
   type Folder,
 } from './folder.js';
 import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
-import { describe, filesOfSpec, localFiles, planePath, readSpec, renamedPlanes, type ImageSpec, type SpecAsset } from './image-spec.js';
+import {
+  describe,
+  filesOfSpec,
+  itemsOfSpec,
+  localFiles,
+  planePath,
+  readSpec,
+  renamedPlanes,
+  type ImageSpec,
+  type SpecAsset,
+} from './image-spec.js';
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
@@ -53,6 +63,10 @@ export interface OpenDataOptions {
   /** facts beside the archive (demo/open-data.json); by default read from the site */
   known?: () => Promise<unknown>;
 }
+
+/** an OME-Zarr that was changed in the archive since a link or project file was made: its pixels stand where they were, but may be others */
+const changedText = (files: number): string =>
+  `${files > 1 ? 'An image of this stack' : 'This image'} has changed on DANDI since the view was saved. Check that the outlines still fit.`;
 
 const mb = (n: number) =>
   n >= 1e9
@@ -1055,7 +1069,7 @@ export function installOpenData(o: OpenDataOptions) {
         files,
         await listedFacts(
           COLLECTIONS,
-          files.map((f) => f.dandi?.asset ?? ''),
+          files.map((f) => ({ id: f.dandi?.asset ?? '', path: f.dandi?.path ?? '' })),
         ),
       );
     const one = n === 1;
@@ -1068,7 +1082,8 @@ export function installOpenData(o: OpenDataOptions) {
       was !== null && now !== null && Math.abs(was - now) > 1e-6 * was
         ? `The ${local ? 'project' : 'link or'} file gives ${+now.toPrecision(4)} \u00b5m per pixel; the image itself says ${+was.toPrecision(4)} \u00b5m.`
         : '';
-    const text = [note, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
+    const changed = s.content && im.info.content && s.content !== im.info.content ? changedText(s.files.length) : '';
+    const text = [note, changed, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
@@ -1190,11 +1205,11 @@ export function installOpenData(o: OpenDataOptions) {
       };
       try {
         const { dandiset, version } = assets[0]!;
-        const own = (await Promise.all(assets.map((a) => assetOf(a.asset, get)))).map((g) => g.item);
+        const found = await itemsOfSpec(assets, get);
         const set = dandiset ? await dandisetInfo(dandiset, version || undefined, get) : null;
         const r = set
-          ? await new DandiCollection(set, '', get).resolve(own)
-          : { files: await filesOfSpec({ files: assets }, get), planes: [], voxel: [null, null, null] as VolumeInfo['voxel'] };
+          ? await new DandiCollection(set, '', get).resolve(found.map((x) => x.item))
+          : { files: found.map((x) => x.file), planes: [], voxel: [null, null, null] as VolumeInfo['voxel'] };
         if (late()) return;
         refuseTooLarge(r.files);
         if (!(await may(costText(r.files))) || late()) return;

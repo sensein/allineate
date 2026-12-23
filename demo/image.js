@@ -659,9 +659,11 @@ function specOf(v) {
       files: v.files.map((f) => ({
         asset: f.dandi?.asset ?? "",
         dandiset: f.dandi?.dandiset ?? "",
-        version: f.dandi?.version ?? ""
+        version: f.dandi?.version ?? "",
+        ...f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}
       }))
     },
+    ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,

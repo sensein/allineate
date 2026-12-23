@@ -611,10 +611,91 @@ function rowsOf(samples, positions) {
   return { slabs, photos, photoSections };
 }
 
+// packages/core/src/source.ts
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API2 = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
+var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var IS_UUID = new RegExp(`^${UUID2}$`);
+var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID2}|${ZARR_BASE}${UUID2}/)$`);
+
+// packages/app/src/image-spec.ts
+var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
+
 // packages/app/src/entries.ts
 var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
-var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -642,12 +723,13 @@ function parseIndex(json) {
     ];
   });
 }
-function parseOpen(x, dataset, version) {
+function parseOpen(x, dataset, version, path) {
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets2 = o.assets.map(obj).map((a) => {
       const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dataset, text(a.version, 40) || version];
-      return UUID2.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+      const at = placeIn(a.path ?? (o.assets.length === 1 ? path : void 0));
+      return UUID3.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
     return assets2.length && assets2.every((a) => a) ? { assets: assets2 } : null;
   }
@@ -669,7 +751,7 @@ function parseEntries(json, dataset) {
     const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1e3), text(e.name, 120)];
     const [section2, contrast] = [text(f.section, 80), text(f.contrast, 80)];
     const sample = text(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
-    const open = parseOpen(e.open, dataset, version);
+    const open = parseOpen(e.open, dataset, version, path);
     if (!id || seen.has(id) || !subject || !sample || !open) return [];
     seen.add(id);
     const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
@@ -692,6 +774,7 @@ function parseEntries(json, dataset) {
   });
   return { entries, dropped: rows.length - entries.length };
 }
+var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a, i) => a.asset === files[i].asset || !!a.path && a.path === files[i].path);
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "compare", "review", "workbench"];
@@ -1443,10 +1526,10 @@ function buildExplore(d) {
   function here() {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
-    const of = (e) => e && "assets" in e.open ? e.open.assets.map((a) => a.asset).join() : "";
+    const { files } = at;
+    if (!files) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
     for (const x of samples) {
-      const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
+      const slab = x.stains.find((q) => isOpen(q.entry, files));
       if (slab) return { key: x.key, stain: slab.stain };
     }
     return { key: "", stain: "" };
@@ -2240,7 +2323,7 @@ async function installModes(o) {
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
-      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? "").join() } : cur.at;
+      return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
     onState: () => render2(),
     goMode: (m) => chooseMode(m),

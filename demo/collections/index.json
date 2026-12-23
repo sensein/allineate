@@ -222,16 +222,17 @@
       "sample": "",
       "session": "",
       "mode": "image",
-      "imageId": "f5c8c8fb7a69f35b65460620cf9056627b6301756f2410c4f749422433699e6cf",
+      "imageId": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
       "name": "sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
       "image": {
        "v": 1,
-       "id": "f5c8c8fb7a69f35b65460620cf9056627b6301756f2410c4f749422433699e6cf",
+       "id": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
        "files": [
         {
          "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
          "dandiset": "001278",
-         "version": "draft"
+         "version": "draft",
+         "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr"
         }
        ],
        "options": {},
@@ -383,16 +384,17 @@
       "sample": "",
       "session": "",
       "mode": "image",
-      "imageId": "fd495151244440eb974c49fdf2c704799732f9f16574f87688b29b86e81657e17",
+      "imageId": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
       "name": "sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
       "image": {
        "v": 1,
-       "id": "fd495151244440eb974c49fdf2c704799732f9f16574f87688b29b86e81657e17",
+       "id": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
        "files": [
         {
          "asset": "ead846ff-77d2-4984-be40-6259148527ed",
          "dandiset": "000108",
-         "version": "draft"
+         "version": "draft",
+         "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
         }
        ],
        "options": {},

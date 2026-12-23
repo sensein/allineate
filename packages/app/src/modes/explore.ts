@@ -51,7 +51,7 @@ import {
 import { h } from './dom.js';
 import { rowsOf, type Row } from './places.js';
 import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
-import { parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
+import { isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
 import type { ListWidth } from './pane.js';
@@ -64,7 +64,13 @@ export interface Channel {
 export interface OpenedSample {
   channels?: Channel[];
   /** what is on screen, set together with its layers */
-  at?: { sub: string; stain: string; sample: string; session: string; /** of an opened image: its assets, joined */ assets?: string };
+  at?: {
+    sub: string;
+    stain: string;
+    sample: string;
+    session: string;
+    /** of an opened image: its files in the archive */ files?: { asset: string; path: string }[];
+  };
 }
 export interface ExploreShell {
   openSample?(o: {
@@ -765,10 +771,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function here(): Place | null {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === undefined) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : '', stain: at.stain };
-    const of = (e?: Entry) => (e && 'assets' in e.open ? e.open.assets.map((a) => a.asset).join() : '');
+    const { files } = at;
+    if (!files) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : '', stain: at.stain };
     for (const x of samples) {
-      const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
+      const slab = x.stains.find((q) => isOpen(q.entry, files));
       if (slab) return { key: x.key, stain: slab.stain };
     }
     return { key: '', stain: '' };
