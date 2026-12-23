@@ -42,6 +42,8 @@ interface PackedLayer {
 export interface PackedFields {
   version: number;
   layers: PackedLayer[];
+  /** strips of the acquisition that hold no image data at any level, so that no correction was fitted to them */
+  empty?: { zarr: string; chunk: number }[];
 }
 
 /** Steps of the gain tables per interval of the depth curve; even, so that the curve's bends lie on table entries. */
@@ -92,11 +94,14 @@ function expDepth(depth: readonly number[]): Float64Array {
 
 export class EvenField {
   private readonly where = new Map<string, { layer: Layer; i: number }>();
+  /** strips without image data at any level: they need no correction and have none */
+  private readonly empty: ReadonlySet<string>;
   /** warnings of the estimate, for the page */
   readonly warnings: string[] = [];
 
   constructor(doc: PackedFields) {
     if (doc.version !== 1) throw new Error(`illumination field: unknown version ${doc.version}`);
+    this.empty = new Set((doc.empty ?? []).map((s) => s.zarr));
     for (const d of doc.layers) {
       const org = [0, 1, 2].map((a) => Math.min(...d.strips.map((s) => at(s.origin_um, a)))) as Vec3;
       const empty = new Float64Array(0);
@@ -117,8 +122,9 @@ export class EvenField {
   mismatch(strips: readonly StripGeometry[]): string | null {
     let ref: { page: readonly number[]; field: Vec3 } | null = null;
     for (const s of strips) {
+      if (this.empty.has(s.id)) continue;
       const w = this.where.get(s.id);
-      if (!w) return 'the app shows a strip that the correction leaves out (imaged twice, or without data)';
+      if (!w) return 'the app shows a strip that the correction leaves out (imaged twice, or not complete in the archive)';
       if (w.layer.d.error) return w.layer.d.error;
       const p = w.layer.d.strips[w.i]!;
       for (const [l, L] of s.levels.entries())
@@ -233,6 +239,7 @@ export class EvenField {
    * voxel stays at 1 count or more (Python's `correct` keeps 0.5, which rounds to 1), so that it never reads as no data.
    */
   corrected(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array {
+    if (this.empty.has(id)) return Float32Array.from(raw);
     const w = this.where.get(id);
     if (!w || w.layer.d.error) throw new Error(`no illumination field for strip ${id}`);
     const { layer, i } = w;
@@ -335,28 +342,75 @@ export class EvenFields {
     }
     return null; // not reached
   }
+  /** The field of the acquisition a strip belongs to, or why it has none. Throws when a file cannot be read. */
+  private async read(id: string | undefined): Promise<EvenField | string> {
+    const row = (await this.assets()).find((a) => a.zarr === id);
+    if (!row) return 'this slab is not in the list of the app';
+    const key = [row.sub, row.session, row.sample, row.stain];
+    this.index ??= this.json('index.json').then((j) => (j as { acquisitions: Record<string, 1 | string> }).acquisitions);
+    this.index.catch(() => (this.index = null));
+    const known = (await this.index)[key.join('/')];
+    if (known !== 1) return known ?? 'no correction was computed for it';
+    const name = key.join('_') + '.json';
+    let f = this.files.get(name);
+    if (!f) {
+      f = this.json(name).then((j) => new EvenField(j as PackedFields));
+      this.files.set(name, f);
+      f.catch(() => this.files.delete(name));
+    }
+    return f;
+  }
   async of(strips: readonly StripGeometry[]): Promise<EvenAnswer> {
     const no = (reason: string): EvenAnswer => ({ field: null, reason });
     try {
-      const row = (await this.assets()).find((a) => a.zarr === strips[0]?.id);
-      if (!row) return no('this slab is not in the list of the app');
-      const key = [row.sub, row.session, row.sample, row.stain];
-      this.index ??= this.json('index.json').then((j) => (j as { acquisitions: Record<string, 1 | string> }).acquisitions);
-      this.index.catch(() => (this.index = null));
-      const known = (await this.index)[key.join('/')];
-      if (known !== 1) return no(known ?? 'no correction was computed for it');
-      const name = key.join('_') + '.json';
-      let f = this.files.get(name);
-      if (!f) {
-        f = this.json(name).then((j) => new EvenField(j as PackedFields));
-        this.files.set(name, f);
-        f.catch(() => this.files.delete(name));
-      }
-      const field = await f;
+      const field = await this.read(strips[0]?.id);
+      if (typeof field === 'string') return no(field);
       const bad = field.mismatch(strips);
       return bad ? no(bad) : { field, reason: null };
     } catch (e) {
       return { ...no(`the correction could not be read (${(e as Error).message})`), retry: true } as EvenAnswer;
     }
   }
+  /** Fetch the files of the slab with this strip into the browser's cache, before its viewer asks for them. */
+  prefetch(id: string): void {
+    this.read(id).catch(() => {}); // the viewer reports a failure
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ what is on screen (#273)
+
+/** One image on screen: what its source asks for (`even`, `seams`) and whether its slab has a correction (`ok`, else `reason`). */
+export interface ShownImage {
+  stain: string;
+  even: boolean;
+  seams: boolean;
+  ok: boolean;
+  /** the correction could not be read: an even image then does not load */
+  retry?: boolean;
+  /** the image itself could not be opened: nothing is shown */
+  failed?: boolean;
+}
+export type ShownValues = 'even' | 'stored' | 'seams';
+
+/** What an image shows; null while its correction cannot be read. */
+export const shownValues = (s: ShownImage): ShownValues | null =>
+  s.failed ? null : s.seams ? 'seams' : !s.even ? 'stored' : s.ok ? 'even' : s.retry ? null : 'stored';
+
+/** What the images on screen show, for the record of a label or a decision: `mixed` when they differ, null when it is not known. */
+export function imageRecord(shown: readonly ShownImage[]): ShownValues | 'mixed' | null {
+  const all = new Set(shown.map(shownValues));
+  return all.size === 0 || all.has(null) ? null : all.size > 1 ? 'mixed' : [...all][0]!;
+}
+
+/** The short state next to the switch. */
+export function evenState(slabs: readonly ShownImage[]): { state: 'even' | 'some' | 'stored' | 'none' | 'wait'; text: string } {
+  if (!slabs.length) return { state: 'none', text: 'whole slabs only' };
+  const v = slabs.map(shownValues);
+  if (slabs.some((s) => s.failed)) return { state: 'wait', text: 'not loaded' };
+  const even = slabs.filter((_, i) => v[i] === 'even').map((s) => s.stain);
+  if (v.includes(null)) return { state: 'wait', text: 'not read yet' };
+  if (v.includes('seams')) return { state: 'stored', text: 'seams only' };
+  if (even.length === slabs.length) return { state: 'even', text: 'even' };
+  if (even.length) return { state: 'some', text: `even: ${even.join(', ')}` };
+  return slabs.some((s) => s.ok || s.retry) ? { state: 'stored', text: 'stored' } : { state: 'none', text: 'no correction' };
 }

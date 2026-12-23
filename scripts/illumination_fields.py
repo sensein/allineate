@@ -4,9 +4,11 @@ under demo/illumination/, and index.json, which names every acquisition and why 
     python scripts/illumination_fields.py fit   --work DIR [sub-MITU01:128:YO[:session] ...]
     s5cmd --no-sign-request run DIR/level2.txt
     python scripts/illumination_fields.py write --work DIR --out demo/illumination
+    python scripts/illumination_fields.py empty --out demo/illumination
 
 ``fit`` reads level 5 (over HTTP, or from the local copy named in DANDI_ZARR) and estimates the model; it also lists the few
-level-2 chunks that ``write`` needs for the fine rows. Held-out tissue is never read: it is listed in the index only.
+level-2 chunks that ``write`` needs for the fine rows. ``empty`` adds to the files the strips that hold no image data at any
+level, so that the app accepts them (no fit changes). A strip that only lacks its coarse levels is not one of them. Held-out tissue is never read: it is listed in the index only.
 Positions, layers and repeated strips are handled by ``load`` in illumination_eval.py. See docs/models/ILLUMINATION.md."""
 from __future__ import annotations
 
@@ -16,6 +18,8 @@ import json
 import os
 import pickle
 import re
+import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 
@@ -127,6 +131,66 @@ def add_rows(L, work):
     return len(crops)
 
 
+def objects(prefix):
+    """(key, ETag) of every object under a prefix of the archive's bucket."""
+    token = ""
+    while True:
+        q = urllib.parse.urlencode({"list-type": 2, "prefix": prefix, **({"continuation-token": token} if token else {})})
+        with urllib.request.urlopen(S3.removesuffix("zarr/") + "?" + q) as h:
+            x = h.read().decode()
+        yield from re.findall(r"<Key>(.*?)</Key>.*?<ETag>(.*?)</ETag>", x, re.S)
+        token = (re.search(r"<NextContinuationToken>(.*?)</", x) or ["", ""])[1]
+        if not token:
+            return
+
+
+def is_empty(ident):
+    """No level of a strip holds a voxel other than 0: its stored chunks, if any, are all the same chunk of zeros."""
+    import numcodecs
+    seen = {}                                                                  # level -> (ETag, key) of its chunks
+    for key, tag in objects(f"zarr/{ident}/"):
+        level, _, chunk = key.removeprefix(f"zarr/{ident}/").partition("/")
+        if chunk.rsplit("/", 1)[-1].startswith(".") or not level.isdigit() or not chunk:
+            continue                                                           # metadata
+        if seen.setdefault(level, (tag, chunk))[0] != tag:
+            return False
+    for level, (_, chunk) in seen.items():
+        try:
+            with urllib.request.urlopen(f"{S3}{ident}/{level}/.zarray") as h:
+                meta = json.load(h)
+        except urllib.error.HTTPError:
+            return False                                                       # chunks that nothing describes: not known
+        with urllib.request.urlopen(f"{S3}{ident}/{level}/{chunk}") as h:
+            b = h.read()
+        if meta["compressor"]:
+            b = numcodecs.get_codec(meta["compressor"]).decode(b)
+        if np.frombuffer(b, meta["dtype"]).any():
+            return False
+    return True
+
+
+def empty(a):
+    """Add `empty` to the files of the acquisitions with strips that hold no image data."""
+    with open(ASSETS) as h:
+        assets = json.load(h)
+    with open(os.path.join(a.out, "index.json")) as h:
+        index = json.load(h)["acquisitions"]
+    for k in acquisitions():
+        if index.get("/".join(k)) != 1 or held(k):
+            continue
+        path = os.path.join(a.out, "_".join(k) + ".json")
+        with open(path) as h:
+            doc = json.load(h)
+        known = {s["zarr"] for L in doc["layers"] for s in L["strips"]}
+        rest = [r for r in assets if (r["sub"], r["session"], r["sample"], r["stain"]) == tuple(k) and r["zarr"] not in known]
+        found = [dict(zarr=r["zarr"], chunk=r["chunk"]) for r in rest if is_empty(r["zarr"])]
+        if rest:
+            print("/".join(k), "not in the field:", *(r["chunk"] for r in rest), "| empty:", *(r["chunk"] for r in found), flush=True)
+        if found != doc.pop("empty", []) or found:
+            with open(path, "w") as h:
+                json.dump({**doc, **({"empty": found} if found else {})}, h, separators=(",", ":"))
+
+
 def write(a):
     with open(os.path.join(a.work, "fit.pkl"), "rb") as h:
         fits = pickle.load(h)
@@ -161,13 +225,17 @@ def write(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("what", choices=("fit", "write"))
+    p.add_argument("what", choices=("fit", "write", "empty"))
     p.add_argument("slabs", nargs="*", help="sub-X:sample:stain[:session]; default all")
-    p.add_argument("--work", required=True)
+    p.add_argument("--work", help="directory of fit and write")
     p.add_argument("--out", default="demo/illumination")
     p.add_argument("--step", type=float, default=1000.0, help="grid of the two faces, um")
     p.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     a = p.parse_args()
+    if a.what == "empty":
+        return empty(a)
+    if not a.work:
+        p.error("--work is required")
     if a.what == "write":
         return write(a)
     want = [t.removeprefix("sub-").split(":") for t in a.slabs]
