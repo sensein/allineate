@@ -118,7 +118,7 @@ interface TraceLike {
   select?(id: string | null): unknown;
 }
 interface CoreLike {
-  viewer: NgLayoutViewerLike;
+  viewer: NgLayoutViewerLike & { display?: { isReady(): boolean } };
   state(): ViewState;
   layers(): LayerSpec[];
   position(): number[];
@@ -456,6 +456,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    loading: () => {
+      if (document.body.dataset.hwExploreOpening) return true;
+      if (!shell.current) return false;
+      const h = shell.hook();
+      return !h?.ready || h.core?.viewer.display?.isReady() === false;
+    },
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
