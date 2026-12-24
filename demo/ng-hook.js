@@ -17,7 +17,7 @@ import {
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -52,16 +52,18 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
-// values: false = the stored counts, 'even' = even illumination (issue #236), true = the former seam correction (links made with it)
+// values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
+// 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values, later = false) {   // later: its layer is hidden, so its descriptions are read after those of what is on screen
-  if (values === 'even') return getSlab(ids, false, later).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
+  if (values === 'places') return getSlab(ids, false, later).then(async (z) => joinSlab(z, z, true));
+  if (values === 'joined') return getSlab(ids, false, later).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(false, later); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(false, later); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
-const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'even' : a.seams }; };
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
@@ -72,6 +74,16 @@ function evenAnswer(z) {
     p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
   return p;
 }
+// how the strips of a slab lie and meet (demo/joins.json): a StripJoin, or null when nothing is known for it, or the table can't be used
+// (joinFailed: why); then the strips are where the archive states them, until the page is loaded again. One view of the slab for each
+// set of values, so that chunks of one request after another come from the same object.
+const joins = new Joins(new URL('./', import.meta.url).href, () => siteAssets()), joinsOf = new WeakMap(), joinViews = [new WeakMap(), new WeakMap()], joinKnown = new Map(), joinFailed = new Map();
+function joinOf(z) {
+  let p = joinsOf.get(z);
+  if (!p) { p = joins.of(z).catch((e) => { joinFailed.set(z.asked, e.message); return null; }).then((j) => { joinKnown.set(z.asked, j ? `corrected ${j.version}` : 'stated'); return j; }); joinsOf.set(z, p); }
+  return p;
+}
+async function joinSlab(z, base, own = false) { const j = await joinOf(z); if (!j) return base; const m = joinViews[+own]; let v = m.get(base); if (!v) m.set(base, v = base.joined(j, own)); return v; }
 const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
@@ -331,12 +343,13 @@ const sources = {};
 
 // ---- read the view: the field of view comes from the view state (position, zoom, panel size) through the viewer core
 const probeFov = () => core.getFov();
-const imageSource = (j) => imageSourceOf(j.layers, zarrOpened);   // DANDI zarr ids (or the virtual slab) of the view's image layer
+// DANDI zarr ids (or the virtual slab) of the view's image layer. Without a usable table of places the strips on screen are where the archive states them, so a run reads them there
+const imageSource = (j) => { const { joined, ...s } = imageSourceOf(j.layers, zarrOpened); return joined && !joinFailed.has(slabKey(s.ids)) ? { ...s, joined } : s; };
 const openedOnce = new Set();
-async function openSource({ ids, virtual, seams }) {
+async function openSource({ ids, virtual, seams, joined }) {
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
-  const z = virtual ? await getSlab(ids, seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
+  const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
   // zarr sources: Neuroglancer places each zarr at its OME translation (global voxel = local index + translation / voxel size);
   // the virtual volume's own grid starts at 0.
   const L0 = z.levels[0], off = virtual ? [0, 0, 0] : (ids.length > 1 ? L0.origin : L0.tr).map((o, a) => o / L0.sp[a]);
@@ -485,7 +498,7 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
-{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
@@ -764,18 +777,39 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
-// can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings }
-window.__hwNg.even = async (ids) => { const p = evenAnswer(await getSlab(ids, false)); await keepAnswer(ids, p); const a = await p; return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
+// can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings, without: strips stated on top of others that have no correction }
+window.__hwNg.even = async (ids) => { const z = await getSlab(ids, false), p = evenAnswer(z); await keepAnswer(ids, p); const a = await p; return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [], without: a.field ? z.dropped.filter((id) => !a.field.knows(id)) : [] }; };
 // what the images on screen show now (#273), for a label or a decision: even, stored, seams, mixed, or null when it is not known (yet). Waits for nothing.
 function imageOnScreen() {
   const on = core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); return (v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined)) || { even: false, seams: false }; });
   return imageRecord(on.map((s) => ({ ...s, ...(s.even ? evenKnown.get(slabKey(s.ids)) || { ok: false, retry: true } : { ok: false }) })));
 }
 window.__hwNg.imageOnScreen = imageOnScreen;
+// how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers that could not be measured, left: strips without a known
+// place, over: zarr ids of the strips that the archive states on top of others, which the slab leaves out, back: those of them that it shows at corrected places, far: numbers of the strips that the archive states at another strip's place, copies: strips that hold a copy of another stain, and which, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
+window.__hwNg.places = async (ids) => {
+  const z = await getSlab(ids, false), j = await joinOf(z), over = z.dropped;
+  return j ? { over, known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, copies: j.copies, back: j.strips.map((s) => s.id).filter((id) => over.includes(id)), far: j.far, um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, over, back: [], far: [], copies: await joins.copies(z).catch(() => []), strips: z.ids.length, failed: joinFailed.get(z.asked) || '' };
+};
+// which places the slabs on screen use, for a label: 'corrected <version>', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
+function placesOnScreen() {
+  const all = new Set(core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''), s = v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined); return s ? [!s.joined ? 'stated' : joinKnown.has(slabKey(s.ids)) ? joinKnown.get(slabKey(s.ids)) : null] : []; }));
+  return !all.size || all.has(null) ? null : all.size > 1 ? 'mixed' : [...all][0];
+}
+window.__hwNg.placesOnScreen = placesOnScreen;
+// the places that the visible results and shapes were made with (#295)
+window.__hwNg.resultPlaces = () => {
+  const runs = core.layers().filter((l) => l.type === 'segmentation' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); if (!v || v.which !== 'seg') return []; try { const s = SegmentationStore.paramsOf(v.id).src; return s && s.virtual && !FILE_VOLUME_ID.test(s.ids[0]) ? [(s.joined && joinKnown.get(slabKey(s.ids))) || 'stated'] : []; } catch (e) { return []; } });
+  return [...new Set([...runs, ...(traceApi ? traceApi.shapes().map((s) => s.params && s.params.places).filter(Boolean) : [])])].sort();
+};
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
-window.__hwNg.slabDepth = async (ids) => {
-  const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;
-  const sp = z.levels[0].sp, n = core.dimensionNames(), p = core.position(), at = (k) => p[n.indexOf(k)], f = a.field.facesAt(stripsOf(z), at('y') * sp[1], at('x') * sp[2]);
+window.__hwNg.slabDepth = async (ids, joined = false) => {
+  const z = await getSlab(ids, false), a = await evenAnswer(z), j = joined ? await joinOf(z) : null; if (!a.field) return null;
+  const sp = z.levels[0].sp, n = core.dimensionNames(), p = core.position(), at = (k) => p[n.indexOf(k)]; let f;
+  if (j) {                                                                      // the strip on screen here, and its own faces
+    const q = j.voxelAt([0, Math.floor(at('y')), Math.floor(at('x'))]), m = [...z.members, ...z.spare].find((s) => s.base.endsWith(q.id));
+    f = a.field.facesAt([{ id: q.id, levels: m.levels }], (q.voxel[1] + 0.5) * sp[1], (q.voxel[2] + 0.5) * sp[2]); if (f) f = f.map((v) => v - q.voxel[0] * sp[0]);
+  } else f = a.field.facesAt(stripsOf(z), at('y') * sp[1], at('x') * sp[2]);
   return f && { z: at('z'), top: f[0] / sp[0], middle: (f[0] + f[1]) / 2 / sp[0], bottom: f[1] / sp[0], um: sp[0] };
 };
 // The opened image has another voxel size (the app page has changed its description): the same pixels at the same place on screen, axes in
@@ -901,7 +935,7 @@ window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = 
 // - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
 const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
 let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
-const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}`;
+const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}`;   // not `joined`: the levels are the same (Slab.widen)
 const levelsOfKnown = (v) => (lastLevels && srcKey(v) === lastLevels.key ? lastLevels.levels : null);
 async function levelsFor(st) {                                                   // the pyramid of a state's image source, when this site lists it
   let img; try { img = imageSource(st); } catch (e) { return; }

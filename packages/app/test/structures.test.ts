@@ -15,6 +15,7 @@ import {
   packSet,
   progress,
   readAnswers,
+  otherPlaces,
   readReviewSet,
   sha256Of,
   shownVersion,
@@ -77,7 +78,7 @@ describe('a review set', () => {
     ['a color that is style', () => changed((j) => (j.structures[0].color = 'url(x)')), 'color'],
     ['a name that every object has as an id', () => changed((j) => (j.structures[0].id = 'constructor')), 'not an id'],
     ['a prototype as an image', () => changed((j) => (j.places[0].image = 'constructor')), 'no image "constructor"'],
-    ['infinite numbers', () => readReviewSet(EXAMPLE.replace('"position":2834.7', '"position":1e999')), 'needs a `position`'],
+    ['infinite numbers', () => readReviewSet(EXAMPLE.replace('"position":2875.4', '"position":1e999')), 'needs a `position`'],
     ['no points', () => changed((j) => (j.structures[0].versions[0].shapes[0].rings = [[[1, 1]]])), 'fewer than 3 points'],
   ])('refuses %s', (_, read, why) => {
     const r = read();
@@ -139,6 +140,27 @@ describe('the slab on screen', () => {
     ['a strip more on screen', { ...im, stains: { YO: YO.slice(1) } } as SlabImage, {}, '1 more here'],
     ['a stain that is not there', im, { strips: { YO, NN } }, 'no stain LEC'],
   ])('is not: %s', (_, set, o, why) => expect(wrongSlab(set, on(o))).toContain(why));
+});
+
+describe('the places of the strips', () => {
+  const im = readReviewSet(EXAMPLE).set!.images.slab105 as SlabImage;
+  const made = (at: string) => ({ ...im, strip_places: at });
+  it('of the example are those of the page', () => {
+    const table = JSON.parse(readFileSync(new URL('../../../demo/joins.json', import.meta.url), 'utf8')) as { places: string };
+    expect(im.strip_places).toBe(`corrected ${table.places}`);
+  });
+  it('are the stated ones when the set does not say, and only text of that form', () => {
+    const old = changed((j) => delete j.images.slab105.strip_places).set!.images.slab105 as SlabImage;
+    expect(old.strip_places).toBe('stated');
+    expect(changed((j) => (j.images.slab105.strip_places = '<b>')).problems.join()).toContain('strip_places');
+  });
+  it('must be those on screen', () => {
+    expect(otherPlaces(im, im.strip_places)).toBeNull();
+    expect(otherPlaces(im, null)).toBe('');
+    expect(otherPlaces(made('stated'), 'corrected 3.4')).toContain('illumination off');
+    expect(otherPlaces(im, 'stated')).toContain('illumination on');
+    expect(otherPlaces(made('corrected 1'), 'corrected 2')).toContain('corrected 1 places, the page has corrected 2 ones');
+  });
 });
 
 describe('where a slab lies', () => {

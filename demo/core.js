@@ -44,8 +44,8 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 function sampleRanges(size) {
   const { samples: n, sampleBytes: b } = FINGERPRINT;
   return Array.from({ length: n }, (_, i) => {
-    const at2 = Math.floor((size - b) * i / (n - 1));
-    return [at2, at2 + b];
+    const at4 = Math.floor((size - b) * i / (n - 1));
+    return [at4, at4 + b];
   });
 }
 var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
@@ -174,11 +174,13 @@ function volumeSourceUrl(which, id, base, token = null) {
 }
 var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "even" ? "~e" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
-  return m ? { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~e" } : null;
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  if (!m) return null;
+  const joined = m[2] === "~j";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {
   const v = volumeIdOf(url);
@@ -450,7 +452,7 @@ function imageSource(layers, opened) {
     const file = v && v.which === "vol" ? parseFileVolumeAddress(v.id) : null;
     if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
-    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams, ...slab.joined ? { joined: true } : {} };
   }
   const txt = JSON.stringify(L.source);
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
@@ -495,6 +497,292 @@ function padRange([a, b], margin = 0.15) {
   const m = margin * (b - a);
   return [a - m, b + m];
 }
+
+// packages/core/src/join.ts
+var BLEND_UM = 30;
+var SPREAD = 0.5;
+var EVEN_FROM = 0.01;
+var FADE_UM = 800;
+var at = (a, i) => a[i];
+var clip = (t) => Math.min(1, Math.max(0, t));
+var StripJoin = class {
+  constructor(strips, knots, stain, sp, version = "", org) {
+    this.knots = knots;
+    this.stain = stain;
+    this.sp = sp;
+    this.version = version;
+    this.strips = strips;
+    this.half = BLEND_UM / sp[1];
+    this.fade = FADE_UM / sp[1];
+    this.org = org ?? [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
+    this.places = strips.map((s, i) => {
+      const r = stain.strips.find((q) => q[0] === s.chunk);
+      return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;
+    });
+    const top = this.places.filter((p) => !!p).sort((a, b) => a.at[1] - b.at[1]);
+    this.order = top.map((p) => p.i);
+    this.seams = top.slice(1).map((b, k) => {
+      const a = top[k];
+      const [ca, cb] = [strips[a.i], strips[b.i]];
+      const r = stain.seams.find((q) => q[0] === ca.chunk && q[1] === cb.chunk);
+      const y = r ? a.at[1] + r[2] * a.h : (a.at[1] + ca.shape[1] * a.h + b.at[1]) / 2;
+      return { cut: (this.pageY(y) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
+    });
+  }
+  knots;
+  stain;
+  sp;
+  version;
+  /** the strips of the slab, in its order */
+  strips;
+  /** strips with a known place, as positions in `strips`, from top to bottom */
+  order;
+  /** seams[k]: between order[k] and order[k + 1] */
+  seams;
+  org;
+  /** true places by position in `strips`; null: as stated, below the others */
+  places;
+  half;
+  fade;
+  /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
+  warp(y) {
+    const K = this.knots;
+    let i = 0;
+    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+    const a = K[i];
+    const b = K[i + 1];
+    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+    const t = (y - a[0]) / (b[0] - a[0]);
+    const near2 = clip((t - 0.5) / SPREAD + 0.5);
+    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+  }
+  /** the page y (um) that shows the true y `t` (um) */
+  pageY(t) {
+    let y = t - this.warp(t)[1];
+    for (let k = 0; k < 30; k++) {
+      const d = y + this.warp(y)[1] - t;
+      if (Math.abs(d) < 1e-3) break;
+      y -= d;
+    }
+    return y;
+  }
+  /**
+   * Whole voxels of level `l` between the slab and strip `i` at row `y` of that level: strip voxel = slab voxel - shift. Every
+   * level rounds the same place, so levels differ by at most half a voxel of the coarser one.
+   */
+  shift(i, l, y) {
+    const f = 2 ** l;
+    const [sz, sy, sx] = this.sp;
+    const p = this.places[i];
+    if (!p) return at3((a) => Math.round((at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a) / f));
+    const Y = this.org[1] + (y + 0.5) * f * sy;
+    const w = this.warp(Y);
+    return [
+      Math.round((p.at[0] - w[0] - this.org[0]) / sz / f),
+      y - Math.floor((Y + w[1] - p.at[1]) / p.h / f + 1e-6),
+      Math.round((p.at[2] - w[2] - this.org[2]) / sx / f)
+    ];
+  }
+  /** The share (0 to 1) of strip `i` in the picture at row `y` of level `l`; the shares of all strips sum to 1. */
+  share(i, l, y) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 0;
+    const row = (y + 0.5) * 2 ** l;
+    const up = (s, none) => {
+      if (!s) return none;
+      const t = clip((row - s.cut) / (2 * this.half) + 0.5);
+      return t * t * (3 - 2 * t);
+    };
+    return Math.min(up(this.seams[k - 1], 1), 1 - up(this.seams[k], 0));
+  }
+  /** What the counts of strip `i` are multiplied with at row `y` of level `l`, so that its brightness meets its neighbors' at the cuts. */
+  gain(i, l, y, even) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 1;
+    const row = (y + 0.5) * 2 ** l;
+    const part = (s) => s ? s.light[even ? 1 : 0] / 2 * Math.max(0, 1 - Math.abs(row - s.cut) / this.fade) : 0;
+    return Math.exp(part(this.seams[k]) - part(this.seams[k - 1]));
+  }
+  /** The first voxel after the strips with a known place, per axis at level 0: corrected places can end after the stated ones. */
+  get end() {
+    const end = [0, 0, 0];
+    for (const i of this.order) {
+      const { shape } = this.strips[i];
+      const p = this.places[i];
+      const rows = Math.ceil((this.pageY(p.at[1] + shape[1] * p.h) - this.org[1]) / this.sp[1]);
+      const at0 = this.shift(i, 0, Math.max(0, rows - shape[1]));
+      const at1 = this.shift(i, 0, rows - 1);
+      [Math.max(at0[0], at1[0]) + shape[0], rows, Math.max(at0[2], at1[2]) + shape[2]].forEach(
+        (v, a) => end[a] = Math.max(end[a], v)
+      );
+    }
+    return end;
+  }
+  /** The strip shown at row `y` of level `l`: the one with the larger share. */
+  stripAt(l, y) {
+    let best = this.order[0];
+    for (const i of this.order) if (this.share(i, l, y) > this.share(best, l, y)) best = i;
+    return best;
+  }
+  /** A level-0 voxel of the page (z, y, x) -> the strip on screen there and the voxel of that strip as stored (may lie outside it). */
+  voxelAt(page) {
+    const strip = this.stripAt(0, page[1]);
+    const s = this.shift(strip, 0, page[1]);
+    const { id, chunk } = this.strips[strip];
+    return { strip, id, chunk, voxel: [page[0] - s[0], page[1] - s[1], page[2] - s[2]] };
+  }
+  /** A stored voxel of strip `i` -> its place on the page. The nearest row, where a row is left out or shown twice. */
+  pageOf(i, voxel) {
+    const p = this.places[i];
+    if (!p) return at3((a) => at(voxel, a) + this.shift(i, 0, 0)[a]);
+    const y = Math.floor((this.pageY(p.at[1] + (voxel[1] + 0.5) * p.h) - this.org[1]) / this.sp[1] + 1e-6);
+    const s = this.shift(i, 0, y);
+    return [voxel[0] + s[0], y, voxel[2] + s[2]];
+  }
+  /** A stored voxel of strip `i` -> where the archive states it: voxel of the slab. */
+  statedOf(i, voxel) {
+    return at3((a) => at(voxel, a) + (at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a));
+  }
+  /** The center of a stored voxel of strip `i` -> its true place as measured (um; z, y, x); null if that is not known. */
+  trueOf(i, voxel) {
+    const p = this.places[i];
+    const size = [this.sp[0], p?.h ?? 0, this.sp[2]];
+    return p ? at3((a) => at(p.at, a) + (at(voxel, a) + 0.5) * at(size, a)) : null;
+  }
+  /** Seams that could not be measured, as pairs of strip numbers. */
+  get unknown() {
+    const n = (i) => this.strips[i].chunk;
+    const gap = (a, b) => this.copies.some(([c]) => c > Math.min(a, b) && c < Math.max(a, b));
+    return this.seams.map((s, k) => [s.how, n(this.order[k]), n(this.order[k + 1])]).filter(([how, a, b]) => !how && !gap(a, b)).map(([, a, b]) => [a, b]);
+  }
+  /** Strips that hold a copy of another stain, and which one. They are not shown. */
+  get copies() {
+    return this.stain.copies ?? [];
+  }
+  /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
+  get left() {
+    return this.strips.filter((_, i) => !this.places[i]).map((s) => s.chunk);
+  }
+  /** what the page says of a stain beside its places */
+  get turned() {
+    return !!this.stain.turned;
+  }
+  /** voxel height (um) as stated, and as used for the places */
+  get height() {
+    return [this.sp[1], this.stain.h];
+  }
+  /** The largest move of anything on screen against its stated place (um; z, y, x). Strips in `far` are not counted. */
+  get largest() {
+    return this.moves().most;
+  }
+  /** Numbers of the strips that the archive states more than half a strip from their place along y: at another strip's place. */
+  get far() {
+    return this.moves().far;
+  }
+  moves() {
+    const most = [0, 0, 0];
+    const far = [];
+    for (const i of this.order) {
+      const { um: um3, shape } = this.strips[i];
+      const k = this.order.indexOf(i);
+      const rows = [this.seams[k - 1]?.cut ?? 0, this.seams[k]?.cut ?? Infinity];
+      for (let v = 0; v <= shape[1]; v += 16) {
+        const p = this.pageOf(i, [0, v, 0]);
+        if (p[1] < rows[0] || p[1] > rows[1]) continue;
+        const d = [0, 1, 2].map((a) => Math.abs(at(this.org, a) + at(p, a) * at(this.sp, a) - at(um3, a) - (a === 1 ? v * this.sp[1] : 0)));
+        if (d[1] > shape[1] * this.sp[1] / 2) {
+          far.push(this.strips[i].chunk);
+          break;
+        }
+        d.forEach((q, a) => most[a] = Math.max(at(most, a), q));
+      }
+    }
+    return { most, far };
+  }
+  /** The largest change of size along y, as a share: where it is above 0, rows are left out or shown twice. */
+  get stretch() {
+    let most = Math.abs(this.sp[1] / this.stain.h - 1);
+    this.knots.slice(0, -1).forEach((a, k) => {
+      const b = this.knots[k + 1];
+      const s = (b[2] - a[2]) / (b[0] - a[0]);
+      most = Math.max(most, Math.abs((1 + (Math.abs(s) > EVEN_FROM ? s : s / SPREAD)) * (this.sp[1] / this.stain.h) - 1));
+    });
+    return most;
+  }
+};
+var at3 = (f) => [f(0), f(1), f(2)];
+var isNumbers = (r, n) => Array.isArray(r) && r.length === n && r.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e7);
+function checkJoins(t) {
+  const o = t && typeof t === "object" ? t : {};
+  if (o.v !== 2) throw new Error(`joins.json: version ${String(o.v)}, this page reads version 2`);
+  if (typeof o.places !== "string" || !o.places) throw new Error("joins.json: no version of the places");
+  if (!o.slabs || typeof o.slabs !== "object") throw new Error("joins.json: no slabs");
+  return o;
+}
+function faultOf(knots, s) {
+  if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 4))) return "knots";
+  if (knots.some((k, i) => i && k[0] <= knots[i - 1][0])) return "order of the knots";
+  if (!(s.h > 1 && s.h < 10)) return "voxel height";
+  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4) || isNumbers(r, 5) && r[4] > 1 && r[4] < 10)) return "strips";
+  if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return "a strip twice";
+  if (!(s.copies ?? []).every((r) => Array.isArray(r) && isNumbers([r[0]], 1) && /^\w{1,20}$/.test(r[1]))) return "copies";
+  if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return "seams";
+  return null;
+}
+function joinOf(slab, table, assets) {
+  const asset = (id) => assets.find((a) => a.zarr === id);
+  const first = asset(slab.ids[0]);
+  if (!first || slab.ids.some((id) => !asset(id))) return null;
+  const key = [first.sub, first.session, first.sample].join("/");
+  const entry = table.slabs[key];
+  const stain = entry?.stains?.[first.stain];
+  if (!entry || !stain) return null;
+  const fault = faultOf(entry.knots, stain);
+  if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
+  const strip = (id, m) => {
+    const L = m.levels[0];
+    return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr], shape: [...L.shape] };
+  };
+  const known = (s) => stain.strips.some((r) => r[0] === s.chunk);
+  const all = slab.members.map((m, i) => strip(slab.ids[i], m));
+  const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
+  const own2 = (s) => !stain.copies?.some(([c]) => c === s.chunk);
+  const shown = all.filter(own2);
+  const back = (slab.spare ?? []).map((m, i) => strip(slab.dropped[i], m)).filter((s) => known(s) && own2(s) && !shown.some((q) => q.chunk === s.chunk));
+  const strips = [...shown, ...back];
+  if (strips.filter(known).length < 2) return null;
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp], table.places, org);
+}
+function copiesIn(slab, table, assets) {
+  const a = assets.find((q) => q.zarr === slab.ids[0]);
+  return (a && table.slabs[[a.sub, a.session, a.sample].join("/")]?.stains?.[a.stain]?.copies) ?? [];
+}
+var Joins = class {
+  constructor(base, assets) {
+    this.base = base;
+    this.assets = assets;
+  }
+  base;
+  assets;
+  table = null;
+  read() {
+    const get = async () => {
+      const r = await fetch(new URL("joins.json", this.base), { signal: AbortSignal.timeout(15e3) });
+      if (!r.ok) throw new Error(`joins.json: HTTP ${r.status}`);
+      return checkJoins(await r.json());
+    };
+    this.table ??= get().catch(get);
+    return this.table;
+  }
+  /** Rejects when the table can't be used. */
+  async of(slab) {
+    return joinOf(slab, await this.read(), await this.assets());
+  }
+  async copies(slab) {
+    return copiesIn(slab, await this.read(), await this.assets());
+  }
+};
 
 // packages/core/src/zarrface.ts
 var DTYPE = {
@@ -555,10 +843,10 @@ function parseZarrPath(path, channels) {
   if (channels > 1 && n.pop() !== 0) return null;
   return n.length === 3 ? { kind: "chunk", scale: m[1], at: [n[0], n[1], n[2]] } : null;
 }
-function zarrChunkBox(s, at2) {
+function zarrChunkBox(s, at4) {
   const c = chunkOf(s);
   const o = s.voxel_offset;
-  const lo = (a) => o[a] + at2[a] * c[a];
+  const lo = (a) => o[a] + at4[a] * c[a];
   return clipToScale([lo(0), lo(0) + c[0], lo(1), lo(1) + c[1], lo(2), lo(2) + c[2]], s);
 }
 var zarrChunkBytes = (info, s) => chunkOf(s).reduce((a, b) => a * b, 1) * info.num_channels * bytesPerVoxel(info.data_type);
@@ -1008,13 +1296,13 @@ function zarrLayerSource(v) {
   return s.length === 1 ? s[0] : s;
 }
 function zarrPlace(v, c = 0) {
-  const at2 = /* @__PURE__ */ new Map();
+  const at4 = /* @__PURE__ */ new Map();
   for (const p of v.zarr ?? [])
     p.axes.forEach((a, i) => {
-      if (a === "rest") at2.set(`d${i}'`, 0.5);
-      else if (a === "c" && v.apart) at2.set(CHANNEL, c + 0.5);
+      if (a === "rest") at4.set(`d${i}'`, 0.5);
+      else if (a === "c" && v.apart) at4.set(CHANNEL, c + 0.5);
     });
-  return at2.size ? { localDimensions: Object.fromEntries([...at2].map(([k]) => [k, [1, ""]])), localPosition: [...at2.values()] } : {};
+  return at4.size ? { localDimensions: Object.fromEntries([...at4].map(([k]) => [k, [1, ""]])), localPosition: [...at4.values()] } : {};
 }
 function namePadding(source) {
   for (const s of Array.isArray(source) ? source : [source]) {
@@ -1151,9 +1439,9 @@ function fit(h, b, a, lookMirrored) {
       m = m.map((r) => r.map((v) => v * by2));
     }
   }
-  const at2 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
-  const off = p.map((r, k) => Math.hypot(...at2(r).map((v, i) => v - q[k][i])));
-  const moved = at2(mp);
+  const at4 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
+  const off = p.map((r, k) => Math.hypot(...at4(r).map((v, i) => v - q[k][i])));
+  const moved = at4(mp);
   const matrix = m.map((r, i) => [
     ...r.map((v, j) => v * ub[j] * (h.mirror && j === 2 ? -1 : 1) / ua[i]),
     (mq[i] - moved[i]) / ua[i]
@@ -1337,16 +1625,16 @@ function spreadChunks(g, most) {
   const n = g.size.map((s, d) => Math.max(1, Math.ceil(s / g.chunk[d])));
   let all = [[]];
   g.axes.forEach((a, d) => {
-    const at2 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
-    const step3 = Math.max(1, Math.ceil(at2.length / (4 * most)));
-    all = all.flatMap((p) => at2.filter((_, i) => i % step3 === step3 >> 1 || at2.length === 1).map((i) => [...p, i]));
+    const at4 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
+    const step3 = Math.max(1, Math.ceil(at4.length / (4 * most)));
+    all = all.flatMap((p) => at4.filter((_, i) => i % step3 === step3 >> 1 || at4.length === 1).map((i) => [...p, i]));
   });
   const step2 = Math.max(1, all.length / most);
   return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step2)]);
 }
-function pickValues(data, dims, at2, g, channels, most = 4096) {
+function pickValues(data, dims, at4, g, channels, most = 4096) {
   const rank = g.axes.length;
-  const inside = g.size.map((s, d) => Math.min(dims[d], s - at2[d] * g.chunk[d]));
+  const inside = g.size.map((s, d) => Math.min(dims[d], s - at4[d] * g.chunk[d]));
   const stride = [];
   for (let d = 0, k = 1; d < rank; k *= dims[d], d++) stride.push(k);
   const c = g.axes.indexOf("c");
@@ -1372,8 +1660,8 @@ function valueWindow(values) {
   if (!v.length) return null;
   const some = v.filter((x) => x !== 0);
   if (some.length && v.length - some.length > 0.02 * v.length) v = some;
-  const at2 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
-  const [lo, hi] = [at2(2e-3), at2(0.998)];
+  const at4 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  const [lo, hi] = [at4(2e-3), at4(0.998)];
   if (hi > lo) return [lo, hi];
   const [a, b] = [v[0], v[v.length - 1]];
   return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
@@ -1425,9 +1713,9 @@ async function valueWindows(l, axes, channels, o = {}) {
   let read = 0;
   await Promise.all(
     parts.map(async (i) => {
-      const at2 = all[i] && coarse(all[i], axes[i] ?? []);
-      if (!at2) return;
-      const { source, grid } = at2;
+      const at4 = all[i] && coarse(all[i], axes[i] ?? []);
+      if (!at4) return;
+      const { source, grid } = at4;
       const cAt = grid.axes.indexOf("c");
       const each = cAt < 0 ? channels : grid.chunk[cAt];
       const groups = Math.ceil(channels / each);
@@ -1458,7 +1746,7 @@ async function valueWindows(l, axes, channels, o = {}) {
 var partVolumes = (l) => images(l);
 var VIEW_PIXELS = 512 * 512;
 var VIEW_CHUNKS = 48;
-async function pixelsIn(l, axes, part, channels, at2) {
+async function pixelsIn(l, axes, part, channels, at4) {
   const m = images(l)[part];
   if (!m) throw new Error("the image is not open");
   const all = levelsOf(m, axes[part] ?? []);
@@ -1468,9 +1756,9 @@ async function pixelsIn(l, axes, part, channels, at2) {
     const f = pixel / all[0].pixel;
     const range = g2.axes.map((a, d) => {
       if (a === "x" || a === "y")
-        return [Math.max(0, Math.floor(Math.min(...at2[a]) / f)), Math.min(g2.size[d], Math.ceil(Math.max(...at2[a]) / f))];
+        return [Math.max(0, Math.floor(Math.min(...at4[a]) / f)), Math.min(g2.size[d], Math.ceil(Math.max(...at4[a]) / f))];
       if (a === "c") return [0, Math.min(channels, g2.size[d])];
-      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor(at2.z ?? 0))) : 0;
+      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor(at4.z ?? 0))) : 0;
       return [p, p + 1];
     });
     if (range.some(([a, b]) => b <= a)) continue;
@@ -1531,9 +1819,9 @@ function partLoading(l, part) {
 var SMALL_CHUNKS = 256;
 async function planeOf(l, axes, part, channels) {
   const m = images(l)[part];
-  const at2 = m && coarse(m, axes[part] ?? []);
-  if (!m || !at2) throw new Error("the image is not open");
-  const { source, grid: g, factor } = at2;
+  const at4 = m && coarse(m, axes[part] ?? []);
+  if (!m || !at4) throw new Error("the image is not open");
+  const { source, grid: g, factor } = at4;
   const [x, y, c] = ["x", "y", "c"].map((a) => g.axes.indexOf(a));
   const [w, h] = [g.size[x], g.size[y]];
   const n = g.size.map((s, d) => d === x || d === y || d === c ? Math.ceil(s / g.chunk[d]) : 1);
@@ -1885,6 +2173,37 @@ var SegmentationStore = class _SegmentationStore {
   }
 };
 
+// packages/core/src/whole-slabs.ts
+function withWholeSlabs(state, whole) {
+  const walk = (v) => {
+    if (typeof v === "string") return ofUrl(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const o = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (o.virtual === true && Array.isArray(o.ids) && o.ids.every((id) => typeof id === "string")) o.ids = [...whole(o.ids) ?? o.ids];
+    return o;
+  };
+  const ofUrl = (url) => {
+    const v = volumeIdOf(url);
+    if (v?.which === "slab") {
+      const [strips = "", values] = v.id.split("~");
+      const all = whole(strips.split("+"));
+      return all ? url.replace(v.id, all.join("+") + (values === void 0 ? "" : "~" + values)) : url;
+    }
+    if (v?.which === "seg") {
+      const { id, stamp } = splitSegId(v.id);
+      try {
+        const next = SegmentationStore.idOf(walk(SegmentationStore.paramsOf(id)));
+        return next === id ? url : url.replace(v.id, next + (stamp === null ? "" : "." + stamp));
+      } catch {
+        return url;
+      }
+    }
+    return url;
+  };
+  return walk(state);
+}
+
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
@@ -1906,9 +2225,9 @@ function lookFrom(nav, c) {
   if (!samePlace(nav.position.value, c.position)) nav.position.value = Float32Array.from(c.position);
 }
 function slicePanels(viewer) {
-  const at2 = (p) => p.element.getBoundingClientRect();
+  const at4 = (p) => p.element.getBoundingClientRect();
   return [...viewer.display.panels].filter((p) => p.sliceView && p.element).sort((a, b) => {
-    const [r, s] = [at2(a), at2(b)];
+    const [r, s] = [at4(a), at4(b)];
     return Math.abs(r.top - s.top) > 4 ? r.top - s.top : r.left - s.left;
   });
 }
@@ -2059,9 +2378,9 @@ function createViewerCore(viewer) {
   function withViews(list) {
     made = forViews(list);
     own2 = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
-    const at2 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
+    const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
     const all = list.map((l) => own2.has(l.name) ? { ...l, visible: false } : l);
-    return [...all.slice(0, at2), ...made, ...all.slice(at2)];
+    return [...all.slice(0, at4), ...made, ...all.slice(at4)];
   }
   const layers = () => cloneState(state().layers ?? []);
   let urls = null;
@@ -2187,7 +2506,7 @@ function createViewerCore(viewer) {
     const size = { width: r.width, height: r.height };
     const f = fovFromState(state(), size);
     if (f) return f;
-    const at2 = async (fx, fy) => {
+    const at4 = async (fx, fy) => {
       patch();
       p.element.dispatchEvent?.(
         new MouseEvent("mousemove", { clientX: r.left + fx * r.width, clientY: r.top + fy * r.height, bubbles: true })
@@ -2196,9 +2515,9 @@ function createViewerCore(viewer) {
       return Array.from(viewer.mouseState.position);
     };
     try {
-      const c = await at2(0.5, 0.5);
-      const a = await at2(0.02, 0.02);
-      const b = await at2(0.98, 0.98);
+      const c = await at4(0.5, 0.5);
+      const a = await at4(0.02, 0.02);
+      const b = await at4(0.98, 0.98);
       return fovFromProbes(c, a, b, size, 0.02);
     } finally {
       quietMouse();
@@ -2373,20 +2692,20 @@ void main() {
 var ZARR_URL2 = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
 var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
 var um2 = (v) => v * 1e-6;
-var at = (a, i) => a?.[i] ?? 0;
+var at2 = (a, i) => a?.[i] ?? 0;
 function ngState(ids, L0, view, exposure = null) {
   const sp = L0.sp;
   const off = L0.off;
   const name2 = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
   return {
-    dimensions: { t: [1, "s"], z: [um2(at(sp, 0)), "m"], y: [um2(at(sp, 1)), "m"], x: [um2(at(sp, 2)), "m"] },
+    dimensions: { t: [1, "s"], z: [um2(at2(sp, 0)), "m"], y: [um2(at2(sp, 1)), "m"], x: [um2(at2(sp, 2)), "m"] },
     position: [
       0,
-      view.z + at(off, 0) / at(sp, 0),
-      view.cy / at(sp, 1) + at(off, 1) / at(sp, 1),
-      view.cx / at(sp, 2) + at(off, 2) / at(sp, 2)
+      view.z + at2(off, 0) / at2(sp, 0),
+      view.cy / at2(sp, 1) + at2(off, 1) / at2(sp, 1),
+      view.cx / at2(sp, 2) + at2(off, 2) / at2(sp, 2)
     ],
-    crossSectionScale: view.p / at(sp, 2),
+    crossSectionScale: view.p / at2(sp, 2),
     layout: "xy",
     ...BACKGROUND,
     displayDimensions: ["x", "y", "z"],
@@ -2410,9 +2729,9 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
   const sp = L0.sp;
   const name2 = `slab (${ids.length} strips, stitched)`;
   return {
-    dimensions: { x: [um2(at(sp, 2)), "m"], y: [um2(at(sp, 1)), "m"], z: [um2(at(sp, 0)), "m"] },
-    position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
-    crossSectionScale: view.p / at(sp, 2),
+    dimensions: { x: [um2(at2(sp, 2)), "m"], y: [um2(at2(sp, 1)), "m"], z: [um2(at2(sp, 0)), "m"] },
+    position: [view.cx / at2(sp, 2), view.cy / at2(sp, 1), view.z],
+    crossSectionScale: view.p / at2(sp, 2),
     layout: "xy",
     ...BACKGROUND,
     displayDimensions: ["x", "y", "z"],
@@ -2462,7 +2781,7 @@ var ownFileShader = (s) => [
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at2, windows, name2, opacity = 1, stack = false) {
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
   const n = v.channels.length;
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
@@ -2470,8 +2789,8 @@ function imageLayers(v, at2, windows, name2, opacity = 1, stack = false) {
     return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
       type: "image",
       name: name2(i),
-      source: at2.source,
-      ...at2.place?.(i),
+      source: at4.source,
+      ...at4.place?.(i),
       tab: "rendering",
       opacity,
       ...i ? { blend: "additive" } : {},
@@ -2492,9 +2811,9 @@ function imageLayers(v, at2, windows, name2, opacity = 1, stack = false) {
     {
       type: "image",
       name: name2(0),
-      source: at2.source,
+      source: at4.source,
       // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...at2.place ? { ...at2.place(0), opacity } : {},
+      ...at4.place ? { ...at4.place(0), opacity } : {},
       tab: "rendering",
       shader: fileShader(n, v.rgb, stack),
       ...Object.keys(controls).length ? { shaderControls: controls } : {}
@@ -2890,7 +3209,7 @@ function checkSrc(e, v, where, ctx) {
     return false;
   }
   const ok0 = e.length;
-  for (const k of Object.keys(v)) if (!["ids", "virtual", "seams"].includes(k)) e.push(`${where}.${k}: unexpected`);
+  for (const k of Object.keys(v)) if (!["ids", "virtual", "seams", "joined"].includes(k)) e.push(`${where}.${k}: unexpected`);
   if (!Array.isArray(v.ids) || !v.ids.length || v.ids.length > RUN_LIMITS.slabIds)
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
@@ -2903,6 +3222,8 @@ function checkSrc(e, v, where, ctx) {
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
+  if (v.joined !== void 0 && (v.joined !== true || v.virtual !== true || v.seams !== false))
+    e.push(`${where}.joined: only true, for a stitched slab without the former seam correction`);
   return e.length === ok0;
 }
 function checkLevel(e, v, where, levels) {
@@ -3138,7 +3459,7 @@ function classifySource(url, ctx) {
   const v = form ? u.pathname.match(VIRTUAL_VOLUME_PATH) : null;
   if (v && !u.search && !u.hash && !(form === "zarr" && v[2] === "slab")) {
     const id = v[3];
-    const at2 = (kind) => {
+    const at4 = (kind) => {
       const p = new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
       return form === "zarr" ? `zarr://${p}/` : `precomputed://${p}`;
     };
@@ -3146,12 +3467,12 @@ function classifySource(url, ctx) {
       const file = parseFileVolumeAddress(id);
       if (!file) return refused("a malformed image id");
       if (!ctx.fileIds?.has(file.id)) return refused("an image from a file on someone's computer that is not open here");
-      return { kind: "file", id: file.id, url: at2("vol") };
+      return { kind: "file", id: file.id, url: at4("vol") };
     }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short2(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, url: at2("slab") };
+      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, ...s.joined ? { joined: s.joined } : {}, url: at4("slab") };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
@@ -3165,7 +3486,7 @@ function classifySource(url, ctx) {
     const src = runSource(params);
     const errs = checkRunParams(params, ctx, isObj(src) && Array.isArray(src.ids) ? ctx.levelsOf?.(src) : null);
     if (errs.length) return refused(`run parameters refused: ${errs.slice(0, 4).join("; ")}${errs.length > 4 ? "; ..." : ""}`);
-    return { kind: "seg", id: pid, stamp, params, url: at2("seg") };
+    return { kind: "seg", id: pid, stamp, params, url: at4("seg") };
   }
   if (u.hostname === DANDI_HOST && transport === "https" && (fmt === null || ZARR_FORMATS.has(fmt))) {
     const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
@@ -3445,6 +3766,7 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
 export {
   APART_SHADER,
   AheadView,
+  BLEND_UM,
   BUILTIN_KINDS,
   CACHE_POLICY,
   CHANNEL_SHADER,
@@ -3454,12 +3776,15 @@ export {
   COLOR_RANGE,
   COLOR_SETS,
   CONTENT,
+  EVEN_FROM,
+  FADE_UM,
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
   HAND_POINTS,
   HEADER_ONLY,
   HW_PREFIX,
+  Joins,
   KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
@@ -3484,8 +3809,10 @@ export {
   RunBudget,
   SAME,
   SHELL,
+  SPREAD,
   STATE_LIMITS,
   SegmentationStore,
+  StripJoin,
   TILE_ALIGNS,
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
@@ -3508,6 +3835,7 @@ export {
   boxVoxels,
   bytesPerVoxel,
   cameraOf,
+  checkJoins,
   checkReply,
   checkRunParams,
   checkSlabId,
@@ -3527,6 +3855,7 @@ export {
   contentOf,
   contrastPerPart,
   contrastsOf,
+  copiesIn,
   countsFromLog,
   createViewerCore,
   crossOriginFramed,
@@ -3568,6 +3897,7 @@ export {
   isLocalNetworkHost,
   isMetaPath,
   isSegmentationLayer,
+  joinOf,
   jsonReply,
   laidAgain,
   laidText,
@@ -3656,6 +3986,7 @@ export {
   withHeaders,
   withPageToken,
   withSlabValues,
+  withWholeSlabs,
   workerHeaders,
   xPerPixel,
   zarrArray,
