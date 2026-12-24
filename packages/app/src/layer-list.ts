@@ -14,6 +14,10 @@ export interface LayerItem {
   aligned: boolean;
   /** true: placed by a space that both files name, but the two are of different subjects */
   unchecked?: true;
+  /** true: a person laid it there */
+  hand?: true;
+  /** the first layer of an image beside the first one: which of them it is */
+  beside?: number;
 }
 const subject = (path: string): string | undefined => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
 type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside'>;
@@ -28,6 +32,8 @@ export function besideLayers(v: Shown): LayerItem[] {
     aligned: boolean,
     layer: (c: number) => string,
     unchecked = false,
+    hand = false,
+    beside = -1,
   ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
@@ -35,10 +41,14 @@ export function besideLayers(v: Shown): LayerItem[] {
       layer: layer(i),
       aligned,
       ...(unchecked ? { unchecked } : {}),
+      ...(hand ? { hand } : {}),
+      ...(beside >= 0 && i === 0 ? { beside } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
-    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === 'space', (c) => besideName(i, c), other(b))),
+    ...(v.beside ?? []).flatMap((b, i) =>
+      of(b, b.zarr.zarr, b.how === 'space' || b.how === 'hand', (c) => besideName(i, c), other(b), b.how === 'hand', i),
+    ),
   ];
 }
 /** the part of each name that differs: names of one dataset begin and end alike */
@@ -62,6 +72,8 @@ export interface LayerListOptions {
   adjust(layer: string): void;
   /** why a layer cannot be shown, or '' */
   problem(layer: string): string;
+  /** aligning by hand: starts it for an image beside the first one, puts it back where its file says, and gives the result as a file */
+  hand?: { start(beside: number, names: { own: string; other: string }): void; back(beside: number): void; save(beside: number): void };
 }
 export function installLayerList(o: LayerListOptions) {
   let items: LayerItem[] = [];
@@ -129,6 +141,31 @@ export function installLayerList(o: LayerListOptions) {
             oninput: () => edit({ opacity: Number(opacity.value) }),
           });
           const bad = h('p', { className: 'll-bad', hidden: true });
+          const state = !i.aligned
+            ? ['not aligned', 'It is not known where this image lies on the first one']
+            : i.unchecked
+              ? ['not checked', 'Both files name the same space, but they are of different subjects: look whether they fit']
+              : i.hand
+                ? ['aligned by hand', 'A person laid it there. Nobody else checked it']
+                : null;
+          const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
+          const at = i.beside;
+          const place = [
+            state ? h('span', { className: i.hand ? 'll-hand' : 'll-loose', title: state[1]! }, state[0]!) : null,
+            ...(o.hand && at !== undefined
+              ? [
+                  tool('Align…', 'Mark the same places in this image and in the first one', () =>
+                    o.hand!.start(at, { own: names[k]!, other: names[0]! }),
+                  ),
+                  ...(i.hand
+                    ? [
+                        tool("Back to the file's place", 'Removes the alignment', () => o.hand!.back(at)),
+                        tool('Save as a file', 'The alignment as OME-Zarr writes it (JSON)', () => o.hand!.save(at)),
+                      ]
+                    : []),
+                ]
+              : []),
+          ].filter((q) => q !== null);
           const li = h(
             'li',
             { dataset: { layer: i.layer } },
@@ -144,18 +181,7 @@ export function installLayerList(o: LayerListOptions) {
               },
               'Adjust',
             ),
-            i.aligned
-              ? i.unchecked
-                ? h(
-                    'span',
-                    {
-                      className: 'll-loose',
-                      title: 'Both files name the same space, but they are of different subjects: look whether they fit',
-                    },
-                    'not checked',
-                  )
-                : null
-              : h('span', { className: 'll-loose', title: 'It is not known where this image lies on the first one' }, 'not aligned'),
+            place.length ? h('div', { className: 'll-place' }, ...place) : null,
             bad,
           );
           made.set(i.layer, { li, on, opacity, bad });

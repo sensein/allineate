@@ -130,7 +130,28 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 - **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
   another image covers it.
 - **Different sections** without a common space become a stack instead: one section after the other.
+- **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
+
+##### Align them by hand
+
+**Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
+volume, and for two slides or slabs.
+
+1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
+   and drag moves. The slider and buttons above a view choose the plane and another cut. On a touch screen two fingers move and zoom a
+   view, and a tap marks a place.
+2. Click a place that you find in both images, then the same place in the other image. No image moves when you click.
+3. Mark three pairs or more, far apart. The bar says how far they are off, for each pair too. Click a pair to see it in both views. Drag a
+   point to correct it.
+4. **See the fit** shows the same place in both views. **Done** keeps the alignment. "Save project" or a link keeps it for later: the page
+   asks before you leave marked pairs or an alignment that is not saved.
+
+**Turn and move** keeps shape and size. **Also change the size** stretches all directions alike. **Stretch each way** is a full affine, and
+needs four pairs that are not in one plane. **Mirrored** is for an image that shows the other side.
+
+The list then says "aligned by hand". The alignment stays in links and project files. **Save as a file** gives it as OME-Zarr 0.6 metadata: an
+affine from the coordinate system of one image to that of the other. **Back to the file's place** removes it. Nothing is written to DANDI.
 
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
 images yet. A page address that ends in `?data=001278` lists the images of
