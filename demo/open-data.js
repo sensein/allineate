@@ -3600,11 +3600,13 @@ function installAlign3dBar(o) {
     refresh();
   }
   async function finish() {
-    const hand = now()?.result();
+    const v = now();
+    const hand = v?.result();
     if (!hand) return;
+    const { changed } = v.info();
     const i = target;
     stop();
-    await o.apply(i, hand);
+    if (changed) await o.apply(i, hand);
   }
   for (const type of ["keydown", "keyup"])
     doc.defaultView.addEventListener(
