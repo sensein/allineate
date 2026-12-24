@@ -606,49 +606,236 @@ function rowsOf(samples, positions) {
   return { slabs, photos, photoSections };
 }
 
+// packages/app/src/compare/together.ts
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API2 = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/app/src/compare/align.ts
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
+
+// packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
+var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var IS_UUID = new RegExp(`^${UUID2}$`);
+var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID2}|${ZARR_BASE}${UUID2}/)$`);
+
+// packages/app/src/image-spec.ts
+var SPEC_FILES = 5e3;
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
+var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
+var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
+var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
+function readLocal(f) {
+  const o = isObj(f) ? f : {};
+  const { path, size: bytes, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+}
+function readSpec(x) {
+  const bad = (why) => {
+    throw new Error(`the image is not described in a way this page reads (${why})`);
+  };
+  if (!isObj(x) || x.v !== 1 && x.v !== 2) return bad("version");
+  if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
+  if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
+  const local = isObj(x.files[0]) && !("asset" in x.files[0]);
+  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
+  const assets2 = (own ? [] : x.files).map((f) => {
+    const o = isObj(f) ? f : {};
+    if (typeof o.asset !== "string" || !UUID3.test(o.asset)) return bad("an asset id");
+    const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
+    const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
+    const path = dandiset && version ? placeIn(o.path) : void 0;
+    return { asset: o.asset, dandiset, version, ...path ? { path } : {} };
+  });
+  const p = isObj(x.options) ? x.options : {};
+  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
+  const options = {
+    ...p.reverse === true ? { reverse: true } : {},
+    ...count(p.series) ? { series: count(p.series) } : {},
+    ...count(p.time) ? { time: count(p.time) } : {}
+  };
+  const v = Array.isArray(x.voxel) ? x.voxel : [];
+  const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
+    const o = isObj(q) ? q : {};
+    const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
+    return {
+      section: text(o.section, 80),
+      contrast: text(o.contrast, 80),
+      position: num(o.position),
+      error: num(o.error),
+      from,
+      pixel: size(o.pixel) ?? void 0,
+      align: readAlign(o.align)
+    };
+  }) : void 0;
+  return {
+    v: x.v,
+    id: x.id,
+    files: own ?? assets2,
+    ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
+    ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
+    options,
+    voxel: [size(v[0]), size(v[1]), size(v[2])],
+    shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
+    ...planes ? { planes } : {}
+  };
+}
+
 // packages/app/src/entries.ts
 var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
-var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-var text = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
+var text2 = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
 var list = (x) => Array.isArray(x) ? x.slice(0, MAX) : [];
 function parseIndex(json) {
   const o = obj(json);
   const seen = /* @__PURE__ */ new Set();
   return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
-    const id = text(d.id, 40);
-    const entries = d.entries === void 0 ? "" : text(d.entries, 200);
+    const id = text2(d.id, 40);
+    const entries = d.entries === void 0 ? "" : text2(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith(".json");
     if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
-    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4e3)).filter(Boolean);
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text2(c, 4e3)).filter(Boolean);
     return [
       {
         id,
-        name: text(d.name, 120) || `DANDI:${id}`,
+        name: text2(d.name, 120) || `DANDI:${id}`,
         entries,
-        license: text(d.license, 80),
+        license: text2(d.license, 80),
         citations: [...new Set(citations)].slice(0, 10)
       }
     ];
   });
 }
-function parseOpen(x, dataset, version) {
+function parseOpen(x, dataset, version, path) {
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets2 = o.assets.map(obj).map((a2) => {
-      const [asset, d, v] = [text(a2.asset, 40), text(a2.dandiset, 40) || dataset, text(a2.version, 40) || version];
-      return UUID2.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+      const [asset, d, v] = [text2(a2.asset, 40), text2(a2.dandiset, 40) || dataset, text2(a2.version, 40) || version];
+      const at = placeIn(a2.path ?? (o.assets.length === 1 ? path : void 0));
+      return UUID4.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
     return assets2.length && assets2.every((a2) => a2) ? { assets: assets2 } : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
-    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text(o.why, 200) } : null;
+    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text2(o.why, 200) } : null;
   } catch {
     return null;
   }
@@ -656,18 +843,18 @@ function parseOpen(x, dataset, version) {
 function parseEntries(json, dataset) {
   const o = obj(json);
   if (o.v !== 1 || o.dataset !== dataset) throw new Error(`the entries of ${dataset} are not in the form this page reads`);
-  const version = VERSION.test(text(o.version, 40)) ? text(o.version, 40) : "draft";
+  const version = VERSION.test(text2(o.version, 40)) ? text2(o.version, 40) : "draft";
   const rows = list(o.entries);
   const seen = /* @__PURE__ */ new Set();
   const entries = rows.map(obj).flatMap((e) => {
     const [p, f] = [obj(e.props), obj(e.facts)];
-    const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1e3), text(e.name, 120)];
-    const [section2, contrast] = [text(f.section, 80), text(f.contrast, 80)];
-    const sample = text(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
-    const open2 = parseOpen(e.open, dataset, version);
+    const [id, subject, path, name] = [text2(e.id, 200), text2(p.subject, 80), text2(e.path, 1e3), text2(e.name, 120)];
+    const [section2, contrast] = [text2(f.section, 80), text2(f.contrast, 80)];
+    const sample = text2(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
+    const open2 = parseOpen(e.open, dataset, version, path);
     if (!id || seen.has(id) || !subject || !sample || !open2) return [];
     seen.add(id);
-    const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
+    const [date, thumb] = [text2(p.date, 40), text2(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
     const facts = {
       ...section2 ? { section: section2 } : {},
@@ -678,8 +865,8 @@ function parseEntries(json, dataset) {
     return [
       {
         ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
-        region: text(p.region, 80) || null,
-        note: text(e.note, 400),
+        region: text2(p.region, 80) || null,
+        note: text2(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
       }
@@ -687,6 +874,7 @@ function parseEntries(json, dataset) {
   });
   return { entries, dropped: rows.length - entries.length };
 }
+var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a2, i) => a2.asset === files[i].asset || !!a2.path && a2.path === files[i].path);
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "compare", "review", "workbench"];
@@ -1320,6 +1508,10 @@ function buildExplore(d) {
   const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
   const notesOf = (s) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(" ");
   const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
+  const named = (s, x) => {
+    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split("/").pop() ?? "");
+    return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split("/").pop(), twins)}`.trim() : x.stain;
+  };
   const chips = (s, primary) => s.stains.filter((x) => x.stain).map(
     (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
       "button",
@@ -1331,7 +1523,7 @@ function buildExplore(d) {
         "aria-pressed": String(x === primary),
         onclick: () => void openNow(s, x)
       },
-      x.stain
+      named(s, x)
     )
   );
   function card({ s, primary, gap }) {
@@ -1516,10 +1708,10 @@ function buildExplore(d) {
   function here() {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
-    const of = (e) => e && "assets" in e.open ? e.open.assets.map((a2) => a2.asset).join() : "";
+    const { files } = at;
+    if (!files) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
     for (const x of samples) {
-      const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
+      const slab = x.stains.find((q) => isOpen(q.entry, files));
       if (slab) return { key: x.key, stain: slab.stain };
     }
     return { key: "", stain: "" };
@@ -1950,19 +2142,19 @@ var VIEWER_MIN = 320;
 var PANE_STEP = 20;
 var PANE_BIG_STEP = 80;
 var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+var size2 = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
 function parsePane(raw) {
   const d = defaultPane();
   if (!raw) return d;
   try {
     const o = JSON.parse(raw);
     if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size2(o.w, PANE_MIN_W), h: size2(o.h, PANE_MIN_H) };
   } catch {
     return d;
   }
 }
-var serializePane = (s) => JSON.stringify({ open: s.open, w: size(s.w, PANE_MIN_W), h: size(s.h, PANE_MIN_H) });
+var serializePane = (s) => JSON.stringify({ open: s.open, w: size2(s.w, PANE_MIN_W), h: size2(s.h, PANE_MIN_H) });
 function clampPane(x, avail, min) {
   const max = Math.max(min, avail - VIEWER_MIN);
   return Math.round(Math.min(max, Math.max(min, x)));
@@ -2149,165 +2341,6 @@ function sanitizeLabel(lab, isClass = () => true) {
   if (out.source === "list" && !out.list) return null;
   if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
   return out;
-}
-
-// packages/core/src/source.ts
-var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
-var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
-var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-
-// packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg", "vol"];
-var KINDS = VOLUME_KINDS.join("|");
-var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
-var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
-var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
-var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
-// packages/core/src/zarrimage.ts
-var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
-
-// packages/core/src/csp.ts
-var DATA = "https://dandiarchive.s3.amazonaws.com";
-var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
-var ONTOLOGY = "https://www.ebi.ac.uk";
-var DANDI_API2 = "https://api.dandiarchive.org";
-var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
-var SHELL = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // the page's <style> block and style attributes
-  "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
-  "frame-src": ["'self'"],
-  "worker-src": ["'self'"],
-  ...LOCKED
-};
-var NG = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // Neuroglancer sets inline styles
-  "img-src": ["'self'", "data:", "blob:"],
-  "font-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-var WORKER = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-
-// packages/core/src/sanitize.ts
-var TRACE_OUTLINE_SHADER = `void main() {
-  if (prop_trace_hidden() > 0.5) discard;
-  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
-  int a = int(prop_trace_axis());
-  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
-    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
-    float na = dot(n, uSubspaceMatrix[a]);
-    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
-    float d = uModelClipBounds[a] - prop_trace_plane();
-    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
-  }
-}`;
-var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
-var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
-
-// packages/app/src/compare/align.ts
-var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
-function readAlign(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
-    return void 0;
-  return {
-    set,
-    turn,
-    ...o.mirror === true ? { mirror: true } : {},
-    ...scale !== 1 ? { scale } : {},
-    x: px,
-    y: py,
-    how: o.how === "outline" ? "outline" : "hand"
-  };
-}
-
-// packages/app/src/dandi.ts
-var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
-var UUID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-var IS_UUID = new RegExp(`^${UUID3}$`);
-var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID3}|${ZARR_BASE}${UUID3}/)$`);
-
-// packages/app/src/image-spec.ts
-var SPEC_FILES = 5e3;
-var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
-var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-var size2 = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
-var text2 = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
-var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
-function readLocal(f) {
-  const o = isObj(f) ? f : {};
-  const { path, size: bytes, digest } = o;
-  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
-}
-function readSpec(x) {
-  const bad = (why) => {
-    throw new Error(`the image is not described in a way this page reads (${why})`);
-  };
-  if (!isObj(x) || x.v !== 1) return bad("version");
-  if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
-  if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
-  const local = isObj(x.files[0]) && "path" in x.files[0];
-  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
-  const assets2 = (own ? [] : x.files).map((f) => {
-    const o = isObj(f) ? f : {};
-    if (typeof o.asset !== "string" || !UUID4.test(o.asset)) return bad("an asset id");
-    const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
-    const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
-    return { asset: o.asset, dandiset, version };
-  });
-  const p = isObj(x.options) ? x.options : {};
-  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
-  const options = {
-    ...p.reverse === true ? { reverse: true } : {},
-    ...count(p.series) ? { series: count(p.series) } : {},
-    ...count(p.time) ? { time: count(p.time) } : {}
-  };
-  const v = Array.isArray(x.voxel) ? x.voxel : [];
-  const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
-    const o = isObj(q) ? q : {};
-    const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
-    return {
-      section: text2(o.section, 80),
-      contrast: text2(o.contrast, 80),
-      position: num(o.position),
-      error: num(o.error),
-      from,
-      pixel: size2(o.pixel) ?? void 0,
-      align: readAlign(o.align)
-    };
-  }) : void 0;
-  return {
-    v: 1,
-    id: x.id,
-    files: own ?? assets2,
-    ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
-    options,
-    voxel: [size2(v[0]), size2(v[1]), size2(v[2])],
-    shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
-    ...planes ? { planes } : {}
-  };
 }
 
 // packages/app/src/structures/set.ts
@@ -5422,7 +5455,7 @@ async function installModes(o) {
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
-      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? "").join() } : cur.at;
+      return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
     onState: () => render2(),
     goMode: (m) => chooseMode(m),

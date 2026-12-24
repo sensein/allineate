@@ -94,14 +94,74 @@ function zarrIdsOf(source) {
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
 
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+var COLOR_SETS = 4;
+var TAG = "// allineate color image v1";
+var name = (k, set) => set ? `${k}_${set}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+function colorShader(stack) {
+  const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
+  const float = (v) => Number.isInteger(v) ? v.toFixed(1) : String(v);
+  const value = (k) => sets.slice(0, -1).map((i) => `set == ${i} ? ${name(k, i)} : `).join("") + name(k, sets.length - 1);
+  return [
+    TAG,
+    ...stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : [],
+    ...sets.flatMap(
+      (s) => KEYS.map((k) => {
+        const [lo, hi, step] = COLOR_RANGE[k];
+        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
+      })
+    ),
+    `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
+    "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
+    "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
+    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
+    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
+    "  v = clamp(v, 0.0, 1.0);",
+    "  float m = max(v.r, max(v.g, v.b));",
+    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
+    "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
+    "}",
+    "void main() {",
+    "  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));",
+    `  emitRGB(tone(v, ${KEYS.map(value).join(", ")}));`,
+    "}"
+  ].join("\n");
+}
+var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
+
 // packages/core/src/ng-state.ts
+var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
 var um2 = (v) => v * 1e-6;
-var FILE_RGB_SHADER = `void main() {
-  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
-}`;
 var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb) {
-  if (rgb) return FILE_RGB_SHADER;
+function fileShader(channels, rgb, stack = false) {
+  if (rgb) return colorShader(stack);
   if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
   const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
   return [
@@ -150,6 +210,7 @@ function fileNgState(v, url, panel, windows = null) {
     // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
     ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {},
     layout: "xy",
+    ...BACKGROUND,
     showDefaultAnnotations: false,
     layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
       type: "image",
@@ -172,7 +233,7 @@ function fileNgState(v, url, panel, windows = null) {
         // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
         ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
         tab: "rendering",
-        shader: fileShader(n, v.rgb),
+        shader: fileShader(n, v.rgb, isColorStack(v)),
         ...Object.keys(controls).length ? { shaderControls: controls } : {}
       }
     ]
@@ -354,10 +415,10 @@ async function inflateUpTo(data, limit, kind = "zlib") {
 var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 var DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
 var COLOR = { 0: "gray", 2: "color", 3: "palette", 4: "gray and transparency", 6: "color and transparency" };
-function checkPngKind(b, name) {
+function checkPngKind(b, name2) {
   const [depth, type, packing, filter, interlace] = [b[24], b[25], b[26], b[27], b[28]];
   const no = (what) => {
-    throw new ReadError(`${name}: a PNG with ${what} is not read`);
+    throw new ReadError(`${name2}: a PNG with ${what} is not read`);
   };
   if (!DEPTHS[type]) no(`color type ${type}`);
   if (!DEPTHS[type].includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
@@ -365,10 +426,10 @@ function checkPngKind(b, name) {
   if (filter) no(`filter method ${filter}`);
   if (interlace > 1) no(`interlace method ${interlace}`);
 }
-async function decodePng(b, name, channels) {
+async function decodePng(b, name2, channels) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
-  checkPngKind(b, name);
+  checkPngKind(b, name2);
   const spp = SAMPLES[type];
   let palette = null;
   const parts = [];
@@ -384,7 +445,7 @@ async function decodePng(b, name, channels) {
     else if (t === 1229278788) break;
     i += n2 + 12;
   }
-  if (type === 3 && !palette) throw new ReadError(`${name} has no color table`);
+  if (type === 3 && !palette) throw new ReadError(`${name2} has no color table`);
   const bpp = Math.max(1, spp * depth / 8);
   const rowBytes = (w) => Math.ceil(w * spp * depth / 8);
   const passes = interlaced ? [
@@ -401,7 +462,7 @@ async function decodePng(b, name, channels) {
   const packed = new Uint8Array(total);
   parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
   const raw = await inflateUpTo(packed, need);
-  if (raw.length < need) throw new ReadError(`${name} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
+  if (raw.length < need) throw new ReadError(`${name2} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
   const n = width * height;
   const out = depth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
   let at = 0;
@@ -414,7 +475,7 @@ async function decodePng(b, name, channels) {
       const filter = raw[at];
       const r = raw.subarray(at + 1, at + 1 + rb);
       at += 1 + rb;
-      if (filter > 4) throw new ReadError(`${name} is damaged`);
+      if (filter > 4) throw new ReadError(`${name2} is damaged`);
       for (let i = 0; i < rb; i++) {
         const a = i >= bpp ? r[i - bpp] : 0;
         const u = prev[i];
@@ -457,12 +518,12 @@ var bytes = async (f, n = f.size) => {
     );
   return new Uint8Array(await f.slice(0, n).arrayBuffer());
 };
-function pngHead(b, name) {
+function pngHead(b, name2) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name} is not a complete PNG`);
+  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name2} is not a complete PNG`);
   const type = b[25];
   const depth = b[24];
-  checkPngKind(b, name);
+  checkPngKind(b, name2);
   let hint;
   let clear = type === 4 || type === 6;
   let moving = false;
@@ -491,7 +552,7 @@ function pngHead(b, name) {
     ...notes.length ? { note: notes.join(" ") } : {}
   };
 }
-function jpegHead(b, name) {
+function jpegHead(b, name2) {
   let orientation = 1;
   for (let i = 2; i + 9 < b.length; ) {
     if (b[i] !== 255) break;
@@ -504,20 +565,20 @@ function jpegHead(b, name) {
     if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) {
       const comps = b[i + 9];
       if (b[i + 4] !== 8 || m !== 192 && m !== 193 && m !== 194)
-        throw new ReadError(`${name}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
+        throw new ReadError(`${name2}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
       if (comps !== 1 && comps !== 3)
-        throw new ReadError(`${name}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
+        throw new ReadError(`${name2}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
       const w = b[i + 7] << 8 | b[i + 8];
       const h = b[i + 5] << 8 | b[i + 6];
       if (w * h > READ_LIMITS.jpegPixels)
-        throw new ReadError(`${name} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
+        throw new ReadError(`${name2} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
       const [width, height] = orientation >= 5 ? [h, w] : [w, h];
       return { width, height, channels: comps, dtype: "uint8", orientation };
     }
     if (m === 225) orientation = exifOrientation(b.subarray(i + 4, i + 2 + n)) ?? orientation;
     i += 2 + n;
   }
-  throw new ReadError(`${name} is not a JPEG this page can read`);
+  throw new ReadError(`${name2} is not a JPEG this page can read`);
 }
 function exifOrientation(a) {
   if (String.fromCharCode(...a.subarray(0, 4)) !== "Exif" || a.length < 20) return null;
@@ -561,7 +622,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       format,
       shape: "plane",
       dtype: h.dtype,
-      channels: h.channels === 3 ? ["red", "green", "blue"].map((name) => ({ name })) : [{ name: "image" }],
+      channels: h.channels === 3 ? ["red", "green", "blue"].map((name2) => ({ name: name2 })) : [{ name: "image" }],
       rgb: h.channels === 3,
       size: [1, h.height, h.width],
       voxel: [null, null, null],
@@ -645,15 +706,17 @@ function specOf(v) {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
       files: v.files.map((f) => ({
         asset: f.dandi?.asset ?? "",
         dandiset: f.dandi?.dandiset ?? "",
-        version: f.dandi?.version ?? ""
+        version: f.dandi?.version ?? "",
+        ...f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}
       }))
     },
+    ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,

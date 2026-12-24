@@ -320,13 +320,14 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
     stop = np.ceil((hi - org) / vs - _TOL).astype(int)
     origin = org + start * vs
     snaps = {v.snapshot_id for v in vols}
+    held = {v.content for v in vols}
     named = [v for v in vols if v.asset is not None]
     ref = named[0] if named else fine
     return VolumeRef(shape=tuple(int(s) for s in stop - start), voxel_size_um=tuple(float(x) for x in vs),
                      origin_um=tuple(float(x) for x in origin), dandiset=ref.dandiset, asset=ref.asset,
                      level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None,
                      orientation=_orientation(vols, origin, vs, int((stop - start)[0])), pixel_axes=fine.pixel_axes,
-                     places=fine.places)
+                     places=fine.places, content=held.pop() if len(held) == 1 else None)
 
 
 def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:
