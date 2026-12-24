@@ -129,6 +129,8 @@ export interface ExploreApi {
   setWidth(w: ListWidth): void;
   /** whether Explore is the page's mode now: its list loads, and its thumbnails are made, only while it is shown */
   setActive(on: boolean): void;
+  /** an image, or a whole dataset, came from elsewhere (a link, Open data, a folder: null): the list is that of its dataset */
+  follow(dataset: string | null): void;
 }
 
 const CACHE = 'hw-explore-v1:';
@@ -545,6 +547,17 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     setListShown(on);
     if (on) load();
   }
+  /** the slabs of the built-in dataset are listed only when the list is to show them */
+  const builtInWanted = () => !filters.dataset || filters.dataset === BUILT_IN.id;
+  function follow(dataset: string | null) {
+    for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
+    if (dataset) filters.dataset = dataset;
+    fText.value = '';
+    fillFilters();
+    keepList();
+    if (loading) renderList();
+    update();
+  }
 
   function setFilter(k: keyof Filters, v: string) {
     if (v) filters[k] = v;
@@ -552,6 +565,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (k === 'dataset') fillFilters(); // the subjects, stains and regions of that dataset
     keepList();
     renderList();
+    update();
   }
   function clearFilters() {
     for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
@@ -559,6 +573,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     fillFilters();
     keepList();
     renderList();
+    update();
   }
 
   const io =
@@ -793,9 +808,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   /** the dataset that the list is filtered to: its name, license and citation */
   function sayDataset() {
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : '')));
-    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : 'Samples of all datasets';
+    const unlisted = othersThere && !one ? filters.dataset : undefined;
+    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : 'Samples of all datasets';
     const cite = one?.citations.length ? `Cite: ${one.citations.join(' And: ')}` : '';
-    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ') : '';
+    about.textContent = one
+      ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ')
+      : unlisted
+        ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.'
+        : '';
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
   }
@@ -948,11 +968,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (text && !stays) saidTimer = setTimeout(() => (said.hidden = true), 6000);
   }
   function go(by: number) {
-    if (!own.length || !othersThere) {
+    if ((builtInWanted() && !own.length) || !othersThere) {
       // a page opened from a link has no list yet
       if (!early) {
         tell('Loading the list of samples…');
-        void listed.then(() => {
+        void (builtInWanted() ? listed : others_).then(() => {
           const n = early;
           early = 0;
           tell('');
@@ -1022,13 +1042,13 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     put(fStain.s, 'stain', 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
     put(fRegion.s, 'region', 'all regions', o.regions);
   }
+  const get = async (file: string): Promise<unknown> => {
+    const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
   /** the datasets of demo/collections/index.json; one that cannot be read is left out, and the page says so */
   async function loadCollections(): Promise<void> {
-    const get = async (file: string): Promise<unknown> => {
-      const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    };
     const index = parseIndex(await get('index.json').catch(() => null));
     const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
     const got = await Promise.all(
@@ -1042,13 +1062,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       ),
     );
     const line = index.find((x) => x.id === BUILT_IN.id);
-    const photos = await get(BUILT_IN.entries)
-      .then((j) => parseEntries(j, BUILT_IN.id).entries)
-      .catch(() => []); // the slabs stand without them
     datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
     datasets.push(...more.filter((_, i) => got[i]));
     others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
-    pictures = slabsOfEntries(photos);
     othersThere = true;
     joinLists();
     fillFilters();
@@ -1205,9 +1221,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let list_!: () => void;
   let othersDone!: () => void;
   // samples are there: the built-in ones (the snapshot, or the live listing), and those of the other datasets
-  const listed = Promise.all([new Promise<void>((r) => (list_ = r)), new Promise<void>((r) => (othersDone = r))]);
+  const others_ = new Promise<void>((r) => (othersDone = r));
+  const listed = Promise.all([new Promise<void>((r) => (list_ = r)), others_]);
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
+  let builtIn = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
     slabs = cat.slabs;
@@ -1231,18 +1249,28 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     list_();
   }
   function load() {
-    if (loading) return;
-    loading = true;
-    void loadCollections().finally(othersDone);
+    if (!loading) {
+      loading = true;
+      void loadCollections().finally(() => {
+        othersDone();
+        if (!builtInWanted()) settle();
+      });
+    }
+    if (builtIn || !builtInWanted()) return;
+    builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson, placeJson] = await Promise.all([
+        const [catJson, assetJson, placeJson, photos] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
           fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
           fetch(new URL('positions.json', d.catalogUrl).href)
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null), // the order is then that of the numbers
+          get(BUILT_IN.entries)
+            .then((j) => parseEntries(j, BUILT_IN.id).entries)
+            .catch(() => []), // the slabs stand without them
         ]);
+        pictures = slabsOfEntries(photos);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
         const snapshot = parseCatalog(catJson);
@@ -1302,5 +1330,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     tick,
     setWidth,
     setActive,
+    follow,
   };
 }
