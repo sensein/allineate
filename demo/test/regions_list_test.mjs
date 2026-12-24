@@ -218,8 +218,9 @@ async function fresh(url = null) {
 let F = await fresh();
 if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
-  await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
-  await until(F.p, () => document.querySelectorAll('#regions-list li').length === 2, null, 5000);
+  // counted before the page gets to do anything else: a page that is busy draws nothing on a timer for many seconds (#268)
+  const atOnce = await F.p.evaluate(async () => { document.getElementById('regionspanel').dataset.live = '1'; await null; return document.querySelectorAll('#regions-list li').length; });
+  check('the list is drawn in the same turn as it comes on screen', atOnce === 2, `${atOnce} rows`);
   const disabled = await F.p.$$eval('#regions-list .region-delete', (bs) => bs.every((b) => b.disabled));
   check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);
 } else check('fresh page ready', false);
