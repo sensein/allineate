@@ -45,7 +45,7 @@ The top bar is the same in every mode:
 
 - the **mode switch**: Explore, Annotate, Compare, Review and Workbench. Switching modes keeps the view, the layers and
   your drawings;
-- the **data line** (for example `MITU01 · YO · sample 90 · whole slab`), which goes back to the list of samples;
+- the **data line** (for example `MITU01 · YO · sample 98 · whole slab`), which goes back to the list of samples;
 - the **status** of the page. Click the arrow next to it to see the running tasks and the log;
 - **About**, **Copy link** and **Project**.
 
@@ -58,16 +58,15 @@ API does not answer, the app uses a stored copy of the list and says so.
 
 ![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
 
-1. Narrow the list with **Dataset** (when there are several), **Subject**, **Stain**, **Region** or **Search** (a sample id). The line under the filters counts
-   what is left. **Clear filters** shows everything again.
-2. **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
+1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
+   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear filters** shows everything again.
+2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
-3. Each card shows a thumbnail, the stains of the sample, the number of strips, the voxel size, the size on DANDI, the
-   region, the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding,
-   microscope).
-4. Click **Open** to load the sample with the stain shown on the button. Click a stain's name on the card to open the
-   sample with that stain as the main channel.
+3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
+   have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
+   the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
+4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.
 
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
 the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
@@ -262,18 +261,24 @@ a plane navigator below and the annotation panel on the right.
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The plane menu at the bottom of the tool rail chooses the plane to draw on: `xy`, `xz` or `yz`.
 - The navigator under the viewer moves one plane (‹ ›) or ten planes (« »), or jumps with the slider.
-- **Brush**, **Erase**, **Fill** and **Point** are shown but not built yet.
+- **Keys:** `V` pan, `D` freehand, `P` polygon, `L` line, `E` edit. **Keys ?** at the bottom of the tool rail, or the key `?`, lists
+  them all.
+- **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
+  corners of a polygon. The points stay on the tissue.
+- **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
+  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Pan, one finger moves the image.
+  Change the plane with the slider. A pen draws; while it is in use the hand does not, and for a minute after it a finger moves the image.
 
 **Choose the label first.** A shape gets the label that is current when you draw it.
 
-- **Label set** chooses what you label: *regions* (the default), *tissue* or *layers*.
+- **Set** chooses what you label: *regions* (the default), *tissue* or *layers*.
 - **Class** is the class of the label set, with a number key for each (for regions: `1` cortex, `2` white matter,
   `3` background, `4` unknown, `5` ignore). The class sets the color of the fill.
-- **Label** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
-  **Ontologies** (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
-  Enter for the first suggestion. Anything else you type becomes a free-text label. A term is stored with its id (for
+- **Find a label, or type your own** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
+  it (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
+  Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
   example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
-  to the class name, and **Relabel selected shape** gives the current label to the shape chosen with **Edit**.
+  to the class name, and **Relabel** in the list gives the current label to the chosen shape.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
@@ -281,10 +286,11 @@ a plane navigator below and the annotation panel on the right.
 - **Annotator** is your name or initials. It is stored with each shape and in the files you save.
   It is kept for this browser tab only, and it is not checked.
 
-While you draw, the view keeps its panels: the Space key does nothing, and a point on the button in the corner of the view
-is a point of your shape. To see several panels, press that button when no shape is begun.
+While you draw, the view keeps its panels, and a point on the button in the corner of the view is a point of your shape. To see
+several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
+takes a few seconds, because Python is loaded for it.
 
-**Edit a shape.** Choose **Edit**, then click a shape on its own plane. Drag a vertex to move it, press on an edge to add
+**Edit a shape.** Choose **Edit**. The shape that is marked in the list is selected; click another one on its own plane to change that. Drag a vertex to move it, press on an edge to add
 one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
 **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes vertices, and **Open / close** turns a
 polygon into a line and back. Each edit is one undo step.
@@ -311,7 +317,7 @@ are too thick, undo them all and zoom in, or save your work and use **Clear**. T
 such as `z 1129 (1120 to 1151)`. After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
-**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Blind** hides model results, Python layers
+**Reference overlay** names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
 and other labels while you label a gold set. **Advanced** holds the outline smoothing and simplification for new shapes,
 **Fill polylines** (for polylines drawn with Neuroglancer's own tool), **Clear** and **Load labels**.
 

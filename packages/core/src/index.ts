@@ -8,6 +8,7 @@ export * from './fov.js';
 export * from './volumes.js';
 export * from './source.js';
 export * from './zarrface.js';
+export * from './wanted.js';
 export * from './zarrimage.js';
 export * from './chunkvalues.js';
 export * from './collection.js';
