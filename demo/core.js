@@ -48,7 +48,30 @@ function sampleRanges(size) {
     return [at2, at2 + b];
   });
 }
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
+]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+function contentChange(was, now) {
+  if (was === now && !was?.includes(".")) return "same";
+  const parts = (s = "") => CONTENT.test(s) ? s.match(/.{6}/g) ?? [] : [];
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]]) : [];
+  return both.includes(false) ? "changed" : "unknown";
+}
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -3090,6 +3113,7 @@ export {
   COLOR_GRAYS,
   COLOR_RANGE,
   COLOR_SETS,
+  CONTENT,
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
@@ -3151,6 +3175,8 @@ export {
   colorSetName,
   colorSetOf,
   colorShader,
+  contentChange,
+  contentOf,
   contrastPerPart,
   contrastsOf,
   countsFromLog,
@@ -3168,6 +3194,7 @@ export {
   fileShader,
   fileVolumeAddress,
   fillGroups,
+  formerTexts,
   fovFromProbes,
   fovFromState,
   fovRange,
