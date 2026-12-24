@@ -6,7 +6,9 @@
 // back in the controls, in the tracing module and in the modes UI (rail, palette, blind), and the hidden shape is hidden again
 // (the regions list, the tracing module); B's own save holds the same settings. A third profile (C) loads the same file
 // rewritten as format 1.0.0, without these settings: it loads, with the label set, class, stroke and blind it had, and the
-// other settings keep their defaults. All of it under the site's Content Security Policy.
+// other settings keep their defaults. A fourth profile (D) opens a shared link that carries every setting: a link keeps only the
+// label set, class, stroke and blind, so the page applies those and leaves the tool, fill, outline, edit tolerance, ontologies,
+// label and hidden shapes at their defaults (they come from project files only). All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -41,12 +43,12 @@ const finish = async () => {
   console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0);
 };
 /** a fresh profile in Annotate; the project's questions are answered yes, the editor code's no */
-async function fresh(tag) {
+async function fresh(tag, hash = '') {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage();
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { const yes = !/Python panel/.test(d.message()); t.dialogs.push(d.message().split('\n')[0]); await (yes ? d.accept() : d.dismiss()); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate${hash}`);
   return t;
 }
 const hookReady = (p, before = null) => p.waitForFunction((b) => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace && h.id !== b
@@ -184,4 +186,18 @@ check('C: its label set, class, stroke and blind come back; the other settings k
   sC.controls.task === 'tissue' && sC.controls.cls === '4' && sC.controls.stroke === 'add' && !sC.controls.blind && sC.controls.tool === 'freehand' && sC.controls.fill
   && sC.controls.simplify === '0.5' && sC.trace.label === null && stC.regions.length === 2 && stC.regions.every((r) => !r.hidden), JSON.stringify({ ...sC.controls, label: sC.trace.label }));
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
+
+// ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four
+const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'line', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
+  label: { source: 'text', text: 'zq crafted label' }, hidden: [S1.id] };
+const D = await fresh('D', '#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...P0.manifest.view.ui, app: 'annotate', annotate: crafted } })));
+if (!(await hookReady(D.page))) { check('D: the viewer starts from the link', false); await finish(); }
+await until(D.page, () => window.__modes.session.annotate.task === 'layers' && document.getElementById('trace-task').value === 'layers', null, 30000);
+await sleep(1500);
+const sD = await shown(D.page), { task: _t, cls: _c, stroke: _s, blind: _b, ...restD } = sD.controls, { task: _t0, cls: _c0, stroke: _s0, blind: _b0, ...rest0 } = before.controls;
+check('D: the link\'s label set, class and stroke apply (a link carries them)', sD.controls.task === 'layers' && sD.controls.cls === '9' && sD.controls.stroke === 'subtract'
+  && isDeepStrictEqual(sD.modes, { task: 'layers', cls: 9, stroke: 'subtract', blind: false }), JSON.stringify({ ...sD.controls, modes: sD.modes }));
+check('D: the tool, fill, outline, edit tolerance, ontologies and label it also carries do not (project files only)', isDeepStrictEqual(restD, rest0)
+  && sD.trace.label === null && sD.trace.tool === 'freehand' && sD.trace.fill === true && !/zq crafted label/.test(sD.labelLine), JSON.stringify({ restD, rest0, label: sD.trace.label, line: sD.labelLine }));
+check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await finish();
