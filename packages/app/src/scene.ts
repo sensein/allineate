@@ -1,7 +1,7 @@
 // A scene file: a view that the makers of a dataset saved from Neuroglancer (issue #242), which puts several of its images together: a whole
 // hemisphere and finer and finer scans inside it. It is a file of the archive, so nothing in it is trusted: the page takes the ids of
 // Zarrs, numbers and short texts out of it, and builds its own view. Addresses, shaders and settings of the file are never loaded. Pure.
-import { applied, besideName, inverse, zarrIdOf, type Affine, type FileRef, type VolumeInfo } from '@hwseg/core';
+import { applied, besideName, inverse, ZARR_BASE, zarrIdOf, type Affine, type FileRef, type VolumeInfo } from '@hwseg/core';
 import type { ScenePlace } from '@hwseg/readers';
 
 type Three = [number, number, number];
@@ -57,8 +57,10 @@ function spaceOf(x: unknown): { names: string[]; um: number[] } | null {
 /** a place in the order x, y, z, in um */
 const placeIn = (s: { names: string[]; um: number[] }, p: unknown): Three | null => {
   const q = list(p);
-  const at = XYZ.map((a) => Number(q[s.names.indexOf(a)]) * s.um[s.names.indexOf(a)]!) as Three;
-  return q.length === 3 && q.every(isNum) && at.every((v) => Math.abs(v) < 1e9) ? at : null;
+  // looked at before it is used: a list in a list in a list, and so on, made into a number would end the reading of the file
+  if (q.length !== 3 || !q.every(isNum)) return null;
+  const at = XYZ.map((a) => q[s.names.indexOf(a)]! * s.um[s.names.indexOf(a)]!) as Three;
+  return at.every((v) => Math.abs(v) < 1e9) ? at : null;
 };
 /** where a source lies: null when the file does not say it, undefined when the page cannot follow it */
 function matrixOf(transform: unknown): Affine | null | undefined {
@@ -75,14 +77,10 @@ function matrixOf(transform: unknown): Affine | null | undefined {
     const r = rows[k] as number[];
     return [...r.slice(0, 3), r[3]! * out.um[k]!];
   });
-  // a scan is not stretched a thousand times, and lies within a kilometer
-  const fine = inverse(m) && m.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1e3) && Math.abs(r[3]!) < 1e9);
-  return fine && Math.abs(det(m)) >= 1e-9 ? m : undefined;
+  // a scan is not stretched or pressed together a thousand times, in any direction, and lies within a kilometer
+  const mild = (a: Affine | null) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
+  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]!) < 1e9) ? m : undefined;
 }
-const det = (m: Affine): number =>
-  m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) -
-  m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) +
-  m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
 const rangeOf = (controls: unknown): [number, number] | undefined => {
   for (const c of Object.values(obj(controls))) {
     const r = list(obj(c).range);
@@ -90,12 +88,24 @@ const rangeOf = (controls: unknown): [number, number] | undefined => {
   }
   return undefined;
 };
-/** the id of the Zarr that a layer shows, or null: only the archive's own Zarrs, whatever way the address is written */
-const zarrOf = (source: unknown): string | null => {
-  const s = Array.isArray(source) && source.length === 1 ? source[0] : source;
-  const url = typeof s === 'string' ? s : obj(s).url;
-  return typeof url === 'string' ? zarrIdOf(url.replace(/\|zarr[23]?:\/?$/, '').replace(/([^/])$/, '$1/')) : null;
-};
+/**
+ * The Zarr that a layer shows, whatever way the address is written: its id, or in words why not. Only the archive's own Zarrs, and only a whole
+ * one: a matrix for one level counts the voxels of that level, and would give the image another size and place.
+ */
+function zarrOf(source: unknown): { zarr: string } | string {
+  const url = typeof source === 'string' ? source : obj(source).url;
+  const [, base = '', inner = ''] =
+    (typeof url === 'string' && /^(?:zarr[23]?:\/\/)?([^|]*)(?:\|zarr[23]?:\/?([^|?#]*))?$/.exec(url)) || [];
+  const at = base.replace(/([^/])$/, '$1/');
+  const zarr = zarrIdOf(at);
+  if (!zarr) return 'it is not an OME-Zarr image of the archive';
+  return at === `${ZARR_BASE}${zarr}/` && !inner
+    ? { zarr }
+    : 'its address is a part of an OME-Zarr, such as one level, and not the whole image';
+}
+/** Whether a shader leaves out the value 0. Comments do not count. Each step goes through the text once, however it is made. */
+const leavesOut0 = (shader: unknown): boolean =>
+  typeof shader === 'string' && /==0(\.0*)?\)\{?discard/.test(shader.replace(/\/\*[^]*?(?:\*\/|$)|\/\/.*/g, ' ').replace(/\s+/g, ''));
 
 /** Reads a scene file. Throws, with the reason, when nothing in it can be shown. */
 export function readScene(x: unknown): Scene {
@@ -103,6 +113,7 @@ export function readScene(x: unknown): Scene {
   const out: Scene = { title: text(s.title, 120), images: [], points: [], left: [] };
   const layers = list(s.layers);
   if (!layers.length) throw new Error('this file is not a scene of the viewer: it has no layers');
+  let named = 0;
   for (const l of layers.slice(0, SCENE.layers).map(obj)) {
     const name = text(l.name, 80) || 'a layer without a name';
     const no = (why: string) => void out.left.push(`"${name}": ${why}`);
@@ -117,23 +128,26 @@ export function readScene(x: unknown): Scene {
       }
       for (const a of list(l.annotations).map(obj)) {
         const at = a.type === 'point' ? placeIn(space, a.point) : null;
-        if (at && out.points.length < SCENE.points)
-          out.points.push({ name: text(a.description, 120) || `place ${out.points.length + 1}`, at });
+        if (at && ++named <= SCENE.points) out.points.push({ name: text(a.description, 120) || `place ${out.points.length + 1}`, at });
       }
       continue;
     }
     // a layer without a type is an image, for the viewer too
-    const zarr = l.type === 'image' || l.type === undefined ? zarrOf(source) : null;
+    const from = l.type === 'image' || l.type === undefined ? zarrOf(source) : 'it is not an image';
     const matrix = matrixOf(obj(source).transform);
-    if (!zarr) no('it is not an OME-Zarr image of the archive');
-    else if (matrix === undefined) no('its place is written in a way that this page does not read');
+    if (typeof from === 'string') {
+      no(from);
+      continue;
+    }
+    const { zarr } = from;
+    if (matrix === undefined) no('its place is written in a way that this page does not read');
     else if (out.images.some((i) => i.zarr === zarr)) no('its image is there already');
     else if (out.images.length >= SCENE.images) no(`a scene can have ${SCENE.images} images here`);
     else {
       const range = rangeOf(l.shaderControls);
       const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
-      // the one thing that is asked of its shader: whether it leaves out the value 0
-      const hollow = typeof l.shader === 'string' && /==\s*0(\.0*)?\s*\)\s*\{?\s*discard/.test(l.shader);
+      // the one thing that is asked of its shader
+      const hollow = leavesOut0(l.shader);
       out.images.push({
         zarr,
         name,
@@ -145,6 +159,8 @@ export function readScene(x: unknown): Scene {
       });
     }
   }
+  if (layers.length > SCENE.layers) out.left.push(`the file has ${layers.length} layers, and the page reads the first ${SCENE.layers}`);
+  if (named > SCENE.points) out.left.push(`the file names ${named} places, and the page keeps the first ${SCENE.points}`);
   if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join('; ')}`);
   const space = spaceOf(s.dimensions);
   const position = space && placeIn(space, s.position);

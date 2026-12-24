@@ -86,10 +86,71 @@ describe('what is read of a scene file', () => {
     ['four axes', layer('c', {}, { matrix: TURN, outputDimensions: { ...dims(1e-6), t: [1, 's'] } })],
     ['a unit that is no length', layer('c', {}, { matrix: TURN, outputDimensions: { ...dims(1e-6), z: [1, 's'] } })],
     ['an image that is there already', layer('b')],
+    ['a matrix that presses the image flat', layer('c', {}, { matrix: [[0, 1e-6, 0, 0], TURN[1], TURN[2]], outputDimensions: dims(1e-6) })],
   ])('%s is left out, and said', (_, l) => {
     const s = readScene(made({}, [l]));
     expect(s.images).toHaveLength(2);
     expect(s.left).toHaveLength(1);
+  });
+  // a matrix for one level counts the voxels of that level: with the whole image it would give another size and place
+  it.each(['2/|zarr3:', '2|zarr2:', '0/', '|zarr3:2/', '|zarr2:/0', 'labels/cells/|zarr3:'])(
+    'an address inside a Zarr (%s) is not the Zarr: left out, and said',
+    (inner) => {
+      for (const start of ['', 'zarr://', 'zarr3://']) {
+        const one = { type: 'image', name: 'one level', source: { url: `${start}${BASE}${ID('c')}/${inner}`, transform: undefined } };
+        // the whole image after it is still shown, with its own place
+        const s = readScene(made({}, [one, layer('c', {}, { matrix: TURN, outputDimensions: dims(20e-6) })]));
+        expect(s.images.map((i) => i.name)).toEqual(['scan a', 'scan b', 'scan c']);
+        expect(s.images[2]!.place.matrix).toEqual(s.images[1]!.place.matrix);
+        expect(s.left).toEqual(['"one level": its address is a part of an OME-Zarr, such as one level, and not the whole image']);
+      }
+    },
+  );
+  it.each([
+    `zarr://${BASE}${ID('c')}/`,
+    `zarr2://${BASE}${ID('c')}`,
+    `zarr3://${BASE}${ID('c')}/`,
+    `${BASE}${ID('c')}|zarr2:`,
+    `${BASE}${ID('c')}/|zarr3:/`,
+  ])('the whole Zarr, written as %s', (source) => {
+    const s = readScene(made({}, [{ type: 'image', name: 'q', source }]));
+    expect(s.images[2]!.zarr).toBe(ID('c'));
+    expect(s.left).toEqual([]);
+  });
+  it.each([
+    ['a comment that leaves out 0', '// if (v == 0) discard;\nvoid main() { emitGrayscale(1.0); }', false],
+    ['a comment of several lines', 'void main() {\n/* if (v == 0)\n discard; */ emitGrayscale(1.0); }', false],
+    ['a comment without an end', 'void main() { emitGrayscale(1.0); } /* if (v == 0) discard;', false],
+    ['another value', 'void main() { if (v == 10) discard; }', false],
+    ['code with comments in it', 'void main() { if (v == 0.0) { // no data\n /* none */ discard; } }', true],
+    ['code after a comment', '// 0 is no data\nvoid main() { if (v == 0) discard; }', true],
+  ])('a shader with %s', (_, shader, hollow) => {
+    expect(readScene(made({}, [layer('c', { shader })])).images[2]!.place.hollow ?? false).toBe(hollow);
+  });
+  it('a file made to be slow is read at once', () => {
+    const n = SCENE.bytes / 2;
+    const t = performance.now();
+    for (const shader of [`if (v == 0)${' '.repeat(n)}`, '/*'.repeat(n / 2), '== 0) '.repeat(n / 6), `== 0.${'0'.repeat(n)}`])
+      expect(readScene(made({}, [layer('c', { shader })])).images[2]!.place.hollow).toBeUndefined();
+    const deep = JSON.parse(`{"a":${'['.repeat(n / 2)}${']'.repeat(n / 2)}}`) as { a: unknown };
+    for (const o of [{ layers: deep.a }, { position: deep.a }, { dimensions: deep }])
+      expect(() => readScene({ ...made(), ...o })).not.toThrow(RangeError);
+    expect(readScene(made({}, [layer('c', { shaderControls: deep }, { matrix: deep.a, outputDimensions: deep })])).left).toHaveLength(1);
+    const [a, b, places] = made().layers as { annotations: object[] }[];
+    const bad = { type: 'point', id: '0', point: [1, 2, deep.a] };
+    expect(readScene({ ...made(), layers: [a, b, { ...places, annotations: [bad, ...places!.annotations] }] }).points).toHaveLength(1);
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+  it('says what is over its limits', () => {
+    const points = Array.from({ length: SCENE.points + 5 }, () => ({ type: 'point', point: [1, 2, 3] }));
+    const places = { type: 'annotation', name: 'p', source: 'local://annotations', annotations: points };
+    const more = Array.from({ length: SCENE.layers }, () => places);
+    const s = readScene(made({}, more));
+    expect(s.points).toHaveLength(SCENE.points);
+    expect(s.left).toEqual([
+      `the file has ${SCENE.layers + 3} layers, and the page reads the first ${SCENE.layers}`,
+      expect.stringMatching(/^the file names \d+ places, and the page keeps the first 200$/),
+    ]);
   });
   it('throws when nothing is left, and keeps to its limits', () => {
     expect(() => readScene([])).toThrow(/no layers/);
