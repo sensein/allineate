@@ -8,7 +8,7 @@ from the store, the strips' raw-0 padding) are NaN in `v.data`, and `v.valid` is
 `v.data[v.valid]`; the `ng.util` helpers skip no-data voxels (smoothing is normalized, so neither NaN nor zeros bleed into
 the image); `ng.segmentation` writes 0 there. For code that cannot take NaN (scipy filters), use `v.filled()`.
 """
-import re, sys, types
+import dataclasses, re, sys, types
 import numpy as np
 import js
 from pyodide.ffi import to_js
@@ -398,6 +398,9 @@ class trace:
                                     f"({doc.volume.shape}, level {doc.volume.level})")
         else:
             doc = L.LabelDocument(L.VolumeRef.from_dict(volume), doc_id=doc_id)
+        now = volume.get("places")
+        if base is not None and now and now != (doc.volume.places or "stated"):   # the strips lay elsewhere when the loaded file was made
+            doc.volume = dataclasses.replace(doc.volume, places="mixed")
         pid_trace, prov_ids = None, {}
 
         def prov_for(e):
@@ -454,9 +457,12 @@ class trace:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
             else:
-                pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
+                pts = np.zeros((len(verts), 3)); pts[:, others] = verts
+                on = round(pos, 4)
+                if abs(on - pos) > 1e-3 * vs[ax]:                        # thin planes: rounding would take the points off the plane
+                    on = pos
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+                        "points_um": [[on if i == ax else round(float(c), 4) for i, c in enumerate(p)] for p in pts]}
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
             lab = st.get("label")

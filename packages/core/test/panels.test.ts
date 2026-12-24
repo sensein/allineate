@@ -1,0 +1,91 @@
+// Views side by side in one Neuroglancer viewer (issue #280).
+import { describe, expect, it } from 'vitest';
+import { cameraOf, imageReady, lookFrom, refillGroups, viewsLayout, type NavigationLike } from '../src/panels.js';
+import { isValidLayout } from '../src/layout.js';
+
+const nav = (p: number[], names = ['x', 'y', 'z']) => {
+  const set: string[] = [];
+  const n = {
+    pose: {
+      orientation: {
+        orientation: [0, 0, 0, 1],
+        restoreState: (q: number[]) => void (set.push('turn'), (n.pose.orientation.orientation = q)),
+      },
+    },
+    zoomFactor: {
+      z: 1,
+      get value() {
+        return this.z;
+      },
+      set value(v) {
+        set.push('zoom');
+        this.z = v;
+      },
+    },
+    position: {
+      p,
+      coordinateSpace: { value: { names } },
+      get value() {
+        return this.p;
+      },
+      set value(v) {
+        set.push('place');
+        this.p = Array.from(v);
+      },
+    },
+  };
+  return { set, n: n as unknown as NavigationLike };
+};
+
+describe('panels', () => {
+  it('sets only what changed, and takes a turned-round quaternion for the same turn', () => {
+    const { n, set } = nav([1, 2, 3.5]);
+    lookFrom(n, { position: [1, 2, 3.5], orientation: [0, 0, 0, -1], zoom: 1 });
+    expect(set).toEqual([]);
+    lookFrom(n, { position: [1, 2, 4.5], orientation: [0, 0, 1, 0], zoom: 2 });
+    expect(set).toEqual(['turn', 'zoom', 'place']);
+    expect(cameraOf(n)).toEqual({ position: [1, 2, 4.5], orientation: [0, 0, 1, 0], zoom: 2 });
+  });
+  it('has no place while the axes are being built again', () => {
+    expect(cameraOf(nav([1, 2, 3], []).n)).toBeNull();
+    expect(cameraOf(nav([]).n)).toBeNull();
+  });
+  it('gives the groups the new layers, also when they have the names of the ones before', () => {
+    const layer = (name: string) => ({ name });
+    const list = [layer('image'), layer('trace')];
+    const group = (managedLayers: { name: string }[]) => {
+      const g = { layerManager: { managedLayers }, got: null as null | string[], restoreState: (n: string[]) => void (g.got = n) };
+      return g;
+    };
+    const [old, same, less] = [group([layer('image'), layer('trace')]), group([...list]), group([list[0]!])];
+    refillGroups({ subsets: new Set([old, same, less]) }, list);
+    expect([old.got, same.got, less.got]).toEqual([['image', 'trace'], null, ['image', 'trace']]);
+    refillGroups({}, list);
+  });
+  it('waits for the image alone: labels that are still coming do not hold up a flip', () => {
+    const [image, labels] = [
+      { done: true, visibleSources: [1] },
+      { done: false, visibleSources: [1] },
+    ];
+    const slice = {
+      visibleLayers: new Map<unknown, typeof image>([
+        ['image', image],
+        ['labels', labels],
+      ]),
+      isReady() {
+        return [...this.visibleLayers.values()].every((l) => l.done);
+      },
+    };
+    const ready = () => imageReady(slice as unknown as Parameters<typeof imageReady>[0], (l) => l === 'image');
+    expect([ready(), slice.isReady(), slice.visibleLayers.size]).toEqual([true, false, 2]);
+    image.done = false;
+    expect(ready()).toBe(false);
+    [image.done, image.visibleSources] = [true, []]; // not taken up yet: it asks for nothing
+    expect(ready()).toBe(false);
+  });
+  it('lays out one to four views in ways the build restores', () => {
+    expect(viewsLayout(1, ['image'])).toBe('xy');
+    for (const n of [2, 3, 4]) expect(isValidLayout(viewsLayout(n, ['image'], n === 3))).toBe(true);
+    expect((viewsLayout(4, ['a']) as { children: { children: unknown[] }[] }).children.map((c) => c.children.length)).toEqual([2, 2]);
+  });
+});

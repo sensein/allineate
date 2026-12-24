@@ -21,6 +21,8 @@ zoomed into cortex, with **auto** pressed on both channels.
 - [Presets](#presets)
 - [Solo, mute and blending](#solo-mute-and-blending)
 - [Automatic window](#automatic-window)
+- [Color images](#color-images)
+- [The background](#the-background)
 - [Model results](#model-results)
 - [Models and Python use the first channel](#models-and-python-use-the-first-channel)
 - [Links](#links)
@@ -35,7 +37,7 @@ The page is laid out in modes. The Channels panel goes where the mode shows the 
 - **Explore**: beside the view, below the sample's stain boxes, open. When Explore opens a sample, its other stains are
   already in the view, hidden; the boxes show or hide them, and the panel colors them (a preset or a color turns a hidden
   stain into a channel). Opening the sample again keeps one layer per stain.
-- **Annotate**: in the right panel, folded.
+- **Annotate**: under **Stains** in the bar at the top.
 - **Workbench**: with the other controls, folded.
 - **Compare** and **Review** do not show it.
 
@@ -52,7 +54,7 @@ the dataset have more than one stain. When an acquisition has only one, the pane
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):
 
 ```
-index.html?sub=MITU01&stain=YO&sample=90&channels=NN
+index.html?sub=MITU01&stain=YO&sample=98&channels=NN
 ```
 
 The extra stains stay when you change the sample: the panel adds the ones the new acquisition has.
@@ -61,6 +63,10 @@ Only stains of one acquisition can be channels of one view. Each stain is its ow
 start at another strip than the slab of the other (a strip that was re-imaged, or one missing), so the viewer places each
 channel on the first channel's grid by its OME-Zarr translation. A stain with another voxel size is refused with a message
 in the panel's status line (this does not happen in the dataset: stains of one acquisition were checked to share one grid).
+
+Each stain is shown where the archive states that it is. For some acquisitions these positions differ between stains, by up to
+several millimeters or more, and the stains do not line up (for example MITU01 25 and 23). The page then says by how much
+while both are shown; it moves nothing (#251).
 
 In strip mode, each channel is the same strip (chunk) of its stain.
 
@@ -72,7 +78,7 @@ In strip mode, each channel is the same strip (chunk) of its stain.
 | --- | --- |
 | stain check boxes | add or remove the stains of this acquisition as channels |
 | **Gray / Fire / Red-green / Composite** | [presets](#presets) |
-| **additive blending** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
+| **Add the channels up** | on: the channels add up (composite); off: each channel is drawn over the ones before it |
 | color swatch | the channel's color (any color) |
 | **S** | solo: show only this channel; click again to end the solo |
 | **M** | mute: hide this channel |
@@ -93,7 +99,7 @@ same color, window and gamma; edits made there show up in the panel within a sec
 
 ## Presets
 
-A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns additive blending on and keeps each
+A preset sets colors, look-up tables and visibility in one click. It ends a solo, turns **Add the channels up** on and keeps each
 channel's window, gamma and opacity.
 
 | Preset | What it shows |
@@ -114,8 +120,8 @@ The composite palette starts with green and magenta, which stay distinct for peo
 ends (click **S** again, or apply a preset). Muting the soloed channel ends the solo. The panel's title shows the channels
 and `(solo)` while one is soloed.
 
-With additive blending (the default) Neuroglancer adds the channels' colors: where YO (green) and NN (magenta) are both
-bright, the image is white. With additive blending off, each channel is drawn over the ones before it with its opacity, as
+With **Add the channels up** (the default) Neuroglancer adds the channels' colors: where YO (green) and NN (magenta) are both
+bright, the image is white. With it off, each channel is drawn over the ones before it with its opacity, as
 Neuroglancer does for any stack of image layers.
 
 ## Automatic window
@@ -127,6 +133,38 @@ windowed intensity to 0.4, the same form as the exposure program of the models. 
 then press **auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
 field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
 automatically yet.
+
+## Color images
+
+A color image from **Open data**, such as a slide in bright or dark field, has other controls in the same panel. It opens as
+stored: nothing changes until you move a slider.
+
+| Control | What it does |
+| --- | --- |
+| **View** | in color, or one color as gray: red, green, blue or luminance. In dark field one color can show a tracer best |
+| **Invert** | turns the gray view into its negative |
+| **Auto** | sets the black and the white point from the part of the image in view. In bright field the glass becomes nearly white, in dark field the background black |
+| **Reset** | shows the image as stored |
+| **Black point / White point** | what is shown as black and as white |
+| **Brightness, Contrast, Gamma, Saturation** | as usual |
+
+All of them but saturation act the same on red, green and blue, so the hue stays, up to where a color reaches its maximum.
+
+- **A dark image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
+- **A stack** can hold images of several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
+  other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
+  side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four
+  sets: a fifth contrast shares the last one.
+- **Links and saved views** keep the settings.
+- They change only what you see. Labels, exports and what a model reads keep the stored values.
+- An image whose colors are stored as separate layers does not have these controls. Its brightness is set in the panel of the viewer.
+
+The code is `packages/core/src/color.ts` (the shader and the automatic values) and `demo/color-ui.js` (the panel).
+
+## The background
+
+The color around the image is black. The row **Background** in the panel changes it for all views, also in 3-D: black, gray, white, or
+a color of your choice. The tab keeps it for the next image. Links and saved views keep it too, and a link shows its own.
 
 ## Model results
 

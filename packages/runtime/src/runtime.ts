@@ -51,6 +51,8 @@ export interface RunJobOptions {
   keepFloat?: boolean;
   /** awaited before each tile (the scheduler's JobContext.pause: a run from the view goes first; issue #110) */
   pause?: () => Promise<void>;
+  /** wraps prepare (the scheduler's JobContext.pauseDuring: a run from the view goes first meanwhile; issue #255) */
+  pauseDuring?: <T>(work: Promise<T>) => Promise<T>;
 }
 
 /** The worker URL with the ONNX options as query parameters (relative locations are made absolute against the page). */

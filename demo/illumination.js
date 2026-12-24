@@ -24,10 +24,13 @@ function expDepth(depth) {
 }
 var EvenField = class {
   where = /* @__PURE__ */ new Map();
+  /** strips without image data at any level: they need no correction and have none */
+  empty;
   /** warnings of the estimate, for the page */
   warnings = [];
   constructor(doc) {
     if (doc.version !== 1) throw new Error(`illumination field: unknown version ${doc.version}`);
+    this.empty = new Set((doc.empty ?? []).map((s) => s.zarr));
     for (const d of doc.layers) {
       const org = [0, 1, 2].map((a) => Math.min(...d.strips.map((s) => at(s.origin_um, a))));
       const empty = new Float64Array(0);
@@ -43,22 +46,27 @@ var EvenField = class {
       this.warnings.push(...d.warnings ?? []);
     }
   }
+  /** whether the correction holds values for a strip */
+  knows(id) {
+    return this.empty.has(id) || this.where.has(id) && !this.where.get(id).layer.d.error;
+  }
   /** Why the page's slab cannot take this correction (strips the field does not know, or places that differ), or null. */
   mismatch(strips) {
     let ref = null;
     for (const s of strips) {
+      if (this.empty.has(s.id)) continue;
       const w = this.where.get(s.id);
-      if (!w) return "the app shows a strip that the correction leaves out (imaged twice, or without data)";
+      if (!w) return "the app shows a strip that the correction leaves out (imaged twice, or not complete in the archive)";
       if (w.layer.d.error) return w.layer.d.error;
       const p = w.layer.d.strips[w.i];
       for (const [l, L] of s.levels.entries())
         if (L.sp.some((v, a) => Math.abs(v / (at(p.voxel_um, a) * 2 ** l) - 1) > 1e-3))
-          return `the archive states a wrong voxel size for strip ${p.chunk}, and the app shows it as stated`;
+          return `the archive states a wrong voxel size for strip ${p.chunk}`;
       const tr = s.levels[0].tr;
       ref ??= { page: tr, field: p.origin_um };
       const r = ref;
       if (tr.some((v, a) => Math.abs(v - at(r.page, a) - (at(p.origin_um, a) - at(r.field, a))) > 1))
-        return `the archive states a wrong place for some strips (${w.layer.d.positions}), and the app shows them as stated`;
+        return `the archive states a wrong place for some strips (${w.layer.d.positions})`;
     }
     return null;
   }
@@ -82,6 +90,13 @@ var EvenField = class {
       return [top, top + at(w.layer.thickness, k)];
     }
     return null;
+  }
+  /** The two faces wherever the slab has tissue, on the grid of the field: z in um as the archive states it. For the slab of a strip; of any, without one. */
+  spans(id) {
+    const layer = id === void 0 ? [...this.where.values()].find((w) => !w.layer.d.error)?.layer : this.where.get(id)?.layer;
+    if (!layer || layer.d.error) return [];
+    const o = at(layer.origin, 0);
+    return Array.from(layer.top, (top, i) => [o + top, o + top + at(layer.thickness, i)]).filter(([a, b]) => b > a);
   }
   /** p and q at every row of a strip at a level with rows of `h` um (fine rows are averaged where the level is coarser) */
   rowsAt(layer, h) {
@@ -131,6 +146,7 @@ var EvenField = class {
    * voxel stays at 1 count or more (Python's `correct` keeps 0.5, which rounds to 1), so that it never reads as no data.
    */
   corrected(id, sp, box, raw) {
+    if (this.empty.has(id)) return Float32Array.from(raw);
     const w = this.where.get(id);
     if (!w || w.layer.d.error) throw new Error(`no illumination field for strip ${id}`);
     const { layer, i } = w;
@@ -189,6 +205,25 @@ var EvenField = class {
     return out;
   }
 };
+function commonPlane(slabs, step = 20) {
+  if (!slabs.length || slabs.some((s) => !s.length)) return null;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const s of slabs)
+    for (const [a, b] of s) {
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, b);
+    }
+  let share = 0;
+  let best = [];
+  for (let z = lo + step / 2; z < hi; z += step) {
+    const n = Math.min(...slabs.map((s) => s.reduce((k, [a, b]) => k + (z > a && z < b ? 1 : 0), 0) / s.length));
+    if (n > share) [share, best] = [n, []];
+    if (n && n === share) best.push(z);
+  }
+  return best.length ? { z: best[best.length >> 1], share } : null;
+}
+var COMMON_SHARE = 0.25;
 var EvenFields = class _EvenFields {
   constructor(base, assets) {
     this.base = base;
@@ -215,32 +250,83 @@ var EvenFields = class _EvenFields {
     }
     return null;
   }
+  /** The field of the acquisition a strip belongs to, or why it has none. Throws when a file cannot be read. */
+  async read(id) {
+    const row = (await this.assets()).find((a) => a.zarr === id);
+    if (!row) return "this slab is not in the list of the app";
+    const key = [row.sub, row.session, row.sample, row.stain];
+    this.index ??= this.json("index.json").then((j) => j.acquisitions);
+    this.index.catch(() => this.index = null);
+    const known = (await this.index)[key.join("/")];
+    if (known !== 1) return known ?? "no correction was computed for it";
+    const name = key.join("_") + ".json";
+    let f = this.files.get(name);
+    if (!f) {
+      f = this.json(name).then((j) => new EvenField(j));
+      this.files.set(name, f);
+      f.catch(() => this.files.delete(name));
+    }
+    return f;
+  }
   async of(strips) {
     const no = (reason) => ({ field: null, reason });
     try {
-      const row = (await this.assets()).find((a) => a.zarr === strips[0]?.id);
-      if (!row) return no("this slab is not in the list of the app");
-      const key = [row.sub, row.session, row.sample, row.stain];
-      this.index ??= this.json("index.json").then((j) => j.acquisitions);
-      this.index.catch(() => this.index = null);
-      const known = (await this.index)[key.join("/")];
-      if (known !== 1) return no(known ?? "no correction was computed for it");
-      const name = key.join("_") + ".json";
-      let f = this.files.get(name);
-      if (!f) {
-        f = this.json(name).then((j) => new EvenField(j));
-        this.files.set(name, f);
-        f.catch(() => this.files.delete(name));
-      }
-      const field = await f;
+      const field = await this.read(strips[0]?.id);
+      if (typeof field === "string") return no(field);
       const bad = field.mismatch(strips);
       return bad ? no(bad) : { field, reason: null };
     } catch (e) {
       return { ...no(`the correction could not be read (${e.message})`), retry: true };
     }
   }
+  /**
+   * Where a slab opens: um from its origin, inside the tissue. The same place for all stains of an acquisition (`others`: a strip of
+   * each other stain), so that they can be compared one after the other; its own best plane when they have none in common. Null
+   * without a correction.
+   */
+  async openingDepth(strips, others = []) {
+    const own = await this.of(strips);
+    if (!own.field) return null;
+    const mine = own.field.spans(strips[0].id);
+    const rest = await Promise.all(
+      others.map(async (id) => {
+        const f = await this.read(id).catch(() => "");
+        if (typeof f === "string") return [];
+        const s = f.spans(id);
+        return s.length ? s : f.spans();
+      })
+    );
+    const all = commonPlane([mine, ...rest.filter((s) => s.length)]);
+    const use = all && all.share >= COMMON_SHARE ? all : commonPlane([mine]);
+    return use && use.z - Math.min(...strips.map((s) => at(s.levels[0].tr, 0)));
+  }
+  /** Fetch the files of the slab with this strip into the browser's cache, before its viewer asks for them. */
+  prefetch(id) {
+    this.read(id).catch(() => {
+    });
+  }
 };
+var shownValues = (s) => s.failed ? null : s.seams ? "seams" : !s.even ? "stored" : s.ok ? "even" : s.retry ? null : "stored";
+function imageRecord(shown) {
+  const all = new Set(shown.map(shownValues));
+  return all.size === 0 || all.has(null) ? null : all.size > 1 ? "mixed" : [...all][0];
+}
+function evenState(slabs) {
+  if (!slabs.length) return { state: "none", text: "whole slabs only" };
+  const v = slabs.map(shownValues);
+  if (slabs.some((s) => s.failed)) return { state: "wait", text: "not loaded" };
+  const even = slabs.filter((_, i) => v[i] === "even").map((s) => s.stain);
+  if (v.includes(null)) return { state: "wait", text: "not read yet" };
+  if (v.includes("seams")) return { state: "stored", text: "seams only" };
+  if (even.length === slabs.length) return { state: "even", text: "even" };
+  if (even.length) return { state: "some", text: `even: ${even.join(", ")}` };
+  return slabs.some((s) => s.ok || s.retry) ? { state: "stored", text: "stored" } : { state: "none", text: "no correction" };
+}
 export {
   EvenField,
-  EvenFields
+  EvenFields,
+  commonPlane,
+  evenState,
+  imageRecord,
+  shownValues
 };

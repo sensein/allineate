@@ -105,7 +105,7 @@ export interface ModelRun {
   [k: string]: unknown;
 }
 
-/** A DANDI zarr the view reads. */
+/** A DANDI zarr the view reads, an asset, or a file on the person's computer (`computer`: `asset` is its path in `folder`). */
 export interface SourceRef {
   zarr?: string;
   url?: string;
@@ -250,9 +250,9 @@ function withSourceUrl(l: LayerSpec, url: string): LayerSpec {
  * it, 32 hex digits) -> `.../virtual/<kind>/...`. A token means nothing outside its page, so a file goes without it, and the
  * page that loads it puts in its own. Other URLs are returned as they are.
  */
-export const withoutPageToken = (url: string): string => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg)\//, 'virtual/$1/');
+export const withoutPageToken = (url: string): string => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg|vol)\//, 'virtual/$1/');
 /** `virtual/[<page token>/]<kind>/` in a source URL: which kind of our virtual volumes it reads */
-const VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//;
+const VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg|vol)\//;
 /** Run parameters of a `virtual/[<page token>/]seg/<id>` source URL, or null when it is not one. */
 export function runParamsOf(url: string | undefined): Record<string, unknown> | null {
   const v = url ? volumeIdOf(withoutPageToken(url)) : null;
@@ -857,6 +857,8 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
   for (const l of ng.layers ?? []) {
     if (l.type !== 'image') continue;
     const txt = JSON.stringify(l.source ?? '');
+    // slabs with their strips at corrected places (docs/models/STRIPS.md)
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? '').split('+')));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''),
@@ -867,6 +869,7 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
       const row = byId.get(id);
       if (row) for (const [k, v] of Object.entries(row)) if (k !== 'zarr' && !(k in s)) s[k] = v;
       if (dandiset && row) s.dandiset = dandiset;
+      if (joined.has(id)) s.places = 'corrected'; // absent: where the archive states them
       out.set(id, s);
     }
   }
@@ -986,6 +989,7 @@ export async function buildProject(
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + '\n') });
   const pythonRuns = runs.filter((r) => r.code).length;
   const names = !!manifest.created_by || namedDocs;
+  const own = manifest.sources.filter((s) => s.computer === true).length;
   const contains = [
     'view (position, zoom, layers)',
     ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
@@ -1001,6 +1005,7 @@ export async function buildProject(
         ? ['no names (file author, annotators, display names)']
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
+    ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];
   return {
@@ -1255,39 +1260,6 @@ export function resolveView(p: Pick<Project, 'manifest' | 'code'>, base: string,
 }
 
 /**
- * Sources of a view that are not on the allow list (layer types image / segmentation / annotation; DANDI S3 zarrs, among
- * `zarrIds` when given; our virtual slab and segmentation volumes; local annotations; `run:<n>`). The page asks before it
- * loads any of them. A stand-in for the state validator the security review asks for in core (#26, F4).
- */
-export function unknownSources(ng: ViewState, zarrIds?: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  for (const l of ng.layers ?? []) {
-    const name = shownText(String(l.name));
-    if (!['image', 'segmentation', 'annotation'].includes(l.type)) out.push(`layer "${name}": type ${shownText(String(l.type), 40)}`);
-    const srcs = Array.isArray(l.source) ? l.source : l.source === undefined ? [] : [l.source];
-    for (const s of srcs) {
-      const u = typeof s === 'string' ? s : isObj(s) && typeof s.url === 'string' ? s.url : '';
-      if (u === 'local://annotations' || RUN_REF.test(u)) continue;
-      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
-      if (vs) {
-        if (
-          vs[1] === 'seg' ||
-          vs[2]!
-            .replace(/~[se]$/, '')
-            .split('+')
-            .every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id)))
-        )
-          continue;
-      }
-      const z = u.match(/^(?:zarr2?:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})\/?[A-Za-z0-9_/.-]*$/);
-      if (z && UUID.test(z[1]!) && (!zarrIds || zarrIds.has(z[1]!))) continue;
-      out.push(`layer "${name}": ${shownText(u, 120) || '(no source)'}`);
-    }
-  }
-  return out;
-}
-
-/**
  * Text from a file, made safe to show in a prompt: line breaks and other control characters, bidirectional overrides and
  * other invisible format characters become "?", and long text is cut at `max` characters. A name in a file must not be able
  * to add lines to a confirmation prompt or reorder its text.
@@ -1301,9 +1273,11 @@ export function shownText(s: string, max = 80): string {
 export function describeProject(p: Project): string[] {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer!));
+  const mine = m.sources.filter((s) => s.computer === true).length;
   const lines = [
     `saved ${m.created}${m.created_by ? ` by ${shownText(m.created_by)}` : ''} (as stated in the file, not verified)`,
-    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length} DANDI source${m.sources.length === 1 ? '' : 's'}`,
+    `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? '' : 's'}`,
+    ...(mine ? [`${mine} image file${mine === 1 ? '' : 's'} on a computer: the page asks for the folder`] : []),
   ];
   if (m.model_runs.length)
     lines.push(

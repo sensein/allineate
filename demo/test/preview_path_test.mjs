@@ -34,6 +34,7 @@ const problems = [], crossed = [];
 ctx.on('page', (pg) => watch(pg));
 const net = { failed: [], open: new Map() };   // requests that failed or are still waiting: what an open that did not happen met
 function watch(pg) {
+  pg.on('dialog', (d) => { problems.push(`a browser dialog (${d.type()})`); d.accept().catch(() => {}); });   // the page's own reload asks nothing (#249)
   pg.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
   pg.on('request', (q) => net.open.set(q, Date.now()));
   pg.on('requestfinished', (q) => net.open.delete(q));
@@ -104,6 +105,9 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
 };
 const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  // the view was fitted to a wide window. Seen this close, the model takes level 5, which needs more than five minutes on a runner without a
+  // graphics card: a little further out it takes level 6
+  await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= 1.5; }); await page.waitForTimeout(1000);
   await ctl(page, '#showexp', true);
   await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
@@ -129,13 +133,13 @@ const slabSources = async (base, wait = 60000) => {
 };
 
 // 1. production first: its worker (scope /allineate/) is registered before the preview is ever opened
-await page.goto(PROD);
+await page.goto(PROD + '?app=explore');
 await step('production page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
 
 // 2. the preview, in the same tab and profile
-await page.goto(PR);
+await page.goto(PR + '?app=explore');
 await step('preview page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 const scopes = async () => (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope))).sort();
@@ -164,7 +168,7 @@ await step('a preview link opened directly reloads once into the preview worker 
     else if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
-  await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
+  await p2.goto(PROD + '?app=explore'); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
   // only the link's own loads count, not the production warm-up that registers the worker: that page is left first (its
   // Neuroglancer frame may still be streaming its slab, and a response landing after the count was cleared read as the
   // link asking production for a volume, "200 prod"), and the count is cleared once it is gone
@@ -192,7 +196,7 @@ const prTab = page, served = () => prTab.frames().find((f) => /\/ng\/index\.html
   .evaluate(() => [...window.__hwNg.volumes.host.stats].filter(([k]) => k.startsWith('slab:')).reduce((n, [, v]) => n + v.requests, 0));
 const servedBefore = await served();
 page = await ctx.newPage();
-await page.goto(PROD);
+await page.goto(PROD + '?app=explore');
 await step('production page still loads after the preview, hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));

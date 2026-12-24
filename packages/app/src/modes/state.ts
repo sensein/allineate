@@ -2,6 +2,7 @@
 // per-mode state, section 9), what a mode switch does to the Neuroglancer layout and chrome (section 6), the Compare
 // layout (two linked layer groups, section 8), the Annotate palette keys and the blind rule. No DOM, no viewer: unit
 // tested in node (packages/app/test/modes.test.ts); the DOM side is ui.ts.
+import type { Arrangement } from '../arrange.js';
 import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
 export const MODES = ['explore', 'annotate', 'compare', 'review', 'workbench'] as const;
@@ -28,7 +29,7 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
   compare: { label: 'Compare', hint: 'Two linked views side by side', layout: 'compare', ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: 'Review',
-    hint: 'Step through a queue of views and decide',
+    hint: 'Judge labeled structures, or a queue of views',
     layout: 'xy',
     ui: { showTopBar: false, showLayerPanel: false },
   },
@@ -62,6 +63,17 @@ export interface ReviewLinkState {
   i: number;
 }
 
+/** what Explore's list can be grouped and ordered by (#272); the first order is where it starts */
+export const EXPLORE_GROUPS = ['dataset', 'subject', 'contrast', 'region', 'month'] as const;
+/** where the browser keeps the person's groups and order */
+export const ARRANGE_KEY = 'hw-explore-arrange';
+export const EXPLORE_ORDERS = ['position', 'section', 'date'] as const;
+export const EXPLORE_FILTERS = ['dataset', 'subject', 'contrast', 'region', 'text'] as const;
+/** how Explore's list stands, as a link gives it: `ui.explore`, or `?explore=` for the list without a view (entries: entries.ts) */
+export interface ExploreList extends Arrangement {
+  filter: Partial<Record<(typeof EXPLORE_FILTERS)[number], string>>;
+}
+
 export interface ModeSession {
   mode: ModeName;
   /** the person's last layout in each mode (a mode remembers it when left) */
@@ -69,13 +81,21 @@ export interface ModeSession {
   annotate: AnnotateState;
   compare: CompareState;
   review: ReviewLinkState | null;
+  explore: ExploreList;
 }
 
 export const DEFAULT_ANNOTATE: AnnotateState = { task: 'regions', cls: 5, stroke: 'add', blind: false };
 export const DEFAULT_COMPARE: CompareState = { a: [], b: [], link: [...LINK_KEYS] };
 
 export function newSession(mode: ModeName = 'explore'): ModeSession {
-  return { mode, layouts: {}, annotate: { ...DEFAULT_ANNOTATE }, compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] }, review: null };
+  return {
+    mode,
+    layouts: {},
+    annotate: { ...DEFAULT_ANNOTATE },
+    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
+    review: null,
+    explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} },
+  };
 }
 
 // ---------------------------------------------------------------- links
@@ -90,6 +110,13 @@ const strings = (x: unknown): string[] =>
   (Array.isArray(x) ? x : typeof x === 'string' ? [x] : []).filter((s): s is string => typeof s === 'string').slice(0, 64);
 const obj = (x: unknown): Record<string, unknown> =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+const parsed = (x: string | null): unknown => {
+  try {
+    return x ? (JSON.parse(x) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const int = (x: unknown, lo: number, hi: number): number | null =>
   Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi ? (x as number) : null;
 
@@ -116,6 +143,14 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+  const ex = obj(u.explore ?? parsed(q.get('explore')));
+  session.explore.group = [...new Set(strings(ex.group))].filter((k) => (EXPLORE_GROUPS as readonly string[]).includes(k)).slice(0, 2);
+  session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+  const wanted = obj(ex.filter);
+  for (const k of EXPLORE_FILTERS) {
+    const v = wanted[k];
+    if (typeof v === 'string' && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+  }
   return { session, notice };
 }
 
@@ -140,10 +175,64 @@ export function encodeModes(s: ModeSession): Record<string, unknown> {
   const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
   if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
+  const { group, order, filter } = s.explore;
+  const filtered = Object.keys(filter).length > 0;
+  if (group.length || order !== EXPLORE_ORDERS[0] || filtered)
+    out.explore = { group: [...group], order, ...(filtered ? { filter: { ...filter } } : {}) };
   return out;
 }
 
 // ---------------------------------------------------------------- switching
+
+// ---------------------------------------------------------------- Annotate's tools and keys
+
+export interface Tool {
+  /** the name on the button */
+  name: string;
+  /** #trace-tool's value */
+  id: string;
+  key: string;
+  how: string;
+}
+export const TOOLS: readonly Tool[] = [
+  { name: 'Select', id: 'edit', key: 'v', how: 'drag to move the image, click a shape to select it, drag its points' },
+  { name: 'Freehand', id: 'freehand', key: 'd', how: 'drag around a region' },
+  { name: 'Polygon', id: 'polygon', key: 'p', how: 'click the corners; Enter or a double-click finishes' },
+  { name: 'Line', id: 'line', key: 'l', how: 'drag, or click the points; Enter finishes' },
+];
+/** The list of keys in Annotate (the ? key). The tools come from TOOLS, so that the list and the keys are one. */
+export const KEY_LIST: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
+  { title: 'Tools', keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`] as const) },
+  {
+    title: 'While you draw',
+    keys: [
+      ['Enter', 'finish the shape'],
+      ['Backspace', 'take back the last point'],
+      ['Esc', 'cancel the shape; once more: back to Select'],
+      ['1 to 9', 'choose a class'],
+      ['A or S', 'add, or subtract'],
+    ],
+  },
+  {
+    title: 'Changes',
+    keys: [
+      ['Ctrl or Cmd + Z', 'undo; with Shift: do it again'],
+      ['Shift + drag', 'move the selected shape'],
+      ['Delete', 'delete the chosen point; with Shift: the shape'],
+      ['Ctrl or Cmd + S', 'save the project'],
+    ],
+  },
+  {
+    title: 'The image',
+    keys: [
+      ['Space + drag', 'always moves the image; so does the middle button'],
+      ['Ctrl + wheel', 'zoom (or pinch)'],
+      ['Wheel or , .', 'next plane, plane before'],
+      ['M', 'hide or show model results'],
+      ['I', 'even illumination on or off'],
+    ],
+  },
+];
 
 /** a layout made of layer groups (Compare's row): not a layout to come back to outside Compare */
 export const isGroupLayout = (l: Layout | undefined): boolean => !!l && typeof l === 'object' && (l.type === 'row' || l.type === 'column');
@@ -193,10 +282,14 @@ export const isTraceLayer = (l: LayerLike): boolean => l.name.startsWith('trace:
 /** model and Python result layers (Compare's B side, Annotate's reference overlay, hidden in blind mode) */
 export const isResultLayer = (l: LayerLike): boolean => (l.type === 'segmentation' && !isTraceLayer(l)) || MODEL_LAYER.test(l.name);
 
-/** The default pairing: A = everything but the model results, B = the image layers and the model results. */
+/**
+ * The default pairing: A = everything but the model results, B = the image layers and the model results. Layers that are
+ * hidden are on neither side. Two stains without a result go one to each side instead (`opensOnStains`).
+ */
 export function defaultPairing(layers: readonly LayerLike[]): { a: string[]; b: string[] } {
-  const a = layers.filter((l) => !isResultLayer(l)).map((l) => l.name);
-  const b = layers.filter((l) => l.type === 'image' || isResultLayer(l)).map((l) => l.name);
+  const shown = layers.filter((l) => l.visible !== false);
+  const a = shown.filter((l) => !isResultLayer(l)).map((l) => l.name);
+  const b = shown.filter((l) => l.type === 'image' || isResultLayer(l)).map((l) => l.name);
   return { a, b };
 }
 
@@ -295,6 +388,10 @@ export function comparePresets(layers: readonly LayerLike[], channels: readonly 
     },
   ];
 }
+
+/** Compare opens on two stains side by side when there are two, unless a result is there to be compared. */
+export const opensOnStains = (layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): boolean =>
+  !layers.some(isResultLayer) && comparePresets(layers, channels).some((p) => p.id === 'two-stains' && p.enabled);
 
 /** Nothing to compare yet: no model result, no labels, and a single stain. */
 export const compareIsEmpty = (layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): boolean =>

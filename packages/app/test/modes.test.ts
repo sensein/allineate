@@ -11,6 +11,7 @@ import {
   defaultPairing,
   encodeModes,
   newSession,
+  opensOnStains,
   pairingFor,
   pairingOf,
   paletteKeys,
@@ -19,7 +20,18 @@ import {
   unpark,
   type ModeName,
 } from '../src/modes/state.js';
-import { decide, emptyReview, exportReview, progress, randomQueue, reviewCsv, step, validateQueue } from '../src/modes/review.js';
+import {
+  decide,
+  emptyReview,
+  exportReview,
+  progress,
+  randomQueue,
+  readQueue,
+  reviewCsv,
+  sameStrips,
+  step,
+  type ReviewState,
+} from '../src/modes/review.js';
 
 const LAYERS = [
   { name: 'slab (10 strips, stitched)', type: 'image' },
@@ -144,13 +156,31 @@ describe('Compare', () => {
   it('pairs A = image and labels, B = image and model results by default, and only names layers that exist', () => {
     expect(defaultPairing(LAYERS)).toEqual({
       a: ['slab (10 strips, stitched)', 'trace: regions', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs', 'allineate cells'],
+      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs'], // the cells are hidden
     });
     expect(pairingFor({ a: ['gone', 'python blobs'], b: ['trace outlines'], link: [] }, LAYERS)).toEqual({
       a: ['python blobs'],
       b: ['trace outlines'],
     });
     expect(pairingFor({ a: ['gone'], b: [], link: [] }, LAYERS)).toEqual(defaultPairing(LAYERS));
+  });
+});
+
+describe('Compare opens on two stains', () => {
+  const YO = { name: 'YO slab', type: 'image' };
+  const NN = { name: 'NN slab', type: 'image', visible: false };
+  const CH = [
+    { stain: 'YO', layer: 'YO slab' },
+    { stain: 'NN', layer: 'NN slab' },
+  ];
+  it('when there are two, and no result to compare', () => {
+    expect(opensOnStains([YO, NN], CH)).toBe(true);
+    expect(opensOnStains([YO, NN, { name: 'trace: regions', type: 'segmentation' }], CH)).toBe(true);
+    expect(opensOnStains([YO], CH.slice(0, 1))).toBe(false);
+    expect(opensOnStains([YO, NN, { name: 'allineate cells', type: 'segmentation' }], CH)).toBe(false);
+  });
+  it('and a hidden stain is on neither side of the plain pairing', () => {
+    expect(defaultPairing([YO, NN])).toEqual({ a: ['YO slab'], b: ['YO slab'] });
   });
 });
 
@@ -196,6 +226,8 @@ describe('Annotate', () => {
 });
 
 describe('Review', () => {
+  const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
+  const slab = { sub: 'MITU01', stain: 'YO', sample: '90', session: '20200101', mode: 'slab', strips: [id('a'), id('b')] };
   const spec = {
     seed: 7,
     n: 20,
@@ -216,7 +248,7 @@ describe('Review', () => {
     }
   });
   it('records decisions, moves to the next open item, exports JSON and CSV', () => {
-    let s = { ...emptyReview(), items: randomQueue({ ...spec, n: 3 }) };
+    let s: ReviewState = { ...emptyReview(), items: randomQueue({ ...spec, n: 3 }), slab };
     const rec = { reasons: ['boundary off'], note: '=SUM(A1)', reviewer: 'me', time: 't', view: { position: [1, 2, 3] }, layers: ['x'] };
     s = decide(s, { ...rec, decision: 'reject' });
     expect(s.i).toBe(1);
@@ -232,10 +264,29 @@ describe('Review', () => {
     const csv = reviewCsv(s).trim().split('\n');
     expect(csv).toHaveLength(3);
     expect(csv[1]).toContain("'=SUM(A1)"); // never a formula in a spreadsheet
+    // every export says which slab the positions are on (#249)
+    expect(j.slab).toEqual(slab);
+    expect(j).not.toHaveProperty('queue_without_slab');
+    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab,image$/);
+    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},,$`));
+    const old = { ...s, unnamed: true };
+    expect(JSON.parse(exportReview(old)).queue_without_slab).toBe(true);
+    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes,$/);
+    // and is read back as a queue of that slab
+    expect(readQueue(exportReview(s), 3)).toEqual({ items: s.items, slab });
+  });
+  it('reads the slab of a queue file; a file without one stays readable', () => {
+    const items = [{ position: [1, 2, 3] }];
+    expect(readQueue(JSON.stringify(items), 3).slab).toBeNull();
+    expect(readQueue(JSON.stringify({ schema: 'allineate.review/0', items, records: [] }), 3).slab).toBeNull();
+    expect(() => readQueue(JSON.stringify({ items, slab: { ...slab, strips: ['x'] } }), 3)).toThrow(/slab/);
+    expect(() => readQueue(JSON.stringify({ items, slab: 'MITU01' }), 3)).toThrow(/slab/);
+    expect(sameStrips(slab, { ...slab, strips: [...slab.strips].reverse() })).toBe(true);
+    expect(sameStrips(slab, { ...slab, strips: slab.strips.slice(1) })).toBe(false);
   });
   it('validates queue files', () => {
     expect(
-      validateQueue(
+      readQueue(
         JSON.stringify({
           items: [
             { position: [1, 2, 3], id: 'a' },
@@ -243,11 +294,11 @@ describe('Review', () => {
           ],
         }),
         3,
-      ).map((x) => x.id),
+      ).items.map((x) => x.id),
     ).toEqual(['a', "a'"]);
-    expect(() => validateQueue('{"items": []}', 3)).toThrow(/no items/);
-    expect(() => validateQueue(JSON.stringify([{ position: [1, 'x', 3] }]), 3)).toThrow(/position/);
-    expect(() => validateQueue(JSON.stringify([{ position: [1, 2] }]), 3)).toThrow(/3 numbers/);
+    expect(() => readQueue('{"items": []}', 3)).toThrow(/no items/);
+    expect(() => readQueue(JSON.stringify([{ position: [1, 'x', 3] }]), 3)).toThrow(/position/);
+    expect(() => readQueue(JSON.stringify([{ position: [1, 2] }]), 3)).toThrow(/3 numbers/);
   });
 });
 
@@ -314,5 +365,26 @@ describe('Neuroglancer layout helpers', () => {
     expect(setLayersVisible(v, ['b', 'missing'], false)).toEqual(['b']);
     expect(setLayersVisible(v, ['b'], false)).toEqual([]);
     expect(layers.map((l) => l.visible)).toEqual([true, false]);
+  });
+});
+
+describe("Explore's groups and order in a link (issue #272)", () => {
+  it('are carried when they are not the default, and anything unknown is dropped', () => {
+    expect(encodeModes(newSession())).not.toHaveProperty('explore');
+    const s = { ...newSession(), explore: { group: ['contrast', 'region'], order: 'date', filter: { dataset: '001278', text: 'zoom 1' } } };
+    expect(decodeModes(encodeModes(s), '').session.explore).toEqual(s.explore);
+    const odd = { explore: { group: ['contrast', 'contrast', '__proto__', 7, 'subject', 'region'], order: 'size' } };
+    expect(decodeModes(odd, '').session.explore).toEqual({ group: ['contrast', 'subject'], order: 'position', filter: {} });
+  });
+  it('come from an address too, with filters; a link with a view has priority', () => {
+    const q =
+      '?explore=' + encodeURIComponent('{"group":["dataset"],"filter":{"dataset":"001278","subject":" M1 ","contrast":7,"zoom":"x"}}');
+    expect(decodeModes(undefined, q).session.explore).toEqual({
+      group: ['dataset'],
+      order: 'position',
+      filter: { dataset: '001278', subject: 'M1' },
+    });
+    expect(decodeModes({ explore: { order: 'date' } }, q).session.explore).toEqual({ group: [], order: 'date', filter: {} });
+    expect(decodeModes(undefined, '?explore={broken').session.explore.filter).toEqual({});
   });
 });

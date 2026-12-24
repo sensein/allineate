@@ -518,6 +518,38 @@ export function autoWindow(
 }
 
 /**
+ * The range of a stain where several are laid over each other in color (issue #306): from the darker part of the tissue to its brightest
+ * parts. With one range for all, or one that begins at black, tissue is bright in every stain and the sum is white. `v`: log(I+1); the
+ * tissue is what lies above the threshold that parts dark and bright best (Otsu). null when there is hardly any.
+ */
+export function tissueWindow(v: ArrayLike<number>, floor = Math.log(11)): { lo: number; hi: number; gamma: number } | null {
+  const BINS = 240;
+  const at = (b: number) => ((b + 0.5) * 12) / BINS;
+  const hist = new Float64Array(BINS);
+  for (let i = 0; i < v.length; i++) if (v[i]! >= floor) hist[Math.min(BINS - 1, Math.floor((v[i]! / 12) * BINS))]!++;
+  const n = hist.reduce((t, k) => t + k, 0);
+  const all = hist.reduce((t, k, b) => t + k * at(b), 0);
+  let [best, cut, below, sum] = [0, 0, 0, 0];
+  for (let b = 0; b < BINS - 1; b++) {
+    below += hist[b]!;
+    sum += hist[b]! * at(b);
+    if (!below || n - below < 1) continue;
+    const apart = below * (n - below) * (sum / below - (all - sum) / (n - below)) ** 2;
+    if (apart > best) [best, cut] = [apart, b + 1];
+  }
+  const tissue = hist.slice(cut).reduce((t, k) => t + k, 0);
+  if (tissue < 100) return null;
+  const part = (p: number) => {
+    let t = 0;
+    for (let b = cut; b < BINS; b++) if ((t += hist[b]!) >= p * tissue) return at(b);
+    return 12;
+  };
+  const lo = part(0.25);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(Math.min(12, Math.max(part(0.997), lo + 0.3))), gamma: 1 };
+}
+
+/**
  * What to sample for an automatic window: the field of view (x and y ranges in level-0 voxels of the channel) at the finest
  * pyramid level where it has at most `maxVoxels` voxels (the coarsest level when none does), clipped to that level.
  * `levels`: per level, its factor to level 0 and its size (x, y). Returns null when the field of view misses the volume.
@@ -575,6 +607,39 @@ export const SP_TOL = 2e-4;
 /** Whether two voxel sizes (um, z y x) are the same grid spacing (relative tolerance). */
 export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e-6): boolean {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
+}
+
+/** Largest difference between the places two stains of one acquisition have by their strips' stated positions (um, z y x, by strip
+ * number), along the axis where it is largest; null when they share no strip. `over` of the `shared` strips differ by more than `tol`. */
+export function statedGap(
+  a: ReadonlyMap<number, readonly number[]>,
+  b: ReadonlyMap<number, readonly number[]>,
+  tol = 0,
+): { axis: 'z' | 'y' | 'x'; um: number; over: number; shared: number } | null {
+  let best: { axis: 'z' | 'y' | 'x'; um: number } | null = null;
+  let over = 0;
+  let shared = 0;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    shared++;
+    let far = false;
+    for (const [d, axis] of (['z', 'y', 'x'] as const).entries()) {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      far ||= um > tol;
+      if (!best || um > best.um) best = { axis, um };
+    }
+    if (far) over++;
+  }
+  return best && { ...best, over, shared };
+}
+
+/** Which strips of `stain` a gap is about: all, most, some or one of them, e.g. "some strips of YO are up to 3.4 mm". */
+export function gapText(stain: string, g: { um: number; over: number; shared: number }): string {
+  const mm = `${(g.um / 1000).toFixed(1)} mm`;
+  if (g.over >= g.shared) return `${stain} is ${g.shared > 1 ? 'up to ' : ''}${mm}`;
+  if (g.over === 1) return `one strip of ${stain} is ${mm}`;
+  return `${2 * g.over > g.shared ? 'most' : 'some'} strips of ${stain} are up to ${mm}`;
 }
 
 /**

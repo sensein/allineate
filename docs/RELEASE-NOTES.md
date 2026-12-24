@@ -5,6 +5,22 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Strips of a slab are joined where they fit together (issue #295)
+
+With even illumination on, a slab shows its strips at measured places, and the sharper of two strips where they overlap. The overlaps
+were blurred before, because the archive states many places wrongly by about 0.05 mm per strip. All stains of a slab share one set of
+places, so they lie on each other. 69 strips in 42 images that the archive states on top of others are shown again. For images from November 2021 on, the voxel height of YO is corrected as well. Shapes, results and
+links record the version of the places; the note under the switch says when they were made with other ones. Shapes drawn before this
+do not move. See [STRIPS.md](models/STRIPS.md).
+
+**Label files and project files of an earlier version cannot be opened on most slabs.** The grid of a slab is larger now, and a slab is
+named by all its strips. The page says so, and does not change the file. Of an older project file, the view still opens. Links still
+open, with all strips of the slab.
+
+A review set says at which places the strips were when its outlines were made (`strip_places`). When the page shows them elsewhere, it
+hides the outlines, takes no answers and says what to do. A set that does not say it counts as made at the stated places. See
+[REVIEW-SET.md](review/REVIEW-SET.md).
+
 ### Virtual volumes are served by the tab that opened them (page tokens, issue #73)
 
 Every virtual volume URL (the stitched slab, model segmentations, painted labels) now names the Neuroglancer tab that

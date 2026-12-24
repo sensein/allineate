@@ -9,6 +9,7 @@ import {
   applyPreset,
   asChannelLayer,
   autoWindow,
+  tissueWindow,
   channelVolume,
   channelFromLayer,
   channelKind,
@@ -24,6 +25,8 @@ import {
   parseChannelState,
   parseStainList,
   sameSpacing,
+  gapText,
+  statedGap,
   sampleBox,
   serializeChannelState,
   setBlend,
@@ -354,6 +357,29 @@ describe('grids and acquisitions', () => {
     expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.5641])).toBe(false);
     expect(sameSpacing([1, 2], [1, 2, 3])).toBe(false);
   });
+  it('says how many strips of a stain are apart', () => {
+    const t = (over: number, shared: number) => gapText('YO', { um: 3760, over, shared });
+    expect(t(1, 1)).toBe('YO is 3.8 mm');
+    expect(t(8, 8)).toBe('YO is up to 3.8 mm');
+    expect(t(1, 9)).toBe('one strip of YO is 3.8 mm');
+    expect(t(4, 9)).toBe('some strips of YO are up to 3.8 mm');
+    expect(t(7, 8)).toBe('most strips of YO are up to 3.8 mm');
+  });
+  it('finds how far apart the archive states two stains, by strip number', () => {
+    const a = new Map([
+      [1, [0, 0, 0]],
+      [2, [0, 5000, 0]],
+    ]);
+    const b = new Map([
+      [2, [70, 1300, 50]],
+      [3, [0, 90000, 0]],
+    ]);
+    expect(statedGap(a, b)).toEqual({ axis: 'y', um: 3700, over: 1, shared: 1 });
+    expect(statedGap(a, a)).toEqual({ axis: 'z', um: 0, over: 0, shared: 2 });
+    b.set(1, [0, 100, 0]);
+    expect(statedGap(a, b, 200)).toEqual({ axis: 'y', um: 3700, over: 1, shared: 2 });
+    expect(statedGap(a, new Map([[3, [0, 0, 0]]]))).toBeNull();
+  });
   it('offset transform of a channel whose slab starts elsewhere (voxels, x y z order)', () => {
     expect(offsetTransform([0, 100, 50], [0, 100, 50], sp)).toBeNull();
     const t = offsetTransform([0, 0, 0], [3.625, -25.6, 5.12], sp)!;
@@ -584,5 +610,19 @@ describe('edge cases', () => {
     const withNaN = Float32Array.from([...v, ...new Float32Array(4000).fill(Number.NaN)]);
     expect(autoWindow(withNaN)).toEqual(autoWindow(v));
     expect(autoWindow(v, { floor: 20 })).toBeNull();
+  });
+});
+
+describe('the range of a stain where several are combined (issue #306)', () => {
+  it('spans the tissue, not the dark around it', () => {
+    const v = Float32Array.from({ length: 4000 }, (_, i) => (i < 2000 ? 3 + (i % 10) / 20 : 6 + (i % 200) / 200));
+    const w = tissueWindow(v)!;
+    expect(w.lo).toBeCloseTo(6.25, 1);
+    expect(w.hi).toBeCloseTo(7, 1);
+    expect(w.gamma).toBe(1);
+  });
+  it('leaves out what has no tissue', () => {
+    expect(tissueWindow(new Float32Array(5000))).toBeNull();
+    expect(tissueWindow([])).toBeNull();
   });
 });
