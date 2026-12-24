@@ -144,14 +144,14 @@ void main() {
   emitRGB(color * value());
 }`;
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** Whether a shader is one that fileShader() writes. */
-export const isFileShader = (s: string): boolean =>
+/** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
+export const ownFileShader = (s: string): string | null =>
   [
     colorShader(false),
     colorShader(true),
     APART_SHADER,
     ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
-  ].some((p) => squashed(p) === squashed(s));
+  ].find((p) => squashed(p) === squashed(s)) ?? null;
 
 /**
  * The Neuroglancer state that shows an opened image: axes x, y, z (without a unit where the size is not known), the whole first or

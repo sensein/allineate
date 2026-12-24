@@ -241,6 +241,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
+    if (!ngOverride) Object.assign(state, colors.ground());
     if (ngOverride) Object.assign(state, admitView(ngOverride, what, src, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
@@ -275,7 +276,7 @@ function placeFor(info) {
   const was = current && current.image, h = hook(); if (!was || !h || !h.ready || String(was.size) !== String(info.size) || !was.voxel.every((v, i) => v && info.voxel[i] && Math.abs(v / info.voxel[i] - 1) < 1e-4)) return null;
   const s = h.core.state(), names = Object.keys(s.dimensions || {}), at = ['x', 'y', 'z'].map((n) => s.position && s.position[names.indexOf(n)]);   // by name: the viewer may keep its axes in another order
   if (!at.every(Number.isFinite)) return null;
-  return { position: at, ...Object.fromEntries(['crossSectionScale', 'crossSectionOrientation', 'crossSectionBackgroundColor', 'showAxisLines', 'layout'].filter((k) => s[k] !== undefined && (k !== 'layout' || typeof s[k] === 'string')).map((k) => [k, s[k]])) };
+  return { position: at, ...Object.fromEntries(['crossSectionBackgroundColor', 'projectionBackgroundColor'].map((k) => [k, s[k] || '#000000'])), ...Object.fromEntries(['crossSectionScale', 'crossSectionOrientation', 'showAxisLines', 'layout'].filter((k) => s[k] !== undefined && (k !== 'layout' || typeof s[k] === 'string')).map((k) => [k, s[k]])) };
 }
 /** show an opened image ({ info, files, windows }) in a new frame; ng, arrangement: the view of a link or project file, and its images side by side. Null when the person stays. */
 function showImage(im, ng = null, what = 'link', arrangement = null) {
@@ -287,7 +288,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
-    if (place) Object.assign(state, place);
+    Object.assign(state, place || (ng ? {} : colors.ground()));
     const say = [im.say];
     let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
     if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one

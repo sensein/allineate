@@ -21,6 +21,7 @@ body.hw-image #chanpanel .ch-slab { display:none; }
 `;
 const percent = (v) => `${+(v * 100).toFixed(1)}%`, plain = (v) => v.toFixed(2);
 const SLIDERS = [['black', 'Black point', percent], ['white', 'White point', percent], ['brightness', 'Brightness', plain], ['contrast', 'Contrast', plain], ['gamma', 'Gamma', plain], ['saturation', 'Saturation', plain]];
+const GROUND_KEY = 'allineate.background';                                        // kept for the tab
 const GROUNDS = [['#000000', 'Black'], ['#808080', 'Gray'], ['#ffffff', 'White']];
 const GAP = 0.004;                                                              // black point and white point do not meet
 /** an element with attributes (strings) and children (elements or text, never parsed as markup) */
@@ -61,6 +62,7 @@ export function installColor(o) {
   let opened = null;                                                            // the image the lines of the panel are about
   let view = null;                                                              // what the panel acts on: { h, im, z, set, layer, controls }
   let dragging = false;
+  const kept = () => { try { const c = sessionStorage.getItem(GROUND_KEY); return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null; } catch (e) { return null; } };
   const hook = () => { const h = o.hook(); return h && h.ready && h.core && h.colorLook ? h : null; };
   const layerIn = (h) => h.core.layers().find((l) => l.type === 'image' && isColorShader(l.shader));
   function look() {
@@ -93,7 +95,7 @@ export function installColor(o) {
   reset.onclick = () => { look(); said.textContent = ''; if (view) put(view, null); };
   gray.onchange = () => edit({ gray: +gray.value, ...(+gray.value ? {} : { invert: 0 }) });
   invert.onchange = () => edit({ invert: invert.checked ? 1 : 0 });
-  function ground(c) { const h = hook(); if (h) { h.background(c); render(); } }
+  function ground(c) { const h = hook(); if (h) { h.background(c); try { sessionStorage.setItem(GROUND_KEY, c); } catch (e) { /* no storage: for this image only */ } render(); } }
 
   // ---- an image that is dark over most of its tissue: a line at the image offers "Auto", once per contrast
   const left = new Set(), fixed = new Set(), looks = new Map();                 // contrasts to leave as they are, those brightened here, and what was found per plane
@@ -142,5 +144,5 @@ export function installColor(o) {
   o.root.addEventListener('pointerdown', () => { dragging = true; });
   for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { dragging = false; });
   setInterval(() => { if (document.visibilityState === 'visible') tick(); }, 400);
-  return { get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, refresh: tick };
+  return { /** the background chosen in this tab, for the state of the next image */ ground() { const c = kept(); return c ? { crossSectionBackgroundColor: c, projectionBackgroundColor: c } : {}; }, get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, refresh: tick };
 }

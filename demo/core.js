@@ -2121,12 +2121,12 @@ void main() {
   emitRGB(color * value());
 }`;
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
-var isFileShader = (s) => [
+var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
   APART_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
-].some((p) => squashed(p) === squashed(s));
+].find((p) => squashed(p) === squashed(s)) ?? null;
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
@@ -2492,11 +2492,12 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var squash = (s) => s.replace(/\s+/g, " ").trim();
-function isPresetShader(type, shader) {
-  if (type === "image" && isFileShader(shader)) return true;
+function presetShader(type, shader) {
+  const file = type === "image" ? ownFileShader(shader) : null;
+  if (file) return file;
   const lines = [LINE_SHADER, TRACE_OUTLINE_SHADER, TRACE_OUTLINE_SHADER_BEFORE];
   const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? lines : [];
-  return presets.some((p) => squash(p) === squash(shader));
+  return presets.find((p) => squash(p) === squash(shader)) ?? null;
 }
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x);
@@ -2973,7 +2974,11 @@ function sanitizeState(state, ctx) {
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      if (s.where === "shader" && s.text && isPresetShader(type, s.text)) continue;
+      const own2 = s.where === "shader" && s.text ? presetShader(type, s.text) : null;
+      if (own2) {
+        layer.shader = own2;
+        continue;
+      }
       if (!s.text || s.text.length > limits.shaderChars) {
         res.refused.push({
           layer: layer.name,
@@ -2990,7 +2995,7 @@ function sanitizeState(state, ctx) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
     } else if (layer.shaderControls !== void 0) {
       const channel = type === "image" && typeof layer.shader === "string" && squash(layer.shader) === squash(CHANNEL_SHADER);
-      const file = type === "image" && isFileShader(str(layer.shader));
+      const file = type === "image" && !!ownFileShader(str(layer.shader));
       const c = cleanControls(layer.shaderControls, custom ? "custom" : file ? "file" : channel ? "channel" : "preset", limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
@@ -3182,12 +3187,10 @@ export {
   isClaimReply,
   isColorShader,
   isColorStack,
-  isFileShader,
   isHwLayer,
   isImageLayer,
   isLocalNetworkHost,
   isMetaPath,
-  isPresetShader,
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
@@ -3201,6 +3204,7 @@ export {
   ngStateVirtual,
   onnxTileRule,
   openParts,
+  ownFileShader,
   padRange,
   parseChunkPath,
   parseFileVolumeAddress,
@@ -3219,6 +3223,7 @@ export {
   planeLevels,
   planeOf,
   precisionsOf,
+  presetShader,
   readsImage,
   refillGroups,
   registerVolumeWorker,

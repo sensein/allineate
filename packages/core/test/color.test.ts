@@ -12,7 +12,7 @@ import {
   fileShader,
   isAsStored,
   isColorShader,
-  isFileShader,
+  ownFileShader,
   sanitizeState,
   withColorDisplay,
   type SanitizeContext,
@@ -32,9 +32,9 @@ describe('the shader of a color image', () => {
   it('is one that the page writes, for one image and for a stack', () => {
     for (const s of [false, true]) {
       expect(isColorShader(colorShader(s))).toBe(true);
-      expect(isFileShader(fileShader(3, true, s))).toBe(true);
+      expect(ownFileShader(fileShader(3, true, s))).not.toBeNull();
     }
-    expect(isFileShader(colorShader(true).replace('1.0 - v', 'v'))).toBe(false);
+    expect(ownFileShader(colorShader(true).replace('1.0 - v', 'v'))).toBeNull();
   });
   it('has every control once, and a set per contrast for a stack', () => {
     const names = (s: string) => [...s.matchAll(/^#uicontrol \w+ (\w+) /gm)].map((m) => m[1]);
