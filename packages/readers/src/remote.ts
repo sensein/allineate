@@ -8,6 +8,14 @@ export const DANDI_BLOB =
   /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const WAIT = [300, 1000, 3000]; // ms before a failed request is tried again
 
+/** The file with its size: the storage is asked when the archive does not state it. */
+export async function withSize(ref: RemoteRef, get: typeof fetch = (...a) => fetch(...a)): Promise<RemoteRef> {
+  if (ref.size > 0 || !DANDI_BLOB.test(ref.url)) return ref;
+  const r = await get(ref.url, { method: 'HEAD' }).catch(() => null);
+  if (r?.status === 404) throw new ReadError(`${ref.name}: the archive does not hold this file`);
+  return { ...ref, size: r?.ok ? Number(r.headers.get('content-length')) : 0 };
+}
+
 export class RemoteFile implements Readable {
   readonly name: string;
   readonly size: number;

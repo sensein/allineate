@@ -9,7 +9,7 @@ import { inflateUpTo } from '../src/blocks.js';
 import { FileVolumes, Reader, type WorkerLike } from '../src/index.js';
 import { halve, inOrder, OpenedImage, type OpenOptions } from '../src/image.js';
 import { omeSeries } from '../src/ome.js';
-import { RemoteFile } from '../src/remote.js';
+import { RemoteFile, withSize } from '../src/remote.js';
 import { hintFromUm, READ_LIMITS, turned } from '../src/types.js';
 import { startTags } from '../src/xml.js';
 
@@ -324,6 +324,19 @@ describe('files of the archive', () => {
     expect(asked).toEqual(['bytes=0-2097151']);
     expect(Buffer.compare(Buffer.from(await f.arrayBuffer()), Buffer.from(body))).toBe(0);
     expect(asked).toEqual(['bytes=0-2097151', `bytes=2097152-${body.length - 1}`]);
+  });
+  it('tell their size when the archive does not state it', async () => {
+    const asked: string[] = [];
+    const head = (async (u: string, o: RequestInit) => {
+      asked.push(`${o.method} ${u}`);
+      return new Response(null, { status: 200, headers: { 'content-length': '77' } });
+    }) as unknown as typeof fetch;
+    expect((await withSize({ name: 'x', size: 0, url }, head)).size).toBe(77);
+    expect((await withSize({ name: 'x', size: 5, url }, head)).size).toBe(5);
+    expect((await withSize({ name: 'x', size: 0, url: 'https://example.org/x' }, head)).size).toBe(0);
+    expect(asked).toEqual([`HEAD ${url}`]);
+    const gone = (async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
+    await expect(withSize({ name: 'x', size: 0, url }, gone)).rejects.toThrow(/does not hold this file/);
   });
   it('are asked for again after a passing failure; other hosts never', async () => {
     const asked: string[] = [];
