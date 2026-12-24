@@ -7457,7 +7457,13 @@ async function installModes(o) {
     const ng = byId("ng")?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    m.style.setProperty("--hw-head", shell.viewSetOn ? "30px" : "0px");
+    let head = 0;
+    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
+    }
+    m.style.setProperty("--hw-head", `${head}px`);
   }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();

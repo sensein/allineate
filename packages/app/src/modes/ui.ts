@@ -2368,7 +2368,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const ng = byId('ng')?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty('--hw-foot', `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    m.style.setProperty('--hw-head', shell.viewSetOn ? '30px' : '0px');
+    // under the bars of the views, and under what an image that is no stain says about itself (how sure its place is, #306)
+    let head = 0;
+    const doc = shell.viewSetOn ? byId<HTMLIFrameElement>('ng')?.contentDocument : null;
+    for (const e of doc?.querySelectorAll<HTMLElement>('.hwv-head, .hwv-what:not(.ask)') ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === 'hwv-head' ? 0 : 4));
+    }
+    m.style.setProperty('--hw-head', `${head}px`);
   }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
