@@ -183,7 +183,10 @@ channel's window from the image on screen. The first channel is the main stain: 
 depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
 you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
 patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
-Python read the stored values. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
+Python read the stored values. The switch also joins the strips where they fit together and shows the sharper one where two overlap,
+because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. The note says how far tissue moves
+and what could not be measured; [STRIPS.md](../models/STRIPS.md) has the details. Shapes do not move: the note says when some were
+drawn with the strips at other places. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
 the slab here** moves to the plane in the middle of the tissue at the current place.
 A slab with a correction opens on a plane inside the tissue, the same one for all stains of its acquisition.
 

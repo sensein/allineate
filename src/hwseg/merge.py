@@ -281,6 +281,9 @@ def _check_same_asset(vols: Iterable[VolumeRef]) -> None:
     if len({frozenset(v.pixel_axes) for v in vols}) > 1:   # um on one side, pixels on the other
         raise MergeError("labels with and without a pixel size cannot be merged: open the image with its pixel size, load each "
                          "file there and export it again")
+    if len({v.places or "stated" for v in vols}) > 1 or any(v.places == "mixed" for v in vols[1:]):
+        raise MergeError("the strips of the slab lay at different places when these labels were made (volume.places): convert "
+                         "one side first (hwseg.places)")
 
 
 def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
@@ -325,7 +328,7 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
                      origin_um=tuple(float(x) for x in origin), dandiset=ref.dandiset, asset=ref.asset,
                      level=fine.level, axes="zyx", snapshot_id=snaps.pop() if len(snaps) == 1 else None,
                      orientation=_orientation(vols, origin, vs, int((stop - start)[0])), pixel_axes=fine.pixel_axes,
-                     content=held.pop() if len(held) == 1 else None)
+                     places=fine.places, content=held.pop() if len(held) == 1 else None)
 
 
 def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:

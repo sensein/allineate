@@ -158,14 +158,14 @@ describe('sanitizeState: what loads as is', () => {
   });
 
   it('accepts the even-illumination slab (#236) like the stored one, in each URL form', () => {
-    for (const url of [`${slabUrl}~e`, `precomputed://${SITE}virtual/${'ab'.repeat(16)}/slab/${A}+${B}~e`]) {
+    for (const url of [`${slabUrl}~j`, `precomputed://${SITE}virtual/${'ab'.repeat(16)}/slab/${A}+${B}~j`]) {
       const r = sanitizeState(state(image(url)), ctx);
       expect(r.refused, url).toEqual([]);
       expect(r.ask, url).toEqual([]);
       expect(r.state.layers![0]!.source, url).toBe(url);
     }
-    expect(classifySource(`${slabUrl}~e`, ctx)).toMatchObject({ kind: 'slab', ids: [A, B], seams: false, even: true });
-    expect(sanitizeState(state(image(`precomputed://${SITE}virtual/slab/${A}+${OTHER}~e`)), ctx).refused).toHaveLength(1);
+    expect(classifySource(`${slabUrl}~j`, ctx)).toMatchObject({ kind: 'slab', ids: [A, B], seams: false, even: true });
+    expect(sanitizeState(state(image(`precomputed://${SITE}virtual/slab/${A}+${OTHER}~j`)), ctx).refused).toHaveLength(1);
   });
 
   // #220: result layers are named `allineate ...`; links and project files made before it name them `hwseg ...`. The checks read
@@ -840,10 +840,10 @@ describe('checkRunParams, classifySource and helpers', () => {
   });
   it('checkSlabId', () => {
     expect(checkSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true, even: false });
-    expect(checkSlabId(`${A}+${B}~e`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: true }); // even illumination (#236)
+    expect(checkSlabId(`${A}+${B}~j`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: true, joined: true }); // even illumination (#236)
     expect(checkSlabId(A)).toEqual({ ids: [A], seams: false, even: false });
     expect(checkSlabId(`${A}~x`)).toBeNull();
-    expect(checkSlabId(`${A}~s~e`)).toBeNull();
+    expect(checkSlabId(`${A}~s~j`)).toBeNull();
     expect(checkSlabId(`${A}+${OTHER}`, ctx.zarrIds)).toBeNull();
     expect(checkSlabId('../x')).toBeNull();
     expect(checkSlabId(`${A}+`)).toBeNull();

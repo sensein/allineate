@@ -48,6 +48,8 @@ export interface SlabImage extends ImageBase {
   sample: string;
   /** the strips of each stain, by zarr id */
   stains: Record<string, string[]>;
+  /** where the strips lay when the outlines were made: `stated`, or `corrected` and the version of the places (#295) */
+  strip_places: string;
 }
 export interface FilesImage extends ImageBase {
   kind: 'files';
@@ -242,6 +244,8 @@ export function readReviewSet(text: string): ReadSet {
           if (ok) stains[st] = ids as string[];
           else bad(`${w}.stains.${st.slice(0, 40)}`, 'a list of the zarr ids of its strips');
         }
+      const at = str(o, 'strip_places', w, 40) ?? 'stated';
+      if (!STRIP_PLACES.test(at)) bad(`${w}.strip_places`, '"stated", or "corrected" and a version');
       if (base.unit !== 'um' || base.voxel.includes(null)) bad(w, 'a slab has a known voxel size: unit um and three numbers');
       images[id] = {
         ...base,
@@ -251,6 +255,7 @@ export function readReviewSet(text: string): ReadSet {
         session: named('session'),
         sample: named('sample'),
         stains,
+        strip_places: at,
       };
     } else if (kind === 'files') {
       try {
@@ -452,6 +457,21 @@ export function wrongSlab(im: SlabImage, o: OpenedSlab): string | null {
   return null;
 }
 
+const STRIP_PLACES = /^(stated|corrected [\w.]{1,20})$/;
+/**
+ * Why the outlines of the set lie beside the tissue on screen, or null: they were made with the strips of the slab at other places
+ * (#295), up to 1 mm away. `shown`: as `strip_places` says it, `mixed`, or null while the page does not know yet (then the text is empty).
+ */
+export function otherPlaces(im: ReviewImage, shown: string | null): string | null {
+  if (im.kind !== 'slab' || shown === im.strip_places) return null;
+  if (!shown) return '';
+  const text = (where: string, now: string) =>
+    `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
+  if (im.strip_places === 'stated') return text('where the archive states them', 'Switch even illumination off to answer.');
+  if (shown === 'stated') return text('where they fit together', 'Switch even illumination on to answer; if it is on, reload the page.');
+  return text(`at ${im.strip_places} places, the page has ${shown} ones`, 'Ask for a new set.');
+}
+
 // ---------------------------------------------------------------- the question
 
 /** a name that stands alone: a code or something with a number or letter (CA1, layer IV, cortical layers II and III) */
@@ -496,6 +516,8 @@ export interface SeenView extends Depth {
   stains: string[];
   /** even, stored, seams or mixed: which values of a slab were shown */
   values?: string;
+  /** where the strips of a slab were shown: `stated`, or `corrected` and a version */
+  strip_places?: string;
   /** false: the picture was still getting sharper */
   loaded?: boolean;
   /** how sharp the picture was: the voxel size of the finest level that was there all over the view; null when none was yet */
@@ -815,6 +837,7 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
               unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
               stains: Array.isArray(view.stains) ? view.stains.filter((q): q is string => typeof q === 'string').slice(0, 50) : [],
               ...(typeof view.values === 'string' ? { values: view.values.slice(0, 20) } : {}),
+              ...(typeof view.strip_places === 'string' ? { strip_places: view.strip_places.slice(0, 40) } : {}),
               ...(typeof view.loaded === 'boolean' ? { loaded: view.loaded } : {}),
               ...(isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {}),
               ...(typeof view.outlines === 'boolean' ? { outlines: view.outlines } : {}),

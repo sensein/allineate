@@ -781,6 +781,8 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
   for (const l of ng.layers ?? []) {
     if (l.type !== 'image') continue;
     const txt = JSON.stringify(l.source ?? '');
+    // slabs with their strips at corrected places (docs/models/STRIPS.md)
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? '').split('+')));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''),
@@ -791,6 +793,7 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
       const row = byId.get(id);
       if (row) for (const [k, v] of Object.entries(row)) if (k !== 'zarr' && !(k in s)) s[k] = v;
       if (dandiset && row) s.dandiset = dandiset;
+      if (joined.has(id)) s.places = 'corrected'; // absent: where the archive states them
       out.set(id, s);
     }
   }
