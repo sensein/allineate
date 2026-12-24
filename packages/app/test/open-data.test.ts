@@ -368,6 +368,14 @@ describe('the view of a link next to the image it names', () => {
     ]);
     expect(r.state.position).toEqual([7, 7, 0]);
   });
+  it('a link leaves the source out: the page writes it', () => {
+    const r = ownImage(view(undefined), own);
+    expect(r.say).toBe('');
+    expect(r.state.layers).toEqual([
+      { ...own.layers[0], opacity: 0.3 },
+      { type: 'segmentation', name: 't', source: 'x' },
+    ]);
+  });
   it('another image, host or pixel size is left out, and it says so', () => {
     for (const s of [
       at('https://there', 'p_7_7'),
@@ -375,7 +383,6 @@ describe('the view of a link next to the image it names', () => {
       'zarr://https://example.org/x.zarr',
       `precomputed://https://there/virtual/slab/${id('a')}`,
       [at('https://there', 'p_0.5_0.5'), 'zarr://https://example.org/x.zarr'],
-      undefined,
     ]) {
       const r = ownImage(view(s), own);
       expect(r.say).toMatch(/does not fit/);

@@ -13,7 +13,8 @@ import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
+  besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -53,10 +54,10 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'even' = even illumination (issue #236), true = the former seam correction (links made with it)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
-function getSlab(ids, values) {
-  if (values === 'even') return getSlab(ids, false).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
+function getSlab(ids, values, later = false) {   // later: its layer is hidden, so its descriptions are read after those of what is on screen
+  if (values === 'even') return getSlab(ids, false, later).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(false, later); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
@@ -75,6 +76,8 @@ const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
 const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
+/** every layer that shows this volume is hidden */
+const isHidden = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !!l.length && l.every((q) => q.visible === false); };
 function slabVolume(open) {
   const p = slabProvider(open);
   return { ...p, chunk: (scale, box, info, signal) => { open().then((z) => preview(z, +scale.key, box[4])).catch(() => {}); return wanted.read(Math.max(scale.resolution[0], scale.resolution[1]) / 1000, (s) => p.chunk(scale, box, info, s), signal); } };
@@ -100,7 +103,8 @@ const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-
 // an OME-Zarr (issue #242) is read by Neuroglancer itself: this page only has its description. `image` in the address of this page says which image it shows
 const OWN_IMAGE = new URLSearchParams(location.search).get('image');
 const ownZarr = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im && im.info.zarr ? im.info : null; };
-const zarrOpened = (source) => { const z = ownZarr(); return readsImage(source, z) ? z.id : null; };
+const isFirst = (source) => readsImage(source, ownZarr());                       // of images that are open together (#242), the one that labels and tracing belong to
+const zarrOpened = (source) => { const z = ownZarr(); return z && (isFirst(source) || besideOf(source, z) >= 0) ? z.id : null; };
 async function fileSource(id) {                                                 // as openSource gives a slab: levels with their factor per axis, no origin
   const z = ownZarr(); if (z && z.id === id) { const levels = withVoxel(imageLevels(z), z.voxel); return { z: { levels, top: levels.length - 1, file: z }, off: [0, 0, 0] }; }
   const h = await fileVolumes.handle(id), info = fileVolumes.find(id).info, levels = withVoxel(h.levels, info.voxel);
@@ -192,7 +196,7 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, isHidden(id)); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
@@ -224,6 +228,9 @@ if ('serviceWorker' in navigator) {
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer);
+// the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
+const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
+for (const g of grounds) { const own = g.defaultValue, now = g.value, plain = [0, 1, 2].every((i) => now[i] === own[i]); g.defaultValue = new Float32Array(3); if (plain) g.reset(); }
 // volumes of the state that do not carry this page's token (ng-token.js did not run, or could not read the hash): point them here
 if (coreSourceUrls(core.layers()).some((u) => { const v = volumeIdOf(u); return v && v.token !== TOKEN; }))
   core.setLayers((cur) => JSON.parse(withPageToken(JSON.stringify(cur), SITE, TOKEN)));
@@ -239,6 +246,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
+{ const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.85); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
@@ -316,7 +324,7 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && z.zarr.some((p) => p.zarr === id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } }, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -776,7 +784,7 @@ window.__hwNg.setImage = async (info) => {
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
   st.dimensions = { ...st.dimensions, ...dims }; if (views.on) st.layout = 'xy';
   st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
-    if (l.type === 'image' && zarrOpened(l.source)) return { ...l, source: zarrLayerSource(info) };
+    if (l.type === 'image' && zarrOpened(l.source)) { const b = isFirst(l.source) ? -1 : besideOf(l.source, info); return { ...l, source: b < 0 ? zarrLayerSource(info) : besideSource(info.beside[b], info) }; }
     const s = l.source, url = typeof s === 'string' ? s : s && s.url, v = url && volumeIdOf(url), nu = v && v.which === 'vol' ? pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)) : url;
     if (typeof s === 'string' || !s || Array.isArray(s)) return Array.isArray(s) ? l : { ...l, source: nu };
     return { ...l, source: { ...s, url: nu, ...(s.transform && s.transform.outputDimensions ? { transform: od(s.transform) } : {}) } };
@@ -796,7 +804,7 @@ viewer.navigationState.position.changed.add(lookAtPlane); viewer.layerManager.la
 // give the brightness the image opens with, and the reason when its data cannot be read. Slides of a stack are looked at one by one, when they are on screen.
 const zarrBad = new Map(), zarrSeen = new Set(); let zarrReady = null;           // by slide (0: the image alone): why it cannot be read; zarrReady: opened, and its brightness is set
 const imageProblem = (id, z) => { const o = ownZarr(); return o && o.id === id ? zarrBad.get(o.zarr.length > 1 ? z : 0) || null : fileVolumes.problem(id, z); };
-const zarrLayer = () => { const l = core.layers().find((q) => q.type === 'image' && zarrOpened(q.source)); return l && { spec: l, live: viewer.layerManager.managedLayers.find((m) => m.name === l.name) }; };
+const zarrLayer = (name = null) => { const l = core.layers().find((q) => q.type === 'image' && (name ? q.name === name : isFirst(q.source))); return l && { spec: l, live: viewer.layerManager.managedLayers.find((m) => m.name === l.name) }; };
 const zarrWhy = (e) => { const t = String((e && e.message) || e), net = /fetch|network|HTTP|status|timeout/i.test(t); return { why: net ? `the archive did not send its data (${t.slice(0, 160)}); reload the page to try again` : `its data could not be decoded (${t.slice(0, 200)})`, lasting: !net }; };
 async function lookAtSlide(z) {
   const o = ownZarr(), l = o && o.zarr.length > 1 && zarrLayer(); if (!l || zarrSeen.has(z) || !o.zarr[z] || openParts(l.live) !== o.zarr.length) return; zarrSeen.add(z);
@@ -815,14 +823,60 @@ async function startZarr() {
   zarrReady = true;
 }
 startZarr();
+/** the images beside the first one: their brightness, and why one cannot be shown (by layer) */
+const besideBad = new Map();
+async function startBeside(b, i) {
+  const names = (b.apart ? b.channels : [0]).map((_, c) => besideName(i, c)), say = (why) => names.forEach((n) => besideBad.set(n, why)); let l;
+  for (;;) { l = zarrLayer(names[0]); const bad = l && sourceProblem(l.live); if (bad) return say(`the viewer cannot open it (${bad.slice(0, 200)})`); if (l && openParts(l.live)) break; await new Promise((r) => setTimeout(r, 100)); }
+  const auto = new URLSearchParams(location.search).has('window') && !b.rgb;
+  try {
+    const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? 24 : 4 });
+    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n), set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
+  } catch (e) { say(zarrWhy(e).why); }
+}
+if (ownZarr()) (ownZarr().beside || []).forEach(startBeside);
+window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
+/** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
+window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
 /** the opened image, at the plane of the view, on its way to the screen: 'loading' until its first part is there, then 'shown'; 'none' while no part of it is in the view; or the reason it cannot be read */
 window.__hwNg.imageState = () => {
   const id = fileOnScreen(); if (id && ownZarr()) { if (!zarrReady) return 'loading'; lookAtSlide(planeZ()); }
-  const plane = id && imageProblem(id, planeZ());
-  const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = plane ? plane.why : (!id && ([...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError) || [])[1]?.lastError);
+  const on = core.layers().find((q) => q.type === 'image' && q.visible !== false), beside = !!on && besideOf(on.source, ownZarr()) >= 0;   // the first image is off: another one is waited for
+  const plane = id && !beside && imageProblem(id, planeZ()), l = on && viewer.layerManager.managedLayers.find((m) => m.name === on.name), bad = plane ? plane.why : (!id && ([...volumeHost.stats].find(([k, v]) => k.startsWith('vol:') && v.errors && v.lastError) || [])[1]?.lastError);
   const drawn = l && l.layer ? [...l.layer.renderLayers] : [], parts = drawn.map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
   return plane && plane.lasting ? { error: plane.why } : parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
 };
+/** the color around the image; `hex`: another one */
+window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
+// ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
+const LOOK_PIXELS = 512 * 512;
+/** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false } = {}) => {
+  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
+  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
+  const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
+  const turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? Math.hypot(panel.width, panel.height) : a) / 2 * perPx, rows = info.voxel[1] && info.voxel[2] ? info.voxel[2] / info.voxel[1] : 1;
+  const box = (k, half, most) => { const c = p[n.indexOf(k)], r = whole ? [0, most] : [Math.max(0, c - half), Math.min(most, c + half)]; return r[1] > r[0] ? r : null; };
+  const x = box('x', side(panel.width), nx), y = box('y', side(panel.height) * rows, ny); if (!x || !y) return null;
+  let got; const z = Math.max(0, Math.min(info.size[0] - 1, plane)), stack = isColorStack(info);
+  if (info.zarr) got = await pixelsIn(zarrLayer()?.live, info.zarr.map((k) => k.axes), stack ? z : 0, 3, { x, y, z: stack ? 0 : z });
+  else {
+    const h = await fileVolumes.handle(id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
+    const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0]));
+    if (area(L) <= 0) return null; const data = await h.read(l, [...at(L), zl, zl + 1]); got = { data, n: area(L) };
+  }
+  return colorLook(got.data, got.n, /16/.test(info.dtype) ? 65535 : 255, gray);
+};
+// each slide of a stack shows the settings of its contrast. The slides of an OME-Zarr stack are drawn one by one, so also side by side; those of
+// other files are one volume with one set of controls, which follows the plane of the view
+function setContrasts() {
+  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart || !isColorStack(info)) return;
+  if (info.zarr) { const l = zarrLayer(); if (l) contrastPerPart(l.live, partVolumes(l.live), (part) => colorSetOf(info, part)); return; }
+  const l = core.layers().find((k) => k.type === 'image' && isColorShader(k.shader)), set = colorSetOf(info, planeZ());
+  if (l && ((l.shaderControls || {}).set || 0) !== set) core.patchLayer(l.name, { shaderControls: { ...l.shaderControls, set } });
+}
+const contrastsNow = () => { try { setContrasts(); } catch (e) { /* the layers are being rebuilt: the next look */ } };
+viewer.navigationState.position.changed.add(contrastsNow); viewer.layerManager.layersChanged.add(contrastsNow); setInterval(contrastsNow, 300);
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
