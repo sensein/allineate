@@ -8,18 +8,18 @@ await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-async function open() {
+async function open(url = `http://127.0.0.1:${PORT}/index.html?app=annotate`) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }), p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
   await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });
-  await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  await p.goto(url); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
   return p;
 }
 const p = await open(), o = await (await p.$('#ng')).boundingBox(), at = (x, y) => [o.x + o.width / 2 + x, o.y + o.height / 2 + y];
 const T = (f, q = p) => q.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`);
-const last = () => T('(() => { const s = t.shapes().at(-1); return s && { id: s.id, kind: s.kind, closed: s.closed, fill: !!s.fill, n: s.vertices.length }; })()'), voxels = () => T("t.counts('regions')[5] || 0");
-const until = (f, a, ms = 90000) => p.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false), shapes = (n) => until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.regions().some((r) => r.filling); }, n);
+const last = () => T('(() => { const s = t.shapes().at(-1); return s && { id: s.id, kind: s.kind, closed: s.closed, fill: !!s.fill, n: s.vertices.length }; })()'), voxels = (q = p) => T("t.counts('regions')[5] || 0", q);
+const until = (f, a, ms = 90000, q = p) => q.waitForFunction(f, a, { timeout: ms }).then(() => true, () => false), shapes = (n) => until((k) => { const t = window.__shell.hook().trace; return t.shapes().length === k && !t.regions().some((r) => r.filling); }, n);
 const stroke = async (pts) => { await p.mouse.move(...at(...pts[0])); await p.mouse.down(); for (const q of pts.slice(1)) await p.mouse.move(...at(...q), { steps: 6 }); await p.mouse.up(); };
-const clicks = async (pts) => { for (const q of pts) { await p.mouse.click(...at(...q)); await sleep(450); } }, tool = (t) => p.click(`#hw-rail button[data-tool="${t}"]`), on = () => p.getAttribute('#hw-fill', 'aria-pressed');
+const clicks = async (pts) => { for (const q of pts) { await p.mouse.click(...at(...q)); await sleep(450); } }, tool = (t, q = p) => q.click(`#hw-rail button[data-tool="${t}"]`), on = () => p.getAttribute('#hw-fill', 'aria-pressed');
 const is = (s, w) => JSON.stringify(Object.fromEntries(Object.keys(w).map((k) => [k, s[k]]))) === JSON.stringify(w), LINE = { kind: 'line', closed: false, fill: false };
 
 // ---- off when the page opens
@@ -48,6 +48,11 @@ await T(`t.select('${line}')`); await p.click('#hw-rail button[data-tool="edit"]
   await p.click('#hw-sel-fill'); await wait(false); const none = await voxels(); await sleep(400); check('without it, its place has the label again, and the button says "Cut out"', none > full_ && (await text()) === 'Cut out', `${full_} -> ${none} ${await text()}`);
   await p.keyboard.press('Control+z'); await wait(true); check('undo cuts again', (await voxels()) === full_); await p.keyboard.press('Control+y'); await wait(false); check('redo does not', (await voxels()) === none && (await mode()) === 'subtract');
   { const k = await T('t.exportJson()'), a = JSON.parse(k).annotations.find((x) => x.id === id); check('a file says that it was a cut-out, without a fill', a && a.properties.mode === 'subtract' && a.properties.fill === false, JSON.stringify(a && a.properties)); }
+  // a link: the cut-out without a fill is still a cut-out, and the lines are still lines
+  { const kinds_ = (q) => T('t.shapes().map((s) => [s.id, s.kind, s.closed, !!s.fill, s.mode, s.vertices.length].join(" ")).sort().join()', q), was = await kinds_(p), n = await T('t.shapes().length'), url = await p.evaluate(() => window.__shell.shareUrl()), q = await open(url);
+    await q.waitForFunction((k) => { const h = window.__shell.hook(), t = h && h.ready && h.trace; return t && t.shapes().length === k && !t.regions().some((r) => r.filling); }, n, { timeout: 120000 }).catch(() => {}); check('a link brings back the same shapes', (await kinds_(q)) === was, `${was} / ${await kinds_(q)}`);
+    check('and the same voxels', (await voxels(q)) === none, `${none} ${await voxels(q)}`); await tool('edit', q); await T(`t.select('${id}')`, q); await sleep(600); check('there the button says "Cut out"', (await q.textContent('#hw-sel-fill')) === 'Cut out', await q.textContent('#hw-sel-fill'));
+    await q.click('#hw-sel-fill'); await until(([i]) => { const t = window.__shell.hook().trace, x = t.shapes().find((y) => y.id === i); return !!x && !!x.fill && !t.regions().some((r) => r.filling); }, [id], 90000, q); check('and it cuts the same voxels', (await voxels(q)) === full_, `${full_} ${await voxels(q)}`); await q.context().close(); }
   await T(`t.select('${id}')`); await sleep(400); await p.click('#hw-sel-fill'); await wait(true); check('"Cut out" cuts the same voxels again', (await voxels()) === full_, `${full_} ${await voxels()}`);
   await T(`t.edit('${id}', { op: 'open' }).then(() => true)`); await sleep(400); check('opened, it is a line and cuts nothing', !(await get(id)).closed && (await voxels()) === none, `${JSON.stringify(await get(id))} ${await voxels()}`); await T(`t.select('${id}')`); await sleep(400); check('"Close and cut out"', (await text()) === 'Close and cut out', await text()); await p.click('#hw-sel-fill'); await wait(true); check('closed, it cuts again', (await voxels()) === full_, `${full_} ${await voxels()}`); }
 

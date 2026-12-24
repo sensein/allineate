@@ -3207,8 +3207,9 @@ function installAlign3d(o) {
       if (e.type !== "keydown") return false;
       if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if ((k === "delete" || k === "backspace") && w.picked !== null) api.remove();
-      else return /^[a-z0-9]$/.test(k);
+      else if (k === "delete" || k === "backspace") {
+        if (w.picked !== null) api.remove();
+      } else return /^[a-z0-9]$/.test(k);
       return true;
     }
   };
