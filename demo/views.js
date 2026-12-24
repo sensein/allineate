@@ -20,6 +20,22 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(

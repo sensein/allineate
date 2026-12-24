@@ -467,6 +467,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/compare_images_test.mjs
+      - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/color_test.mjs
       - name: Matching points and drawing side by side (trackpad drift and scrolling, no change of image in the middle of a shape, subjects, sizes; about two minutes)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
