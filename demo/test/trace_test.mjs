@@ -93,7 +93,7 @@ check('hook ready with the trace API', true);
 let frame = ngFrame(page);
 await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add'); await ctl(page, '#trace-fill', true);
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 let fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = (await slicePanels(frame))[0];

@@ -67,20 +67,22 @@ function openMenu(at, title, rows, foot = "") {
       "aria-label": tick.label,
       onchange: (e) => tick.set(e.target.checked)
     });
-    return h("div", { className: "r" }, box, b);
+    const line = h("div", { className: "r" }, box, b);
+    return r.head ? [h("h3", {}, r.head), line] : [line];
   };
   const pop = h(
     "div",
     { className: "vs-pop", role: "group", "aria-label": title },
     h("h3", {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h("p", {}, foot)
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute("aria-expanded", "true");
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
@@ -112,6 +114,7 @@ var SET_NAMES = { flip: "Flip", stains: "Stains" };
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
+var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
 function viewText(show) {
   return show.map((r) => r === ALL ? "All stains combined" : stainIn(r) ?? r).join(" + ");
 }
@@ -124,6 +127,11 @@ function defaultSets(has, first) {
     set("stains", [...has.stains.slice(0, MAX_VIEWS - 1).map((s) => [stainRole(s)]), [ALL]])
     // the combined view is always there
   ];
+}
+function nextImage(has, show, by) {
+  const n = has.stains.length;
+  const i = show.length === 1 ? has.stains.findIndex((s) => stainRole(s) === show[0]) : -1;
+  return n ? [stainRole(has.stains[i < 0 ? 0 : (i + by + n) % n])] : [...show];
 }
 var list = (words, last) => words.length > 1 ? `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}` : words.join();
 function fitTo(chosen, has, first) {
@@ -198,26 +206,37 @@ function installSetBar(o) {
     o.pick(has && defaultSets(has, has.first).find((s) => s.set === id) || null);
   };
   const button = (label, id, title, onclick) => h("button", { type: "button", id, title, onclick }, label);
-  function layoutMenu(at) {
+  function layoutRows() {
     const v = api();
-    if (!v) return;
+    if (!v) return [];
     const now = v.info().set?.layout ?? "auto";
     const row = (id, name, note = "") => ({ text: name, note, on: now === id, onclick: () => v.setLayout(id) });
     const { linked } = v.info();
-    openMenu(at, "Layout", [
+    return [
       row("auto", "Automatic", "largest images"),
       row("row", "Side by side"),
       row("column", "One above the other"),
       row("single", "One at a time", "F steps"),
       // in Annotate they always do: tools, models and the plane bar work at one place
       ...o.wide() ? [{ text: "Views move together", on: linked, note: linked ? "on" : "off", onclick: () => v.setLinked(!linked) }] : []
-    ]);
+    ];
   }
-  function addMenu(at, has) {
-    openMenu(at, "New view with", [
-      ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
-      { text: "All stains combined", onclick: () => api()?.add([ALL]) }
-    ]);
+  const addRows = (has) => [
+    ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
+    { text: "All stains combined", onclick: () => api()?.add([ALL]) }
+  ];
+  const headed = (head, rows) => rows.map((r, i) => i ? r : { ...r, head });
+  function stains() {
+    const has = o.has();
+    const set2 = api()?.info().set;
+    if (!has || set2 && set2.views.length > 1) return null;
+    return { all: [...has.stains], on: set2 ? stainsIn(set2.views[0].show, has) : o.shown().filter((s) => has.stains.includes(s)) };
+  }
+  function showStain(stain) {
+    const v = api();
+    const has = o.has();
+    if (v) void v.show(v.info().set.active, [stainRole(stain)]);
+    else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === "flip") ?? null);
   }
   function refresh() {
     const has = o.has();
@@ -241,22 +260,28 @@ function installSetBar(o) {
         return b;
       })
     ) : button(
-      `Views: ${name(now)} ▾`,
+      `Views: ${name(now)}${set2?.changed ? " *" : ""} ▾`,
       "set-menu",
       "",
-      (e) => openMenu(
-        e.currentTarget,
-        "Views",
-        ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) }))
-      )
+      (e) => openMenu(e.currentTarget, "Views", [
+        ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+        ...set2 && has && set2.views.length < MAX_VIEWS ? headed("Add a view", addRows(has)) : [],
+        ...set2 && set2.views.length > 1 ? headed("Layout", layoutRows()) : [],
+        ...set2?.changed ? headed("Changed", [{ text: `Back to ${name(now)}`, onclick: () => choose(now) }]) : []
+      ])
     );
-    const add = button("+ View", "set-add", "One more view", (e) => has && addMenu(e.currentTarget, has));
+    const add = button(
+      "+ View",
+      "set-add",
+      "One more view",
+      (e) => has && openMenu(e.currentTarget, "New view with", addRows(has))
+    );
     add.disabled = (set2?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = "Four views at most";
     o.bar.replaceChildren(
       ...ids.length ? [sets] : [],
-      ...set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name(now)}`, "set-back", "", () => choose(now))] : [],
-      ...set2 ? [button("Layout ▾", "set-layout", "", (e) => layoutMenu(e.currentTarget)), add] : [],
+      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name(now)}`, "set-back", "", () => choose(now))] : [],
+      ...wide && set2 ? [button("Layout ▾", "set-layout", "", (e) => openMenu(e.currentTarget, "Layout", layoutRows())), add] : [],
       h("span", { id: "set-note", role: "status" }, text),
       ...text ? [button("OK", "set-ok", "Hide this note", () => say(""))] : []
     );
@@ -264,8 +289,17 @@ function installSetBar(o) {
   function onKey(e) {
     const v = api();
     const t = e.target;
-    if (!v || e.ctrlKey || e.metaKey || e.altKey || doc.querySelector("dialog[open]")) return;
+    if (!v && o.wide() || e.ctrlKey || e.metaKey || e.altKey || doc.querySelector("dialog[open]")) return;
     if (isTyping(t) && !/^(checkbox|radio|range)$/.test(t.type)) return;
+    if (!v) {
+      const s = stains();
+      if (!s || s.all.length < 2 || e.key.toLowerCase() !== "f") return;
+      const next = nextImage({ stains: s.all }, s.on.length === 1 ? [stainRole(s.on[0])] : [], e.shiftKey ? -1 : 1)[0];
+      if (!e.repeat) showStain(s.all.find((x) => stainRole(x) === next));
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     const { single, seen } = v.info();
     if (e.key.toLowerCase() === "f") {
       if (!e.repeat) void v.flip(e.shiftKey ? -1 : 1);
@@ -283,7 +317,7 @@ function installSetBar(o) {
   doc.addEventListener("keydown", onKey, true);
   doc.defaultView.addEventListener("resize", refresh);
   refresh();
-  return { refresh, onKey, say };
+  return { refresh, onKey, say, stains, showStain };
 }
 export {
   fitTo,

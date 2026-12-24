@@ -39,7 +39,7 @@ await tap(-60, 180); await p.tap('#draft-cancel'); check('Cancel drops it', (awa
 
 // ---- a gesture that begins like a stroke leaves nothing
 await tool('freehand'); await pinch(-150, 60, 60, 90); await sleep(600); check('two fingers with Freehand draw nothing', (await T('t.shapes().length')) === 4 && !(await T('t.info().drawing'))); await pinch(-150, 60, 90, 60);
-await tool('line'); await drag([-200, 170], [-90, 190]); check('Line draws a line', await shapes(5) && (await T('t.shapes()[4].kind')) === 'line', await T('t.status'));
+await drag([-200, 170], [-90, 190]); check('an open stroke is kept as a line', await shapes(5) && (await T('t.shapes()[4].kind')) === 'line', await T('t.status'));
 { const a = await where(); await tool('edit'); await drag([0, 0], [70, 40]); const b = await where(); check('one finger with Select moves the image, not the plane', b.at.join() !== a.at.join() && (await plane()) === z0 && b.zoom === a.zoom, JSON.stringify([a, b])); await drag([70, 40], [0, 0]); }
 
 // ---- two fingers turn the image only when they mean it

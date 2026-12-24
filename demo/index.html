@@ -178,9 +178,9 @@
       <p class="note" id="proj-status"></p>
     </details>
     <details id="tracepanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Trace regions</summary>
-      <p class="note">Shapes on any 2-D panel (x-y, x-z, y-z), each bound to its plane: an open line, a polygon or a freehand region. Closed shapes are filled in Python (<code>ng.trace.fill</code>, editable in the Python panel) on the voxel grid of the level the first shape picks; lines are never filled. Placing vertices by clicks: double-click or Enter finishes, Backspace removes the last vertex, Esc cancels. Ctrl+Z / Ctrl+Y undo and redo.</p>
+      <p class="note">Shapes on any 2-D panel (x-y, x-z, y-z), each bound to its plane: a line, or a closed outline. With "Close and fill" they are filled in Python (<code>ng.trace.fill</code>, editable in the Python panel) on the voxel grid of the level the first shape picks. Placing vertices by clicks: double-click or Enter finishes, Backspace removes the last vertex, Esc cancels. Ctrl+Z / Ctrl+Y undo and redo.</p>
       <label class="check"><input type="checkbox" id="trace-on"> Trace mode (draw on a panel)</label>
-      <label for="trace-tool">Tool</label><select id="trace-tool"><option value="freehand" selected>freehand region (drag)</option><option value="polygon">polygon (click vertices)</option><option value="line">line (drag, or click vertices)</option><option value="edit">edit shapes (select, drag vertices)</option></select>
+      <label for="trace-tool">Tool</label><select id="trace-tool"><option value="freehand" selected>freehand region (drag)</option><option value="polygon">polygon (click vertices)</option><option value="edit">edit shapes (select, drag vertices)</option></select>
       <div id="trace-edit" hidden>
         <p class="note">Drag a point to move it. Drag the outline to add one.</p>
         <button id="trace-del-vertex" title="Click a point first (Delete)">Delete point</button> <button id="trace-del-shape" title="Shift + Delete">Delete shape</button> <button id="trace-toggle-closed" title="Make a line of a closed shape, or close a line">Open / close</button>
@@ -196,7 +196,7 @@
       <p class="note" id="trace-label-current"></p>
       <button id="trace-label-reset" title="Label new shapes with the selected class again">Use the class label</button> <button id="trace-relabel" title="Give the selected shape (tool: edit shapes) the current label">Relabel selected shape</button>
       <p class="note" id="trace-label-status">Ontology terms come from the EBI Ontology Lookup Service and are kept in this browser; a shape stores the term's label, CURIE, IRI and ontology version, so reloading needs no network.</p>
-      <label class="check"><input type="checkbox" id="trace-fill" checked> Fill closed shapes into the label set</label>
+      <label class="check"><input type="checkbox" id="trace-fill"> Fill closed shapes into the label set</label>
       <label for="trace-mode">Stroke</label><select id="trace-mode"><option value="add">add (fill)</option><option value="subtract">subtract (erase)</option></select>
       <label for="trace-simplify">Simplify outline</label><select id="trace-simplify"><option value="0">off</option><option value="0.5" selected>half a voxel</option><option value="1">1 voxel</option><option value="2">2 voxels</option></select>
       <label for="trace-smooth">Smooth outline</label><select id="trace-smooth"><option value="0" selected>off</option><option value="1">1 pass</option><option value="2">2 passes</option></select>

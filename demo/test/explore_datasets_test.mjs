@@ -7,6 +7,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { openData } from './controls.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -117,7 +118,7 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
 { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'made-up-')); fs.writeFileSync(path.join(dir, 'own.png'), png(300, 200, [90, 90, 90]));
   const f = await fresh(`${URL0}?app=explore`); await f.evaluate(() => { window.showDirectoryPicker = undefined; }); await until(f, () => { const h = window.__shell.hook(); return !!(h && h.ready); });
   slow = 5000; await f.evaluate(() => { window.__late = window.__shell.openEntry({ assets: [{ asset: '44444444-0000-4000-8000-444444444444', dandiset: '000002', version: '0.1.0' }], facts: [] }).catch(() => {}); }); await f.waitForTimeout(500);
-  await f.click('#open-data'); const [c] = await Promise.all([f.waitForEvent('filechooser'), f.click('#od-pick')]); await c.setFiles(dir); await until(f, () => document.querySelectorAll('#od-rows .od-name').length === 1, null, 20000); await f.click('#od-all'); await f.click('#od-open'); await f.waitForSelector('#od-ok', { timeout: 20000 });
+  await openData(f); const [c] = await Promise.all([f.waitForEvent('filechooser'), f.click('#od-pick')]); await c.setFiles(dir); await until(f, () => document.querySelectorAll('#od-rows .od-name').length === 1, null, 20000); await f.click('#od-all'); await f.click('#od-open'); await f.waitForSelector('#od-ok', { timeout: 20000 });
   await f.evaluate(() => window.__late); await f.waitForTimeout(6000); slow = 0;
   const still = await f.evaluate(() => ({ asks: !!document.querySelector('dialog[open] #od-ok'), image: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name })); check('a late image does not close the question about an image from a folder', still.asks && !still.image, JSON.stringify(still));
   if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
