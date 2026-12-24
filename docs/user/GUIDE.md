@@ -289,7 +289,7 @@ While you draw, the view keeps its panels, and a point on the button in the corn
 several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
 takes a few seconds, because Python is loaded for it.
 
-**Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, press on the outline to add
+**Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
 one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
 The buttons for the shape stand under the list. **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes
 points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
