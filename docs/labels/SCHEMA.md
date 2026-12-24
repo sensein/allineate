@@ -3,8 +3,7 @@
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
 #25), 2026-12-22.
-Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
-`tests/test_label_versions.py`.
+Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -298,9 +297,10 @@ says it was made by ...", and nothing verifies it.
 - `content_hash()`, `equals()` and `diff()` compare documents in the library's form, so a migrated document equals the
   same content written by the current library. A content hash recorded outside the document (a gold-set manifest entry,
   `hwseg.merge.gold_problems`) is of that form too, and changes at a schema bump.
-- Test fixtures written by older libraries: `tests/fixtures/labels/legacy-1.0.json`, `legacy-1.1.json` and
-  `legacy-1.2.json`, made by `scripts/make_legacy_label_fixtures.py` from `src/hwseg/labels.py` at older commits. Each
-  holds what a later version reads differently. They are never regenerated for a bump.
+- Test fixtures written by older libraries (`tests/test_label_versions.py`): `tests/fixtures/labels/legacy-1.0.json`,
+  `legacy-1.1.json` and `legacy-1.2.json`, made by `scripts/make_legacy_label_fixtures.py` from `src/hwseg/labels.py` at
+  older commits, and `legacy-1.3.json`, legacy-1.0 read and written back by 1.3.0. Each holds what a later version reads
+  differently. They are never regenerated for a bump.
 - `diff(a, b)` reports added, removed and changed provenance records, annotations and instances, and per label set the
   changed chunks, the number of changed voxels and the class transitions (`"cortex->white_matter": 50`).
 

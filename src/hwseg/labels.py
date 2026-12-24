@@ -611,12 +611,12 @@ class LabelDocument:
         self.label_sets: dict[str, LabelSet] = {}
         self.annotations: dict[str, Annotation] = {}
         self.provenance: dict[int, Provenance] = {}
-        self.version: dict | None = None
-        self.history: list[dict] = []
-        self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
         # whether the version held in the form the document was read from (verify_stored; issue #261): None when it was
         # not read, or had no version, or was committed since. verify_version is false while it is False.
         self.stored_version_held: bool | None = None
+        self.version: dict | None = None
+        self.history: list[dict] = []
+        self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
 
     # -- provenance
     def add_provenance(self, source: str, *, date: str | None = None, **kw) -> int:
