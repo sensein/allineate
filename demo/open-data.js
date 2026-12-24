@@ -5,11 +5,20 @@ var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
 var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
 var identityText = (files, options, zarr) => JSON.stringify([
   "allineate.image/2",
-  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
-  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
 ]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
 var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
 function planeLevels(size2, voxel, target = 1024) {
   const [nz, ny, nx] = size2;
@@ -880,7 +889,8 @@ async function openOmeZarrs(files, get, id = sha256) {
   const zarr = all.map((q) => q.part);
   const info = {
     id: await id(identityText(files, {}, zarr)),
-    // nothing to compare while the archive states no checksum
+    former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
+    // nothing to compare while the archive has no checksum
     ...files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) },
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
@@ -2117,7 +2127,7 @@ function specOf(v) {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
       files: v.files.map((f) => ({
@@ -2150,7 +2160,7 @@ function readSpec(x) {
   const bad = (why) => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(x) || x.v !== 1) return bad("version");
+  if (!isObj(x) || x.v !== 1 && x.v !== 2) return bad("version");
   if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
   const local = isObj(x.files[0]) && !("asset" in x.files[0]);
@@ -2185,7 +2195,7 @@ function readSpec(x) {
     };
   }) : void 0;
   return {
-    v: 1,
+    v: x.v,
     id: x.id,
     files: own ?? assets,
     ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
@@ -3488,7 +3498,9 @@ function installOpenData(o) {
   }
   async function shownFrom(s, files, local, note = "") {
     const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
-    if (im.info.id !== s.id) {
+    const old = s.v === 1 && im.info.id !== s.id;
+    if (old) im.info.former = [...im.info.former ?? [], s.id];
+    else if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
     }

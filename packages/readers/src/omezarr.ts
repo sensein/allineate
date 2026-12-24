@@ -4,6 +4,7 @@
 // numbers are checked, names are cut. `get` is injected, so tests need no network.
 import {
   contentText,
+  formerTexts,
   identityText,
   zarrIdOf,
   type DataType,
@@ -569,7 +570,8 @@ export async function openOmeZarrs(
   const zarr = all.map((q) => q.part);
   const info: VolumeInfo = {
     id: await id(identityText(files, {}, zarr)),
-    // nothing to compare while the archive states no checksum
+    former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
+    // nothing to compare while the archive has no checksum
     ...(files.some((f) => f.digest.startsWith('dandi-zarr-id:')) ? {} : { content: (await id(contentText(files))).slice(1, 17) }),
     name: one ? files[0]!.name : `${files[0]!.name} and ${files.length - 1} more`,
     format: formats.join(', '),

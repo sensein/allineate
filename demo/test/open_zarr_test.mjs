@@ -5,6 +5,7 @@
 // back, a link that names other data is put right, and files that cannot be opened say why. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
+import { createHash } from 'crypto';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
@@ -53,7 +54,7 @@ const S = [
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
 for (const [i, name, bytes] of [[1, 'large.tif', 97e6], [2, 'huge.tif', 1.2e9]]) S.push({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `sub-A/micr/${name}`, size: bytes, modified: '2026-01-02T00:00:00Z' });
-// one that the archive has not checked yet: no size and no checksum, but its files are there
+// DANDI computes size and checksum of a Zarr in a background task after the upload; its files can be read all the time: one is in that state
 S.find((f) => f.path.includes('old_SPIM')).size = 0;
 const stores = new Map(S.filter((f) => f.zarr).map((f) => [f.zarr, f.store])), find = (name) => S.find((f) => f.path.includes(name)), row = ({ store, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -229,6 +230,19 @@ for (const l of [2, 1, 0]) { const pts = [[100, 100], [600, 440]], got = await h
   { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes && document.getElementById('proj-load'), null, { timeout: 120000 }); await B.setInputFiles('#proj-load', F5); await same(B, 'a project file', true);   // its labels still say what they were made on
     await B.context().close(); }
   Object.assign(f, before); stores.set(f.zarr, f.store); await A.evaluate(() => window.__shell.hook().trace.clear()); }
+// what is made while DANDI has no checksum opens when it has one, and the other way round; so does what was made when ids came from the checksum
+{ const f = find('s1_stain-Nissl'), full = f.size, sum = `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${full}`, CHANGED = /has changed on DANDI/, one = (p) => p.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 60000 }).catch(() => {});
+  const old = (size, digest) => 'f' + createHash('sha256').update(JSON.stringify(['allineate.image/1', [[size, digest]], [false, 0, 0]])).digest('hex'), first = {}, places = {};
+  const opens = async (p, what, labels, want) => { const u = await up(p, 's1_stain-Nissl'); await one(p); const E = await shapes(p), t = (await p.isHidden('#imagenote')) ? '' : await p.textContent('#imagenote span'); check(`${what} opens with its outline`, u.wait && !u.fail && E.at[0]?.join() === want.at[0].join() && E.vol.asset === first.id && !CHANGED.test(t), JSON.stringify([u, E.at, t])); if (labels) { await p.evaluate(() => window.__shell.hook().trace.clear()); const r = await p.evaluate((q) => window.__shell.hook().trace.loadJson(q).catch((e) => ({ error: e.message })), labels); check('   and its labels load', r.outlines + r.blocks > 0, JSON.stringify(r)); } };
+  for (const [now, later, say] of [[0, full, 'without a checksum'], [full, 0, 'with a checksum']]) {
+    f.size = now; await openOne(A, 's1_stain-Nissl'); await up(A, 's1_stain-Nissl'); await seen(A, 200, 160, 0, 0.5); await draw(A, 60); const was = places[now] = await shapes(A), i = await info(A); if (first.id) check('the id is the same with and without a checksum', i.id === first.id); first.id = i.id;
+    const url = await A.evaluate(() => window.__shell.shareUrl()), labels = await A.evaluate(() => window.__shell.hook().trace.exportJson()), [d] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), F = path.join(SHOTS, `open_zarr_sum_${now}.allineate.zip`); await d.saveAs(F);
+    f.size = later; { const B = await fresh(url); await opens(B, `a link made ${say}`, labels, was); await B.context().close(); }
+    { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes && document.getElementById('proj-load'), null, { timeout: 120000 }); await B.setInputFiles('#proj-load', F); await opens(B, `a project file made ${say}`, null, was); await B.context().close(); }
+    f.size = full; for (const [id, how] of [[old(full, `dandi-zarr:${sum}`), 'from the checksum'], [old(0, `dandi-zarr-id:${f.zarr}`), 'from the Zarr id'], ...(now ? [['f' + '1'.repeat(64), 'from a checksum that nobody knows any more']] : [])]) {
+      const u = new URL(url), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s').replaceAll(i.id, id)); s.ui.image.v = 1; for (const q of s.ui.image.files) delete q.path; u.hash = `s=${encodeURIComponent(JSON.stringify(s))}`; const B = await fresh(u.href); await opens(B, `an old link with an id ${how}`, labels.replaceAll(i.id, id), was); await B.context().close(); }
+    await A.evaluate(() => window.__shell.hook().trace.clear()); }
+  f.size = full; }
 // JPEG XL
 await openOne(A, 'j1_BF', 'j2_BF'); await size(A); U = await up(A, 'j1_'); check('slides in JPEG XL', U.wait && !U.fail, JSON.stringify(U)); for (const [x, y, z] of [[20, 40, 0], [120, 70, 1]]) { await go(A, z); check(`   their color at ${x}, ${y}`, ...(await color(A, x, y, z, [(3 * x + y) & 255, (5 * y) & 255, x ^ y]))); }
 

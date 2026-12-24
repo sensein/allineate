@@ -48,11 +48,20 @@ function sampleRanges(size) {
     return [at2, at2 + b];
   });
 }
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
 var identityText = (files, options, zarr) => JSON.stringify([
   "allineate.image/2",
-  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
-  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
 ]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
 var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
@@ -2907,6 +2916,7 @@ export {
   fileShader,
   fileVolumeAddress,
   fillGroups,
+  formerTexts,
   fovFromProbes,
   fovFromState,
   fovRange,

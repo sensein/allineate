@@ -1050,7 +1050,10 @@ export function installOpenData(o: OpenDataOptions) {
 
   async function shownFrom(s: ImageSpec, files: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
     const im: Opened = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
-    if (im.info.id !== s.id) {
+    // before the ids were lasting, nobody can tell here whether the files are those: they are named, so they open
+    const old = s.v === 1 && im.info.id !== s.id;
+    if (old) im.info.former = [...(im.info.former ?? []), s.id];
+    else if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }
