@@ -6,11 +6,11 @@
 // runtime (runschema.ts: legacy, tiled and exported-network runs); the page checks them again, with the volume's real geometry,
 // before it computes anything. Pure: no DOM, no network.
 import type { ImageSource, LayerSpec } from './layers.js';
-import { isFileShader, NG_SHADER } from './ng-state.js';
+import { NG_SHADER, ownFileShader } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import type { ViewState } from './view.js';
 import { zarrIdsOf } from './zarrimage.js';
-import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
+import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
 import {
   ONNX_BACKENDS,
   PROGRAM_BACKENDS,
@@ -202,12 +202,16 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
-export function isPresetShader(type: string, shader: string): boolean {
-  if (type === 'image' && isFileShader(shader)) return true;
+/**
+ * The app's own shader for this layer type that `shader` is, whitespace aside, or null. The text given back is the one to load:
+ * joined lines are the same words here, but after a `//` comment they are comment text for the graphics card.
+ */
+export function presetShader(type: string, shader: string): string | null {
+  const file = type === 'image' ? ownFileShader(shader) : null;
+  if (file) return file;
   const lines = [LINE_SHADER, TRACE_OUTLINE_SHADER, TRACE_OUTLINE_SHADER_BEFORE];
   const presets = type === 'image' ? [NG_SHADER, CHANNEL_SHADER] : type === 'annotation' ? lines : [];
-  return presets.some((p) => squash(p) === squash(shader));
+  return presets.find((p) => squash(p) === squash(shader)) ?? null;
 }
 
 type Obj = Record<string, unknown>;
@@ -251,11 +255,11 @@ export function runSource(p: unknown): unknown {
 }
 
 /**
- * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~e]`: the former seam correction, or even
- * illumination, #236) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of
- * them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
+ * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~j]`: the former seam correction, or even
+ * illumination with joined strips, #236, #295) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most
+ * RUN_LIMITS.slabIds of them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
  */
-export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean; even: boolean } | null {
+export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): SlabId | null {
   const s = parseSlabId(id);
   if (!s || !s.ids.length || s.ids.length > RUN_LIMITS.slabIds) return null;
   return s.ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? s : null;
@@ -279,7 +283,7 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
     return false;
   }
   const ok0 = e.length;
-  for (const k of Object.keys(v)) if (!['ids', 'virtual', 'seams'].includes(k)) e.push(`${where}.${k}: unexpected`);
+  for (const k of Object.keys(v)) if (!['ids', 'virtual', 'seams', 'joined'].includes(k)) e.push(`${where}.${k}: unexpected`);
   if (!Array.isArray(v.ids) || !v.ids.length || v.ids.length > RUN_LIMITS.slabIds)
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
@@ -292,6 +296,8 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== 'boolean') e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== 'boolean') e.push(`${where}.seams: true or false required`);
+  if (v.joined !== undefined && (v.joined !== true || v.virtual !== true || v.seams !== false))
+    e.push(`${where}.joined: only true, for a stitched slab without the former seam correction`);
   return e.length === ok0;
 }
 
@@ -489,7 +495,7 @@ export interface SourceContext extends RunContext {
 export type SourceClass =
   | { kind: 'local'; url: string }
   | { kind: 'zarr'; id: string; url: string }
-  | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; url: string }
+  | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; joined?: true; url: string }
   | { kind: 'seg'; id: string; stamp: string | null; params: Obj; url: string }
   | { kind: 'file'; id: string; url: string }
   | { kind: 'host'; host: string; url: string; note?: string }
@@ -622,7 +628,7 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
     if (v[2] === 'slab') {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: 'slab', ids: s.ids, seams: s.seams, even: s.even, url: at('slab') };
+      return { kind: 'slab', ids: s.ids, seams: s.seams, even: s.even, ...(s.joined ? { joined: s.joined } : {}), url: at('slab') };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
@@ -876,7 +882,11 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      if (s.where === 'shader' && s.text && isPresetShader(type, s.text)) continue;
+      const own = s.where === 'shader' && s.text ? presetShader(type, s.text) : null;
+      if (own) {
+        layer.shader = own;
+        continue;
+      }
       if (!s.text || s.text.length > limits.shaderChars) {
         res.refused.push({
           layer: layer.name,
@@ -893,7 +903,7 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       for (const k of ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader']) delete layer[k];
     } else if (layer.shaderControls !== undefined) {
       const channel = type === 'image' && typeof layer.shader === 'string' && squash(layer.shader) === squash(CHANNEL_SHADER);
-      const file = type === 'image' && isFileShader(str(layer.shader));
+      const file = type === 'image' && !!ownFileShader(str(layer.shader));
       const c = cleanControls(layer.shaderControls, custom ? 'custom' : file ? 'file' : channel ? 'channel' : 'preset', limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;

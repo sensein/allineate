@@ -52,6 +52,21 @@ describe('another slab beside the one on screen', () => {
     const b = slabBeside(places, here, there, 'next', { type: 'image', name: 'x', source: '' }, 'precomputed://x');
     expect([b.name, b.text]).toEqual(['OTHER 7 · YO', 'Another slab: OTHER 7. Laid middle on middle, not aligned.']);
   });
+  it('follows the corrected places of the strips, and has no place where the files are wrong', () => {
+    const at = (corrected: boolean) =>
+      ['69', '162'].map((s) => ({
+        ...slab(
+          s,
+          Object.keys(places.slabs)
+            .find((k) => k.startsWith(`${s} `))!
+            .split(' ')[1]!,
+        ),
+        stain: 'NN',
+        corrected,
+      }));
+    const [on, off] = [true, false].map((q) => besideMatrix(places, at(q)[0]!, at(q)[1]!).placed);
+    expect([on, off]).toEqual([true, false]);
+  });
   it('of the same brain says that the place is approximate', () => {
     const [h, t] = ['99', '100'].map((s) =>
       slab(

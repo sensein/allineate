@@ -9,15 +9,24 @@ export type Affine = [Row, Row, Row];
 interface Placed {
   slab_from_mri_um?: Affine;
   off_mm?: number | null;
+  /** the voxel height that its files state, um */
+  voxel_height_um?: number;
   /** numbers of strips that the files put elsewhere */
   strips_elsewhere?: number[];
+  /** strips that the files put more than 0.24 mm (two voxels of the MRI, MOVED_UM) from their corrected place: number, mm */
+  moved_mm?: [number, number][];
   /** why there is no matrix */
   no?: string;
+}
+/** the slab with its strips at the corrected places: all stains stand where `by` is stated, the whole moved down the page */
+interface Shifted {
+  by: string;
+  down_um?: number;
 }
 export interface SlabPlaces {
   mri: { name: string; url: string; axes: string; origin_um: Record<'x' | 'y' | 'z', number>; range: [number, number] };
   /** by sample and acquisition */
-  slabs: Record<string, { stains: Record<string, Placed>; warn?: string; doubt?: string }>;
+  slabs: Record<string, { stains: Record<string, Placed>; page?: Shifted; warn?: string; doubt?: string }>;
 }
 /** the slab on screen: um per voxel and um of its first voxel, both z, y, x as the shell has them */
 export interface SlabGrid {
@@ -26,6 +35,8 @@ export interface SlabGrid {
   stain: string;
   sp: readonly number[];
   off: readonly number[];
+  /** the strips are on screen at their corrected places (docs/models/STRIPS.md), not where the files state them */
+  corrected?: boolean;
 }
 /** A picture that stands beside the stains in a view of its own. */
 export interface Beside {
@@ -36,6 +47,8 @@ export interface Beside {
   layer: LayerSpec;
   /** what it is and how sure its place is */
   text: string;
+  /** how far to trust its place: in the menu of its view */
+  trust?: string;
   /** what a person has to know before it is shown */
   ask?: string;
 }
@@ -66,44 +79,99 @@ export function sourceTransform(
   };
 }
 
-/** the stain whose fit places a slab: its own, or another one, since all stains of an acquisition share the space of their files */
-const fitted = (p: SlabPlaces, at: SlabGrid): string | undefined => {
-  const all = p.slabs[`${at.sample} ${at.session}`]?.stains ?? {};
-  return all[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(all).find((s) => all[s]!.slab_from_mri_um);
-};
-export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
-  const by = fitted(p, at);
-  return by ? p.slabs[`${at.sample} ${at.session}`]!.stains[by]!.slab_from_mri_um! : null;
+const names = (l: readonly (string | number)[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? ''));
+const list = (n: readonly number[]) => (n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`);
+/** What to say of strips that the files put elsewhere than the corrected places have them, with the size of the shift. */
+function misplacedBy(moved: readonly [number, number][]) {
+  const mm = moved.map((q) => q[1]);
+  const [least, most] = [Math.min(...mm), Math.max(...mm)];
+  const size = least === most ? `${most}` : `${least} to ${most}`;
+  const [where, they] =
+    moved.length > 1
+      ? ['at wrong places', 'they stand at their corrected places']
+      : ['at a wrong place', 'it stands at its corrected place'];
+  return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
+/** how far to trust the place, in the menu of the view; measured for #313 on slabs 64, 69, 110 and 162 at the corrected places */
+const TRUST =
+  'The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.';
+/**
+ * Which fit places a slab: `by`, and how far it is moved `down` the page. At the corrected places all stains stand where one of them does.
+ * At the places of the files it is the stain's own fit, or that of another one, since all stains of an acquisition share the space of
+ * their files. Null: no fit tells where this stain lies.
+ */
+function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain' | 'corrected'>): { by: string; place: Affine } | null {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab || (at.corrected && !slab.page)) return null;
+  const { stains, page } = slab;
+  const fixed = at.corrected ? page : undefined;
+  if (!fixed && isMisplaced(stains[at.stain]?.no)) return null;
+  const by = fixed?.by ?? (stains[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s]!.slab_from_mri_um));
+  const m = by && stains[by]?.slab_from_mri_um;
+  if (!by || !m) return null;
+  const down = fixed?.down_um ?? 0;
+  return { by, place: m.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as unknown as Affine };
+}
+const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
+export const placeOf = (p: SlabPlaces, at: SlabGrid): Affine | null => fitted(p, at)?.place ?? null;
 
-const list = (n: readonly number[]) => (n.length > 1 ? `Strips ${n.slice(0, -1).join(', ')} and ${n.at(-1)} lie` : `Strip ${n[0]} lies`);
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
-  const own = slab.stains[at.stain];
-  const by = fitted(p, at);
-  if (!by) {
-    const why = own?.no ?? Object.values(slab.stains)[0]?.no ?? 'its place is not known';
-    return { no: slab.warn ? `${slab.warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+  const { stains, page, warn, doubt } = slab;
+  const own = stains[at.stain];
+  const fixed = at.corrected ? page : undefined; // all stains then stand at the places of one of them
+  const misplaced = Object.keys(stains).filter((s) => isMisplaced(stains[s]!.no));
+  if (own?.no && !fixed && misplaced.includes(at.stain))
+    return {
+      no:
+        `The MRI cannot be shown for this image: ${own.no}.` +
+        (page && !at.corrected ? ' With even illumination on, they stand at their corrected places and fit the MRI much better.' : ''),
+    };
+  if (at.corrected && !page)
+    return {
+      no: warn
+        ? `${warn} Its place in the MRI is not known.`
+        : 'The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files.',
+    };
+  const fit = fitted(p, at);
+  const by = fit?.by;
+  if (!fit || !by) {
+    const why = own?.no ?? Object.values(stains)[0]?.no ?? 'its place is not known';
+    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out } = slab.stains[by]!;
+  const { off_mm: off, strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
+  // the fit counts in the voxel size of the files: a slab drawn with another one does not fit
+  if (!at.corrected && high && Math.abs(at.sp[1]! / high - 1) > 0.05)
+    return {
+      no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1]!.toFixed(3)} µm high, and the fit has ${high} µm.`,
+    };
+  const moved = (!fixed && own?.moved_mm) || [];
+  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
+  const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     'MRI, cut in this plane.',
     `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
-    ...(slab.doubt ? [`This slab ${slab.doubt}.`] : []),
-    ...(out?.length ? [`${list(out)} elsewhere.`] : []),
+    ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
+    ...(doubt ? [`This slab ${doubt}.`] : []),
+    ...(away.length ? [`${list(away)} elsewhere.`] : []),
+    ...(moved.length ? [misplacedBy(moved)] : []),
+    ...(beside.length
+      ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]
+      : []),
   ].join(' ');
   return {
     role: 'mri',
     layer: {
       type: 'image',
-      source: { url: p.mri.url, transform: sourceTransform(m!, p.mri.axes, p.mri.origin_um, at) },
+      source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(', ')}])\nvoid main() { emitGrayscale(normalized()); }`,
       opacity: 1,
       blend: 'default',
     } as unknown as LayerSpec,
     text,
-    ...(slab.warn ? { ask: `${slab.warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),
+    trust: TRUST,
+    ...(warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),
   };
 }

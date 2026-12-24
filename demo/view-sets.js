@@ -240,43 +240,81 @@ function sourceTransform(slabFromFile, axes, origin, grid) {
     matrix
   };
 }
-var fitted = (p, at) => {
-  const all = p.slabs[`${at.sample} ${at.session}`]?.stains ?? {};
-  return all[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(all).find((s) => all[s].slab_from_mri_um);
-};
-function placeOf(p, at) {
-  const by = fitted(p, at);
-  return by ? p.slabs[`${at.sample} ${at.session}`].stains[by].slab_from_mri_um : null;
+var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
+var list2 = (n) => n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`;
+function misplacedBy(moved) {
+  const mm = moved.map((q) => q[1]);
+  const [least, most] = [Math.min(...mm), Math.max(...mm)];
+  const size = least === most ? `${most}` : `${least} to ${most}`;
+  const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
+  return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
-var list2 = (n) => n.length > 1 ? `Strips ${n.slice(0, -1).join(", ")} and ${n.at(-1)} lie` : `Strip ${n[0]} lies`;
+var TRUST = "The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.";
+function fitted(p, at) {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab || at.corrected && !slab.page) return null;
+  const { stains, page } = slab;
+  const fixed = at.corrected ? page : void 0;
+  if (!fixed && isMisplaced(stains[at.stain]?.no)) return null;
+  const by = fixed?.by ?? (stains[at.stain]?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s].slab_from_mri_um));
+  const m = by && stains[by]?.slab_from_mri_um;
+  if (!by || !m) return null;
+  const down = fixed?.down_um ?? 0;
+  return { by, place: m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r) };
+}
+var isMisplaced = (no) => /wrong places/.test(no ?? "");
+var placeOf = (p, at) => fitted(p, at)?.place ?? null;
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
-  const own = slab.stains[at.stain];
-  const by = fitted(p, at);
-  if (!by) {
-    const why = own?.no ?? Object.values(slab.stains)[0]?.no ?? "its place is not known";
-    return { no: slab.warn ? `${slab.warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+  const { stains, page, warn, doubt } = slab;
+  const own = stains[at.stain];
+  const fixed = at.corrected ? page : void 0;
+  const misplaced = Object.keys(stains).filter((s) => isMisplaced(stains[s].no));
+  if (own?.no && !fixed && misplaced.includes(at.stain))
+    return {
+      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and fit the MRI much better." : "")
+    };
+  if (at.corrected && !page)
+    return {
+      no: warn ? `${warn} Its place in the MRI is not known.` : "The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files."
+    };
+  const fit = fitted(p, at);
+  const by = fit?.by;
+  if (!fit || !by) {
+    const why = own?.no ?? Object.values(stains)[0]?.no ?? "its place is not known";
+    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out } = slab.stains[by];
+  const { off_mm: off, strips_elsewhere: out, voxel_height_um: high } = stains[by];
+  if (!at.corrected && high && Math.abs(at.sp[1] / high - 1) > 0.05)
+    return {
+      no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
+    };
+  const moved = !fixed && own?.moved_mm || [];
+  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
+  const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     "MRI, cut in this plane.",
     `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
-    ...slab.doubt ? [`This slab ${slab.doubt}.`] : [],
-    ...out?.length ? [`${list2(out)} elsewhere.`] : []
+    ...warn ? [`${warn} The lab has not confirmed this.`] : [],
+    ...doubt ? [`This slab ${doubt}.`] : [],
+    ...away.length ? [`${list2(away)} elsewhere.`] : [],
+    ...moved.length ? [misplacedBy(moved)] : [],
+    ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
   return {
     role: "mri",
     layer: {
       type: "image",
-      source: { url: p.mri.url, transform: sourceTransform(m, p.mri.axes, p.mri.origin_um, at) },
+      source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(", ")}])
 void main() { emitGrayscale(normalized()); }`,
       opacity: 1,
       blend: "default"
     },
     text,
-    ...slab.warn ? { ask: `${slab.warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
+    trust: TRUST,
+    ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
 
@@ -340,11 +378,10 @@ function slabBeside(p, here, there, role, layer, url) {
 // packages/app/src/modes/state.ts
 var COMPARE_GONE = "Compare is gone. Samples and Results, above the image, show images side by side.";
 var TOOLS = [
-  { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
+  { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
   { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" },
-  { name: "Edit", id: "edit", key: "e", how: "click a shape; drag its points, press on the outline to add one" }
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -353,7 +390,7 @@ var KEY_LIST = [
     keys: [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
-      ["Esc", "cancel the shape"],
+      ["Esc", "cancel the shape; once more: back to Select"],
       ["1 to 9", "choose a class"],
       ["A or S", "add, or subtract"]
     ]
@@ -362,14 +399,15 @@ var KEY_LIST = [
     title: "Changes",
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
-      ["Delete", "Edit: delete the chosen point; with Shift: the shape"],
+      ["Shift + drag", "move the selected shape"],
+      ["Delete", "delete the chosen point; with Shift: the shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
   {
     title: "The image",
     keys: [
-      ["Space + drag", "move it, with any tool; so does the middle button"],
+      ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
       ["Wheel or , .", "next plane, plane before"],
       ["M", "hide or show model results"],

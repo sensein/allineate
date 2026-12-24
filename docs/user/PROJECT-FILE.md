@@ -17,7 +17,7 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
-   - **include names** (on by default). Stores the annotator name (Annotate, "Annotator") as the file's author, in the
+   - **include names** (on by default). Stores the annotator name ("Your name or initials" under **Project**) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
      who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the

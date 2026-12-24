@@ -20,6 +20,8 @@ export interface JobSource {
   ids: string[];
   virtual?: boolean;
   seams?: boolean;
+  /** the strips at corrected places (packages/core/src/join.ts) */
+  joined?: boolean;
   /** a synthetic pyramid instead of DANDI data (benchmarks, tests) */
   synthetic?: SyntheticSpec;
   /** a raw float32 volume served by the site (fixed inputs of parity tests and benchmarks; same origin only) */
@@ -102,7 +104,7 @@ const box4 = (v: unknown, what: string): Box => {
 };
 const source = (v: unknown): JobSource | null => {
   if (!v || typeof v !== 'object') return null;
-  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown; raw?: unknown };
+  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; joined?: unknown; synthetic?: unknown; raw?: unknown };
   if (!Array.isArray(s.ids) || !s.ids.every((x) => typeof x === 'string')) return null;
   const syn = s.synthetic as SyntheticSpec | undefined;
   const raw = rawSpec(s.raw);
@@ -110,6 +112,7 @@ const source = (v: unknown): JobSource | null => {
     ids: s.ids as string[],
     ...(s.virtual ? { virtual: true } : {}),
     ...(s.seams ? { seams: true } : {}),
+    ...(s.joined ? { joined: true } : {}),
     ...(syn && Array.isArray(syn.shape) && Array.isArray(syn.sp) ? { synthetic: syn } : {}),
     ...(raw ? { raw } : {}),
   };

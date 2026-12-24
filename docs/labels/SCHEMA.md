@@ -131,8 +131,10 @@ fill on.
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
-`stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `params` is free-form, so
-no version changes. Absent: not known, as in every shape drawn before.
+`stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
+where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.4`),
+`stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
+at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
@@ -187,6 +189,10 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 - `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
 - `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
   project file lists the asset and path of each file under `sources`.
+- An OME-Zarr keeps its id when its files are changed in the archive, as long as its Zarr id, axes and sizes stay (issue #320). `content`
+  (optional) then says what its files held when the labels were made: 6 hexadecimal digits for each file, or `......` for a file whose
+  checksum the archive did not have. When it differs, the page loads the labels and says that the image has changed; without a checksum
+  it says that it cannot tell. Files saved before have 16 digits in all; for these the page cannot tell either. `hwseg.merge` keeps it only when all inputs have the same one.
 - Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files

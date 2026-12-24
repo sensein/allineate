@@ -879,6 +879,16 @@ export class TraceStore {
   shapeEdit(sid: string): Edit | undefined {
     return this.edits.find((e) => e.shape?.id === sid);
   }
+  /** Change edits in every step of the history (a name given later, say): undo does not take it back. `f` returns an unchanged edit as it is. */
+  rewrite(f: (e: Edit) => Edit): void {
+    const seen = new Map<Edit, Edit>();
+    const now = (e: Edit) => {
+      if (!seen.has(e)) seen.set(e, f(e));
+      return seen.get(e)!;
+    };
+    this.history = this.history.map((h) => h.map(now));
+    this.rev++;
+  }
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
