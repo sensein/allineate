@@ -8,6 +8,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { freehand } from './controls.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8443), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -84,7 +85,7 @@ await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.wait
 check('leaving Compare hides again the channel the preset showed (NN), as it was', !(await layerVisible(ch[1].layer)) && await layerVisible(ch[0].layer));
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const cx = fb.x + fb.width * 0.45, cy = fb.y + fb.height * 0.5, sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
-await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
+await freehand(page); await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
 for (const q of sq.slice(1)) await page.mouse.move(q[0], q[1], { steps: 6 });
 await page.mouse.up();
 const traced = await until(() => window.__shell.hook().core.layers().some((l) => l.name.startsWith('trace: ')), null, 180000);

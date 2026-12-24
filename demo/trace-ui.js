@@ -487,21 +487,25 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     editRaf = requestAnimationFrame(drawSelection);
   }
+  // Select: a press on the outline of the selected shape changes it (anywhere in it with Shift). Every other drag is Neuroglancer's own and moves
+  // the image, also one that begins in a shape; without a move it was a click, which selects the shape there, or nothing.
+  let press = null;
+  /** what of the selected shape is at a point of a panel */
+  const handleAt = (panel, p) => { const e = sel && grid && store.shapeEdit(sel.id), s = e && !hidden.has(sel.id) && e.shape; return s && showsPlane(panel, s) ? hitShape(panel, s, p) : null; };
+  function clickAt(panel, p) {
+    const hit = pickShape(panel, p); if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
+    const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
+    note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
+  }
   function editDown(ev, panel) {
     if (!grid) return;
-    const p = [ev.clientX, ev.clientY], cur = sel && store.shapeEdit(sel.id);
-    let s = cur && cur.shape, h = s && sel.panel && sel.panel.element === panel.element && showsPlane(panel, s) ? hitShape(panel, s, p) : null, fresh = false;
-    if (!h) {
-      const pick = pickShape(panel, p);
-      if (!pick) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }   // the press is Neuroglancer's (pan)
-      s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
-      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or press on the outline to add one.`);
-    }
-    stop(ev);
+    const p = [ev.clientX, ev.clientY], h = handleAt(panel, p);
+    if (!h || (h.part === 'inside' && !ev.shiftKey)) { press = { panel, p }; if (!ev.isTrusted) stop(ev); return; }   // a finger's tap is no drag
+    stop(ev); sel.panel = panel; const s = store.shapeEdit(sel.id).shape;
     const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
     if (ev.shiftKey || h.part === 'inside') drag = { ...base, kind: 'move', from: toPlane(panel, s.axis, ...p), draft: s.vertices.slice() };
     else if (h.part === 'vertex') { sel.vertex = h.i; drag = { ...base, kind: 'vertex', i: h.i, draft: s.vertices.slice() }; }
-    else if (!fresh) {                                                           // an edge of the selected shape: a new vertex there
+    else {                                                                       // an edge of the selected shape: a new vertex there
       const draft = s.vertices.slice(); draft.splice(h.i + 1, 0, toPlane(panel, s.axis, ...h.at)); sel.vertex = h.i + 1;
       drag = { ...base, kind: 'insert', i: h.i + 1, draft };
     }
@@ -517,10 +521,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     else { drag.draft = drag.draft.slice(); drag.draft[drag.i] = q; }
   }, true);
   window.addEventListener('mouseup', (ev) => {
+    if (press && ev.button === 0) { const q = press; press = null; if (Math.hypot(ev.clientX - q.p[0], ev.clientY - q.p[1]) < CLICK_PX && opt.on && opt.tool === 'edit') clickAt(q.panel, q.p); return; }
     if (!drag || ev.button !== 0) return; stop(ev);
     const d = drag; drag = null;
-    const op = d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
-      : d.moved < (d.kind === 'move' ? DRAG_PX : 1) ? null
+    if (d.kind === 'insert' && d.moved < DRAG_PX) { if (sel) sel.vertex = null; return; }   // a click on the outline adds nothing
+    const op = d.moved < (d.kind === 'vertex' ? 1 : DRAG_PX) ? null
+      : d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
       : d.kind === 'vertex' ? { op: 'move', i: d.i, v: d.draft[d.i] }
       : { op: 'translate', d: [d.draft[0][0] - d.vertices[0][0], d.draft[0][1] - d.vertices[0][1]] };
     if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
@@ -758,14 +764,17 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (making.length || refills) { note(`trace: wait until the last shape is filled, then ${what}`, `The last shape is still being filled. Then ${what}.`); return false; }
     const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`, `Nothing to ${what}.`); return false; }
+    if (sel) sel.vertex = null;                                                  // its points are others now
     refreshLayers(); note(`trace: ${what}: ${whatChanged(was, store.edits, what)}`); return true;
   }
-  const TOOL_HINT = { pan: 'Drag to move the image.', edit: 'Click a shape to change it.', polygon: 'Click the corners. Enter finishes.', line: 'Drag a line, or click its points.', freehand: 'Drag around a region.' };
+  const TOOL_HINT = { pan: 'Drag to move the image.', edit: 'Click a shape to select it. Drag to move the image.', polygon: 'Click the corners. Enter finishes.', line: 'Drag a line, or click its points.', freehand: 'Drag around a region.' };
+  /** a finger or a pen comes down on the outline of the selected shape: it changes the shape, else it moves the image */
+  const onHandle = (target, at) => { api.reach(at.kind); const h = handleAt(slicePanelAt(target), [at.x, at.y]); return !!h && h.part !== 'inside'; };
   const api = {
     get told() { return told; },
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks); }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
-      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, drag an edge to add one, double-click or Delete removes one, drag with Shift to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why */
     hold,
@@ -773,7 +782,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     hand: setHand, draftPress,
     /** what a finger does at a place of the image (touch-ui.js) */
     set fingers(f) { fingers = f; },
-    touchOn(target) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
+    touchOn(target, at) { const b = target && target.closest && target.closest('button, input, select, label'); return !fingers() || b || !slicePanelAt(target) ? null : opt.on && opt.tool === 'edit' ? { pan: !at || !onHandle(target, at), taps: false, tap: true, own: true } : { pan: !opt.on, taps: opt.on && (opt.tool === 'polygon' || !!(drawing && drawing.clicks)), own: true }; },
     reach(kind) { const was = reach > 1; reach = kind === 'touch' ? 3 : kind === 'pen' ? 1.5 : 1; if (drawing && drawing.clicks && was !== reach > 1) placing(drawing.kind); },
     /** said once: a finger does not draw for a while after a pen */
     afterPen() { if (!penSaid) note(status, 'You use a pen, so a finger moves the image. It draws again a minute after the pen.', 'hint'); penSaid = true; },
@@ -795,6 +804,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const [k, text] of bases) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
       if (store.edits.length) saved = { ...saved, stale: true }; pinned.clear(); refreshLayers();
     },
+    /** shapes drawn here before a name was given get it (never those of a file or link); how many stand under no name: unsigned() */
+    unsigned: () => store.shapes.filter((s) => drawnOn.has(s.id) && s.author === 'anonymous').length,
+    sign(name) { store.rewrite((e) => (e.shape && !e.loaded && drawnOn.has(e.shape.id) && e.shape.author === 'anonymous' ? { ...e, shape: { ...e.shape, author: name } } : e)); refreshLayers(); },
     fillPolylines: () => track(fillPolylines()), exportJson,
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,
