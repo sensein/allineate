@@ -38,7 +38,7 @@ const step = async (name, fn) => {   // a timed check; fn returns [ok, detail], 
   check(name, r[0], r[1], (Date.now() - ts) / 1000);
 };
 const ngLayers = () => page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).map((l) => l.name));
-await page.goto(base);
+await page.goto(base + '?app=explore');
 try { await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); check('page loads and the Neuroglancer hook is ready', true); } catch (e) { check('page loads and the Neuroglancer hook is ready', false); }
 await page.waitForTimeout(8000);
 check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
@@ -46,6 +46,7 @@ check('sidebar has subject, stain and sample choices', await page.evaluate(() =>
 check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
 const visibleLine = () => page.evaluate(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && dt.nextElementSibling ? dt.nextElementSibling.textContent : ''; });
 const vis0 = await visibleLine(); check('info panel has the field-of-view Visible line (issue #158)', /\(by scale only/.test(vis0), vis0.slice(0, 160));
+await page.waitForFunction(() => { const d = document.getElementById('ng').contentWindow.viewer.state.toJSON().dimensions; return !!(d && d.x); }, null, { timeout: 60000 }).catch(() => {});   // the axes come with the source
 const probe = await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), cs = v.coordinateSpace.value, i = Array.from(cs.names).indexOf('x');   // the Visible line's cheap reads equal the state
   return { ok: v.crossSectionScale.value === j.crossSectionScale && i >= 0 && Math.abs(cs.scales[i] - j.dimensions.x[0]) < 1e-15, z: [v.crossSectionScale.value, j.crossSectionScale], x: [cs.scales[i], j.dimensions.x] }; });
 check('the Visible line reads zoom and voxel size from the live viewer, equal to its state', probe.ok, JSON.stringify(probe));

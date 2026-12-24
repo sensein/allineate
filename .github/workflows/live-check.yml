@@ -16,7 +16,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
-      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      - run: npm ci --ignore-scripts && npx playwright install chromium
       # every test that supports a deployed site (demo/test/*_test.mjs reading LIVE): today the smoke test, i.e. page, service
       # worker, Neuroglancer hook, Python self-test, the hello and blob demos, and the stable hier_regions model on a small view
       - name: Live checks against the deployed site (scripts/e2e.sh --live)

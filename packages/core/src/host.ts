@@ -21,6 +21,7 @@ import {
   errorReply,
   expectedBytes,
   jsonReply,
+  KINDS,
   Lru,
   parseChunkPath,
   slabInfo,
@@ -33,6 +34,10 @@ import {
   type VolumeReply,
   type VolumeRequest,
 } from './volumes.js';
+import { parseZarrPath, wholeChunk, zarrArray, zarrAttrs, zarrChunkBox, zarrChunkBytes } from './zarrface.js';
+
+/** Files of a Zarr that Neuroglancer asks for and our volumes do not have. */
+const ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 
 /** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
 /** At most one UI notice per this many ms for chunks that failed to read after their retries (an outage fails them all). */
@@ -42,6 +47,8 @@ export class VolumeError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** not a failure: nothing is counted or said */
+    readonly quiet = false,
   ) {
     super(message);
     this.name = 'VolumeError';
@@ -51,7 +58,8 @@ export class VolumeError extends Error {
 /** One virtual volume: its precomputed `info`, and raw chunks (box clipped to the scale, x fastest). */
 export interface VolumeProvider {
   info(): Promise<PrecomputedInfo>;
-  chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo): Promise<ArrayBufferView>;
+  /** `signal` fires when nobody waits for the chunk any more */
+  chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo, signal?: AbortSignal): Promise<ArrayBufferView>;
 }
 
 /** A page's claim on a volume: its rank, and whether it is blocked (shows the volume, may not compute it yet). */
@@ -104,6 +112,8 @@ export interface WorkerContainerLike {
 }
 export interface PortLike {
   postMessage(msg: unknown, transfer?: Transferable[]): void;
+  /** the worker's word that nobody waits for the reply any more (hw-cancel) */
+  onmessage?: ((ev: MessageEvent) => void) | null;
 }
 export interface WorkerMessage {
   data: unknown;
@@ -195,7 +205,7 @@ export class VolumeHost {
    * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
-  async serve(req: VolumeRequest, minRank?: ClaimRank): Promise<VolumeReply> {
+  async serve(req: VolumeRequest, minRank?: ClaimRank, signal?: AbortSignal): Promise<VolumeReply> {
     const st = this.stat(req);
     st.requests++;
     let r: VolumeReply;
@@ -209,8 +219,22 @@ export class VolumeHost {
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
+      const z = req.which === 'slab' ? null : parseZarrPath(req.path, info.num_channels);
       if (req.path === 'info') r = jsonReply(info);
-      else {
+      else if (z?.kind === 'attrs') r = jsonReply(zarrAttrs(info));
+      else if (z) {
+        const scale = info.scales.find((s) => s.key === z.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
+        if (z.kind === 'array') r = jsonReply(zarrArray(info, scale));
+        else {
+          const box = zarrChunkBox(scale, z.at);
+          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          expected = zarrChunkBytes(info, scale);
+          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info, signal)));
+        }
+      } else if (req.which !== 'slab' && ZARR_PROBE.test(req.path)) {
+        return errorReply(404, `no ${req.path}`); // Neuroglancer looks for it and goes on without
+      } else {
         const ch = parseChunkPath(req.path);
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
@@ -218,10 +242,12 @@ export class VolumeHost {
         const box = clipToScale(ch.box, scale);
         if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
         expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info));
+        r = chunkReply(await p.chunk(scale, box, info, signal));
       }
       r = checkReply(r, req, expected);
     } catch (e) {
+      if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
+      if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume
       transient = (e as { transient?: boolean } | null)?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
@@ -271,7 +297,16 @@ export class VolumeHost {
       else if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string')
         port.postMessage(this.claimReply(m.which, m.id, token));
       else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : undefined);
+        const gone = new AbortController();
+        port.onmessage = (q) => {
+          if ((q.data as { kind?: unknown } | null)?.kind === 'hw-cancel') gone.abort();
+        };
+        const r = await this.serve(
+          { which: m.which, id: m.ids, path: m.path, token },
+          isClaimRank(m.rank) ? m.rank : undefined,
+          gone.signal,
+        );
+        port.onmessage = null;
         port.postMessage(r, [r.body]);
       } else if (m.kind === 'hw-volume-error' && onNotice && (token === null || this.isMine(token))) onNotice(m as VolumeErrorNotice);
     };
@@ -319,11 +354,13 @@ export interface SlabLike {
 export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   return {
     info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box) {
+    async chunk(scale, box, _info, signal) {
       const z = await open();
       const [x0, x1, y0, y1, z0, z1] = box;
       const l = Number(scale.key);
-      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
+      return z.counts
+        ? z.counts(l, z0, z1, y0, y1, x0, x1, signal)
+        : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, undefined, signal));
     },
   };
 }
@@ -358,7 +395,7 @@ function activated(reg: unknown): Promise<void> {
   });
 }
 
-const VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i; // the state in the hash may be URI-encoded
+const VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, 'i'); // the state in the hash may be URI-encoded
 /**
  * The address to reload a page at so that it asks for its virtual volumes again: where it is now, or, when Neuroglancer has
  * just written the hash without the layers (it does while it starts), where it was opened. Null: neither has a virtual volume.

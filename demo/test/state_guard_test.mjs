@@ -116,15 +116,15 @@ const probe = (f, name, ms = 4000) => f.evaluate(async ([name, ms]) => {
 const until = async (fn, ms, every = 500) => { const t0 = Date.now(); let v; while (!(v = await fn()) && Date.now() - t0 < ms) await sleep(every); return v; };
 
 // ---------------------------------------------------------------- A: the app's own state, and one traced outline
-const A = await fresh('A', `${SITE_URL}index.html`);
+const A = await fresh('A', `${SITE_URL}index.html?app=explore`);
 const fA = await hookOf(A);
 await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));
 const ui = { ...base.ui, auto: false };
 const img = base.ng.layers.find((l) => l.type === 'image'), imgUrl = String((img.source && img.source.url) || img.source);
-const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?$/);
+const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~[sej])?$/);
 if (!slab) { check('A: the app opens the stitched slab (a virtual volume)', false, imgUrl); process.exit(1); }
-const src = { ids: slab[1].split('+'), virtual: true, seams: !!slab[2] };
+const src = { ids: slab[1].split('+'), virtual: true, seams: slab[2] === '~s' };
 const info = await fA.evaluate(async (u) => (await fetch(u + '/info')).json(), imgUrl.replace(/^precomputed:\/\//, ''));
 const lv = Math.min(4, info.scales.length - 1), [X, Y, Z] = info.scales[lv].size, zl = Z >> 1;
 check('A: the slab is large enough at the test level', X > 400 && Y > 80 && Z > 0, `level ${lv}: ${X} x ${Y} x ${Z}`);
@@ -326,8 +326,12 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   try { f = await hookOf(t); } catch (e) { check('H: the hook starts', false, e.message); }
   if (f) {
     const hits0 = otherHits.length, req0 = t.requests.length;
-    await f.evaluate((h) => { location.hash = h; }, '#!' + encodeURIComponent(JSON.stringify(tampered)));
-    const L = await until(async () => { const x = await layers(f); return x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 30000);
+    // Neuroglancer writes its own state into the address bar a few times a second; here it always does right after the change, before
+    // the page hears of it, and the changed link must still be the one that counts
+    await f.evaluate((h) => { const own = location.hash; location.hash = h; history.replaceState(null, '', own); },
+      '#!' + encodeURIComponent(JSON.stringify(tampered)));
+    // checked and loaded: the page has said so, and the layers are there (the check may first read the volume's description)
+    const L = await until(async () => { const x = await layers(f); return (await events(f)).some((m) => /^the link changed/.test(m)) && x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 90000);
     await sleep(5000);
     const L2 = await layers(f), names = L2.map((l) => l.name), notes = L2.find((l) => l.name === 'notes'), ev = await events(f);
     const foreign = [...t.requests.slice(req0), ...t.refusedOther].filter((u) => /foreign\.example/.test(u)), hits = otherHits.length - hits0;
@@ -358,6 +362,19 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const p2 = pos.length ? await until(async () => { const s = await f.evaluate(() => window.__hwNg.viewState()); return s.position && Math.abs(s.position[pos.length - 1] - moved[pos.length - 1]) < 1e-6 ? s : null; }, 10000) : null;
     check('H: a merged state changes only what it names', !!p2 && JSON.stringify((p2.layers || []).map((l) => l.name)) === JSON.stringify(names),
       p2 ? `layers ${JSON.stringify((p2.layers || []).map((l) => l.name))}` : `position not changed (${JSON.stringify(pos)})`);
+    // two changes at once, the second a clean link: each is checked by itself, the second one once, and it is what stays
+    const hits2 = otherHits.length, tried2 = t.refusedOther.length, req2 = t.requests.length, seq = await f.evaluate(() => window.__hwNg.seq);
+    await f.evaluate(([a, b]) => { const own = location.hash; location.hash = a; location.hash = b; history.replaceState(null, '', own); },
+      [tampered, clean].map((s) => '#!' + encodeURIComponent(JSON.stringify(s))));
+    const saidSince = () => f.evaluate((n) => window.__hwNg.events.filter((e) => e.n > n && /link changed/.test(e.msg)).map((e) => e.msg), seq);
+    await until(async () => (await saidSince()).some((m) => /view restored/.test(m)), 90000);
+    await sleep(3000);
+    const m4 = await saidSince(), L4 = (await layers(f)).map((l) => l.name);
+    const asked4 = [...t.requests.slice(req2), ...t.refusedOther.slice(tried2)].filter((u) => /foreign\.example/.test(u)).length;
+    check('H: two changes at once: each is checked by itself, the second once, and the second stays',
+      m4.filter((m) => /view restored/.test(m)).length === 1 && /view restored/.test(m4.at(-1) || '') && m4.length <= 2 && (m4.length < 2 || /left out/.test(m4[0]))
+      && JSON.stringify(L4) === JSON.stringify(clean.layers.map((l) => l.name)) && otherHits.length === hits2 && t.refusedOther.length === tried2 && asked4 === 0,
+      `layers ${JSON.stringify(L4)}; ${m4.map((m) => m.slice(0, 60)).join(' | ')}; ${otherHits.length - hits2} requests to the other site, ${asked4} to the login host`);
     await t.page.screenshot({ path: `${OUT}/state_guard_H.png` });
   }
   await t.ctx.close();

@@ -10,6 +10,7 @@ await new Promise((res) => srv.stdout.once('data', res));
 const AT = { sub: 'MITU01h3', sample: '4', session: '20211209h18m42s25' }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }), browserDialogs = [];
+await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });   // else the first save asks for a name
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const newPage = async (url) => {
   const p = await ctx.newPage(); p.leaving = 0; p.on('dialog', (d) => { if (d.type() === 'beforeunload') { p.leaving++; d.dismiss(); return; } browserDialogs.push(d.message().slice(0, 200)); d.accept(); }); p.on('pageerror', (e) => { fails++; console.log('FAIL  page error: ' + e.message); });
@@ -25,6 +26,12 @@ const draw = (p) => p.evaluate(async () => { const h = window.__shell.hook(), c 
 const review = (p) => p.evaluate(() => window.__modes.setMode('review')).then(() => sleep(600));
 const decide = async (p, n) => { await review(p); await p.click('#hw-newqueue'); for (let i = 0; i < n; i++) { await p.click('.hw-decide button >> nth=0'); await sleep(150); } };
 const exported = async (p, click) => { const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 180000 }), click()]); return fs.readFileSync(await dl.path(), 'utf8'); };
+/** "Export labels": the notice says what the file records first (issue #76); its first button exports */
+const exportLabels = async (p) => {
+  await p.evaluate(() => document.getElementById('trace-export').click());
+  await p.waitForFunction(() => { const d = document.getElementById('export-dialog'); return !!d && d.open; }, null, { timeout: 180000 });
+  await p.click('#export-dialog-named');
+};
 const load = async (p, text) => { await p.setInputFiles('#hw-queue-file', { name: 'q.json', mimeType: 'application/json', buffer: Buffer.from(text) }); await sleep(600); return p.evaluate(() => ({ n: window.__modes.review.items.length, said: document.getElementById('hw-progress').textContent, slab: document.getElementById('hw-queue-slab').textContent })); };
 const KEY = (stain) => [AT.sub, stain, AT.sample, AT.session].join('/');
 
@@ -39,7 +46,7 @@ await draw(p); await p.evaluate(() => { window.__frame = document.getElementById
 await pick(p, 'YO'); await sleep(500); s = await state(p); await p.screenshot({ path: path.join(SHOTS, 'unsaved.png') });
 check('a traced label: another stain asks first, in the page, and the view is still there', s.asks && /MITU01h3 LEC sample 4/.test(s.text) && /1 traced label /.test(s.text) && s.at === KEY('LEC') && s.edits === 1, JSON.stringify(s));
 const side = () => p.evaluate(() => [...document.querySelectorAll('#ch-rows, #chanpanel')].map((e) => e.textContent).join(' ') + [...document.querySelectorAll('[data-stain]')].filter((e) => e.offsetParent).map((e) => ' box ' + e.dataset.stain).join(''));
-const names = await side(); check('the sidebar still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box LEC box YO box NN$/.test(names), names.slice(-200));
+const names = await side(); check('the sidebar still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box YO box NN$/.test(names), names.slice(-200));
 await p.keyboard.press('Escape'); await sleep(300); s = await state(p);
 check('Escape stays: the same viewer, its label, and the pickers name it again', !s.asks && s.at === KEY('LEC') && s.pick === KEY('LEC') && s.edits === 1 && await p.evaluate(() => window.__frame === document.getElementById('ng')), JSON.stringify(s));
 const none = await p.evaluate(async (at) => { let opened = false; const q = window.__shell.openSample({ ...at, stain: 'NN', opening: () => { opened = true; } }); document.getElementById('leave-stay').click(); return [await q, opened]; }, AT); s = await state(p);
@@ -48,9 +55,9 @@ const gone = await closes(p); check('closing the tab with a traced label: the br
 await p.evaluate(() => document.getElementById('fit').click()); await sleep(300); s = await state(p); await p.click('#leave-stay'); await sleep(200);
 check('"Fit whole slab" opens the view again, so it asks too', s.asks && (await state(p)).edits === 1, JSON.stringify(s));
 const link = await p.evaluate(() => window.__shell.shareUrl());
-const labels = await exported(p, () => p.evaluate(() => document.getElementById('trace-export').click())); await sleep(500);
+const labels = await exported(p, () => exportLabels(p)); await sleep(500);
 await draw(p); await pick(p, 'YO'); await sleep(300); s = await state(p); check('a label drawn after the export: it asks', s.asks && /1 traced label /.test(s.text), JSON.stringify(s)); await p.click('#leave-stay'); await sleep(200);
-await exported(p, () => p.evaluate(() => document.getElementById('trace-export').click())); await sleep(500);
+await exported(p, () => exportLabels(p)); await sleep(500);
 await to(p, 'NN'); await sleep(200); s = await state(p); await shown(p, 'NN'); check('after the export: no question', !s.asks && (await state(p)).at === KEY('NN'), JSON.stringify(s));
 await draw(p); await pick(p, 'LEC'); await sleep(300); await p.click('#leave-go'); await sleep(100); s = await state(p); await shown(p, 'LEC');
 check('"Go on without it": the other slab opens, asked once', !s.asks && !(await state(p)).asks && (await state(p)).edits === 0, JSON.stringify(s));
@@ -97,7 +104,7 @@ check('a polygon that is not finished: another mode asks, and Escape keeps drawi
 await vert(60, 60); await p.keyboard.press('Enter'); const pend = await p.evaluate(() => { const t = window.__shell.hook().trace; return t.info().edits === 0 && !!t.unsaved(); });
 await p.waitForFunction(() => window.__shell.hook().trace.info().edits === 1, null, { timeout: 180000 }).catch(() => {}); s = await state(p); check('while its fill is made it counts as unsaved', pend); check('... and it can be finished', s.edits === 1, JSON.stringify(s));
 await p.click('#hw-modeswitch button[data-mode="review"]'); await sleep(500); check('a finished shape: the mode changes without a question', !(await state(p)).asks && (await p.evaluate(() => window.__modes.mode)) === 'review');
-await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await vert(-60, -60); await p.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(300); s = await state(p); await p.click('#leave-go'); await sleep(500);
+await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await p.click('#hw-rail button[data-tool="polygon"]'); await vert(-60, -60); await p.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(300); s = await state(p); await p.click('#leave-go'); await sleep(500);
 check('"Go on without it" changes the mode', s.asks && (await p.evaluate(() => window.__modes.mode)) === 'explore' && (await placing()) === 0, JSON.stringify(s));
 
 check('no browser dialog at any time', !browserDialogs.length, browserDialogs.join(' / ')); check('no Content Security Policy violations', csp.ok(), csp.summary());

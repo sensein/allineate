@@ -19,6 +19,9 @@ export function statedPlace(id: string): Promise<number[] | null>;
  * to the chunk's zarr, key and bytes, least recently used first; past `max` bytes the oldest go, whichever zarr holds them.
  */
 export const CHUNK_CACHE: { max: number; bytes: number; lru: Map<string, { z: Zarr; key: string; n: number }> };
+/** strips that say 1 um where all others of the slab agree on another size: id -> what the file says, and what is used (um; z, y, x) */
+export const resized: Map<string, { said: number[]; used: number[] }>;
+export function agreedSize(sizes: readonly (readonly number[])[]): { strip: number; used: readonly number[] } | null;
 export class Zarr implements VolumeLike {
   constructor(id: string);
   /** this zarr's decoded chunks (`<level>/<cz>/<cy>/<cx>`), and their bytes; CHUNK_CACHE bounds them */
@@ -34,9 +37,10 @@ export class Zarr implements VolumeLike {
   lim: { run: number };
   levels: ZarrLevel[];
   top: number;
-  init(): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   /** the metadata are there but no chunk of the coarsest level is */
-  empty(): Promise<boolean>;
+  held(): Promise<'all' | 'part' | 'none' | null>;
   /**
    * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
    * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)
@@ -62,21 +66,55 @@ interface EvenValues {
   corrected(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
   correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
 }
+/** What Slab.joined asks of a StripJoin (packages/core/src/join.ts) */
+export interface StripPlaces {
+  /** the strips with a known place, from top to bottom */
+  order: readonly number[];
+  stripAt(level: number, y: number): number;
+  shift(i: number, level: number, y: number): [number, number, number];
+  share(i: number, level: number, y: number): number;
+  gain(i: number, level: number, y: number, even: boolean): number;
+}
+/** The line all strips wait in for the archive: the coarsest level first, then who came first; an aborted read leaves it. */
+export class Line {
+  /** `wait`: whether no read of this level may start now; call `next` when that changes */
+  constructor(n: number, wait?: (level: number) => boolean);
+  next(): void;
+  /** reads under way */
+  run: number;
+  q: { level: number }[];
+  go<T>(level: number, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+}
+export const LINE: Line;
+
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
   top: number;
-  init(): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];
   /** the ids left out because the archive does not hold them completely (after init) */
   lacks: string[];
+  /** the ids for a volume id: `ids` and `dropped`, in the order given (after init) */
+  listed: string[];
+  /** ids and strips left out because the archive states them on top of others; joined() shows them again where they belong (after init) */
+  dropped?: string[];
+  spare?: Zarr[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
+  /** makes the grid large enough for the strips at corrected places too */
+  widen(join: StripPlaces): Slab;
+  /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even().
+   *  `own`: every voxel as stored in one strip, not mixed and without the change of brightness (models and Python) */
+  joined(join: StripPlaces, own?: boolean): Slab;
   /** the box as 16-bit counts, what the viewer shows */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
+  /** the whole coarsest level at its planes [z0, z1), read into the chunk cache */
+  preview(z0: number, z1: number): Promise<void>;
   /** the seam correction, set only once every pair was estimated */
   seam?: Map<number, unknown>;
   setSeams(on: boolean, signal?: AbortSignal): Promise<void>;

@@ -31,6 +31,11 @@ export async function press(page, sel, text = '') {
     e.click();
   }, [sel, text]);
 }
+/** choose Freehand in Annotate, which opens with Select; nothing when it is chosen */
+export const freehand = (page) => page.evaluate(() => {
+  const b = window.__modes && window.__modes.mode === 'annotate' && document.querySelector('#hw-rail button[data-tool="freehand"]');
+  if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
+});
 /** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
 export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
 /**

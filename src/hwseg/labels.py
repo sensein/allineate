@@ -487,13 +487,21 @@ class VolumeRef:
     level: int = 0
     axes: str = "zyx"
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
+    orientation: tuple[int, ...] = ()  # EXIF orientation of each z plane's file; places are of the turned image (issue #272)
+    pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
+    places: str | None = None  # strips of a slab: "corrected 3.4" (version of the places), "stated" (as in the archive) or "mixed" (issue #295, hwseg.places)
+    content: str | None = None  # what an OME-Zarr held when the labels were made: 6 hex digits per file, or "......" (issue #320)
 
     def to_dict(self) -> dict:
         d = {"shape": list(self.shape), "voxel_size_um": list(self.voxel_size_um), "origin_um": list(self.origin_um),
              "level": self.level, "axes": self.axes}
-        for k in ("dandiset", "asset", "snapshot_id"):
+        for k in ("dandiset", "asset", "snapshot_id", "places", "content"):
             if getattr(self, k) is not None:
                 d[k] = getattr(self, k)
+        if self.orientation:
+            d["orientation"] = list(self.orientation)
+        if self.pixel_axes:
+            d["pixel_axes"] = list(self.pixel_axes)
         return d
 
     @classmethod
@@ -501,7 +509,8 @@ class VolumeRef:
         return cls(shape=tuple(d["shape"]), voxel_size_um=tuple(d["voxel_size_um"]),
                    origin_um=tuple(d.get("origin_um", (0.0, 0.0, 0.0))), dandiset=d.get("dandiset"),
                    asset=d.get("asset"), level=int(d.get("level", 0)), axes=d.get("axes", "zyx"),
-                   snapshot_id=d.get("snapshot_id"))
+                   snapshot_id=d.get("snapshot_id"), orientation=tuple(d.get("orientation", ())),
+                   pixel_axes=tuple(d.get("pixel_axes", ())), places=d.get("places"), content=d.get("content"))
 
     def um_to_voxel(self, p_um) -> np.ndarray:
         return (np.asarray(p_um, float) - np.asarray(self.origin_um)) / np.asarray(self.voxel_size_um)
@@ -1127,6 +1136,18 @@ def validate(d: Any) -> list[str]:
             shape = vol["shape"]
         if not _is_num_list(vol.get("voxel_size_um"), 3, positive=True):
             e.append("volume.voxel_size_um: three positive numbers required")
+        px = vol.get("pixel_axes", [])
+        if not isinstance(px, list) or not all(a in ("z", "y", "x") for a in px) or len(set(map(str, px))) != len(px):
+            e.append("volume.pixel_axes: a list of distinct axes (z, y, x) required")
+        if "places" in vol and not re.fullmatch(r"stated|mixed|corrected [\w.-]{1,20}", str(vol["places"])):
+            e.append("volume.places: stated, mixed, or corrected and the version of the places required")
+        if vol.get("content") is not None and not re.fullmatch(r"(?:[0-9a-f]{6}|\.{6})+|[0-9a-f]{16}", str(vol["content"])):  # 16: files saved before
+            e.append("volume.content: 6 hexadecimal digits or 6 dots per file required")
+        turn = vol.get("orientation", [])
+        if not isinstance(turn, list) or not all(type(o) is int and 1 <= o <= 8 for o in turn):
+            e.append("volume.orientation: a list of EXIF orientations (1 to 8) required")
+        elif turn and shape is not None and len(turn) != shape[0]:
+            e.append(f"volume.orientation: one number for each z plane required ({shape[0]}, not {len(turn)})")
         if "origin_um" in vol and not _is_num_list(vol["origin_um"], 3):
             e.append("volume.origin_um: three numbers required")
         if vol.get("axes", "zyx") != "zyx":

@@ -130,6 +130,12 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
+`properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
+`stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
+where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.4`),
+`stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
+at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
+
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
 may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
@@ -168,6 +174,26 @@ may be used.
 `volume` names the grid that label arrays index: `shape` (z, y, x voxels), `voxel_size_um`, `origin_um`, `level`
 (pyramid level), `dandiset`, `asset` (DANDI path or id), and optionally `snapshot_id` (a view id in the snapshot bank,
 issue #8). Arrays in one document all share this shape.
+
+`pixel_axes` (optional, a list of `z`, `y`, `x`): the axes whose voxel size is not known, for an image from "Open data"
+(issue #269). On these axes one unit is one pixel of the image, so every `_um` value counts pixels, not micrometers. Absent:
+all values are micrometers. A program that uses lengths or areas must look at it.
+
+`orientation` (optional, a list with one number for each z plane): the EXIF orientation that the file of the plane states, for an image
+from "Open data" that a camera marked as turned (issue #272). All places and arrays are of the **turned** image, upright as the page
+shows it. The pixels of the file are not: with 6 or 8, its rows are the columns of the turned image. To use labels with the file, turn
+the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that does. Absent: every plane is as stored.
+
+- When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
+  pixels. The same happens when such a file is loaded on the image with another pixel size.
+- `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
+- `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
+  project file lists the asset and path of each file under `sources`.
+- An OME-Zarr keeps its id when its files are changed in the archive, as long as its Zarr id, axes and sizes stay (issue #320). `content`
+  (optional) then says what its files held when the labels were made: 6 hexadecimal digits for each file, or `......` for a file whose
+  checksum the archive did not have. When it differs, the page loads the labels and says that the image has changed; without a checksum
+  it says that it cannot tell. Files saved before have 16 digits in all; for these the page cannot tell either. `hwseg.merge` keeps it only when all inputs have the same one.
+- Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files
 

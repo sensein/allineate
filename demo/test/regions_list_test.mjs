@@ -42,7 +42,7 @@ const strip = (list) => canon(list.map(({ loaded, ...s }) => s).sort((a, b) => (
 const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 const tool = async (t) => { await ctl(page, '#trace-tool', t); await until(page, (tt) => window.__shell.hook().trace.options().tool === tt, t, 5000); };
 const waitRev = (r) => until(page, (k) => window.__shell.hook().trace.rev > k, r, 30000);
-const rows = () => page.$$eval('#regions-list li', (ls) => ls.map((l) => ({ id: l.dataset.id, hidden: l.dataset.hidden, text: l.querySelector('.region-go').textContent, badge: l.querySelector('.label-badge').textContent, meta: l.querySelector('.region-meta').textContent })));
+const rows = () => page.$$eval('#regions-list li', (ls) => ls.map((l) => ({ id: l.dataset.id, hidden: l.dataset.hidden, text: l.querySelector('.region-go').textContent, badge: l.querySelector('.label-badge').textContent, meta: l.textContent })));
 const row = (id) => `#regions-list li[data-id="${id}"]`;
 const pos = (fr) => fr.evaluate(() => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), p = v.navigationState.position.value; return Object.fromEntries(n.map((k, i) => [k, p[i]])); });
 const setPos = (fr, g) => fr.evaluate((q) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names), p = Float32Array.from(v.navigationState.position.value);
@@ -77,7 +77,7 @@ const frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
-await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').open = true; });
+await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').dataset.live = '1'; });
 await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
 await ctl(page, '#trace-annotator', 'tester-a'); await page.dispatchEvent('#trace-annotator', 'change');
 const fb = await page.$('#ng').then((e) => e.boundingBox());
@@ -101,8 +101,11 @@ const [A, B, C] = st.shapes;
 check('three shapes on two planes', st.shapes.length === 3 && A.index === B.index && C.index === A.index + 3, st.shapes.map((s) => `${s.axis}${s.index}`).join(', '));
 await until(page, () => document.querySelectorAll('#regions-list li').length === 3, null, 5000);
 let R = await rows();
-check('one row per shape: label with its source badge, kind, plane and author', R.length === 3 && R.every((r) => r.badge === 'regions' && /cortex/.test(r.text) && /polygon/.test(r.meta) && /x-y plane z \d+/.test(r.meta) && /tester-a/.test(r.meta)),
+check('one row per shape: label with its source badge, kind, plane and author', R.length === 3 && R.every((r) => r.badge === 'regions' && /cortex/.test(r.text) && /polygon/.test(r.meta) && /x-y/.test(r.meta) && /z \d+/.test(r.meta) && /tester-a/.test(r.meta)),
   JSON.stringify(R[0]));
+const drawn = [Math.floor(p0.z), Math.floor(p0.z), Math.floor(p0.z + 3 * f)];   // the planes of the image they were drawn on
+check('the rows name the planes of the image, as the navigator does', R.map((r) => +/z (\d+)/.exec(r.meta)[1]).join() === drawn.join(), JSON.stringify([R.map((r) => r.meta), drawn]));
+check('an outline has the color of its class', (await page.evaluate(() => window.__shell.hook().trace.regions().map((r) => r.color))).every((c) => c === '#ffa028') && !st.shapes.some((s) => s.color));
 
 // ---------------------------------------------------------------- filters
 await ctl(page, '#regions-plane', 'here');
@@ -117,12 +120,12 @@ await press(page, `${row(A.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (A.index + 0.5) * f, f / 2], 5000);
 let p1 = await pos(frame); const cA = { y: grid.off[1] + ((Math.min(...A.vertices.map((v) => v[0])) + Math.max(...A.vertices.map((v) => v[0]))) / 2 + 0.5) * f, x: grid.off[2] + ((Math.min(...A.vertices.map((v) => v[1])) + Math.max(...A.vertices.map((v) => v[1]))) / 2 + 0.5) * f };
 st = await T();
-check('clicking a row moves the view to the shape\'s plane, centred on it', Math.abs(p1.z - (grid.off[0] + (A.index + 0.5) * f)) < 1e-3 && Math.abs(p1.y - cA.y) < 1e-2 && Math.abs(p1.x - cA.x) < 1e-2
+check('clicking a row moves the view to the shape\'s plane, centred on it', Math.abs(p1.z - (drawn[0] + 0.5)) < 1e-3 && Math.abs(p1.y - cA.y) < 1e-2 && Math.abs(p1.x - cA.x) < 1e-2
   && st.regions.filter((r) => r.here).map((r) => r.id).sort().join() === [A.id, B.id].sort().join(), JSON.stringify({ p1, cA }));
 await press(page, `${row(C.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (C.index + 0.5) * f, f / 2], 5000);
 p1 = await pos(frame);
-check('... and to the other plane', Math.abs(p1.z - (grid.off[0] + (C.index + 0.5) * f)) < 1e-3, JSON.stringify(p1));
+check('... and to the other plane', Math.abs(p1.z - (drawn[2] + 0.5)) < 1e-3, JSON.stringify(p1));
 await press(page, `${row(B.id)} .region-go`); await settle(frame);
 
 // ---------------------------------------------------------------- hide one: gone from the view (outline and fill), not from the export
@@ -215,7 +218,7 @@ async function fresh(url = null) {
 let F = await fresh();
 if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
-  await F.p.evaluate(() => { document.getElementById('regionspanel').open = true; });
+  await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
   await until(F.p, () => document.querySelectorAll('#regions-list li').length === 2, null, 5000);
   const disabled = await F.p.$$eval('#regions-list .region-delete', (bs) => bs.every((b) => b.disabled));
   check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);

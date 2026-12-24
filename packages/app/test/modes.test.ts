@@ -10,6 +10,7 @@ import {
   defaultPairing,
   encodeModes,
   newSession,
+  opensOnStains,
   pairingFor,
   pairingOf,
   paletteKeys,
@@ -143,13 +144,31 @@ describe('Compare', () => {
   it('pairs A = image and labels, B = image and model results by default, and only names layers that exist', () => {
     expect(defaultPairing(LAYERS)).toEqual({
       a: ['slab (10 strips, stitched)', 'trace: regions', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs', 'allineate cells'],
+      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs'], // the cells are hidden
     });
     expect(pairingFor({ a: ['gone', 'python blobs'], b: ['trace outlines'], link: [] }, LAYERS)).toEqual({
       a: ['python blobs'],
       b: ['trace outlines'],
     });
     expect(pairingFor({ a: ['gone'], b: [], link: [] }, LAYERS)).toEqual(defaultPairing(LAYERS));
+  });
+});
+
+describe('Compare opens on two stains', () => {
+  const YO = { name: 'YO slab', type: 'image' };
+  const NN = { name: 'NN slab', type: 'image', visible: false };
+  const CH = [
+    { stain: 'YO', layer: 'YO slab' },
+    { stain: 'NN', layer: 'NN slab' },
+  ];
+  it('when there are two, and no result to compare', () => {
+    expect(opensOnStains([YO, NN], CH)).toBe(true);
+    expect(opensOnStains([YO, NN, { name: 'trace: regions', type: 'segmentation' }], CH)).toBe(true);
+    expect(opensOnStains([YO], CH.slice(0, 1))).toBe(false);
+    expect(opensOnStains([YO, NN, { name: 'allineate cells', type: 'segmentation' }], CH)).toBe(false);
+  });
+  it('and a hidden stain is on neither side of the plain pairing', () => {
+    expect(defaultPairing([YO, NN])).toEqual({ a: ['YO slab'], b: ['YO slab'] });
   });
 });
 
@@ -236,11 +255,11 @@ describe('Review', () => {
     // every export says which slab the positions are on (#249)
     expect(j.slab).toEqual(slab);
     expect(j).not.toHaveProperty('queue_without_slab');
-    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab$/);
-    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},$`));
+    expect(csv[0]).toMatch(/,subject,stain,sample,session,strips,queue_without_slab,image$/);
+    expect(csv[1]).toMatch(new RegExp(`,MITU01,YO,90,20200101,${slab.strips.join(' ')},,$`));
     const old = { ...s, unnamed: true };
     expect(JSON.parse(exportReview(old)).queue_without_slab).toBe(true);
-    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes$/);
+    expect(reviewCsv(old).trim().split('\n')[1]).toMatch(/,yes,$/);
     // and is read back as a queue of that slab
     expect(readQueue(exportReview(s), 3)).toEqual({ items: s.items, slab });
   });
@@ -334,5 +353,26 @@ describe('Neuroglancer layout helpers', () => {
     expect(setLayersVisible(v, ['b', 'missing'], false)).toEqual(['b']);
     expect(setLayersVisible(v, ['b'], false)).toEqual([]);
     expect(layers.map((l) => l.visible)).toEqual([true, false]);
+  });
+});
+
+describe("Explore's groups and order in a link (issue #272)", () => {
+  it('are carried when they are not the default, and anything unknown is dropped', () => {
+    expect(encodeModes(newSession())).not.toHaveProperty('explore');
+    const s = { ...newSession(), explore: { group: ['contrast', 'region'], order: 'date', filter: { dataset: '001278', text: 'zoom 1' } } };
+    expect(decodeModes(encodeModes(s), '').session.explore).toEqual(s.explore);
+    const odd = { explore: { group: ['contrast', 'contrast', '__proto__', 7, 'subject', 'region'], order: 'size' } };
+    expect(decodeModes(odd, '').session.explore).toEqual({ group: ['contrast', 'subject'], order: 'position', filter: {} });
+  });
+  it('come from an address too, with filters; a link with a view has priority', () => {
+    const q =
+      '?explore=' + encodeURIComponent('{"group":["dataset"],"filter":{"dataset":"001278","subject":" M1 ","contrast":7,"zoom":"x"}}');
+    expect(decodeModes(undefined, q).session.explore).toEqual({
+      group: ['dataset'],
+      order: 'position',
+      filter: { dataset: '001278', subject: 'M1' },
+    });
+    expect(decodeModes({ explore: { order: 'date' } }, q).session.explore).toEqual({ group: [], order: 'date', filter: {} });
+    expect(decodeModes(undefined, '?explore={broken').session.explore.filter).toEqual({});
   });
 });
