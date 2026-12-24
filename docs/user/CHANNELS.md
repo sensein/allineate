@@ -143,7 +143,7 @@ stored: nothing changes until you move a slider.
 | --- | --- |
 | **View** | in color, or one color as gray: red, green, blue or luminance. In dark field one color can show a tracer best |
 | **Invert** | turns the gray view into its negative |
-| **Auto** | sets the black and the white point from the part of the image in view. In bright field the glass becomes white, in dark field the background black |
+| **Auto** | sets the black and the white point from the part of the image in view. In bright field the glass becomes nearly white, in dark field the background black |
 | **Reset** | shows the image as stored |
 | **Black point / White point** | what is shown as black and as white |
 | **Brightness, Contrast, Gamma, Saturation** | as usual |
@@ -164,7 +164,7 @@ The code is `packages/core/src/color.ts` (the shader and the automatic values) a
 ## The background
 
 The color around the image is black. The row **Background** in the panel changes it for all views, also in 3-D: black, gray, white, or
-a color of your choice. Links and saved views keep it.
+a color of your choice. The tab keeps it for the next image. Links and saved views keep it too, and a link shows its own.
 
 ## Model results
 

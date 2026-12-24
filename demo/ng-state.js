@@ -225,12 +225,12 @@ void main() {
   emitRGB(color * value());
 }`;
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
-var isFileShader = (s) => [
+var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
   APART_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
-].some((p) => squashed(p) === squashed(s));
+].find((p) => squashed(p) === squashed(s)) ?? null;
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
@@ -299,8 +299,8 @@ export {
   apartName,
   fileNgState,
   fileShader,
-  isFileShader,
   ngState,
   ngStateVirtual,
+  ownFileShader,
   virtualUrl
 };
