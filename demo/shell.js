@@ -17,7 +17,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
-import { createStateGuard, watchRunConsent } from './state-guard.js';
+import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, readViewSet } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
@@ -53,7 +53,7 @@ function fillStrips() { $('strip').replaceChildren(); sel().forEach((a) => $('st
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
-const guard = await createStateGuard({ assets, registry, banner });             // shared state is checked before it loads (issue #69, state-guard.js)
+const guard = await createStateGuard({ assets, registry, banner, hook: () => hook() });   // shared state is checked before it loads (issue #69, state-guard.js)
 const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
 let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
@@ -180,7 +180,7 @@ let opens = 0, leaveView = () => {}, viewLeft = null;                          /
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; current = null; if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -265,7 +265,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     for (const { stain, layer } of await others) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
     if (!ngOverride) Object.assign(state, colors.ground());
     if (ngOverride && virtual) ngOverride = await wholeSlabs(ngOverride, ids, rows, skip);
-    if (ngOverride) Object.assign(state, admitView(ngOverride, what, whole, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
+    if (ngOverride && latest()) Object.assign(state, admitView(ngOverride, what, whole, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
     viewStain = at.stain; $('openwait').hidden = true;
@@ -1066,11 +1066,11 @@ setInterval(() => {                                                             
     $('trace-selection').textContent = sh ? `${sh.label.text}, ${sh.axis} ${at.plane}: ${sh.vertices.length} points${s.vertex === null ? '' : `, point ${s.vertex + 1} chosen`}` : 'Click a shape in the image or in the list.'; }
 }, 500);
 
-watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
 // ---- Python the person did not type (issue #67): code that came with the view (a link's or a project file's Python layers, a project
 // file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
 // in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
-// Refused while the page is framed by another site.
+// Refused while the page is framed by another site. Layers of the view with data from other sites, custom shaders or more to compute than
+// a view starts by itself wait in the same panel (issue #119, state-guard.js).
 let viewSource = 'This view (a link or a project file)';                   // what carries the code, as main's prompt named it
 /** origins of the pages framing this one (review.js), or 'another site' when only csp.js's check (FRAMED) sees one: approval is refused */
 const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };
@@ -1094,6 +1094,7 @@ const review = installReviewPanel({
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },
+  consents: guard.entries, consent: guard.decide,
 });
 setInterval(() => review.refresh(), 1000);
 /** code for the Python editor from a file (a project, later a peer): waits in the review panel; `source` reads "the project file x" */

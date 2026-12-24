@@ -2903,6 +2903,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -3548,10 +3561,10 @@ function sanitizeState(state, ctx) {
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at4, l] of raw.slice(0, limits.layers).entries()) {
     const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
@@ -3574,7 +3587,13 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const why = [];
-    const need = [];
+    const asks = [];
+    const ask = (item) => {
+      const own2 = { ...item, layer: l.name, key: JSON.stringify([at4, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own2);
+      return own2;
+    };
+    let waits = false;
     const runs = [];
     const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -3592,8 +3611,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key } = ask({
+          what: "host",
+          host: c.host,
+          text: c.url,
+          ...c.note ? { note: c.note } : {},
+          detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
+        });
+        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3606,7 +3631,6 @@ function sanitizeState(state, ctx) {
       refuse(why.join("; "));
       continue;
     }
-    if (need.length) continue;
     const layer = { ...l };
     const allowed = LAYER_KEYS[type];
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -3622,6 +3646,7 @@ function sanitizeState(state, ctx) {
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
+    let points = 0;
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -3639,7 +3664,7 @@ function sanitizeState(state, ctx) {
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -3670,8 +3695,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -3682,6 +3707,9 @@ function sanitizeState(state, ctx) {
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue;
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -3906,6 +3934,7 @@ export {
   layerSourceUrl,
   levelFactor,
   lookFrom,
+  mayConnect,
   metaPolicy,
   metaTags,
   namePadding,
