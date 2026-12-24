@@ -25,6 +25,9 @@ var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -33,9 +36,6 @@ function imageLevels(v) {
   if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -1302,8 +1302,9 @@ var PAGE = 500;
 function row(x) {
   const a = obj2(x);
   const [asset, blob, zarr, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.zarr, 40), str(a.path, 1e3)];
-  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path || !Number.isSafeInteger(a.size) || a.size <= 0) return null;
-  return { asset, ...zarr ? { zarr } : { blob }, path, size: a.size, date: str(a.modified ?? a.created, 40).slice(0, 10) };
+  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path) return null;
+  const size2 = Number.isSafeInteger(a.size) && a.size > 0 ? a.size : 0;
+  return { asset, ...zarr ? { zarr } : { blob }, path, size: size2, date: str(a.modified ?? a.created, 40).slice(0, 10) };
 }
 var blobUrl = (blob) => `${BLOBS}/${blob.slice(0, 3)}/${blob.slice(3, 6)}/${blob}`;
 var item = (r) => ({
@@ -1311,7 +1312,7 @@ var item = (r) => ({
   kind: r.zarr ? "zarr" : "file",
   name: r.path.slice(r.path.lastIndexOf("/") + 1),
   path: r.path,
-  props: { ...bidsProperties(r.path), size: r.size, ...r.date ? { date: r.date } : {} },
+  props: { ...bidsProperties(r.path), ...r.size ? { size: r.size } : {}, ...r.date ? { date: r.date } : {} },
   url: r.zarr ? `${ZARR_BASE}${r.zarr}/` : blobUrl(r.blob),
   size: r.size
 });
@@ -1320,14 +1321,13 @@ async function assetOf(id, get = getJson, signal) {
   const a = obj2(await get(`${API}/assets/${id}/info/`, signal));
   const r = row(a);
   if (!r) throw new DandiError("the archive describes this asset in a way this page does not understand");
+  const said2 = obj2(obj2(a.metadata).digest);
   if (r.zarr) {
-    const sum = str(obj2(obj2(a.metadata).digest)["dandi:dandi-zarr-checksum"], 100);
-    if (!/^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-    return { item: item(r), digest: `dandi-zarr:${sum}` };
+    const sum = str(said2["dandi:dandi-zarr-checksum"], 100);
+    return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum) ? `dandi-zarr:${sum}` : `dandi-zarr-id:${r.zarr}` };
   }
-  const etag = str(obj2(obj2(a.metadata).digest)["dandi:dandi-etag"], 80);
-  if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-  return { item: item(r), digest: `dandi-etag:${etag}` };
+  const etag = str(said2["dandi:dandi-etag"], 80);
+  return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,6}$/.test(etag) ? `dandi-etag:${etag}` : `dandi-blob:${r.blob}` };
 }
 var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);
 var FOLDER_PAGES = 20;
@@ -3095,7 +3095,7 @@ function installOpenData(o) {
       f.position !== void 0 ? `at ${f.position} µm` : "",
       i.props.acquisition,
       i.props.format,
-      i.size !== void 0 ? mb(i.size) : ""
+      i.size ? mb(i.size) : ""
     ].filter(Boolean).join(" · ");
   };
   function rowOf(i) {

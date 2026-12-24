@@ -239,7 +239,7 @@ describe('slab volume', () => {
     const p = slabProvider(async () => ({ levels: [{ sp: [3, 2, 2], shape: [40, 300, 500] }], crop }));
     const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.canCompute });
     const r = await h.serve({ which: 'slab', id: 'a+b', path: '0/384-512_256-384_32-64' });
-    expect(crop).toHaveBeenCalledWith(0, 32, 40, 256, 300, 384, 500); // clipped to the level shape
+    expect(crop).toHaveBeenCalledWith(0, 32, 40, 256, 300, 384, 500, undefined, undefined); // clipped to the level shape
     expect(r.body.byteLength).toBe(116 * 44 * 8 * 2);
     expect(new Uint16Array(r.body)[0]).toBe(10);
   });

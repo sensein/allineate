@@ -4,13 +4,37 @@ import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by s
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
-export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
-  async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
-    try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
+// The archive answers over HTTP/1.1, so a browser has six connections to it, whatever is asked at once. All strips wait in this one
+// line: the coarsest level goes first (it covers the most of the view with the fewest bytes), then who came first. A read that nobody
+// waits for any more leaves the line at once.
+export class Line { constructor(n) { this.n = n; this.q = []; this.run = 0; }
+  async go(level, fn, signal) {
+    if (this.run < this.n) this.run++;
+    else await new Promise((start, reject) => {
+      const me = { level, start: () => { signal && signal.removeEventListener('abort', leave); start(); } };
+      const leave = () => { this.q.splice(this.q.indexOf(me), 1); reject(abortError(signal)); };
+      if (signal) { if (signal.aborted) return reject(abortError(signal)); signal.addEventListener('abort', leave, { once: true }); }
+      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me);
+    });
+    try { return await fn(); } finally { const next = this.q.shift(); if (next) next.start(); else this.run--; }   // the place goes on to the next one
+  } }
+export const LINE = new Line(8);
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
 export const lacking = new Map();
+// Strips whose file states no real voxel size: id -> { said, used }, um (z, y, x). The first strip of six slabs says 1 x 1 x 1 um, and
+// all the others agree on another size. Only then is it replaced, in the strip itself, so everything that reads the slab gets it. Other
+// differences stay as the files state them (76 LEC: two strips of another height). Rounding differs by 0.03 % between strips.
+export const resized = new Map();
+const SIZE_TOL = 1e-3;
+/** the voxel size for the one strip that says 1 um: what most of the others say, when all of them agree; else null. `sizes`: um (z, y, x) of each strip */
+export function agreedSize(sizes) {
+  const one = sizes.flatMap((s, i) => (s.every((v) => v === 1) ? [i] : [])), others = sizes.filter((_, i) => !one.includes(i));
+  if (one.length !== 1 || others.length < 2 || !others.every((s) => s.every((v, a) => Math.abs(v / others[0][a] - 1) < SIZE_TOL))) return null;
+  const count = (s) => others.filter((q) => String(q) === String(s)).length;
+  return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
+}
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
 async function meta(url) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
@@ -56,7 +80,7 @@ export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
-    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map();
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
   async init() {
     try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
@@ -127,7 +151,7 @@ export class Zarr {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       try {
-        arr = await this.lim.go(async () => {
+        arr = await LINE.go(l, async () => {
           const r = await fetch(url, { signal });
           if (r.status === 404) return new Uint16Array(n);
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
@@ -137,7 +161,7 @@ export class Zarr {
           const a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
           if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
           return a;
-        });
+        }, signal);
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
@@ -200,6 +224,8 @@ export class Slab {
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
+    const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
@@ -283,6 +309,16 @@ export class Slab {
     }
     await Promise.all(jobs);
     return out;
+  }
+  // Read the whole coarsest level at planes [z0, z1) into the chunk cache, so that zooming out has a picture at once: some 60 chunks,
+  // half a megabyte, for the largest slab.
+  async preview(z0, z1) {
+    const l = this.top, L = this.levels[l], jobs = [];
+    this.members.forEach((m, i) => {
+      const { shape: s, chunks: c } = m.levels[l], a = Math.max(0, z0 - L.offs[i][0]), b = Math.min(s[0], z1 - L.offs[i][0]);
+      for (let z = Math.floor(a / c[0]); z * c[0] < b; z++) for (let y = 0; y * c[1] < s[1]; y++) for (let x = 0; x * c[2] < s[2]; x++) jobs.push(m.chunk(l, z, y, x));
+    });
+    await Promise.all(jobs);
   }
   // strip i's counts of a box of the slab, written to `out` from `start` on; `plane`: values per z in it
   async _one(i, level, [z0, z1, y0, y1, x0, x1], signal, out, start, plane) {
