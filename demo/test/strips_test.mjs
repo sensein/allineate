@@ -110,7 +110,17 @@ check('... whose layer is hidden: all its strips are looked up, each at the fine
 
 // 64 NN: every strip is stated at a wrong place, so there is no other tissue to speak of
 p = await open({ sub: 'MITU01', stain: 'NN', sample: '64', session: '20220113h16m46s11', even: true }); t = await text(p, 'evennote', 'shows them where they belong');
-check('64 NN: the note does not speak of other tissue that moves by 0 µm', /shows them where they belong/.test(t) && !/ 0 µm|ther tissue/.test(t), t); await setEven(p, false); await settled(p, false); t = await text(p, 'evennote', 'Switched on, the page also');
+check('64 NN: the note does not speak of other tissue that moves by 0 µm', /shows them where they belong/.test(t) && !/ 0 µm|ther tissue/.test(t), t); 
+{ // an old link names the same strips in another order: the slab gets its present name, so labels drawn there open everywhere
+  const nameOf = (q) => q.evaluate(() => window.__shell.hook().core.layerSourceUrls().find((u) => /\/slab\//.test(u)).split('/slab/')[1].split('~')[0]), now = await nameOf(p), old = now.split('+').reverse().join('+');
+  const ng = JSON.parse((await p.evaluate(() => JSON.stringify(window.__shell.hook().viewState()))).split(now).join(old)), l = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await l.goto(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui: { mode: 'slab', sub: 'MITU01', stain: 'NN', sample: '64', session: '20220113h16m46s11', even: true }, ng })));
+  await l.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, null, { timeout: 120000 });
+  const made = await l.evaluate(async () => { const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), at = (dx, dy) => q.map((v, i) => v + (n[i] === 'x' ? dx : n[i] === 'y' ? dy : 0)); await h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); return h.trace.exportJson(); });
+  const got = await p.evaluate(async (s) => { const h = window.__shell.hook().trace; try { return await h.loadJson(s); } catch (e) { return { error: e.message }; } finally { h.clear(); } }, made);
+  check('an old link with the strips in another order: the slab has its present name, and labels drawn there open in the normal page', now !== old && JSON.stringify(ng).includes(old) && await nameOf(l) === now && got.outlines === 1, JSON.stringify(got)); await l.close();
+}
+await setEven(p, false); await settled(p, false); t = await text(p, 'evennote', 'Switched on, the page also');
 check('... nor with the switch off', /where they fit together\. Shapes and results do not move/.test(t) && !/ 0 µm|ther tissue/.test(t), t); await p.close();
 
 // 112 YO: the file of strip 1 says 1 um, and strip 7 is stated 224 mm from the others in depth; the slab opens on the tissue

@@ -230,7 +230,7 @@ async function wholeSlabs(ng, ids, rows, skip) {
   await Promise.all(named.map(async (some) => {
     const a = assets.find((q) => q.zarr === some[0]); if (!a || some.length < 2) return;
     const all = rows.includes(a) ? rows : assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain && !skip.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk);
-    if (!some.every((id) => all.some((q) => q.zarr === id)) || some.length === all.length) return;
+    if (!some.every((id) => all.some((q) => q.zarr === id)) || some.join() === (all === rows ? ids : all.map((q) => q.zarr)).join()) return;   // the same strips in another order are named anew too
     const z = all === rows ? null : new Slab(all.map((q) => q.zarr)); if (z) await z.init(true).catch(() => {});
     known.set(some.join(), z ? z.listed : ids);
   }));
