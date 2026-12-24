@@ -4,7 +4,8 @@
 // and deletes one, and the fill follows; it deletes the second with the regions list's Delete button; the third is not
 // touched. B saves. In Node, with the page's reader (demo/project.js): the edited shape keeps its id, author, created time
 // and label, and records who edited it and when (properties.edited_by / edited); the deleted one is gone; the untouched one
-// is written byte for byte as A wrote it. A third profile (C) loads B's file: the edits come back, voxels included, and
+// is written byte for byte as A wrote it; the export that omits the current name names editor-b nowhere, not even as who
+// edited the shape. A third profile (C) loads B's file: the edits come back, voxels included, and
 // the edited shape can be edited again. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
@@ -150,6 +151,11 @@ check('B: its provenance record is the editing session\'s (editor-b), A\'s recor
   && prov.some((p) => p.id === a1.prov && p.annotator === 'author-a'), JSON.stringify(prov));
 check('B: the untouched shape is written byte for byte as A wrote it', JSON.stringify(saveB.anns[S3.id]) === JSON.stringify(saveA.anns[S3.id]),
   `${JSON.stringify(saveB.anns[S3.id]).slice(0, 160)}`);
+// "Omit my current name" (#76): the export names editor-b nowhere, not even as who edited the shape
+const omit = await B.page.evaluate(() => window.__shell.hook().trace.exportJson({ anonymous: true })).catch((e) => String(e));
+const o1 = (() => { try { return JSON.parse(omit).annotations.find((a) => a.id === S1.id); } catch { return null; } })();
+check('B: "Omit my current name" writes "anonymous" as who edited the shape, and editor-b nowhere', !!o1 && o1.author === 'author-a'
+  && o1.properties.edited_by === 'anonymous' && !/editor-b/.test(omit), o1 ? JSON.stringify(o1.properties) : String(omit).slice(0, 200));
 check('B: no page errors', !B.errs.length, B.errs.slice(0, 3).join(' | '));
 await B.ctx.close();
 

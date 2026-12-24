@@ -147,7 +147,7 @@ its class color. Polygons of
 
 | property | notes |
 |---|---|
-| `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous` |
+| `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous`, and so does an export with "Omit my current name" when it is the current name |
 | `properties.edited` | when, ISO 8601 date-time |
 
 Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change), and its voxels are

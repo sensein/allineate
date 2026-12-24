@@ -885,7 +885,7 @@ $('who-cancel').onclick = () => $('who').close('');
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
 // in that file (loaded labels and what was merged into them: provenance annotators, notes, params.exported_annotator, version and
-// history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
+// history authors, the authors of loaded shapes and who edited them) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
