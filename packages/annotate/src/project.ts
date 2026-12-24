@@ -545,9 +545,9 @@ const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /**
  * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in
- * shared links). 1.1.0 (issue #253, project files only): whether closed shapes fill, outline simplification and smoothing, the edit tolerance, the label for new shapes (an ontology term or free text; null: the
- * class's own label), the ontologies searched, and the shapes hidden in the list of annotations (ids in the label document the
- * page shows).
+ * shared links). 1.1.0 (issue #253, project files only): whether closed shapes fill, outline simplification and smoothing,
+ * the edit tolerance, the label for new shapes (an ontology term or free text; null: the class's own label), the ontologies
+ * searched, and the shapes hidden in the list of annotations (ids in the label document the page shows).
  */
 export interface AnnotateSettings {
   task?: string;
