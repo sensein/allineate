@@ -102,6 +102,34 @@ The build stops if a patch in `scripts/neuroglancer/` does not apply to the new 
 tests pass, change the one `NG_COMMIT=` line in the script and open a pull request; CI rebuilds, since the key
 changes.
 
+### Weekly test
+
+`.github/workflows/upstream.yml` does this once a week (Monday, 03:23 UTC) with Neuroglancer's newest commit, and by hand
+(**Actions**, **Newest Neuroglancer**, **Run workflow**). It applies the patches, runs the byte checks, builds the site and runs every
+browser test of CI against it. The live site is not touched, and nothing is written to Neuroglancer's repository.
+
+- **Something fails:** the issue "Weekly test: allineate with the newest Neuroglancer" says which patch, check or browser test, and
+  links the Neuroglancer commits since the last good run. There is one such issue. It gets a new text each week, and is closed when
+  all is well.
+- **All is well:** a pull request from the branch `neuroglancer-pin` proposes the new pin. Close and reopen it to start CI, read what
+  is new in Neuroglancer, then merge it. The workflow never merges. Once somebody has pushed to that branch, the workflow leaves it alone.
+- **An upstream pull request we depend on:** run it by hand with `pull/<number>`, and name our patch that does the same under "Patches to
+  leave out", for example `pull/1082` and `zarr3-jpegxl.patch`. The result is in the summary of the run only.
+
+The jobs that build and test run code nobody here has read yet. They have a read-only token, no secrets and no cache, and run no install
+scripts. The job that writes the issue only reads their results: names of steps it knows, and test names reduced to plain words. The job
+that proposes the pin is the only one in this repository that may write to it. It checks out nothing.
+
+A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: a link, or the reason it stays with us.
+
+| Patch | State upstream |
+| --- | --- |
+| `annotation-to-json.patch` | not proposed yet (#311) |
+| `no-eval.patch` | not proposed yet (#311) |
+| `numcodecs-no-eval.patch` | not proposed yet; it belongs to numcodecs.js, not to Neuroglancer (#108) |
+| `zarr3-jpegxl.patch` | the codec itself is in [pull request 1082](https://github.com/google/neuroglancer/pull/1082); the checks of damaged and wrong images are ours |
+| `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
+
 ### Building without install scripts
 
 `npm ci --ignore-scripts` gives the same Neuroglancer. Tried on the pinned commit for issue #75: built twice at the same
