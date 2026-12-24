@@ -21,7 +21,7 @@
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt, rescaleLabels } from './trace.js';
-import { levelFactor, xPerPixel } from './core.js';
+import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -727,9 +727,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
-    const changed = vol.content && grid.z.file && grid.z.file.content && vol.content !== grid.z.file.content ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : '';
+    const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`, ...(changed ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines.`] : []));
-    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length, changed: !!changed };
+    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length, changed: change === 'changed' };
   }
 
   // ---- outlines drawn with Neuroglancer's polyline tool in the "trace outlines" layer

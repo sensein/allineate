@@ -52,6 +52,7 @@ import {
 import { h } from './dom.js';
 import { rowsOf, type Row } from './places.js';
 import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
+import { tellApart } from '../compare/together.js';
 import { isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
@@ -582,6 +583,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     e && 'neuroglancer' in e.open
       ? h('a', { href: e.open.neuroglancer, target: '_blank', rel: 'noopener noreferrer', title: e.open.why }, content)
       : null;
+  /** the stain, and what tells the image from another one of the sample in the same stain: a part or a run */
+  const named = (s: Sample, x: CatalogSlab): string => {
+    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split('/').pop() ?? '');
+    return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split('/').pop()!, twins)}`.trim() : x.stain;
+  };
   /** a button for each image of the sample */
   const chips = (s: Sample, primary: CatalogSlab): HTMLElement[] =>
     s.stains
@@ -602,7 +608,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
               'aria-pressed': String(x === primary),
               onclick: () => void openNow(s, x),
             },
-            x.stain,
+            named(s, x),
           ),
       );
   function card({ s, primary, gap }: Shown): HTMLLIElement {

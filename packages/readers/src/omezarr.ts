@@ -3,7 +3,7 @@
 // pinned commit (src/datasource/zarr/ome.ts): a file it would refuse is refused here in words. Everything in the files is untrusted:
 // numbers are checked, names are cut. `get` is injected, so tests need no network.
 import {
-  contentText,
+  contentOf,
   formerTexts,
   identityText,
   commonSpace,
@@ -642,13 +642,12 @@ export async function openOmeZarrs(
         ],
   );
   const info = { ...base.opened.info };
-  delete info.content; // that of the first image alone
   const order = [files[first]!, ...beside.map((b) => b.file)];
   return {
     opened: {
       info: {
         ...info,
-        ...(await contentOf(order, id)),
+        content: await contentOf(order, id),
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
@@ -687,7 +686,7 @@ async function stackOf(files: readonly FileRef[], all: readonly One[], id: (text
   const info: VolumeInfo = {
     id: await id(identityText(files, {}, zarr)),
     former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
-    ...(await contentOf(files, id)),
+    content: await contentOf(files, id),
     name: one ? files[0]!.name : `${files[0]!.name} and ${files.length - 1} more`,
     format: formats.join(', '),
     shape: size[0] === 1 ? 'plane' : one ? 'volume' : 'sections',
@@ -712,9 +711,6 @@ async function stackOf(files: readonly FileRef[], all: readonly One[], id: (text
     heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes),
   };
 }
-/** what tells whether the files have changed: nothing while the archive has no checksum of one */
-const contentOf = async (files: readonly FileRef[], id: (text: string) => Promise<string>): Promise<{ content?: string }> =>
-  files.some((f) => f.digest.startsWith('dandi-zarr-id:')) ? {} : { content: (await id(contentText(files))).slice(1, 17) };
 async function sha256(s: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
   return 'f' + Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');

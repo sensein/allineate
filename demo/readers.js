@@ -25,7 +25,8 @@ var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
 var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
   (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
 );
-var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -1090,13 +1091,12 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     ]
   );
   const info = { ...base.opened.info };
-  delete info.content;
   const order = [files[first], ...beside.map((b) => b.file)];
   return {
     opened: {
       info: {
         ...info,
-        ...await contentOf(order, id),
+        content: await contentOf(order, id),
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
@@ -1132,7 +1132,7 @@ async function stackOf(files, all, id) {
   const info = {
     id: await id(identityText(files, {}, zarr)),
     former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
-    ...await contentOf(files, id),
+    content: await contentOf(files, id),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size[0] === 1 ? "plane" : one ? "volume" : "sections",
@@ -1157,7 +1157,6 @@ async function stackOf(files, all, id) {
     heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
   };
 }
-var contentOf = async (files, id) => files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) };
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");

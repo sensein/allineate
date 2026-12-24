@@ -1144,7 +1144,7 @@ var OpenedImage = class _OpenedImage {
     const info = {
       ...d,
       id: await volumeIdOfFiles(refs, opts),
-      ...refs.some((f) => f.url) ? { former: await formerIdsOfFiles(refs, opts) } : {},
+      former: await formerIdsOfFiles(refs, opts),
       name: files.length > 1 ? `${files[0].name} and ${files.length - 1} more` : files[0].name,
       range: null,
       files: refs,

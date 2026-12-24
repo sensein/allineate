@@ -62,7 +62,16 @@ var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
 var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
   (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
 );
-var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+function contentChange(was, now) {
+  if (was === now && !was?.includes(".")) return "same";
+  const parts = (s = "") => CONTENT.test(s) ? s.match(/.{6}/g) ?? [] : [];
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]]) : [];
+  return both.includes(false) ? "changed" : "unknown";
+}
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -3022,6 +3031,7 @@ export {
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
+  CONTENT,
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
@@ -3085,7 +3095,8 @@ export {
   cloneState,
   commonSpace,
   compose,
-  contentText,
+  contentChange,
+  contentOf,
   countsFromLog,
   createViewerCore,
   crossOriginFramed,

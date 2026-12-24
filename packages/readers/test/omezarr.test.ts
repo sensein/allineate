@@ -1,7 +1,7 @@
 // The metadata of OME-Zarrs (issue #242): what each version states about axes, sizes and places, and what is refused. The values, and that
 // Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
-import { fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
+import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
 import { archiveJson, costOfView, openOmeZarrs, readOmeZarr, viewCost, type GetJson } from '../src/omezarr.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -218,11 +218,19 @@ describe('volumes', () => {
     const now = await of(placed([[1, 0.01, 5], [-0.01, 1, 9]], 'micrometer'), 'dandi-zarr:2'); // prettier-ignore
     expect([was.format, now.format]).toEqual(['OME-Zarr 0.5 (Zarr v3)', 'OME-Zarr 0.6 (Zarr v3)']);
     expect(now.id).toBe(was.id);
-    expect([was.content, now.content].every((x) => /^[0-9a-f]{16}$/.test(x!))).toBe(true);
+    expect([was.content, now.content].every((x) => /^[0-9a-f]{6}$/.test(x!))).toBe(true);
     expect(now.content).not.toBe(was.content);
     // the archive states no checksum yet: the same image, and nothing to compare
     const early = await of(plain(), 'dandi-zarr-id:a');
-    expect([early.id, early.content]).toEqual([was.id, undefined]);
+    expect([early.id, early.content]).toEqual([was.id, '......']);
+    const states = [was.content, now.content, early.content, undefined];
+    expect(states.map((c) => contentChange(was.content, c))).toEqual(['same', 'changed', 'unknown', 'unknown']);
+    // a slide without a checksum does not hide that another one changed
+    expect(contentChange(`${was.content}......`, `${now.content}aaaaaa`)).toBe('changed');
+    expect(contentChange(`${was.content}......`, `${was.content}......`)).toBe('unknown');
+    expect(contentChange(undefined, undefined)).toBe('same');
+    // the earlier form, 16 digits in all, says nothing about single files
+    expect(contentChange('0123456789abcdef', 'aaaaaabbbbbb')).toBe('unknown');
     expect([was.former!.length, early.former![1]]).toEqual([2, was.former![1]]);
     expect(was.former).not.toContain(was.id);
     expect((await of(plain([400, 601]), 'dandi-zarr:1')).id).not.toBe(was.id);
@@ -530,6 +538,30 @@ describe('more of what a file can say', () => {
       expect((await read(two(1.5, { type }))).notes.join()).toMatch(/half a pixel beside/);
     }
     expect((await read(two(0, { type: 'mean' }))).notes.join()).toMatch(/half a pixel beside/);
+  });
+  it('the slides of 001762: wavelet levels from the same first pixel, as measured in their pixels (#269)', async () => {
+    // a wavelet low-pass keeps pixels 0, 2, 4, ...: the center of pixel n of level L is the center of pixel 2^L n of level 0
+    const px = 0.438748;
+    const step = (l: number) => ({ ...scale(1, px * 2 ** l, px * 2 ** l), input: { path: String(l) }, output: { name: 'physical' } });
+    const slide = (type: string) =>
+      read(
+        v3(
+          {
+            coordinateSystems: [{ name: 'physical', axes: [{ name: 'c', type: 'channel' }, ...um('y', 'x')] }],
+            datasets: sets([step(0)], [step(1)], [step(2)], [step(3)]),
+            type,
+          },
+          [
+            [22583, 26791],
+            [11292, 13396],
+            [5646, 6698],
+            [2823, 3349],
+          ].map(([h, w]) => arr3([3, h!, w!], { data_type: 'uint8' })),
+          '0.6',
+        ),
+      );
+    expect((await slide('wavelet low-pass')).notes).toEqual([]);
+    expect((await slide('')).notes.join()).toMatch(/half a pixel beside/);
   });
   it('at most 16 levels', async () => {
     const n = 17;

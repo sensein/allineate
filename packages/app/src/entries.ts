@@ -167,20 +167,26 @@ export async function siteEntries(base: string, dataset = ''): Promise<Entry[]> 
   }
 }
 /** What the lists of the site say about these images, one by one; undefined for those they do not have. */
-export const listedFacts = async (base: string, images: readonly { id: string; path: string }[]): Promise<(Facts | undefined)[]> =>
-  images.map(factsIn(await siteEntries(base)));
+export const listedFacts = async (
+  base: string,
+  images: readonly { id: string; path: string; dandiset: string }[],
+): Promise<(Facts | undefined)[]> => images.map(factsIn(await siteEntries(base)));
 /** Whether an entry is the image that is open: file by file the same asset or the same path. */
 export const isOpen = (e: Entry | undefined, files: readonly { asset: string; path: string }[]): boolean =>
   !!e &&
   'assets' in e.open &&
   e.open.assets.length === files.length &&
   e.open.assets.every((a, i) => a.asset === files[i]!.asset || (!!a.path && a.path === files[i]!.path));
-/** What a dataset's list says about an image of the archive: by its asset, else by its path (a file that was uploaded again has another asset). */
-export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string }) => Facts | undefined {
+/**
+ * What a dataset's list says about an image of the archive: by its asset, else by its path in the same dandiset (a file that was uploaded again
+ * has another asset). Without `dandiset` the entries are those of the image's own.
+ */
+export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string; dandiset?: string }) => Facts | undefined {
   const one = entries.filter((e) => 'assets' in e.open && e.open.assets.length === 1);
   const byAsset = new Map(one.map((e) => [(e.open as { assets: SpecAsset[] }).assets[0]!.asset, e.facts]));
-  const byPath = new Map(one.filter((e) => e.path).map((e) => [e.path, e.facts]));
-  return (i) => byAsset.get(i.id) ?? byPath.get(i.path);
+  const from = (e: Entry) => (e.open as { assets: SpecAsset[] }).assets[0]!.dandiset;
+  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ['', from(e)].map((d) => [`${d}/${e.path}`, e.facts] as const)));
+  return (i) => byAsset.get(i.id) ?? byPath.get(`${i.dandiset ?? ''}/${i.path}`);
 }
 
 /**
