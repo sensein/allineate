@@ -200,7 +200,7 @@ check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, 
 // frames after the model runs, and Playwright's own click waits for the button to hold still over two of them (it timed out in
 // CI after 30 s). The drags and clicks on the panel are real pointer events.
 check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
-await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change');
+await A.page.click('#hw-project'); await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change'); await A.page.click('#hw-project');
 await A.page.selectOption('#trace-task', 'regions'); await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
 await press(A.page, '#hw-rail button[data-tool="freehand"]');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
@@ -221,7 +221,7 @@ await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing ==
 await A.page.keyboard.press('Enter'); await edits(3);
 await press(A.page, '#trace-label-reset'); await press(A.page, '#hw-rail button[data-tool="line"]');
 await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 40, cy + 120]]); await edits(4);
-await press(A.page, '#hw-rail button[data-tool="pan"]');
+await press(A.page, '#hw-rail button[data-tool="edit"]');
 // the line's outline recolored in the regions list (Annotate's panel)
 const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
 await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
