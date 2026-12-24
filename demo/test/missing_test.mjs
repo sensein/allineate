@@ -103,6 +103,15 @@ const both = async (o, main, other) => { const p_ = await open(link({ ...o, stai
 const far = await both({ sub: 'MITU01', sample: '25', session: '20220315h17m32s36' }, 'YO', 'NN');
 check('two stains that the archive places apart: a note with the size, once both are shown', far[0] === '' && far[1] === 'The archive states different positions for these stains; they may not line up: most strips of NN are up to 3.8 mm from YO along y.', JSON.stringify(far));
 const near = await both({ sub: 'MITU01h3', sample: '4', session: SLAB.session }, 'LEC', 'NN'); check('two stains at the same stated place: no note', near.join('') === '', JSON.stringify(near));
+// a strip whose file says 1 um, where all the others agree on another size: the slab has theirs, and the page says so
+const bar = (q) => q.evaluate(async () => { const h = window.__shell.hook(), u = h.core.layerSourceUrls()[0].replace('precomputed://', ''), i = await (await document.getElementById('ng').contentWindow.fetch(u + '/info')).json(), d = h.core.state().dimensions; return { even: h.core.layerSourceUrls()[0].endsWith('~e'), nm: i.scales[0].resolution.map((v) => +v.toFixed(1)), um: ['x', 'y', 'z'].map((k) => +(d[k][0] * 1e6).toFixed(3)), high: Math.round(i.scales[0].size[1] * i.scales[0].resolution[1] / 1e6) }; });
+const right = (b) => b.nm.join() === '2563.3,3625,2563.3' && b.um.join() === '2.563,3.625,2.563' && b.high > 50;
+p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'slab' }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); const b1 = await bar(p);
+check('the page says that the size of strip 1 was replaced, and by what', /^The file of strip 1 of this slab \(LEC\) states a voxel size of 1 x 1 x 1 µm\. All other strips state 2\.563 x 3\.625 x 2\.563 µm, so the page uses that for it too\.$/.test(t.trim()), t);
+await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
+check('the slab has that size, with even illumination on and off', right(b1) && right(b2) && b1.even !== b2.even, JSON.stringify([b1, b2])); await p.context().close();
+const S110 = assets.filter((q) => q.sub === 'MITU01' && q.sample === '110' && q.stain === 'LEC').sort((x, y) => x.chunk - y.chunk);
+p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'strip', strip: S110[0].zarr }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); check('that strip alone: the page says that its scale bar is wrong', /Sizes and the scale bar are wrong here/.test(t), t); await p.context().close();
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
