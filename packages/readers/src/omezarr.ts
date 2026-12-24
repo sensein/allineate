@@ -571,6 +571,10 @@ export interface OpenedZarr {
   /** a view can need so much memory that a link asks before it opens the image */
   heavy: boolean;
 }
+const systemOf = (q: One): Pick<VolumeInfo, 'system'> => {
+  const own = q.places.find((p) => p.matrix === q.own);
+  return own ? { system: own } : {};
+};
 /**
  * The image of one OME-Zarr, or of several: slides that have nothing in common become one stack, in the order of `files`; others are open
  * together, each a layer (packages/core/src/together.ts). `how`: a link or project says that they are layers, and that the first file is the
@@ -638,6 +642,7 @@ export async function openOmeZarrs(
             voxel: q.voxel,
             notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
             ...(q.apart ? { apart: true } : {}),
+            ...systemOf(q),
             file: files[i]!,
             zarr: q.part,
           },
@@ -657,6 +662,7 @@ export async function openOmeZarrs(
           ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`)),
         ],
         beside,
+        ...systemOf(all[first]!),
       },
     } as OpenedInfo,
     levels: base.levels,
