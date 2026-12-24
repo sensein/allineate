@@ -90,10 +90,11 @@ export function virtualRequestOf(url: string, scope: string): VolumeRequest | nu
   return m ? toRequest(m) : null;
 }
 
-const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, 'g');
+const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, 'g');
 /**
- * Point the virtual volume URLs in a text (a Neuroglancer state as JSON) at this site and this page's token, whatever
- * host and token they name (a link made in another tab, on another host, or before tokens existed).
+ * Point the virtual volume URLs in a text (a Neuroglancer state as JSON, or in its URL-safe form with single quotes) at this
+ * site and this page's token, whatever host and token they name (a link made in another tab, on another host, or before
+ * tokens existed).
  */
 export function withPageToken(text: string, site: string, token: string): string {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);

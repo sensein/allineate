@@ -9,7 +9,10 @@
 //  - A's link with 24 traced outlines (more than the 20 drawn without asking) plus a reference-model layer: D dismisses,
 //    and nothing is downloaded (no weights, no Pyodide); E (24 outlines only) accepts, and the outlines are redrawn. E is
 //    also a normal link: nothing in it is refused or asked about besides the redraw.
-//  - the tampered state opened directly in Neuroglancer (G): the page leaves out what the app page would refuse or ask about.
+//  - the tampered state opened directly in Neuroglancer (G, issue #120): the page leaves out what the app page would refuse or ask
+//    about, and nothing in it is asked for or tried before that, also when the first visit reloads. The same link in Neuroglancer's
+//    URL-safe form (G2) is read and checked alike; a link to a state stored at a URL (G3) fetches nothing; text in no form that is
+//    read (G4) is refused with a message; a reload while the page is still starting keeps the link (G5).
 //  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, its volumes are
 //    pointed at this page's token (#73) as a link's are at start, a state stored at a URL is not fetched, and a merged state
 //    changes only what it names.
@@ -69,7 +72,7 @@ const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng }))}`;
 
 /** a fresh profile on `url`: dialogs answered by `answer(message)` (true: accept) and logged; every request URL recorded */
-async function fresh(tag, url, answer = () => false) {
+async function fresh(tag, url, answer = () => false, before = async () => {}) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
   const t = { ctx, tag, errs: [], dialogs: [], requests: [], refusedOther: [] };
   await ctx.route(/foreign\.example/, (route) => route.fulfill({ status: 404, body: '' }));
@@ -79,6 +82,7 @@ async function fresh(tag, url, answer = () => false) {
   // the policy refusing a connection to the other site or the login-flow host: the page tried to load it (the browser sends nothing)
   t.page.on('console', (m) => { if (/Content Security Policy|CSP violation/.test(m.text()) && OUTSIDE.test(m.text())) t.refusedOther.push(m.text()); });
   t.page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
+  await before(t);
   await t.page.goto(url);
   return t;
 }
@@ -299,19 +303,66 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
 }
 
 // ---------------------------------------------------------------- G: the tampered state opened directly in Neuroglancer
-{
-  const t = await fresh('G', `${SITE_URL}ng/index.html#!${encodeURIComponent(JSON.stringify(tampered))}`);
+// Neuroglancer reads its hash as it starts. Opened directly, the page keeps the hash from it until the hook has checked it (issue #120):
+// what is counted here is every request, and every attempt that the policy refused, from the first script of the page on.
+/** Neuroglancer's own URL-safe form of a state (urlSafeStringify in its src/util/json.ts): single quotes, "_" as the comma */
+const urlSafe = (x) => { const swap = (s) => s.replace(/['"]/g, (c) => (c === '"' ? "'" : '"'));
+  return typeof x === 'string' ? swap(JSON.stringify(swap(x))) : Array.isArray(x) ? `[${x.map(urlSafe).join('_')}]`
+    : x && typeof x === 'object' ? `{${Object.entries(x).map(([k, v]) => `${urlSafe(k)}:${urlSafe(v)}`).join('_')}}` : JSON.stringify(x); };
+const direct = (hash) => `${SITE_URL}ng/index.html${hash}`;
+/** waits until a first visit has reloaded for the service worker and the hook is ready again; false: it did not reload */
+const reloadOf = (t) => until(() => t.page.evaluate(() => performance.getEntriesByType('navigation')[0].type === 'reload' && !!(window.__hwNg && window.__hwNg.ready)).catch(() => false), 60000);
+const cleanNg = { ...base.ng, layers: base.ng.layers.filter((l) => l.type === 'image') };
+for (const [tag, form, hash] of [['G', 'JSON', encodeURIComponent(JSON.stringify(tampered))], ['G2', "Neuroglancer's URL-safe form", encodeURI(urlSafe(JSON.parse(JSON.stringify(tampered))))]]) {
+  const hits0 = otherHits.length, t = await fresh(tag, direct('#!' + hash));
   let f = null;
-  try { f = await hookOf(t); } catch (e) { check('G: the hook starts', false, e.message); }
+  try { f = await hookOf(t); } catch (e) { check(`${tag}: the hook starts`, false, e.message); }
   if (f) {
-    const L = await until(async () => { const x = await layers(f); return x.some((l) => l.name === 'other site') ? null : x; }, 15000);
-    const names = (L || []).map((l) => l.name), notes = (L || []).find((l) => l.name === 'notes'), ev = await events(f);
-    check('G: opened directly, the page leaves out what the app page refuses or asks about, and says so',
-      !!L && ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && !!notes && notes.shader !== CUSTOM
+    const reloaded = await reloadOf(t);
+    await sleep(3000);                                                           // time for a request that should not come
+    const L = await layers(f), names = L.map((l) => l.name), notes = L.find((l) => l.name === 'notes'), ev = await events(f);
+    check(`${tag}: opened directly (${form}), the page leaves out what the app page refuses or asks about, and says so`,
+      ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && !!notes && notes.shader !== CUSTOM
       && ev.some((m) => /left out of this view/.test(m)),
-      `layers ${JSON.stringify(names)}; notes shader ${JSON.stringify(notes && notes.shader).slice(0, 60)}; `
-      + ev.filter((m) => /left out/.test(m)).join(' | ').slice(0, 300));
+      `layers ${JSON.stringify(names)}; notes shader ${JSON.stringify(notes ? notes.shader : null).slice(0, 60)}; `
+      + ev.join(' | ').slice(0, 600));
+    const foreign = t.requests.filter((u) => OUTSIDE.test(u));
+    check(`${tag}: nothing it leaves out was asked for or tried, from the first script of the page on`,
+      otherHits.length === hits0 && foreign.length === 0 && t.refusedOther.length === 0,
+      `${otherHits.length - hits0} requests to the other site, ${foreign.length} sent, ${t.refusedOther.length} refused by the policy ${t.refusedOther.slice(0, 2).join(' | ').slice(0, 240)}`);
+    const im = await probe(f, (L.find((l) => l.type === 'image') || {}).name || '', 15000);
+    check(`${tag}: the first visit reloads once for the service worker and keeps the link: its image loads`, reloaded && im.stage === 'chunk' && im.status === 200, `reloaded ${reloaded}; image ${JSON.stringify(im)}`);
   }
+  await t.ctx.close();
+}
+// G3 to G5: a link to a state stored at a URL, a text in no form the page reads, and a reload while the page is still starting
+// (an empty Neuroglancer offers an empty "new layer" by itself)
+for (const [tag, what, hash, says] of [
+  ['G3', 'a link to a state stored at a URL is not fetched, and the page says so', `#!http://localhost:${OTHER}/state.json`, /^the link names a state stored at .*not loaded/],
+  ['G4', 'a link in no form the page reads is refused with a message', `#!${encodeURI("{'layers':(),'showAxisLines':True}")}`, /^the link was not loaded: the state is neither JSON nor Neuroglancer's URL-safe form/],
+]) {
+  const hits0 = otherHits.length, t = await fresh(tag, direct(hash));
+  let f = null;
+  try { f = await hookOf(t); } catch (e) { check(`${tag}: the hook starts`, false, e.message); }
+  if (f) {
+    await sleep(3000);
+    const L = await layers(f), said = (await events(f)).filter((m) => says.test(m)), shown = await f.evaluate(() => document.getElementById('hw-s').textContent);
+    check(`${tag}: ${what}`, L.every((l) => l.name === 'new layer' && !l.url) && said.length === 1 && says.test(shown) && otherHits.length === hits0 && t.refusedOther.length === 0,
+      `${JSON.stringify(shown)}; ${otherHits.length - hits0} requests to the other site, ${t.refusedOther.length} refused by the policy; layers ${JSON.stringify(L.map((l) => l.name))}`);
+    if (tag === 'G4') await t.page.screenshot({ path: `${OUT}/state_guard_G4.png` });
+  }
+  await t.ctx.close();
+}
+{
+  // the first load gets neither Neuroglancer nor the hook, as on a slow connection; then the person reloads
+  const slow = (route) => route.abort(), late = /\/ng\/[^/]+\.js|\/ng-hook\.js/;
+  const t = await fresh('G5', direct('#!' + encodeURIComponent(JSON.stringify(cleanNg))), undefined, (t) => t.ctx.route(late, slow));
+  const kept = await t.page.evaluate(() => ({ hash: location.hash, opened: !!(window.__hwHashGate && window.__hwHashGate.opened) }));
+  await t.ctx.unroute(late, slow); await t.page.reload();
+  let f = null;
+  try { f = await hookOf(t); } catch (e) { check('G5: the hook starts', false, e.message); }
+  const L = f ? (await layers(f)).map((l) => l.name) : [];
+  check('G5: a reload while the page is still starting keeps the link', kept.hash === '' && kept.opened && JSON.stringify(L) === JSON.stringify(cleanNg.layers.map((l) => l.name)), `${JSON.stringify(kept)}; layers ${JSON.stringify(L)}`);
   await t.ctx.close();
 }
 
@@ -459,8 +510,8 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t2.ctx.close();
 }
 
-// refusals of the tampered link's hosts belong to C (the other site, allowed) and G (Neuroglancer restored the direct link before the
-// hook cleaned it): the policy kept them from sending anything; B, C and H were checked above. Nothing else may be refused.
+// refusals of the tampered link's hosts belong to C (the other site, allowed): the policy kept them from sending anything; B, C, G and
+// H were checked above. Nothing else may be refused.
 const otherV = csp.violations.filter((v) => !OUTSIDE.test(v));
 check('no Content Security Policy violations besides those of the tampered link\'s hosts', otherV.length === 0, otherV.slice(0, 4).join(' ; '));
 await browser.close(); srv.close(); srvNoOnnx.close(); for (const s of others) s.close();

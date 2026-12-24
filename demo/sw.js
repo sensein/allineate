@@ -149,7 +149,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];

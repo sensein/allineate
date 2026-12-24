@@ -146,7 +146,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
 }
@@ -3040,6 +3040,16 @@ function runWeights(p, ctx) {
   };
 }
 
+// packages/core/src/url-safe.ts
+var PIECE = /'([^'\\]*(?:\\.[^'\\]*)*)'|"[^"\\]*(?:\\.[^"\\]*)*"|["'][^]*|[_&]/g;
+function urlSafeToJson(text) {
+  return text.replace(PIECE, (piece, inner) => {
+    if (piece === "_" || piece === "&") return ",";
+    if (inner === void 0) return piece;
+    return `"${inner.replace(/\\.|"/g, (c) => c === '"' ? '\\"' : c === "\\'" ? "'" : c)}"`;
+  });
+}
+
 // packages/core/src/sanitize.ts
 var STATE_LIMITS = {
   /** characters of the state as JSON */
@@ -3698,13 +3708,50 @@ function parseNgHash(hash) {
   const merge = s.startsWith("!+");
   let state;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: "refused", reason: "the state is not JSON" };
+    return { kind: "refused", reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
   return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
 }
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/hash-gate.ts
+function openedByShell(w) {
+  if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  try {
+    return !!w.parent.__shell;
+  } catch {
+    return false;
+  }
+}
+function installHashGate(w) {
+  const gate = { opened: null, hash: null, onHash: null };
+  w.__hwHashGate = gate;
+  const kept = w.history.state?.hwOpened;
+  const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+  if (hash && !openedByShell(w)) {
+    gate.opened = hash;
+    w.__hwOpenedAt = w.location.href.replace(/#.*$/s, "") + hash;
+    w.history.replaceState({ hwOpened: hash }, "", w.location.pathname + w.location.search);
+  }
+  w.addEventListener(
+    "hashchange",
+    (e) => {
+      e.stopImmediatePropagation();
+      const { newURL } = e;
+      gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+      gate.onHash?.(gate.hash);
+    },
+    true
+  );
+  return gate;
+}
 
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
@@ -3886,6 +3933,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  installHashGate,
   inverse,
   isAsStored,
   isClaimRank,
@@ -3915,6 +3963,7 @@ export {
   ngStateVirtual,
   onnxTileRule,
   openParts,
+  openedByShell,
   ownFileShader,
   padRange,
   parseChunkPath,
@@ -3967,6 +4016,7 @@ export {
   splitSegId,
   spreadChunks,
   upsertLayer,
+  urlSafeToJson,
   valueWindow,
   valueWindows,
   viewKey,
