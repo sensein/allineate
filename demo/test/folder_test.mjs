@@ -35,7 +35,7 @@ fs.mkdirSync(WRONG); fs.writeFileSync(path.join(WRONG, `${SECRET}_2_DF.tif`), ti
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 const sent = [];                                                                 // requests that carry a name of the files, or a body
 async function fresh(handles, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.leaving = 0; p.on('dialog', (d) => { if (d.type() === 'beforeunload') p.leaving++; d.accept(); });
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.leaving = 0; p.on('dialog', (d) => { if (d.type() === 'beforeunload') p.leaving++; d.accept(); });
   ctx.on('request', (r) => { if (new RegExp(`${SECRET}|Colleague`, 'i').test(decodeURIComponent(r.url())) || r.postDataBuffer()) sent.push(`${r.method()} ${r.url()}`.slice(0, 200)); });
   await p.addInitScript((h) => { if (window.top !== window) return; if (h) window.showDirectoryPicker = async (o) => { window.__asked = o; return (await navigator.storage.getDirectory()).getDirectoryHandle('Colleague'); }; else window.showDirectoryPicker = undefined; }, handles);
   await p.goto(URL0); await ready(p); return p;

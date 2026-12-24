@@ -9,8 +9,8 @@
 const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 600, PEN_MS = 60000, PEN_LOST_MS = 5000, PEN_HELD_MS = 30000, TURN = 0.35;
 
 /**
- * on(target): what a finger does there: null (Neuroglancer's own touch), or { pan, taps, own }: pan: it moves the image, taps: each tap is a
- * point, own: two fingers are Neuroglancer's. reach(kind): the pointer is a 'touch', 'pen' or 'mouse'. drop(): give up the stroke or drag that began.
+ * on(target, at): what a finger does there: null (Neuroglancer's own touch), or { pan, taps, tap, own }: pan: it moves the image, taps: each tap is a
+ * point, tap: a tap is a click although a drag moves the image, own: two fingers are Neuroglancer's. reach(kind): the pointer is a 'touch', 'pen' or 'mouse'. drop(): give up the stroke or drag that began.
  * hand(on): a drag moves the image, whatever the tool. afterPen(): a finger moves the image now only because a pen was used.
  */
 export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () => {}, afterPen = () => {}, win = window }) {
@@ -28,7 +28,7 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
 
   win.addEventListener('pointerdown', (ev) => {
     if (!mine(ev)) { if (ev.pointerType === 'mouse' && ev.isTrusted) reach('mouse'); return; }
-    const does = on(ev.target); if (!does) return;
+    const does = on(ev.target, { x: ev.clientX, y: ev.clientY, kind: ev.pointerType }); if (!does) return;
     ev.preventDefault();                                                         // no mouse events of the browser's own after it
     const p = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, target: ev.target, down: { x: ev.clientX, y: ev.clientY }, sent: false, does };
     // a pen on the glass is not silent for long; within a stroke it may be held still while one looks
@@ -74,7 +74,7 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
     if (cancelled) { drop(); hand(false); return; }
     p.x = ev.clientX; p.y = ev.clientY;
     if (p.sent) { if (!p.does.pan || !p.does.own) send('mouseup', p, 0); hand(false); tap = null; return; }
-    if (p.does.pan && p.does.own) return;
+    if (p.does.pan && p.does.own && !p.does.tap) return;
     const now = performance.now(), again = tap && now - tap.t < DOUBLE_MS && far(tap, p) < DOUBLE_PX;
     if (again) { send('dblclick', { ...p, x: tap.x, y: tap.y }, 0); tap = null; return; }
     send('mousemove', p, 0); send('mousedown', p, 1); send('mouseup', p, 0); tap = { x: p.x, y: p.y, t: now };

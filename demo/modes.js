@@ -784,11 +784,10 @@ function encodeModes(s) {
   return out;
 }
 var TOOLS = [
-  { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
+  { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
   { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" },
-  { name: "Edit", id: "edit", key: "e", how: "click a shape; drag its points, press on the outline to add one" }
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -797,7 +796,7 @@ var KEY_LIST = [
     keys: [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
-      ["Esc", "cancel the shape"],
+      ["Esc", "cancel the shape; once more: back to Select"],
       ["1 to 9", "choose a class"],
       ["A or S", "add, or subtract"]
     ]
@@ -806,7 +805,8 @@ var KEY_LIST = [
     title: "Changes",
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
-      ["Delete", "Edit: delete the chosen point; with Shift: the shape"],
+      ["Shift + drag", "move the selected shape"],
+      ["Delete", "delete the chosen point; with Shift: the shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
@@ -2401,8 +2401,8 @@ async function installModes(o) {
     rail.append(g);
     return g;
   };
+  const selectGroup = toolGroup("Select");
   const drawGroup = toolGroup("Draw");
-  const editGroup = toolGroup("Edit");
   const lookGroup = toolGroup("Look");
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
@@ -2412,7 +2412,7 @@ async function installModes(o) {
     );
     b.setAttribute("aria-keyshortcuts", key.toUpperCase());
     toolButtons.set(id, b);
-    (id === "edit" ? editGroup : id === "pan" ? lookGroup : drawGroup).append(b);
+    (id === "edit" ? selectGroup : drawGroup).append(b);
   }
   const keyList = h(
     "dialog",
@@ -2503,7 +2503,7 @@ async function installModes(o) {
   };
   document.addEventListener("pointerdown", pressed, true);
   window.addEventListener("resize", () => placePop());
-  let currentTool = "freehand";
+  let currentTool = "edit";
   const backToReview = h(
     "button",
     { type: "button", id: "hw-back-review", hidden: true, onclick: () => returnToReview() },
@@ -3090,16 +3090,16 @@ async function installModes(o) {
   }
   function setTool(t) {
     currentTool = t;
-    if (t !== "pan") setControl("trace-tool", t);
-    if (session.mode === "annotate") setControl("trace-on", t !== "pan");
+    setControl("trace-tool", t);
+    if (session.mode === "annotate") setControl("trace-on", true);
     syncTool();
   }
   function syncTool() {
     const tool = byId("trace-tool")?.value ?? currentTool;
-    if (currentTool !== "pan" && toolButtons.has(tool)) currentTool = tool;
+    if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
-    editSec.hidden = currentTool !== "edit";
-    strokeGroup.classList.toggle("hw-off", currentTool === "edit" || currentTool === "pan");
+    editSec.hidden = currentTool !== "edit" || !shell.hook()?.trace?.selection?.();
+    strokeGroup.classList.toggle("hw-off", currentTool === "edit");
   }
   function syncAlign() {
     const open = byId("cmp-align-open");
@@ -3183,7 +3183,7 @@ async function installModes(o) {
     if (classes().includes(a.cls)) setControl("trace-cls", String(a.cls));
     else session.annotate.cls = classes()[0] ?? a.cls;
     setStroke(a.stroke);
-    setTool(currentTool);
+    setTool("edit");
     renderPalette();
     renderRef();
     if (a.blind) setBlind(true);
@@ -3209,7 +3209,7 @@ async function installModes(o) {
   }
   async function checkThickness() {
     const t = shell.hook()?.trace;
-    const drawing = currentTool !== "pan" && currentTool !== "edit" && !t?.info?.().drawing;
+    const drawing = currentTool !== "edit" && !t?.info?.().drawing;
     const now = drawing && t?.thickness ? await t.thickness(planeInfo()?.axis ?? "z").catch(() => null) : null;
     if (session.mode !== "annotate" || !now || !now.coarse || now.planes <= coarseOk) {
       coarseBox.hidden = true;
@@ -3692,6 +3692,10 @@ async function installModes(o) {
       used = true;
       if (e.key === "Escape" && closePop(true)) {
       } else if (draft && t?.draftPress?.(e.key)) {
+      } else if (e.key === "Escape" && draft && currentTool !== "edit") {
+        setTool("edit");
+      } else if (e.key === "Escape" && draft && t?.selection?.()) {
+        t.select?.(null);
       } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.(handHeld = true);
       else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();

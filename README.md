@@ -38,8 +38,8 @@ is archived in [`pilot/`](pilot/README.md).
   2-D panel to outline a region, which is filled into a painted segmentation layer, with undo / redo. *Export labels* writes
   label-schema JSON ([`docs/labels/SCHEMA.md`](docs/labels/SCHEMA.md)) and *Load labels* reads it back; shared links redraw
   the outlines within limits. Neuroglancer's own voxel editing is not used.
-- **Editing shapes** (issue #147). The "edit shapes" tool selects a shape on its own plane. You can drag a vertex, press
-  on an edge to add one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
+- **Editing shapes** (issue #147). The Select tool selects a shape on its own plane. You can drag a vertex, press
+  on an edge to add one, and double-click a vertex (or choose it and press Delete) to remove it. Hold Shift and drag inside it to move it.
   Deleting the whole shape takes Shift+Delete or the Delete shape button. Buttons simplify the shape (Douglas-Peucker; the
   tolerance is in the shape's own label-voxel grid, not in micrometres, so on anisotropic x-z / y-z planes it is not
   physically uniform), turn it into an open line or back, and delete it. The

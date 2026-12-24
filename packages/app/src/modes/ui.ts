@@ -111,6 +111,9 @@ interface TraceLike {
   /** Space is held: a drag moves the image */
   hand?(on: boolean): void;
   draftPress?(key: string): boolean;
+  /** the shape that Select works on */
+  selection?(): { id: string } | null;
+  select?(id: string | null): unknown;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike;
@@ -513,8 +516,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     rail.append(g);
     return g;
   };
+  const selectGroup = toolGroup('Select');
   const drawGroup = toolGroup('Draw');
-  const editGroup = toolGroup('Edit');
   const lookGroup = toolGroup('Look');
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
@@ -524,7 +527,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     );
     b.setAttribute('aria-keyshortcuts', key.toUpperCase());
     toolButtons.set(id, b);
-    (id === 'edit' ? editGroup : id === 'pan' ? lookGroup : drawGroup).append(b);
+    (id === 'edit' ? selectGroup : drawGroup).append(b);
   }
   const keyList = h(
     'dialog',
@@ -617,7 +620,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   document.addEventListener('pointerdown', pressed, true);
   window.addEventListener('resize', () => placePop());
-  let currentTool = 'freehand';
+  let currentTool = 'edit'; // Select
 
   const backToReview = h(
     'button',
@@ -1261,17 +1264,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   function setTool(t: string) {
     currentTool = t;
-    if (t !== 'pan') setControl('trace-tool', t);
-    if (session.mode === 'annotate') setControl('trace-on', t !== 'pan');
+    setControl('trace-tool', t);
+    if (session.mode === 'annotate') setControl('trace-on', true);
     syncTool();
   }
   /** the rail and the Edit block follow the tracing tool, whoever set it (the rail, a restored link, the shell) */
   function syncTool() {
     const tool = byId<HTMLSelectElement>('trace-tool')?.value ?? currentTool;
-    if (currentTool !== 'pan' && toolButtons.has(tool)) currentTool = tool;
+    if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
-    editSec.hidden = currentTool !== 'edit';
-    strokeGroup.classList.toggle('hw-off', currentTool === 'edit' || currentTool === 'pan');
+    editSec.hidden = currentTool !== 'edit' || !shell.hook()?.trace?.selection?.();
+    strokeGroup.classList.toggle('hw-off', currentTool === 'edit');
   }
   /** Align works on images side by side (demo/open-data.js); its place in the bar is always the same */
   function syncAlign() {
@@ -1360,7 +1363,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
     else session.annotate.cls = classes()[0] ?? a.cls;
     setStroke(a.stroke);
-    setTool(currentTool);
+    setTool('edit'); // Annotate never opens with a drawing tool on
     renderPalette();
     renderRef();
     if (a.blind) setBlind(true);
@@ -1391,7 +1394,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   async function checkThickness() {
     const t = shell.hook()?.trace;
-    const drawing = currentTool !== 'pan' && currentTool !== 'edit' && !t?.info?.().drawing;
+    const drawing = currentTool !== 'edit' && !t?.info?.().drawing;
     const now = drawing && t?.thickness ? await t.thickness(planeInfo()?.axis ?? 'z').catch(() => null) : null;
     if (session.mode !== 'annotate' || !now || !now.coarse || now.planes <= coarseOk) {
       coarseBox.hidden = true;
@@ -1919,6 +1922,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         // what is open over the image closes first; the shape that is being drawn stays
       } else if (draft && t?.draftPress?.(e.key)) {
         // the shape that is being drawn has Enter, Backspace and Esc, also after a click in the panel
+      } else if (e.key === 'Escape' && draft && currentTool !== 'edit') {
+        setTool('edit');
+      } else if (e.key === 'Escape' && draft && t?.selection?.()) {
+        t.select?.(null);
       } else if (k === ' ' && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.((handHeld = true)); // Neuroglancer would change its panels, and a button in focus would be pressed
       else if (e.key === '?' || (k === 'h' && !e.shiftKey)) showKeys();
