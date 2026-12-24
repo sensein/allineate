@@ -84,7 +84,7 @@ def _mentions_a_token(job):
 
 def test_workflows_are_found():
     names = {p.name for p in WORKFLOWS}
-    assert {"ci.yml", "live-check.yml", "pr-preview.yml"} <= names, names
+    assert {"ci.yml", "live-check.yml", "pr-preview.yml", "upstream.yml"} <= names, names
 
 
 def test_every_checkout_drops_the_token():
@@ -97,13 +97,15 @@ def test_every_checkout_drops_the_token():
     assert not kept, f"actions/checkout keeps the job token in .git/config (set persist-credentials: false): {kept}"
 
 
-def test_default_permissions_are_read_only_and_no_job_writes_contents():
+def test_default_permissions_are_read_only_and_only_the_pin_proposal_writes_contents():
     for path in WORKFLOWS:
         wf = _load(path)
         assert wf["permissions"] == {"contents": "read"}, f"{path.name}: default permissions must be contents: read"
         assert "pull_request_target" not in _on(wf), f"{path.name} runs on pull_request_target"
         for job_id, job in wf["jobs"].items():
             perms = _permissions(wf, job)
+            if (path.name, job_id) == ("upstream.yml", "propose"):
+                continue   # proposes the new Neuroglancer pin; checks out nothing (tests/test_upstream.py, issue #311)
             assert perms.get("contents", "read") == "read" and "*" not in perms, f"{path.name}:{job_id} asks for {perms}"
 
 
@@ -231,6 +233,9 @@ def test_nothing_pushes_gh_pages_any_more():
     assert not (ROOT / "scripts/deploy_pages.sh").exists(), "deploy_pages.sh is retired: the site deploys through Actions only"
     for path in WORKFLOWS:
         text = path.read_text()
+        if path.name == "upstream.yml":   # its one job that may write proposes a pin on a branch of its own (tests/test_upstream.py)
+            assert text.count("contents: write") == 1
+            text = text.replace("contents: write", "")
         for word in ("gh-pages", "deploy_pages.sh", "contents: write", "x-access-token", "git push"):
             assert word not in text, f"{path.name} still mentions {word!r}"
 
