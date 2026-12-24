@@ -95,11 +95,20 @@ export const keepReview = (sha256: string, merge: (now: KeptReview | undefined) 
   });
 export const dropReview = (sha256: string): Promise<unknown> =>
   run('readwrite', [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
+/** nothing is lost with it: its answers are in a file, or there are none. A half answer and a comment count, too. */
+export function mayGo(r: Pick<KeptReview, 'saved' | 'done' | 'answers'>): boolean {
+  if (r.saved || r.done) return r.saved;
+  try {
+    return !(JSON.parse(r.answers) as { answers?: unknown[] }).answers?.length;
+  } catch {
+    return true; // nothing that could be read again
+  }
+}
 /** Old reviews go when there are many, but never one with answers that were not saved to a file. */
 export async function tidyReviews(): Promise<void> {
   const all = await keptReviews();
   for (const r of all.slice(KEEP))
-    if (r.saved || !r.done) {
+    if (mayGo(r)) {
       all.splice(all.indexOf(r), 1);
       const last = !all.some((q) => setOf(q) === setOf(r));
       await run('readwrite', [REVIEWS, SETS], (t) => {
