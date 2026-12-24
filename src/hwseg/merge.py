@@ -713,8 +713,8 @@ def objects_from_document(doc: LabelDocument, task: str, author: str, *, set_nam
             continue
         g = a.geometry
         if a.type == "polygon":
-            if a.label_set is not None and a.instance is not None:
-                continue
+            if a.properties.get("fill") is False or (a.label_set is not None and a.instance is not None):
+                continue                                          # an outline that is not filled has no area
             m, region = annotation_mask(a, doc.volume)
             if m is None or not m.any():
                 continue

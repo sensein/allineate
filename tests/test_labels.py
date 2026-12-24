@@ -492,6 +492,15 @@ def test_a_polygon_with_a_hole_and_a_second_piece():
     assert np.array_equal(targets[weights > 0], want[weights > 0]) and np.array_equal(weights > 0, want > 0)
 
 
+def test_an_outline_that_is_not_filled_marks_nothing():
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    a = doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE}, properties={"fill": False})
+    assert doc.rasterize_annotation(a, "tissue") == 0 and not doc.class_and_prov("tissue")[0].any()
+    doc.annotations[a].properties["fill"] = True
+    assert doc.rasterize_annotation(a, "tissue") == 100
+
+
 @pytest.mark.parametrize("rings", [[], "x", [[[0, 0], [1, 1]]], [[[0, 0], [1, 1], [2]]], None])
 def test_rings_that_are_not_rings_are_refused(rings):
     with pytest.raises(L.SchemaError, match="rings_um"):
