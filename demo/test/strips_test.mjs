@@ -8,8 +8,7 @@ const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', H
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 const BASE = `http://127.0.0.1:${PORT}/`, table = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'joins.json'), 'utf8')).slabs;
-const gpuArgs = HW ? ['--ignore-gpu-blocklist', '--use-angle=vulkan']
-  : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];
+const gpuArgs = ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];   // software WebGPU, for the model
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -22,11 +21,11 @@ const text = async (p, id, re, wait = 90000) => { await p.waitForFunction(([i, s
 const setEven = (p, on) => p.evaluate((v) => { const e = document.getElementById('even'); e.checked = v; e.dispatchEvent(new Event('change')); }, on);
 const settled = (p, on) => p.waitForFunction((v) => window.__shell.hook().core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).every((u) => u.endsWith('~j') === v), on, { timeout: 30000 });
 const strips = async (p, re) => { await p.waitForFunction((s) => { const d = [...document.querySelectorAll('#info dt')].find((q) => q.textContent === 'Strips'); return d && new RegExp(s).test(d.nextElementSibling.textContent); }, re, { timeout: 60000 }).catch(() => {}); return p.evaluate(() => [...document.querySelectorAll('#info dt')].find((q) => q.textContent === 'Strips').nextElementSibling.textContent); };
-/** for each strip with a place: the share of voxels with data in the middle rows of its place on screen, as Neuroglancer gets them (level 5, planes at half the depth) */
+/** for each strip with a place: the share of voxels with data in the middle rows of its place on screen, as Neuroglancer gets them (level 5, at the plane on screen) */
 const drawn = (p, slab, stain) => p.evaluate(async ([entry, st]) => {
   const w = document.getElementById('ng').contentWindow, u = window.__shell.hook().core.layerSourceUrls().find((q) => /\/slab\//.test(q)).replace('precomputed://', ''), info = await (await w.fetch(u + '/info')).json();
   const s = info.scales.find((q) => q.key === '5'), [nx, ny, nz] = s.size, [cx, cy, cz] = s.chunk_sizes[0], um = s.resolution[1] / 1000, own = entry.stains[st], K = entry.knots;
-  const z0 = Math.floor(nz / 2 / cz) * cz, x0 = Math.floor(nx / 2 / cx) * cx, out = {};
+  const h = window.__shell.hook(), plane = Math.min(nz - 1, h.core.position()[h.core.dimensionNames().indexOf('z')] / 32), z0 = Math.floor(plane / cz) * cz, x0 = Math.floor(nx / 2 / cx) * cx, out = {};
   for (const [n, , y, , h] of own.strips) {
     const mid = y + 1024 * (h || own.h), k = K.reduce((a, b) => (Math.abs(b[0] + b[2] - mid) < Math.abs(a[0] + a[2] - mid) ? b : a)), row = Math.floor((mid - k[2]) / um);   // the page's y: the true one less the shift there
     if (row >= ny) { out[n] = 'below the grid'; continue; }
@@ -62,11 +61,12 @@ let r = await load(file); check('it loads with the switch off, and the page says
 await setEven(p, true); await settled(p, true); r = await load(file); check('... and with it on, without that note', r.outlines === 1 && r.said === '', JSON.stringify(r));
 
 // a model run on the slab with corrected places, in strip 5, which only they show
-const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 12; return [...v.position.value]; }, table[NN]);
+const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 40; return [...v.position.value]; }, table[NN]);
 await p.setViewportSize({ width: 821, height: 220 }); await p.click('#hw-modeswitch button[data-mode="workbench"]'); await p.waitForTimeout(3000);
 await p.evaluate(() => {
   const set = (id, v) => { const e = document.getElementById(id); if (typeof v === 'boolean') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change')); }; set('showexp', true); set('model', 'hier_regions');
-  window.__since = Date.now(); document.getElementById('run').click(); });
+ });
+await p.waitForFunction(() => !document.getElementById('run').disabled, null, { timeout: 60000 }).catch(() => {}); await p.evaluate(() => { window.__since = Date.now(); document.getElementById('run').click(); });
 let ran = {}; for (let i = 0; i < 300 && !ran.msg; i++) {
   await p.waitForTimeout(1000); ran = await p.evaluate(() => { const h = window.__shell.hook(), c = (h.last && h.last.counts) || []; return { msg: (h.events || []).filter((e) => e.t >= window.__since && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), tissue: c.slice(1).reduce((a, b) => a + b, 0), places: h.resultPlaces() }; }); }
 check('a model reads the strips on screen: tissue found in strip 5, and the result knows its places', /hierarchical regions/.test(ran.msg) && ran.tissue > 0 && ran.places.length === 1 && /^corrected /.test(ran.places[0]), JSON.stringify([ran, VIEW]));
@@ -77,6 +77,10 @@ p = await open({ sub: 'MITU01', stain: 'NN', sample: '88', even: true }); d = aw
 check('88 NN: every strip is drawn', Object.keys(d).length > 8 && Object.values(d).every((v) => v > 0.5), JSON.stringify(d)); await p.waitForTimeout(8000); await p.screenshot({ path: path.join(SHOTS, 'strips_88_on.png') });
 const both = await p.evaluate(async () => { const c = await window.__shell.openSample({ sub: 'MITU01', sample: '88', stain: 'NN', session: '20211112h12m13s25', channels: ['YO'] }), slabs = () => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('~')[0].split('+').length) : []; }; for (let i = 0; i < 300 && slabs().length < 2; i++) await new Promise((q) => setTimeout(q, 200)); return { slabs: slabs(), c: !!c }; });
 check('... also of a stain added to it', both.slabs.length === 2 && both.slabs.every((n) => n === both.slabs[0]), JSON.stringify(both)); await p.close();
+
+// 112 YO: the file of strip 1 says 1 um, and strip 7 is stated 224 mm from the others in depth; the slab opens on the tissue
+p = await open({ sub: 'MITU01', stain: 'YO', sample: '112', even: true }); d = await drawn(p, 'MITU01/20210911h19m39s42/112', 'YO');
+check('112 YO opens on a plane where every strip is drawn', Object.keys(d).length === 10 && Object.values(d).every((v) => v > 0.5), JSON.stringify(d)); await p.close();
 
 // stains that the archive states apart: said with the stated places, not with corrected ones
 p = await open({ sub: 'MITU01', stain: 'NN', sample: '69', session: '20211214h18m26s20', even: true });
