@@ -135,7 +135,7 @@ await until(B.page, (id) => !window.__shell.hook().trace.regions().some((r) => r
 st = await T(B.page);
 const v2 = [await at(B.page, P2.centre), await at(B.page, P3.centre)];
 check('B: a loaded shape can be deleted (regions list), its voxels go; the third stays', del === 'ok' && st.regions.length === 2 && v2.join() === '0,5', `${del} | ${st.regions.length} | ${v2.join()}`);
-const metaB = await B.page.$eval(`#regions-list li[data-id="${S1.id}"] .region-meta`, (m) => m.textContent).catch(() => '');
+const metaB = await B.page.$eval(`#regions-list li[data-id="${S1.id}"] .region-more`, (m) => m.textContent).catch(() => '');
 check('B: the regions list says who edited it', /author-a/.test(metaB) && /edited by editor-b/.test(metaB), metaB);
 const countsB = await B.page.evaluate(() => window.__shell.hook().trace.counts('regions'));
 const saveB = await save(B, 'edited.allineate.zip');

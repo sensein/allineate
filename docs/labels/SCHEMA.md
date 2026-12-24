@@ -151,9 +151,9 @@ its class color. Polygons of
 | `properties.edited` | when, ISO 8601 date-time |
 
 Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change), and its voxels are
-painted with that record. Annotations nobody edited are written unchanged. The two properties are optional and take no
-version: like `properties.color` they sit in the free-form `properties`, which every 1.x reader keeps and writes back, and
-the schema version stays 1.2.0, so 1.3.0 stays free for the merge conventions of #63.
+painted with that record. Annotations nobody edited are written unchanged. The two properties are optional and need no
+schema version of their own: like `properties.color` they sit in the free-form `properties`, which every 1.x reader keeps
+and writes back, so a document of any 1.x version may carry them.
 
 To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
 filled shape of the set again from its outline (the default fill, as a shared link does), and paints them in the order they
