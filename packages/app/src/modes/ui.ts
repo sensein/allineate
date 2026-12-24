@@ -17,6 +17,7 @@ import {
   type Layout,
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
+import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
 import {
@@ -182,6 +183,10 @@ export interface ModesApi {
    * its dataset (null: of none), closed beside a view or open (`list`). `keep`: the link says how the list stands.
    */
   follow(dataset: string | null, how?: { list?: boolean; keep?: boolean }): void;
+  /** the dataset whose list Explore shows, when that is not the built-in one: nothing of another dataset opens beside it then */
+  readonly listOf: { dataset: string; /** no other filter is set */ all: boolean } | null;
+  /** its first image opens beside the list; false when there is none, or it did not open */
+  openFirst(): Promise<boolean>;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
@@ -2104,6 +2109,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (!keep) explore.follow(dataset);
       explore.show(list ? 'browse' : 'view');
     },
+    get listOf() {
+      const { dataset, ...rest } = session.explore.filter;
+      if (session.mode !== 'explore' || !dataset || dataset === BUILT_IN.id) return null;
+      return { dataset, all: !Object.values(rest).some(Boolean) };
+    },
+    openFirst: explore.openFirst,
     showPythonPane,
     linkState: () => encodeModes(session),
     get session() {
