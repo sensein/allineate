@@ -135,7 +135,8 @@ export function installColor(o) {
   }
   function tick() {
     look(); findDark(); render();
-    dark.hidden = !noted; const name = noted && colorSetName(noted.im, noted.set); const bright = !!noted?.bright;
+    dark.hidden = !noted; dark.style.top = view?.h.views?.on ? '62px' : '';                                  // side by side: below the names of the views
+    const name = noted && colorSetName(noted.im, noted.set); const bright = !!noted?.bright;
     text.textContent = `${name ? `The ${name} image` : 'This image'} is ${bright ? 'brightened' : 'dark'}.`; brighten.textContent = bright ? 'Show as stored' : 'Brighten it'; away.title = bright ? 'Close' : 'Leave it as it is'; away.setAttribute('aria-label', away.title);
   }
   o.root.addEventListener('pointerdown', () => { dragging = true; });
