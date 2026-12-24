@@ -8,7 +8,7 @@
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
-import { RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
+import { replyText, RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: Request;
@@ -67,7 +67,17 @@ const env: RouterEnv = {
 };
 const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
 
-const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
+/** why a request was refused, also in a header: a reader that never asks for the body can still tell the reasons apart */
+const reason = (r: VolumeReply): Record<string, string> =>
+  r.status < 400
+    ? {}
+    : {
+        'x-reason': replyText(r)
+          .replace(/[^ -~]/g, '?')
+          .slice(0, 200),
+      };
+const toResponse = (r: VolumeReply) =>
+  new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...reason(r), ...RESPONSE_HEADERS } });
 
 sw.addEventListener('install', () => {
   void sw.skipWaiting();
