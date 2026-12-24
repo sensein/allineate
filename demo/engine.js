@@ -282,6 +282,8 @@ export class GPUEngine {
   // Run a tile; returns {name: Float32Array(Y*X)} for plane zc of every named output. The GPU work goes out in about `opts.steps`
   // steps of equal work, as for hier programs (planSteps, #163). opts.between: called between two steps, with the device idle;
   // when it throws, the steps that are left are never submitted. So a cancelled tile holds the worker for one step, not to its end.
+  // A wait costs a few ms, as much as a whole step on a fast GPU: as many steps go out together as fit in `opts.longest` ms, by the time
+  // that the ones before took.
   async run(prog, logI, dims, sp, zc, opts = {}) {
     const dev = this.device, [Z, Y, X] = dims, N = Z * Y * X, d = prog.d;
     if (d > 96) throw new Error("d>96 unsupported");
@@ -338,12 +340,15 @@ export class GPUEngine {
     const stage = dev.createBuffer({ size: 4 * span * names.length, usage: U.MAP_READ | U.COPY_DST });
     let all;
     try {
-      const parts = planSteps(ds, opts.steps ?? 16);
-      for (let k = 0; k < parts.length; k++) {
-        if (k && opts.between) { await dev.queue.onSubmittedWorkDone(); await opts.between(k, parts.length); }
-        const enc = dev.createCommandEncoder();
-        for (const [one, t0, t1] of parts[k]) encode(enc, one, t0, t1);
-        if (k === parts.length - 1) names.forEach((n, i) => enc.copyBufferToBuffer(bx, 4 * (prog.out[n] * N + zc * plane), stage, 4 * span * i, 4 * span));
+      const parts = planSteps(ds, opts.steps ?? 16), last = parts.length - 1, longest = opts.longest ?? 250;
+      for (let k = 0, n = 1, since = 0; k <= last; k += n) {
+        if (k && opts.between) {
+          await dev.queue.onSubmittedWorkDone();
+          const each = (performance.now() - since) / n; await opts.between(k, parts.length); n = Math.max(1, Math.floor(longest / Math.max(each, 0.1)));
+        }
+        const enc = dev.createCommandEncoder(), to = Math.min(last, k + n - 1); since = performance.now();
+        for (const [one, t0, t1] of parts.slice(k, to + 1).flat()) encode(enc, one, t0, t1);
+        if (to === last) names.forEach((n, i) => enc.copyBufferToBuffer(bx, 4 * (prog.out[n] * N + zc * plane), stage, 4 * span * i, 4 * span));
         dev.queue.submit([enc.finish()]);
       }
       await stage.mapAsync(GPUMapMode.READ);

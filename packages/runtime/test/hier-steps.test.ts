@@ -262,12 +262,29 @@ describe('plain programs in steps: a tile was one step of up to a minute with so
     ]);
   });
 
+  it('on a fast device the steps after the first go out together: one wait, and the same work', async () => {
+    const vol = new Float32Array(5 * 90 * 130);
+    const go = async (opts: object) => {
+      const f = fakeDevice();
+      let waits = 0;
+      const between = () => void waits++;
+      await engine(f.dev).run(read('fable_blobs_v2'), vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { between, ...opts });
+      return { waits, submits: f.submits.length, work: runs(f.submits.flat()) };
+    };
+    const [fast, slow] = [await go({ longest: 1e6 }), await go({ longest: 0 })];
+    expect([fast.waits, fast.submits]).toEqual([1, 2]);
+    expect(slow.waits).toBe(slow.submits - 1);
+    expect(slow.submits).toBeGreaterThan(10);
+    expect(fast.work).toEqual(slow.work);
+  });
+
   it('a throw between two steps submits nothing more and frees the buffers of the tile', async () => {
     const f = fakeDevice();
     const asked: number[] = [];
     const eng = engine(f.dev);
     const before = f.bufs.length;
     const run = eng.run(read('fable_blobs_v2'), new Float32Array(5 * 90 * 130), [5, 90, 130], [2.5, 1.2, 1.2], 2, {
+      longest: 0,
       between: (k) => {
         asked.push(k);
         if (k === 3) throw new CancelledError('the view moved');
