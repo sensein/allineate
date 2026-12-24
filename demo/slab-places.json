@@ -1,7 +1,7 @@
 {
  "about": "Where the MRI lies in the space of each slab of MITU01: um in the MRI -> um as the files of a stain state them. Fitted by software, not checked by a person. off_mm: median distance of matching borders in the plane, found by software.",
  "made_by": "scripts/slab_places.py",
- "date": "2026-12-23",
+ "date": "2026-12-24",
  "source": "docs/models/runs/stack/slabs.json",
  "strip_places": "as stated in the files",
  "license": "CC-BY-4.0",
