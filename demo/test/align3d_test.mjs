@@ -6,6 +6,7 @@
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -49,7 +50,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 async function fresh(at, more = {}) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, ...more }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `align3d_${name}.png`) }), said = (p) => p.textContent('#od-say');
 async function pick(p, ...names) {
-  await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+  await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent('#od-open'); await p.click('#od-open'); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
 }
 /** the first image is there and on screen; what the page says about the images */
