@@ -10,6 +10,7 @@ import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { 
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { readProject } from '../project.js';
+import { freehand } from './controls.mjs';
 const PORT = +(process.env.PORT || 8451), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -71,7 +72,7 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 /** a new browser profile on the made-up archive; `at`: the address it opens */
 async function fresh(at, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); const p = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
   p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); return p;
 }
 const up = (p, name) => p.waitForFunction((n) => { const s = window.__shell, c = s && s.current, h = c && s.hook(); return c && c.image && (!n || c.image.name.includes(n)) && h && h.ready && h.trace && h.volumes; }, name, { timeout: 120000 });
@@ -93,7 +94,7 @@ const axes = (p) => p.evaluate(() => window.__shell.hook().core.displayDimension
 async function middle(p) { const f = p.frames().find((q) => /\/ng\/index/.test(q.url())), r = await f.evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox(); return [o.x + r[0], o.y + r[1]]; }
 /** a freehand region drawn with the mouse: true when it adds one shape on plane `z` */
 async function drag(p, z) {
-  const n = () => p.evaluate(() => window.__shell.hook().trace.shapes()), was = (await n()).length, [x, y] = await middle(p); await p.mouse.move(x - 40, y - 40); await p.mouse.down(); for (const [a, b] of [[40, -40], [40, 40], [-40, 40], [-40, -36]]) await p.mouse.move(x + a, y + b, { steps: 6 }); await p.mouse.up(); await sleep(1500);
+  const n = () => p.evaluate(() => window.__shell.hook().trace.shapes()), was = (await n()).length, [x, y] = await middle(p); await freehand(p); await p.mouse.move(x - 40, y - 40); await p.mouse.down(); for (const [a, b] of [[40, -40], [40, 40], [-40, 40], [-40, -36]]) await p.mouse.move(x + a, y + b, { steps: 6 }); await p.mouse.up(); await sleep(1500);
   const s = await n(); return s.length === was + 1 && s[s.length - 1].index === z && s[s.length - 1].axis === 'z';
 }
 const say = (p) => p.textContent('#od-say');
@@ -166,7 +167,16 @@ const odd = async (name, change, want = /does not fit the image it names/) => {
   const t = (await p.textContent('#imagenote span')) || '', at = await p.evaluate(() => window.__shell.current.image.files[0].dandi.dandiset); check(name, (want ? want.test(t) && await p.isVisible('#imagenote') : !t) && !(await p.isVisible('#openwait')) && !(await p.isVisible('#openfail')), t); check('   its colors, no loading message', ...(await color(p, [300, 200, 1], section(1)(300, 200)))); if (/slab/.test(name)) await p.screenshot({ path: path.join(SHOTS, 'open_data_odd_link.png') }); await p.context().close(); return at;
 };
 const image = (s) => s.ng.layers.find((l) => l.type === 'image'), url = (s, f) => { const l = image(s); if (typeof l.source === 'string') l.source = f(l.source); else l.source.url = f(l.source.url); };
-await odd('a link with a slab in place of the image', (s) => { image(s).source = `precomputed://${URL0.replace('index.html', '')}virtual/slab/1a3b8260-6b9a-4c4a-ae60-c59cf8ab9156`; }); await odd('a link with another pixel size in the address', (s) => url(s, (t) => t.replace(/(f[0-9a-f]{64}\.)[^/]*/, '$17_7_7'))); await odd('a link that names another section', (s) => { s.ui.image.planes[1].section = 's77'; }, /another section or contrast than the file name/);
+await odd('a link with a slab in place of the image', (s) => { image(s).source = `precomputed://${URL0.replace('index.html', '')}virtual/slab/1a3b8260-6b9a-4c4a-ae60-c59cf8ab9156`; }); await odd('a link with another pixel size in the address', (s) => url(s, (t) => t.replace(/(f[0-9a-f]{64}\.)[^/]*/, '$17_7_7'))); await odd('a link that names another section', (s) => { s.ui.image.planes[1].section = 's77'; }, /says "section s77, Nissl" for the file sub-A_sample-s2_stain-Nissl_BF.tif/);
 check('a dandiset that does not hold the files is left out, and so is a name', (await odd('a link with a false dandiset and name', (s) => { s.ui.image.name = 'another brain'; image(s).name = 'another brain'; for (const f of s.ui.image.files) f.dandiset = '000999'; }, null)) === '');
+// ---- a dandiset with a list of the site (demo/collections): its sections in order, named as the list says; the other images on request
+{ const G = await fresh(URL0 + '?app=explore'), D1 = '000001', one = (n, facts) => ({ id: id(n), path: files.find((f) => f.asset_id === id(n)).path, props: { subject: 'A' }, facts, open: { assets: [{ asset: id(n) }] } });
+  const list = { 'index.json': { v: 1, datasets: [{ id: D1, name: 'Made up', entries: 'a.json', license: 'CC-BY-4.0', citation: 'Nobody.' }] }, 'a.json': { v: 1, dataset: D1, version: '0.1.2', entries: [one(1, { section: 'c2s1', contrast: 'DF', position: 700, from: 'assumed' }), one(2, { section: 'c1s2', contrast: 'BF', position: -300, from: 'assumed' }), one(3, { section: 'c1s9', contrast: 'Nissl' })] } };
+  await G.context().route('**/collections/**', (r) => { const j = list[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
+  await G.goto(`${URL0}?data=${D1}`); await G.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); const rows = () => G.$$eval('#od-rows small', (l) => l.map((e) => e.textContent.split(' · ').slice(0, 3).join(' · ')));
+  check('the list of the site: its images in the order of the cut, with its names', (await rows()).slice(0, 2).join(' | ') === 'section c1s2 · BF · at -300 µm (assumed) | section c2s1 · DF · at 700 µm (assumed)' && (await rows()).length === 3 && /section c1s9 · Nissl/.test((await rows())[2]), (await rows()).join(' | '));
+  check('it says how many images it leaves out', (await G.textContent('#od-others')) === 'Show the 3 other images too' && await G.isVisible('#od-others'), await G.textContent('#od-others')); await G.click('#od-others'); check('and shows them on request', (await rows()).length === 6 && !(await G.isVisible('#od-others')));
+  await pickRow(G, 'sample-s1_'); await pickRow(G, 'sample-s2_'); await G.click('#od-open'); await G.waitForSelector('#od-ok', { timeout: 30000 }); await G.click('#od-ok'); await up(G, 's2_'); check('the opened stack has them too', /section c1s2, BF, -0\.3 mm \(assumed\)/.test(await G.textContent('#plane-text')), await G.textContent('#plane-text'));
+  await G.goto(`${URL0}?data=${D1}/${files[0].path}`); await up(G, 's1_'); check('and so has one image opened by its address', await G.evaluate(() => { const [q] = window.__shell.current.image.planes; return q.section === 'c2s1' && q.contrast === 'DF'; })); await G.context().close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

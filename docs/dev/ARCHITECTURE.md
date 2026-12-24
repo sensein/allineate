@@ -407,8 +407,9 @@ view needs, and reads on when a view comes back. What Neuroglancer gives up itse
 worker (`hw-cancel`) and is not read either.
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
-answers meanwhile; a chunk that waits for a worker holds no place in the line to the archive. Without workers the page unpacks
-them itself. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
+answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
+wants any more leaves. While 16 wait, no more of that level or a finer one are read. Without workers the page unpacks them itself;
+it also does so once a worker fails, or has work and says nothing for 20 seconds. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
 (`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
 the image on screen has all it shows, but not longer than a minute.
 
@@ -424,7 +425,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after

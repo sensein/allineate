@@ -6,18 +6,21 @@ export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 // The archive answers over HTTP/1.1, so a browser has six connections to it, whatever is asked at once. All strips wait in this one
 // line: the coarsest level goes first (it covers the most of the view with the fewest bytes), then who came first. A read that nobody
 // waits for any more leaves the line at once.
-export class Line { constructor(n) { this.n = n; this.q = []; this.run = 0; }
+export class Line { constructor(n, wait = () => false) { this.n = n; this.wait = wait; this.q = []; this.run = 0; }   // wait(level): no read of this level now
   async go(level, fn, signal) {
-    if (this.run < this.n) this.run++;
-    else await new Promise((start, reject) => {
+    await new Promise((start, reject) => {
+      if (signal && signal.aborted) return reject(abortError(signal));
       const me = { level, start: () => { signal && signal.removeEventListener('abort', leave); start(); } };
       const leave = () => { this.q.splice(this.q.indexOf(me), 1); reject(abortError(signal)); };
-      if (signal) { if (signal.aborted) return reject(abortError(signal)); signal.addEventListener('abort', leave, { once: true }); }
-      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me);
+      if (signal) signal.addEventListener('abort', leave, { once: true });
+      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me); this.next();
     });
-    try { return await fn(); } finally { const next = this.q.shift(); if (next) next.start(); else this.run--; }   // the place goes on to the next one
-  } }
-export const LINE = new Line(8);
+    try { return await fn(); } finally { this.run--; this.next(); }
+  }
+  next() { while (this.run < this.n && this.q.length && !this.wait(this.q[0].level)) { this.run++; this.q.shift().start(); } }
+}
+export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
+UNPACK.onroom = () => LINE.next();
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
@@ -160,10 +163,11 @@ export class Zarr {
           const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
           return buf;
         }, signal);
-        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n); }   // the place in the line is free for the next read meanwhile
+        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
     this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;

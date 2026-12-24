@@ -20,6 +20,22 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
@@ -382,6 +398,73 @@ function bidsProperties(path) {
 }
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
+// packages/app/src/compare/together.ts
+var oneBody = (a, b) => a.subject && b.subject ? a.subject === b.subject : a.folder === b.folder || !a.subject && !b.subject && a.from === "stated" && b.from === "stated";
+function sectionsOf(images) {
+  const out = [];
+  const at = /* @__PURE__ */ new Map();
+  images.forEach((im, i) => {
+    const alike = im.section === void 0 ? void 0 : at.get(im.section);
+    const known = alike?.find((g2) => g2.images.some((k) => oneBody(images[k], im)));
+    if (known) return void known.images.push(i);
+    const g = { section: im.section ?? null, images: [i] };
+    out.push(g);
+    if (im.section !== void 0) at.set(im.section, [...alike ?? [], g]);
+  });
+  return out;
+}
+var sameSection = (images, i) => sectionsOf(images).find((g) => g.images.includes(i))?.images ?? [];
+function nextStain(images, i, by = 1) {
+  const all = sameSection(images, i);
+  return all[(all.indexOf(i) + by + all.length) % all.length] ?? i;
+}
+function stainsAhead(images, i) {
+  const all = sameSection(images, i);
+  const k = all.indexOf(i);
+  const out = [];
+  for (let d = 1; d < all.length; d++) {
+    const n = all[(k + (d % 2 ? (d + 1) / 2 : all.length - d / 2)) % all.length];
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+var number = (s) => {
+  const m = /^\D*(\d+)\D*$/.exec(s);
+  return m ? Number(m[1]) : null;
+};
+function relation(images, a, b) {
+  if (a === b) return "same";
+  const [v, w] = [images[a], images[b]];
+  if (v?.subject && w?.subject && v.subject !== w.subject) return "subject";
+  const [p, q] = [v?.section, w?.section];
+  if (!v || !w || p === void 0 || q === void 0) return "unknown";
+  if (p === q) return sameSection(images, a).includes(b) ? "same" : "unknown";
+  if (!oneBody(v, w)) return "unknown";
+  const [m, n] = [number(p), number(q)];
+  if (m !== null && n !== null && m !== n) return Math.abs(m - n) === 1 ? "next" : "other";
+  const order = sectionsOf(images.filter((im) => oneBody(im, v))).map((g) => g.section).filter((s) => s !== null);
+  return Math.abs(order.indexOf(p) - order.indexOf(q)) === 1 ? "next" : "other";
+}
+var RELATION_TEXT = {
+  same: "same section",
+  next: "neighboring section",
+  other: "another section",
+  subject: "another subject",
+  unknown: "not known if same section"
+};
+function pickViews(images, now, n) {
+  const out = now.filter((i) => i >= 0 && i < images.length).slice(0, n);
+  if (!out.length && images.length) out.push(0);
+  const more = [...stainsAhead(images, out[0] ?? 0), ...images.map((_, i) => (i + (out[0] ?? 0)) % images.length)];
+  for (const i of more) if (out.length < n && !out.includes(i)) out.push(i);
+  return out;
+}
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
 // packages/app/src/side-files.ts
 var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 
@@ -531,73 +614,6 @@ function roughFit(a, b) {
     y: sin * mx + cos * my + f.dy + (q.y - b.h / 2) * b.um,
     overlap: f.o
   };
-}
-
-// packages/app/src/compare/together.ts
-var oneBody = (a, b) => a.subject && b.subject ? a.subject === b.subject : a.folder === b.folder || !a.subject && !b.subject && a.from === "stated" && b.from === "stated";
-function sectionsOf(images) {
-  const out = [];
-  const at = /* @__PURE__ */ new Map();
-  images.forEach((im, i) => {
-    const alike = im.section === void 0 ? void 0 : at.get(im.section);
-    const known = alike?.find((g2) => g2.images.some((k) => oneBody(images[k], im)));
-    if (known) return void known.images.push(i);
-    const g = { section: im.section ?? null, images: [i] };
-    out.push(g);
-    if (im.section !== void 0) at.set(im.section, [...alike ?? [], g]);
-  });
-  return out;
-}
-var sameSection = (images, i) => sectionsOf(images).find((g) => g.images.includes(i))?.images ?? [];
-function nextStain(images, i, by = 1) {
-  const all = sameSection(images, i);
-  return all[(all.indexOf(i) + by + all.length) % all.length] ?? i;
-}
-function stainsAhead(images, i) {
-  const all = sameSection(images, i);
-  const k = all.indexOf(i);
-  const out = [];
-  for (let d = 1; d < all.length; d++) {
-    const n = all[(k + (d % 2 ? (d + 1) / 2 : all.length - d / 2)) % all.length];
-    if (!out.includes(n)) out.push(n);
-  }
-  return out;
-}
-var number = (s) => {
-  const m = /^\D*(\d+)\D*$/.exec(s);
-  return m ? Number(m[1]) : null;
-};
-function relation(images, a, b) {
-  if (a === b) return "same";
-  const [v, w] = [images[a], images[b]];
-  if (v?.subject && w?.subject && v.subject !== w.subject) return "subject";
-  const [p, q] = [v?.section, w?.section];
-  if (!v || !w || p === void 0 || q === void 0) return "unknown";
-  if (p === q) return sameSection(images, a).includes(b) ? "same" : "unknown";
-  if (!oneBody(v, w)) return "unknown";
-  const [m, n] = [number(p), number(q)];
-  if (m !== null && n !== null && m !== n) return Math.abs(m - n) === 1 ? "next" : "other";
-  const order = sectionsOf(images.filter((im) => oneBody(im, v))).map((g) => g.section).filter((s) => s !== null);
-  return Math.abs(order.indexOf(p) - order.indexOf(q)) === 1 ? "next" : "other";
-}
-var RELATION_TEXT = {
-  same: "same section",
-  next: "neighboring section",
-  other: "another section",
-  subject: "another subject",
-  unknown: "not known if same section"
-};
-function pickViews(images, now, n) {
-  const out = now.filter((i) => i >= 0 && i < images.length).slice(0, n);
-  if (!out.length && images.length) out.push(0);
-  const more = [...stainsAhead(images, out[0] ?? 0), ...images.map((_, i) => (i + (out[0] ?? 0)) % images.length)];
-  for (const i of more) if (out.length < n && !out.includes(i)) out.push(i);
-  return out;
-}
-function tellApart(name, names) {
-  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
-  const all = names.map((n) => new Set(parts(n)));
-  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
 }
 
 // packages/app/src/compare/views.ts
