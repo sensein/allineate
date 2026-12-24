@@ -37,7 +37,8 @@ export class Zarr implements VolumeLike {
   lim: { run: number };
   levels: ZarrLevel[];
   top: number;
-  init(): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   /** the metadata are there but no chunk of the coarsest level is */
   held(): Promise<'all' | 'part' | 'none' | null>;
   /**
@@ -68,7 +69,9 @@ interface EvenValues {
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 /** The line all strips wait in for the archive: the coarsest level first, then who came first; an aborted read leaves it. */
 export class Line {
-  constructor(n: number);
+  /** `wait`: whether no read of this level may start now; call `next` when that changes */
+  constructor(n: number, wait?: (level: number) => boolean);
+  next(): void;
   /** reads under way */
   run: number;
   q: { level: number }[];
@@ -80,7 +83,8 @@ export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
   top: number;
-  init(): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];

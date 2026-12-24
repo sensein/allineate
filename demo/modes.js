@@ -1179,6 +1179,18 @@ async function listAll(glob, signal) {
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
+var THUMB_WAIT_MS = 6e4;
+var imageLoading = () => false;
+var waitsSince = 0;
+var look;
+function imageFirst() {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 var running = 0;
 var queue = [];
 var cardOf = /* @__PURE__ */ new Map();
@@ -1196,10 +1208,15 @@ function inSight(key) {
   return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
 }
 function pump() {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
+  }
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      if (!listShown || !queue.length) return void 0;
+      if (!listShown || !queue.length || imageFirst()) return void 0;
       return queue.splice(
         Math.max(
           0,
@@ -1231,7 +1248,7 @@ function thumbnail(slab, card) {
       ).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true);
       const L = src.levels[src.top];
       const [nz, ny, nx] = L.shape;
       if (ny * nx > 4e6) return null;
@@ -1288,6 +1305,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
+  imageLoading = d.loading;
   let samples = [];
   let shown = [];
   let opened = null;
@@ -3768,9 +3786,9 @@ function installStructures(o) {
     i.oninput = () => f(+i.value);
     return h("label", { className: "hw-slide", title: hint }, label, i);
   };
-  const look = { brightness: 0, contrast: 1 };
+  const look2 = { brightness: 0, contrast: 1 };
   const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
+    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
   };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
@@ -3780,8 +3798,8 @@ function installStructures(o) {
     "details",
     { id: "hw-set-look" },
     h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look.contrast = v, applyLook()))
+    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
+    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
   );
   const planeText = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
@@ -5512,6 +5530,12 @@ async function installModes(o) {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    loading: () => {
+      if (document.body.dataset.hwExploreOpening) return true;
+      if (!shell.current) return false;
+      const h2 = shell.hook();
+      return !h2?.ready || h2.core?.viewer.display?.isReady() === false;
+    },
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
