@@ -31,10 +31,13 @@ import {
   stringifyJsonText,
   canonicalJsonText,
   labelContentHash,
+  labelVersionHolds,
   member,
   setMember,
   sha256Hex,
+  toJsonNode,
   ANONYMIZED_MESSAGE,
+  REREAD_AUTHOR,
   SET_NAME_MAX,
   shownText,
   hasNames,
@@ -42,6 +45,7 @@ import {
   keptIdentifiers,
   summarizeLabels,
   withoutPageToken,
+  type JsonNode,
   type LabelDocJson,
   type ProjectInput,
   type ProjectLimits,
@@ -49,7 +53,7 @@ import {
 } from '../src/index.js';
 import { schemaErrors } from './jsonschema-lite.js';
 
-// Fixtures: tests/fixtures/project (scripts/make_project_fixtures.py writes all but ts-v1.allineate.zip and ts-anon-v1.allineate.zip,
+// Fixtures: tests/fixtures/project (scripts/make_project_fixtures.py writes all but the ts-*.allineate.zip files,
 // which this file writes with UPDATE_PROJECT_FIXTURES=1 and the Python tests read).
 const FIX = (f: string) => new URL(`../../../tests/fixtures/project/${f}`, import.meta.url);
 const readJson = <T>(f: string): T => JSON.parse(fs.readFileSync(FIX(f), 'utf8')) as T;
@@ -265,7 +269,7 @@ describe('project file: build', () => {
 });
 
 // tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json, #63,
-// in label schema 1.3.0; scripts/make_project_fixtures.py keeps its hashes those of the current label schema): two authors
+// in label schema 1.3.0; its versions hold as written, also under a later label schema, #261): two authors
 // whose records name a person, display names, a merger, a reviewer, two commits.
 const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
 const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
@@ -902,5 +906,116 @@ describe('project file: sources and sniffing', () => {
     expect(sniffProject(readBytes('project-0.1.json'))).toBe('project-json');
     expect(sniffProject(readBytes('python-v1.allineate.zip'))).toBe('zip');
     expect(sniffProject(new TextEncoder().encode('  {"schema": "other"}'))).toBe('unknown');
+  });
+});
+
+// tests/fixtures/labels (scripts/make_legacy_label_fixtures.py): legacy-1.0, 1.1 and 1.2 were written by the hwseg.labels of
+// older commits, and legacy-1.3 is legacy-1.0 read and written back by hwseg.labels 1.3.0, with the version that reading
+// recorded. tests/test_label_versions.py checks the same files, and reads ts-anon-legacy-v1.allineate.zip, which this file
+// writes with UPDATE_PROJECT_FIXTURES=1. Never regenerated for a schema bump (#261).
+const LEGACY = ['1.0', '1.1', '1.2', '1.3'];
+const legacyText = (v: string) => fs.readFileSync(new URL(`../../../tests/fixtures/labels/legacy-${v}.json`, import.meta.url), 'utf8');
+type Obj = Extract<JsonNode, { t: 'obj' }>;
+const at = (n: JsonNode | undefined, ...keys: (string | number)[]): JsonNode =>
+  keys.reduce<JsonNode>((x, k) => (typeof k === 'number' ? (x as Extract<JsonNode, { t: 'arr' }>).e[k]! : member(x, k)!), n!);
+const str = (v: string): JsonNode => ({ t: 'str', v });
+const strValue = (n: JsonNode | undefined): string | undefined => (n?.t === 'str' ? n.v : undefined);
+/** Edits of a label document tree that hwseg.labels must refuse or fail on too (tests/test_label_versions.py, EDITS). */
+const EDITS: Record<string, (t: JsonNode) => Promise<void> | void> = {
+  'a label voxel': async (t) => {
+    const rec = (at(t, 'label_sets', 'regions', 'labels', 'data') as Obj).e.find(([, r]) =>
+      inflateSync(Buffer.from(strValue(member(r, 'data'))!, 'base64')).includes(5),
+    )![1];
+    const raw = inflateSync(Buffer.from(strValue(member(rec, 'data'))!, 'base64'));
+    raw[raw.indexOf(5)] = 6; // cortex -> white matter, same provenance
+    setMember(rec, 'data', str(deflateSync(raw).toString('base64')));
+    setMember(rec, 'sha256', str(await sha256Hex(new Uint8Array(raw))));
+  },
+  "an annotation's geometry": (t) => setMember(at(t, 'annotations', 0, 'geometry'), 'position_um', toJsonNode([12, 27.5, 27.5])),
+  "an annotation's class": (t) => {
+    const box = (at(t, 'annotations') as Extract<JsonNode, { t: 'arr' }>).e.find((a) => strValue(member(a, 'type')) === 'box')!;
+    setMember(box, 'class', str('ignore'));
+  },
+  'a provenance record': (t) => setMember(at(t, 'provenance', 0), 'annotator', str('annotator-z')),
+  "an instance's class": (t) => setMember(at(t, 'label_sets', 'cells__a1', 'instances', '1'), 'class', str('background')),
+  'the class table (an entry removed)': (t) => void ((at(t, 'classes') as Obj).e = (at(t, 'classes') as Obj).e.filter(([k]) => k !== '12')),
+  'the class table (a class renamed)': (t) => setMember(at(t, 'classes'), '5', str('grey_matter')),
+  'the schema version': (t) => setMember(t, 'schema_version', str(strValue(member(t, 'schema_version')) === '1.1.0' ? '1.2.0' : '1.1.0')),
+  'the recorded hash': (t) => setMember(at(t, 'version'), 'content_hash', str('0'.repeat(64))),
+  'the history': (t) => setMember(at(t, 'history', 0), 'content_hash', str('0'.repeat(64))),
+};
+
+describe('label versions across label schema versions (#261)', () => {
+  it('a document is checked against its version as written, with its own schema version, as hwseg.labels verify_stored does', async () => {
+    for (const v of LEGACY) {
+      const text = legacyText(v);
+      const d = JSON.parse(text) as LabelDocJson;
+      expect(d.schema_version).toBe(`${v}.0`);
+      expect(await labelContentHash(parseJsonText(text))).toBe(d.version!.content_hash);
+      expect(await labelVersionHolds(parseJsonText(text))).toBe(true);
+      expect(await versionHolds(text)).toBe(true);
+    }
+    expect(await labelVersionHolds(parseJsonText(LABELS_TEXT))).toBe(true);
+    expect(await labelVersionHolds(parseJsonText(MERGED_TEXT))).toBe(true);
+  });
+
+  it('a tampered copy fails, edit by edit, in every version', async () => {
+    for (const v of LEGACY)
+      for (const [what, edit] of Object.entries(EDITS)) {
+        const t = parseJsonText(legacyText(v));
+        await edit(t);
+        const text = stringifyJsonText(t);
+        expect(text, `${v}: ${what}`).not.toBe(legacyText(v));
+        expect(await labelVersionHolds(t), `${v}: ${what}`).toBe(false);
+        expect(await versionHolds(text), `${v}: ${what}`).toBe(false);
+      }
+  });
+
+  it('a version hwseg.labels recorded on reading (author hwseg.labels) holds, and is not a name or free text', async () => {
+    const text = legacyText('1.3');
+    const d = JSON.parse(text) as LabelDocJson;
+    expect(d.version).toMatchObject({
+      number: 3,
+      author: REREAD_AUTHOR,
+      parent: (JSON.parse(legacyText('1.0')) as LabelDocJson).version!.content_hash,
+    });
+    expect(REREAD_AUTHOR).toBe('hwseg.labels');
+    // no person left but the library: the save report must not claim names, nor count the library's message as free text
+    const t = parseJsonText(text);
+    for (const p of (at(t, 'provenance') as Extract<JsonNode, { t: 'arr' }>).e)
+      if (member(p, 'annotator')) setMember(p, 'annotator', str('anonymous'));
+    for (const a of (at(t, 'annotations') as Extract<JsonNode, { t: 'arr' }>).e)
+      if (member(a, 'author')) setMember(a, 'author', str('anonymous'));
+    for (const h of (at(t, 'history') as Extract<JsonNode, { t: 'arr' }>).e) setMember(h, 'author', str('anonymous'));
+    const nameless = JSON.parse(stringifyJsonText(t)) as LabelDocJson;
+    expect(hasNames(nameless)).toBe(false);
+    expect(keptIdentifiers(nameless)).toEqual(['version messages (2)', 'pseudonymous author ids (1 author, in label set names)']);
+    const typed = { ...nameless, version: { ...nameless.version, message: 'free text under the library name' } };
+    expect(keptIdentifiers(typed)).toContain('version messages (3)'); // only the library's own words are skipped
+  });
+
+  it('names left out: each older document gets a version that holds, and the library version stays (ts-anon-legacy-v1.allineate.zip)', async () => {
+    const labels = LEGACY.map((v) => ({ name: `legacy_${v.replace('.', '_')}`, text: legacyText(v) }));
+    const { bytes, report } = await writeProject(input({ labels, includeNames: false }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-legacy-v1.allineate.zip'), bytes); // test_label_versions.py reads it
+    expect(bytes).toEqual(readBytes('ts-anon-legacy-v1.allineate.zip'));
+    expect(report.names).toBe(false);
+    const p = await readProject(bytes);
+    for (const [i, v] of LEGACY.entries()) {
+      const src = JSON.parse(legacyText(v)) as LabelDocJson;
+      const { doc, text } = p.labels[i]!;
+      expect(await labelVersionHolds(parseJsonText(text)), v).toBe(true);
+      expect(doc.schema_version).toBe(src.schema_version); // written in the form it was read
+      expect(doc.version).toMatchObject({
+        number: (src.version!.number as number) + 1,
+        parent: src.version!.content_hash,
+        author: 'anonymous',
+      });
+      expect(
+        doc.history!.map((h) => h.author),
+        v,
+      ).toEqual([...['anonymous', 'anonymous'], ...(v === '1.3' ? [REREAD_AUTHOR] : [])]);
+      expect(hasNames(doc), v).toBe(false);
+    }
   });
 });
