@@ -37,8 +37,8 @@ export class Zarr implements VolumeLike {
   lim: { run: number };
   levels: ZarrLevel[];
   top: number;
-  /** `ends`: only the finest and the coarsest level are read; those between are null then */
-  init(ends?: boolean): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   /** the metadata are there but no chunk of the coarsest level is */
   held(): Promise<'all' | 'part' | 'none' | null>;
   /**
@@ -81,8 +81,8 @@ export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
   top: number;
-  /** `ends`: only the finest and the coarsest level are read; those between are null then */
-  init(ends?: boolean): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
+  init(ends?: boolean, later?: boolean): Promise<void>;
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];
