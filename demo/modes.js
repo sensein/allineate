@@ -3694,9 +3694,9 @@ function installStructures(o) {
     i.oninput = () => f(+i.value);
     return h("label", { className: "hw-slide", title: hint }, label, i);
   };
-  const look = { brightness: 0, contrast: 1 };
+  const look2 = { brightness: 0, contrast: 1 };
   const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
+    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
   };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
@@ -3706,8 +3706,8 @@ function installStructures(o) {
     "details",
     { id: "hw-set-look" },
     h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look.contrast = v, applyLook()))
+    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
+    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
   );
   const planeText = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
