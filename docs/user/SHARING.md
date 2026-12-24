@@ -67,6 +67,8 @@ or the full code of its shader. Characters that hide or reorder text are marked 
 - What you did not allow is also missing from links you copy and projects you save from this view.
 - The page connects only to the sites on its own list. When a layer's data is on another site, the panel says so: that layer
   stays empty even if you allow it.
+- A link to images of the archive, one or several together, opens them without asking: it can name only files on DANDI. If it also
+  has an image of another site, that image is always left out, and the page says so. Its other layers wait as above.
 - When another site shows allineate inside its own page, the panel does not let you allow anything. Open allineate in a tab of
   its own.
 - A project file is checked in the same way.
