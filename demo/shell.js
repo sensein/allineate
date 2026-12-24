@@ -398,24 +398,24 @@ const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabH
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
 // The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
 let places = null, placesAsked = null, placesFailed = '';
-const readPlaces = () => (placesAsked ||= fetch('slab-places.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { places = d; placesFailed = ''; }, (e) => { placesAsked = null; placesFailed = 'The page could not read where the MRI lies. Reload it to try again.'; banner.log('the place of the MRI is not available: ' + e.message, 'error'); }));
+const readPlaces = () => (placesAsked ||= fetch('slab-places.json', { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { places = d; placesFailed = ''; }, (e) => { placesAsked = null; placesFailed = 'The page could not read where the MRI lies. Reload it to try again.'; banner.log('the place of the MRI is not available: ' + e.message, 'error'); }));
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
   const none = { list: [], has: {} }; if (c.at.sub === 'MITU01' && placesFailed) return { list: [], has: { missing: { mri: placesFailed } } };
   if (!places || c.at.sub !== 'MITU01') return none;
   const m = mriFor(places, { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked });   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
-  return m && m.layer ? { list: [m], has: { others: ['mri'] } } : m ? { list: [], has: { missing: { mri: m.no } } } : none;
+  return m && m.layer ? { list: [m], has: { others: ['mri'] } } : { list: [], has: { missing: { mri: m ? m.no : 'The place of this slab in the MRI is not known.' } } };
 }
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show }) => ({ show })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
-  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(refreshSets);
+  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(() => { if (current === c && setsOn() && besideOf(c).list.length) hook().sets.offer(besideOf(c).list); refreshSets(); });
   if (!h || !h.ready || !h.sets || !mode || !isSlab(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
   if (c.setting) return; c.setting = true;
   try {
-    if (c.at.sub === 'MITU01') await readPlaces();
+    if (c.at.sub === 'MITU01' && viewSet.views.some((v) => v.show.includes('mri'))) await readPlaces();   // the stains do not wait for it
     const found = () => h.core.layers().filter((l) => l.type === 'image').map((l) => ({ stain: channels.stainOf(l), layer: l.name })), have = new Set(found().map((s) => s.stain));
     const more = await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
     if (current !== c || !viewSet || !SET_MODES.includes(modeNow())) return;
@@ -1054,7 +1054,7 @@ new ResizeObserver(() => { const li = $('regions-list').querySelector('li[aria-c
 const listNow = () => { if ($('regionspanel').dataset.live === '1') renderRegions(); };
 setInterval(listNow, 500);
 // buttons for a shape that is placed point by point with a finger or a pen: there is no Enter, Backspace or Esc
-function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft-finish').disabled = !i.ready; }
+function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft').classList.toggle('up', i.low); $('draft-finish').disabled = !i.ready; }
 for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'], ['draft-cancel', 'Escape']]) $(id).onclick = () => { const t = traceApi(); if (t) { t.draftPress(key); draftBar(t); } };
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it

@@ -236,10 +236,13 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 
 The place of the MRI is approximate: software fitted it, and nobody has checked it. Each view says how far off it may be: about 1 mm on
 most slabs, up to 5 mm on some. So use it to find a region, not to measure. Some slabs seem to show another section than their number says.
-The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI, and the page says why.
+The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI: its button is pale, and a click says why.
 
-The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by
-more than 4 mm. The menu of the MRI view says so too.
+The MRI was placed automatically. The number that each view gives for its own slab is the one that counts: a few are far off, such as LEC of
+104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and
+some places are off by more than 4 mm. The menu of the MRI view says so too.
+
+Shapes are drawn and changed in the views of stains only. In the MRI, dragging with **Select** moves the image, also on a point of a shape.
 
 For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI follows
 them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.

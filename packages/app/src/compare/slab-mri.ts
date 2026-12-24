@@ -89,9 +89,16 @@ function misplacedBy(moved: readonly [number, number][]) {
       : ['at a wrong place', 'it stands at its corrected place'];
   return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
-/** how far to trust the place, in the menu of the view; measured for #313 on slabs 64, 69, 110 and 162 at the corrected places */
-const TRUST =
-  'The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.';
+/**
+ * How far to trust the place, in the menu of the view; measured for #313 on slabs 64, 69, 110 and 162 at the
+ * corrected places. The slab's own number comes first: some are far worse (104 LEC, 5.1 mm).
+ */
+const trust = (stain: string, off?: number | null) =>
+  'The MRI was placed automatically. ' +
+  (off
+    ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. `
+    : `For ${stain} of this slab the error is not known. `) +
+  'In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.';
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
@@ -118,12 +125,15 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     const why = own?.no ?? Object.values(stains)[0]?.no ?? 'its place is not known';
     return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
+  const { slab_from_mri_um: m, strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
   // the fit counts in the voxel size of the files: a slab drawn with another one does not fit
   if (!at.corrected && high && Math.abs(at.sp[1]! / high - 1) > 0.05)
     return {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1]!.toFixed(3)} µm high, and the fit has ${high} µm.`,
     };
+  // the error of the stain on screen, also where it stands at the places of another one
+  const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by]!.off_mm, by];
+  const error = off ? `about ${off} mm off${of === by ? '' : ` in ${of}`}` : 'error not known';
   const down = fixed?.down_um ?? 0;
   const moved = (!fixed && own?.moved_mm) || [];
   const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
@@ -131,7 +141,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     'MRI, cut in this plane.',
-    `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
+    `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${error}, not checked.`,
     ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
     ...(doubt ? [`This slab ${doubt}.`] : []),
     ...(away.length ? [`${list(away)} elsewhere.`] : []),
@@ -150,7 +160,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       blend: 'default',
     } as unknown as LayerSpec,
     text,
-    trust: TRUST,
+    trust: trust(of, off),
     ...(warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),
   };
 }
