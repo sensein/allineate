@@ -2,8 +2,10 @@
 // program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
-import { zarrLayerSource, zarrPlace } from './zarrimage.js';
-import type { Exposure, ImageLayerSpec } from './layers.js';
+import { colorShader, isColorStack } from './color.js';
+import { besideSource, zarrLayerSource, zarrPlace } from './zarrimage.js';
+import type { BesideImage } from './together.js';
+import type { Exposure, ImageLayerSpec, SourceSpec } from './layers.js';
 import type { ViewState } from './view.js';
 import { slabVolumeId, volumeUrl, type SlabValues } from './volumes.js';
 
@@ -34,6 +36,8 @@ export interface InitialView {
 }
 
 type NgState = ViewState & { layers: ImageLayerSpec[] };
+/** around the image; the hook makes it the default of the viewer (demo/ng-hook.js), here it is there from the first frame */
+const BACKGROUND = { crossSectionBackgroundColor: '#000000' };
 const um = (v: number) => v * 1e-6;
 const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;
 
@@ -55,6 +59,7 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
     ],
     crossSectionScale: view.p / at(sp, 2),
     layout: 'xy',
+    ...BACKGROUND,
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
     // Neuroglancer's own panel (program code, a second set of sliders) starts closed: the page has a button for it
@@ -96,6 +101,7 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
     crossSectionScale: view.p / at(sp, 2),
     layout: 'xy',
+    ...BACKGROUND,
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
     selectedLayer: { visible: false, layer: name },
@@ -114,13 +120,10 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
 
 // ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
 
-const FILE_RGB_SHADER = `void main() {
-  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
-}`;
 export const FILE_CHANNELS_MAX = 8;
 /** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */
-export function fileShader(channels: number, rgb: boolean): string {
-  if (rgb) return FILE_RGB_SHADER;
+export function fileShader(channels: number, rgb: boolean, stack = false): string {
+  if (rgb) return colorShader(stack);
   if (channels === 1) return '#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}';
   const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
   return [
@@ -142,11 +145,68 @@ void main() {
   emitRGB(color * value());
 }`;
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** Whether a shader is one that fileShader() writes. */
-export const isFileShader = (s: string): boolean =>
-  [FILE_RGB_SHADER, APART_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
-    (p) => squashed(p) === squashed(s),
-  );
+/** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
+export const ownFileShader = (s: string): string | null =>
+  [
+    colorShader(false),
+    colorShader(true),
+    APART_SHADER,
+    ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
+  ].find((p) => squashed(p) === squashed(s)) ?? null;
+
+const fromPage = (url: string, dims: Record<string, [number, string]>, channels: number): SourceSpec =>
+  channels > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url;
+/** whether an image takes up a good part of the one it lies on */
+const covers = (b: BesideImage, v: Pick<VolumeInfo, 'size'>): boolean =>
+  [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k]![c]!) * b.size[c]!, 0) > 0.4 * v.size[k]!);
+/** The layers of one image: one, or one for each channel (VolumeInfo.apart). */
+function imageLayers(
+  v: Pick<VolumeInfo, 'channels' | 'rgb' | 'apart'>,
+  at: { source: SourceSpec; place?: (c: number) => object },
+  windows: readonly (readonly [number, number])[] | null,
+  name: (c: number) => string,
+  opacity = 1,
+  stack = false,
+) {
+  const n = v.channels.length;
+  const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
+  // three channels without colors of their own: red, green and blue, as the small pictures of the list
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: 'image',
+      name: name(i),
+      source: at.source,
+      ...at.place?.(i),
+      tab: 'rendering',
+      opacity,
+      ...(i ? { blend: 'additive' } : {}),
+      shader: APART_SHADER,
+      shaderControls: {
+        ...(v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {}),
+        color: v.rgb ? RGB_COLORS[i]! : (c.color ?? colors[i % colors.length]),
+      },
+    }));
+  const controls: Record<string, unknown> = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: 'image',
+      name: name(0),
+      source: at.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...(at.place ? { ...at.place(0), opacity } : {}),
+      tab: 'rendering',
+      shader: fileShader(n, v.rgb, stack),
+      ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
+    },
+  ];
+}
 
 /**
  * The Neuroglancer state that shows an opened image: axes x, y, z (without a unit where the size is not known), the whole first or
@@ -154,7 +214,7 @@ export const isFileShader = (s: string): boolean =>
  * volume are shown one at a time (`xy`), never cut across.
  */
 export function fileNgState(
-  v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype' | 'zarr' | 'apart'>,
+  v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype' | 'zarr' | 'apart' | 'beside'>,
   url: string,
   panel: { width: number; height: number },
   windows: readonly (readonly [number, number])[] | null = null,
@@ -169,16 +229,6 @@ export function fileNgState(
   const extent = v.size.map((s, a) => (s * side[a]!) / step);
   // an axis of unknown size says nothing about how large the volume is beside the others
   const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
-  const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
-  const controls: Record<string, unknown> = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  // three channels without colors of their own: red, green and blue, as the small pictures of the list
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
   return {
     dimensions: dims,
     // sections shown one at a time have no third axis on screen, and no scale bar for it
@@ -189,37 +239,33 @@ export function fileNgState(
     // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
     ...(v.shape === 'volume' && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {}),
     layout: 'xy',
+    ...BACKGROUND,
     showDefaultAnnotations: false,
-    layers: v.apart
-      ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-          type: 'image',
-          name: apartName(i),
-          source: zarrLayerSource(v),
-          ...zarrPlace(v, i),
-          tab: 'rendering',
-          opacity: 1,
-          ...(i ? { blend: 'additive' } : {}),
-          shader: APART_SHADER,
-          shaderControls: {
-            ...(v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {}),
-            color: v.rgb ? RGB_COLORS[i]! : (c.color ?? colors[i % colors.length]),
-          },
-        }))
-      : [
-          {
-            type: 'image',
-            name: 'image',
-            source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
-            // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-            ...(v.zarr ? { ...zarrPlace(v), opacity: 1 } : {}),
-            tab: 'rendering',
-            shader: fileShader(n, v.rgb),
-            ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
-          },
-        ],
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName,
+        1,
+        isColorStack(v),
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap((b, i) =>
+        imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...(b.apart ? { apart: true } : {}) }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1,
+        ),
+      ),
+    ],
   };
 }
 /** the layer of channel `i` when the channels are apart; the first one is the image to everything else */
 export const apartName = (i: number): string => (i ? `image, channel ${i + 1}` : 'image');
+/** the layer of image `i` beside the first one, and of its channel `c` */
+export const besideName = (i: number, c = 0): string => `image ${i + 2}${c ? `, channel ${c + 1}` : ''}`;
 const RGB_COLORS = ['#ff0000', '#00ff00', '#0000ff'];
 const CHANNEL_COLORS = ['#ffffff', '#ff40ff', '#40ff40', '#40a0ff', '#ffd040', '#ff6040', '#40ffff', '#a080ff'];

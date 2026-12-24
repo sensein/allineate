@@ -242,9 +242,6 @@ function placeText(names, at) {
   return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
 }
 
-// packages/app/src/modes/explore.ts
-import { Slab } from "./zarr.js";
-
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -536,7 +533,55 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
   };
 }
 
+// packages/app/src/modes/explore.ts
+import { Slab } from "./zarr.js";
+
 // packages/app/src/bids.ts
+var ENTITY = {
+  sub: "subject",
+  ses: "session",
+  sample: "sample",
+  stain: "contrast",
+  ce: "contrast",
+  acq: "acquisition",
+  chunk: "chunk",
+  run: "run",
+  desc: "description"
+};
+var SUFFIX_CONTRAST = {
+  BF: "brightfield",
+  DF: "darkfield",
+  PC: "phase contrast",
+  DIC: "interference contrast",
+  FLUO: "fluorescence",
+  CONF: "confocal",
+  PLI: "polarized light",
+  TEM: "electron (TEM)",
+  SEM: "electron (SEM)",
+  "2PE": "two-photon",
+  SPIM: "light sheet",
+  photo: "photo"
+};
+var EXT = /(\.ome)?\.(tiff?|png|jpe?g|zarr|btf|nii(?:\.gz)?)$/i;
+var stemOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(EXT, "");
+function bidsProperties(path) {
+  const out = {};
+  const parts = stemOf(path).split("_");
+  for (const p of parts) {
+    const m = p.match(/^([a-zA-Z]+)-(.+)$/);
+    const key = m && ENTITY[m[1]];
+    if (key && m) out[key] = m[2];
+  }
+  const last = parts[parts.length - 1] ?? "";
+  if (parts.length > 1 && /^[A-Za-z0-9]+$/.test(last)) {
+    out.suffix = last;
+    if (out.contrast === void 0 && SUFFIX_CONTRAST[last]) out.contrast = SUFFIX_CONTRAST[last];
+  }
+  const e = path.match(EXT);
+  if (e)
+    out.format = (e[1] ? "OME-" : "") + { t: "TIFF", p: "PNG", j: "JPEG", z: "Zarr", b: "TIFF", n: "NIfTI" }[e[2].toLowerCase()[0]];
+  return out;
+}
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 var byName = (a2, b) => natural.compare(a2, b) || (a2 < b ? -1 : a2 > b ? 1 : 0);
 
@@ -757,6 +802,22 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -815,37 +876,102 @@ var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID2}$`);
 var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID2}|${ZARR_BASE}${UUID2}/)$`);
 
+// packages/app/src/short-spec.ts
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+var END = "!";
+var PATH2 = 1e3;
+var MOST = 2e4;
+function unpackNames(text3) {
+  const out = [];
+  for (const e of text3.split(END)) {
+    const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
+    const like = b === 0 ? "" : out[out.length - b];
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST)
+      return void 0;
+    const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
+    if (name.length > PATH2) return void 0;
+    out.push(name);
+  }
+  return out;
+}
+function unpackFiles(x) {
+  const { dandiset, version, under, names } = x;
+  if (typeof dandiset !== "string" || typeof version !== "string" || typeof under !== "string" || typeof names !== "string")
+    return void 0;
+  if (under.length > PATH2) return void 0;
+  return unpackNames(names)?.map((n) => ({ asset: "", dandiset, version, path: under + n }));
+}
+var COLUMNS = ["section", "contrast", "position", "from", "error", "pixel", "align"];
+var fromName = (key, path) => path === void 0 ? void 0 : key === "section" ? bidsProperties(path).sample : key === "contrast" ? bidsProperties(path).contrast : void 0;
+var inOrder2 = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
+function unpackColumn(key, x, n, paths) {
+  if (x === "name") return paths.map((p) => fromName(key, p));
+  if (Array.isArray(x)) return x;
+  if (!isObj(x)) return [];
+  if (typeof x.steps === "string") {
+    let at = 0;
+    return x.steps.split(END, n).map((s) => at += Number(s));
+  }
+  const of = Array.isArray(x.of) ? x.of : [];
+  return Array.from({ length: n }, (_, i) => of[typeof x.at === "string" ? DIGITS.indexOf(x.at[i] ?? "") : 0]);
+}
+function lengthen(x) {
+  const files = isObj(x.files) ? unpackFiles(x.files) : x.files;
+  const beside = isObj(x.beside) ? unpackFiles(x.beside) ?? null : x.beside;
+  const p = x.planes;
+  let planes = p;
+  if (isObj(p)) {
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
+    const paths = Array.isArray(files) ? inOrder2(files, n, isObj(x.options) && x.options.reverse === true) : [];
+    const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
+    planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
+  }
+  return { ...x, files, ...beside === void 0 ? {} : { beside }, ...planes === void 0 ? {} : { planes } };
+}
+
 // packages/app/src/image-spec.ts
 var SPEC_FILES = 5e3;
-var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var SPEC_BESIDE = 23;
+var isObj2 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
 var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
 var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
 var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
 function readLocal(f) {
-  const o = isObj(f) ? f : {};
+  const o = isObj2(f) ? f : {};
   const { path, size: bytes, digest } = o;
   return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
 }
-function readSpec(x) {
+function readSpec(given) {
   const bad = (why) => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(x) || x.v !== 1 && x.v !== 2) return bad("version");
+  if (!isObj2(given) || given.v !== 1 && given.v !== 2) return bad("version");
+  const x = lengthen(given);
+  const byPath = new Set(
+    [given.files, given.beside].flatMap((l, i) => isObj2(l) ? [x.files, x.beside][i] ?? [] : [])
+  );
   if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
-  const local = isObj(x.files[0]) && !("asset" in x.files[0]);
+  const local = isObj2(x.files[0]) && !("asset" in x.files[0]);
   const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
-  const assets2 = (own ? [] : x.files).map((f) => {
-    const o = isObj(f) ? f : {};
-    if (typeof o.asset !== "string" || !UUID3.test(o.asset)) return bad("an asset id");
+  const readAsset = (f) => {
+    const o = isObj2(f) ? f : {};
+    const named = byPath.has(f);
+    if (typeof o.asset !== "string" || !named && !UUID3.test(o.asset)) return bad("an asset id");
     const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
     const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
     const path = dandiset && version ? placeIn(o.path) : void 0;
+    if (named && !path) return bad("a path");
     return { asset: o.asset, dandiset, version, ...path ? { path } : {} };
-  });
-  const p = isObj(x.options) ? x.options : {};
+  };
+  const assets2 = (own ? [] : x.files).map(readAsset);
+  if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets2.length !== 1))
+    return bad("the images beside it");
+  const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
     ...p.reverse === true ? { reverse: true } : {},
@@ -854,7 +980,7 @@ function readSpec(x) {
   };
   const v = Array.isArray(x.voxel) ? x.voxel : [];
   const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
-    const o = isObj(q) ? q : {};
+    const o = isObj2(q) ? q : {};
     const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
     return {
       section: text(o.section, 80),
@@ -867,9 +993,10 @@ function readSpec(x) {
     };
   }) : void 0;
   return {
-    v: x.v,
+    v: given.v,
     id: x.id,
     files: own ?? assets2,
+    ...beside.length ? { beside } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -1267,6 +1394,18 @@ async function listAll(glob, signal) {
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
+var THUMB_WAIT_MS = 6e4;
+var imageLoading = () => false;
+var waitsSince = 0;
+var look;
+function imageFirst() {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 var running = 0;
 var queue = [];
 var cardOf = /* @__PURE__ */ new Map();
@@ -1284,10 +1423,15 @@ function inSight(key) {
   return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
 }
 function pump() {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
+  }
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      if (!listShown || !queue.length) return void 0;
+      if (!listShown || !queue.length || imageFirst()) return void 0;
       return queue.splice(
         Math.max(
           0,
@@ -1319,7 +1463,7 @@ function thumbnail(slab, card) {
       ).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true);
       const L = src.levels[src.top];
       const [nz, ny, nx] = L.shape;
       if (ny * nx > 4e6) return null;
@@ -1376,6 +1520,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
+  imageLoading = d.loading;
   let samples = [];
   let shown = [];
   let opened = null;
@@ -1986,7 +2131,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true) {
+  async function openNow(s, primary, choice = true, leavesList = true) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -2003,17 +2148,17 @@ function buildExplore(d) {
     const opening = () => {
       n = ++openings;
       failedAt = "";
-      if (e) tell("");
+      if (e && leavesList) tell("");
       opened = s;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
       renderOpened(primary, []);
-      show("view");
+      if (leavesList) show("view");
     };
     try {
       if (e && "assets" in e.open) {
-        tell(`Opening ${nameOf(s)}…`, true);
+        if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
@@ -2039,6 +2184,15 @@ function buildExplore(d) {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+  }
+  async function openFirst() {
+    load();
+    await others_;
+    if (openings) return true;
+    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+    if (!first) return false;
+    await openNow(first.s, first.primary, false, false);
+    return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
   function renderOpened(primary, ch) {
@@ -2214,6 +2368,7 @@ function buildExplore(d) {
       return opened;
     },
     ready,
+    openFirst,
     go,
     tick,
     setWidth,
@@ -2452,7 +2607,7 @@ var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 var ID2 = { test: (s) => ID_TEXT.test(s) && !(s in {}) };
 var NAME = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-var isObj2 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
 function readReviewSet(text3) {
   const problems = [];
@@ -2468,7 +2623,7 @@ function readReviewSet(text3) {
   } catch (e) {
     return bad("file", `not JSON (${e instanceof Error ? e.message : e})`), end();
   }
-  if (!isObj2(j) || j.schema !== SET_SCHEMA) return bad("schema", `not a review set (it says "${SET_SCHEMA}")`), end();
+  if (!isObj3(j) || j.schema !== SET_SCHEMA) return bad("schema", `not a review set (it says "${SET_SCHEMA}")`), end();
   if (typeof j.schema_version !== "string" || !/^1\.\d+\.\d+$/.test(j.schema_version))
     return bad("schema_version", `this page reads 1.x, the file says ${JSON.stringify(j.schema_version)?.slice(0, 40)}`), end();
   const str2 = (o, k, where, max, need = false) => {
@@ -2492,7 +2647,7 @@ function readReviewSet(text3) {
   };
   const map = (o, k, max) => {
     const v = o[k];
-    if (!isObj2(v)) return bad(k, "missing"), [];
+    if (!isObj3(v)) return bad(k, "missing"), [];
     const all2 = Object.entries(v);
     if (all2.length > max) return bad(k, `more than ${max}`), [];
     return all2.filter(([id2]) => ID2.test(id2) || bad(k, `"${id2.slice(0, 40)}" is not an id (letters, digits, . _ : -)`));
@@ -2511,7 +2666,7 @@ function readReviewSet(text3) {
   const makers = {};
   for (const [id2, v] of map(j, "makers", 200)) {
     const w = `makers.${id2}`;
-    const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+    const o = isObj3(v) ? v : (bad(w, "not an object"), {});
     makers[id2] = {
       kind: oneOf(o, "kind", w, ["person", "software", "atlas"]),
       name: str2(o, "name", w, 200, true) ?? "",
@@ -2522,7 +2677,7 @@ function readReviewSet(text3) {
   const images = {};
   for (const [id2, v] of map(j, "images", LIMITS.images)) {
     const w = `images.${id2}`;
-    const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+    const o = isObj3(v) ? v : (bad(w, "not an object"), {});
     const size3 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
     const vox = Array.isArray(o.voxel) && o.voxel.length === 3 && o.voxel.every(size3) ? o.voxel : null;
     if (!vox) bad(`${w}.voxel`, "three sizes in the order z, y, x (null when one is not known)");
@@ -2544,7 +2699,7 @@ function readReviewSet(text3) {
         return s;
       };
       const stains = {};
-      if (!isObj2(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
+      if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
       else
         for (const [st, ids] of Object.entries(o.stains)) {
           const ok = NAME.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
@@ -2582,7 +2737,7 @@ function readReviewSet(text3) {
   const places = [];
   const seenPlace = /* @__PURE__ */ new Map();
   for (const [i, v] of list2(j, "places", "", LIMITS.places).entries()) {
-    const o = isObj2(v) ? v : (bad(`places[${i}]`, "not an object"), {});
+    const o = isObj3(v) ? v : (bad(`places[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `places[${i}]`, 100, true) ?? "";
     const w = `places[${i}]${id2 ? ` "${id2}"` : ""}`;
     if (id2 && (!ID2.test(id2) || seenPlace.has(id2))) bad(w, seenPlace.has(id2) ? "the same id twice" : "not an id");
@@ -2596,7 +2751,7 @@ function readReviewSet(text3) {
     if (stain && im?.kind === "slab" && !Object.hasOwn(im.stains, stain)) bad(`${w}.stain`, `the image has no stain "${stain}"`);
     const windows = {};
     if (o.windows !== void 0) {
-      if (!isObj2(o.windows)) bad(`${w}.windows`, "a map from stain to [low, high]");
+      if (!isObj3(o.windows)) bad(`${w}.windows`, "a map from stain to [low, high]");
       else
         for (const [st, p2] of Object.entries(o.windows).slice(0, 50)) {
           const q = pair(p2, `${w}.windows.${st.slice(0, 40)}`);
@@ -2628,7 +2783,7 @@ function readReviewSet(text3) {
   const seen = /* @__PURE__ */ new Set();
   let all = 0;
   for (const [i, v] of list2(j, "structures", "", LIMITS.structures).entries()) {
-    const o = isObj2(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
+    const o = isObj3(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `structures[${i}]`, 100, true) ?? "";
     const w = `structures[${i}]${id2 ? ` "${id2}"` : ""}`;
     if (id2 && (!ID2.test(id2) || seen.has(id2))) bad(w, seen.has(id2) ? "the same id twice" : "not an id");
@@ -2646,11 +2801,11 @@ function readReviewSet(text3) {
     let points = 0;
     const versions = list2(o, "versions", `${w}.`, LIMITS.versions).map((q, k) => {
       const vw = `${w}.versions[${k}]`;
-      const vo = isObj2(q) ? q : (bad(vw, "not an object"), {});
+      const vo = isObj3(q) ? q : (bad(vw, "not an object"), {});
       if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
       const shapes = list2(vo, "shapes", `${vw}.`, LIMITS.shapes).map((s, n) => {
         const sw = `${vw}.shapes[${n}]`;
-        const so = isObj2(s) ? s : (bad(sw, "not an object"), {});
+        const so = isObj3(s) ? s : (bad(sw, "not an object"), {});
         const closed = so.closed !== false;
         const rings = list2(so, "rings", `${sw}.`, 1e4).map((r, m) => {
           const need = closed ? 3 : 2;
@@ -2687,7 +2842,7 @@ function readReviewSet(text3) {
     for (const [id2, v] of map(j, "hidden", LIMITS.structures)) {
       const w = `hidden.${id2}`;
       if (!seen.has(id2)) bad(w, "no structure with this id");
-      const o = isObj2(v) ? v : (bad(w, "not an object"), {});
+      const o = isObj3(v) ? v : (bad(w, "not an object"), {});
       if (o.confidence !== void 0 && !(isNum(o.confidence) && o.confidence >= 0 && o.confidence <= 1))
         bad(`${w}.confidence`, "from 0 to 1");
       const names = o.other_names === void 0 ? [] : o.other_names;
@@ -2915,17 +3070,17 @@ function readAnswers(text3, set, sha256) {
   } catch {
     throw new Error("the file is not JSON");
   }
-  if (!isObj2(j) || j.schema !== ANSWERS_SCHEMA) throw new Error("the file does not hold answers of a review");
-  const of = isObj2(j.set) ? j.set : {};
+  if (!isObj3(j) || j.schema !== ANSWERS_SCHEMA) throw new Error("the file does not hold answers of a review");
+  const of = isObj3(j.set) ? j.set : {};
   if (of.sha256 !== sha256)
     throw new Error(of.id === set.id ? "these answers are for another version of this set" : "these answers are for another set");
   const s = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
   const t = (v) => typeof v === "string" && TIME.test(v) && Date.parse(v) <= Date.now() + 864e5 ? v : "";
   const known = new Map(set.structures.map((q) => [q.id, q]));
   const one = (v) => {
-    if (!isObj2(v) || typeof v.structure !== "string" || !known.has(v.structure)) return null;
-    const shown = isObj2(v.shown) ? v.shown : {};
-    const view = isObj2(v.view) ? v.view : null;
+    if (!isObj3(v) || typeof v.structure !== "string" || !known.has(v.structure)) return null;
+    const shown = isObj3(v.shown) ? v.shown : {};
+    const view = isObj3(v.view) ? v.view : null;
     const c = view && Array.isArray(view.center) && view.center.length === 2 && view.center.every(isNum) ? view.center : null;
     return {
       structure: v.structure,
@@ -2970,7 +3125,7 @@ function readAnswers(text3, set, sha256) {
   }
   const reviewer = s(j.reviewer, 200);
   const notesSeen = {};
-  for (const [id, at] of Object.entries(isObj2(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(at, 60);
+  for (const [id, at] of Object.entries(isObj3(j.notes_seen) ? j.notes_seen : {})) if (known.has(id)) notesSeen[id] = s(at, 60);
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
@@ -3797,9 +3952,9 @@ function installStructures(o) {
     i.oninput = () => f(+i.value);
     return h("label", { className: "hw-slide", title: hint }, label, i);
   };
-  const look = { brightness: 0, contrast: 1 };
+  const look2 = { brightness: 0, contrast: 1 };
   const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
+    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look2 } });
   };
   const controlsOf = (name) => {
     const l = o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name)?.layer;
@@ -3809,8 +3964,8 @@ function installStructures(o) {
     "details",
     { id: "hw-set-look" },
     h("summary", {}, "Brightness"),
-    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look.brightness = v, applyLook())),
-    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look.contrast = v, applyLook()))
+    slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
+    slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
   );
   const planeText = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
@@ -4196,7 +4351,7 @@ Cancel, and press "Save my answers" to keep them.`
     showCard("start");
     const first = firstId();
     const im = first && imageOf(byIdOf(first));
-    if (!(im && im.kind === "files" && "path" in im.spec.files[0])) firstOne();
+    if (!(im && im.kind === "files" && !("asset" in im.spec.files[0]))) firstOne();
     return true;
   }
   const NOTE = "hw-review-note:";
@@ -5523,6 +5678,12 @@ async function installModes(o) {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    loading: () => {
+      if (document.body.dataset.hwExploreOpening) return true;
+      if (!shell.current) return false;
+      const h2 = shell.hook();
+      return !h2?.ready || h2.core?.viewer.display?.isReady() === false;
+    },
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
@@ -5887,7 +6048,7 @@ async function installModes(o) {
     "☀ Brightness",
     chanSlot("annotate")
   );
-  const look = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
   const posBtn = h("button", {
     type: "button",
     id: "hw-pos",
@@ -5905,7 +6066,7 @@ async function installModes(o) {
     zoomBtn("+", "Zoom in", 1 / 1.4),
     h("button", { type: "button", id: "hw-fit", title: "The whole image", onclick: () => fitView() }, "Fit")
   );
-  document.querySelector("main")?.append(chip, look, place);
+  document.querySelector("main")?.append(chip, look2, place);
   const setbar = byId("setbar");
   const setbarHome = h("span", { hidden: true });
   setbar?.before(setbarHome);
@@ -5916,7 +6077,7 @@ async function installModes(o) {
       if (about) moreLast.append(about);
       moreState.append(status);
       if (even) brightPop.querySelector(".hw-pop").append(even);
-      if (setbar) look.append(setbar);
+      if (setbar) look2.append(setbar);
     } else {
       if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
       dataLine.after(status, ...even ? [even] : []);
@@ -7326,6 +7487,12 @@ async function installModes(o) {
       if (!keep) explore.follow(dataset);
       explore.show(list2 ? "browse" : "view");
     },
+    get listOf() {
+      const { dataset, ...rest } = session.explore.filter;
+      if (session.mode !== "explore" || !dataset || dataset === BUILT_IN.id) return null;
+      return { dataset, all: !Object.values(rest).some(Boolean) };
+    },
+    openFirst: explore.openFirst,
     showPythonPane,
     linkState: () => encodeModes(session),
     get session() {

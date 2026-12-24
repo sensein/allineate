@@ -6,7 +6,7 @@ import {
   fileVolumeAddress,
   parseFileVolumeAddress,
   hashWithPageToken,
-  isPresetShader,
+  presetShader,
   levelFactor,
   parseZarrPath,
   planeLevels,
@@ -140,7 +140,7 @@ describe('addresses and the validator', () => {
     expect(classifySource(url.replace(ID, 'fff'), ctx([ID]))).toMatchObject({ kind: 'refused' });
   });
   it('its shaders are those of the app', () => {
-    for (const s of [fileShader(3, true), fileShader(1, false), fileShader(4, false)]) expect(isPresetShader('image', s)).toBe(true);
-    expect(isPresetShader('image', fileShader(4, false) + 'x')).toBe(false);
+    for (const s of [fileShader(3, true), fileShader(1, false), fileShader(4, false)]) expect(presetShader('image', s)).not.toBeNull();
+    expect(presetShader('image', fileShader(4, false) + 'x')).toBeNull();
   });
 });

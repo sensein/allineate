@@ -36,7 +36,7 @@ var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
 var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
 var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
-function partSource(p, voxel, z, apart) {
+function partSource(p, voxel, z, apart, on) {
   const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
   const input = [];
   const output = [];
@@ -54,11 +54,13 @@ function partSource(p, voxel, z, apart) {
     shift.push(z);
   }
   const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
   return {
     url: `zarr://${p.url}`,
     transform: {
       ...flat ? { sourceRank: n - 1 } : {},
-      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j))),
+      matrix,
       outputDimensions: Object.fromEntries(output),
       inputDimensions: Object.fromEntries(input)
     },
@@ -66,6 +68,27 @@ function partSource(p, voxel, z, apart) {
     subsources: { default: true }
   };
 }
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
 var PAD = "plane";
 var CHANNEL = "c'";
 function zarrLayerSource(v) {
@@ -94,14 +117,78 @@ function zarrIdsOf(source) {
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
 
+// packages/core/src/together.ts
+var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+var COLOR_SETS = 4;
+var TAG = "// allineate color image v1";
+var name = (k, set) => set ? `${k}_${set}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+function colorShader(stack) {
+  const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
+  const float = (v) => Number.isInteger(v) ? v.toFixed(1) : String(v);
+  const value = (k) => sets.slice(0, -1).map((i) => `set == ${i} ? ${name(k, i)} : `).join("") + name(k, sets.length - 1);
+  return [
+    TAG,
+    ...stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : [],
+    ...sets.flatMap(
+      (s) => KEYS.map((k) => {
+        const [lo, hi, step] = COLOR_RANGE[k];
+        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
+      })
+    ),
+    `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
+    "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
+    "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
+    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
+    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
+    "  v = clamp(v, 0.0, 1.0);",
+    "  float m = max(v.r, max(v.g, v.b));",
+    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
+    "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
+    "}",
+    "void main() {",
+    "  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));",
+    `  emitRGB(tone(v, ${KEYS.map(value).join(", ")}));`,
+    "}"
+  ].join("\n");
+}
+var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
+
 // packages/core/src/ng-state.ts
+var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
 var um2 = (v) => v * 1e-6;
-var FILE_RGB_SHADER = `void main() {
-  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
-}`;
 var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb) {
-  if (rgb) return FILE_RGB_SHADER;
+function fileShader(channels, rgb, stack = false) {
+  if (rgb) return colorShader(stack);
   if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
   const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
   return [
@@ -122,6 +209,47 @@ var APART_SHADER = `#uicontrol invlerp value
 void main() {
   emitRGB(color * value());
 }`;
+var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
+var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function imageLayers(v, at, windows, name2, opacity = 1, stack = false) {
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: name2(i),
+      source: at.source,
+      ...at.place?.(i),
+      tab: "rendering",
+      opacity,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    }));
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: "image",
+      name: name2(0),
+      source: at.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...at.place ? { ...at.place(0), opacity } : {},
+      tab: "rendering",
+      shader: fileShader(n, v.rgb, stack),
+      ...Object.keys(controls).length ? { shaderControls: controls } : {}
+    }
+  ];
+}
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
@@ -131,15 +259,6 @@ function fileNgState(v, url, panel, windows = null) {
   const step = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
   const extent = v.size.map((s, a) => s * side[a] / step);
   const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
   return {
     dimensions: dims,
     // sections shown one at a time have no third axis on screen, and no scale bar for it
@@ -150,35 +269,32 @@ function fileNgState(v, url, panel, windows = null) {
     // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
     ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {},
     layout: "xy",
+    ...BACKGROUND,
     showDefaultAnnotations: false,
-    layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: apartName(i),
-      source: zarrLayerSource(v),
-      ...zarrPlace(v, i),
-      tab: "rendering",
-      opacity: 1,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    })) : [
-      {
-        type: "image",
-        name: "image",
-        source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
-        // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-        ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
-        tab: "rendering",
-        shader: fileShader(n, v.rgb),
-        ...Object.keys(controls).length ? { shaderControls: controls } : {}
-      }
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName,
+        1,
+        isColorStack(v)
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap(
+        (b, i) => imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1
+        )
+      )
     ]
   };
 }
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 
@@ -354,10 +470,10 @@ async function inflateUpTo(data, limit, kind = "zlib") {
 var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 var DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
 var COLOR = { 0: "gray", 2: "color", 3: "palette", 4: "gray and transparency", 6: "color and transparency" };
-function checkPngKind(b, name) {
+function checkPngKind(b, name2) {
   const [depth, type, packing, filter, interlace] = [b[24], b[25], b[26], b[27], b[28]];
   const no = (what) => {
-    throw new ReadError(`${name}: a PNG with ${what} is not read`);
+    throw new ReadError(`${name2}: a PNG with ${what} is not read`);
   };
   if (!DEPTHS[type]) no(`color type ${type}`);
   if (!DEPTHS[type].includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
@@ -365,10 +481,10 @@ function checkPngKind(b, name) {
   if (filter) no(`filter method ${filter}`);
   if (interlace > 1) no(`interlace method ${interlace}`);
 }
-async function decodePng(b, name, channels) {
+async function decodePng(b, name2, channels) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
-  checkPngKind(b, name);
+  checkPngKind(b, name2);
   const spp = SAMPLES[type];
   let palette = null;
   const parts = [];
@@ -384,7 +500,7 @@ async function decodePng(b, name, channels) {
     else if (t === 1229278788) break;
     i += n2 + 12;
   }
-  if (type === 3 && !palette) throw new ReadError(`${name} has no color table`);
+  if (type === 3 && !palette) throw new ReadError(`${name2} has no color table`);
   const bpp = Math.max(1, spp * depth / 8);
   const rowBytes = (w) => Math.ceil(w * spp * depth / 8);
   const passes = interlaced ? [
@@ -401,7 +517,7 @@ async function decodePng(b, name, channels) {
   const packed = new Uint8Array(total);
   parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
   const raw = await inflateUpTo(packed, need);
-  if (raw.length < need) throw new ReadError(`${name} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
+  if (raw.length < need) throw new ReadError(`${name2} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
   const n = width * height;
   const out = depth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
   let at = 0;
@@ -414,7 +530,7 @@ async function decodePng(b, name, channels) {
       const filter = raw[at];
       const r = raw.subarray(at + 1, at + 1 + rb);
       at += 1 + rb;
-      if (filter > 4) throw new ReadError(`${name} is damaged`);
+      if (filter > 4) throw new ReadError(`${name2} is damaged`);
       for (let i = 0; i < rb; i++) {
         const a = i >= bpp ? r[i - bpp] : 0;
         const u = prev[i];
@@ -457,12 +573,12 @@ var bytes = async (f, n = f.size) => {
     );
   return new Uint8Array(await f.slice(0, n).arrayBuffer());
 };
-function pngHead(b, name) {
+function pngHead(b, name2) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name} is not a complete PNG`);
+  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name2} is not a complete PNG`);
   const type = b[25];
   const depth = b[24];
-  checkPngKind(b, name);
+  checkPngKind(b, name2);
   let hint;
   let clear = type === 4 || type === 6;
   let moving = false;
@@ -491,7 +607,7 @@ function pngHead(b, name) {
     ...notes.length ? { note: notes.join(" ") } : {}
   };
 }
-function jpegHead(b, name) {
+function jpegHead(b, name2) {
   let orientation = 1;
   for (let i = 2; i + 9 < b.length; ) {
     if (b[i] !== 255) break;
@@ -504,20 +620,20 @@ function jpegHead(b, name) {
     if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) {
       const comps = b[i + 9];
       if (b[i + 4] !== 8 || m !== 192 && m !== 193 && m !== 194)
-        throw new ReadError(`${name}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
+        throw new ReadError(`${name2}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
       if (comps !== 1 && comps !== 3)
-        throw new ReadError(`${name}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
+        throw new ReadError(`${name2}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
       const w = b[i + 7] << 8 | b[i + 8];
       const h = b[i + 5] << 8 | b[i + 6];
       if (w * h > READ_LIMITS.jpegPixels)
-        throw new ReadError(`${name} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
+        throw new ReadError(`${name2} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
       const [width, height] = orientation >= 5 ? [h, w] : [w, h];
       return { width, height, channels: comps, dtype: "uint8", orientation };
     }
     if (m === 225) orientation = exifOrientation(b.subarray(i + 4, i + 2 + n)) ?? orientation;
     i += 2 + n;
   }
-  throw new ReadError(`${name} is not a JPEG this page can read`);
+  throw new ReadError(`${name2} is not a JPEG this page can read`);
 }
 function exifOrientation(a) {
   if (String.fromCharCode(...a.subarray(0, 4)) !== "Exif" || a.length < 20) return null;
@@ -561,7 +677,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       format,
       shape: "plane",
       dtype: h.dtype,
-      channels: h.channels === 3 ? ["red", "green", "blue"].map((name) => ({ name })) : [{ name: "image" }],
+      channels: h.channels === 3 ? ["red", "green", "blue"].map((name2) => ({ name: name2 })) : [{ name: "image" }],
       rgb: h.channels === 3,
       size: [1, h.height, h.width],
       voxel: [null, null, null],
@@ -614,6 +730,51 @@ var UM = new Map([
 var withVoxel = (levels, voxel) => levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (voxel[a] ?? 1)) }));
 
 // packages/app/src/bids.ts
+var ENTITY = {
+  sub: "subject",
+  ses: "session",
+  sample: "sample",
+  stain: "contrast",
+  ce: "contrast",
+  acq: "acquisition",
+  chunk: "chunk",
+  run: "run",
+  desc: "description"
+};
+var SUFFIX_CONTRAST = {
+  BF: "brightfield",
+  DF: "darkfield",
+  PC: "phase contrast",
+  DIC: "interference contrast",
+  FLUO: "fluorescence",
+  CONF: "confocal",
+  PLI: "polarized light",
+  TEM: "electron (TEM)",
+  SEM: "electron (SEM)",
+  "2PE": "two-photon",
+  SPIM: "light sheet",
+  photo: "photo"
+};
+var EXT = /(\.ome)?\.(tiff?|png|jpe?g|zarr|btf|nii(?:\.gz)?)$/i;
+var stemOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(EXT, "");
+function bidsProperties(path) {
+  const out = {};
+  const parts = stemOf(path).split("_");
+  for (const p of parts) {
+    const m = p.match(/^([a-zA-Z]+)-(.+)$/);
+    const key = m && ENTITY[m[1]];
+    if (key && m) out[key] = m[2];
+  }
+  const last = parts[parts.length - 1] ?? "";
+  if (parts.length > 1 && /^[A-Za-z0-9]+$/.test(last)) {
+    out.suffix = last;
+    if (out.contrast === void 0 && SUFFIX_CONTRAST[last]) out.contrast = SUFFIX_CONTRAST[last];
+  }
+  const e = path.match(EXT);
+  if (e)
+    out.format = (e[1] ? "OME-" : "") + { t: "TIFF", p: "PNG", j: "JPEG", z: "Zarr", b: "TIFF", n: "NIfTI" }[e[2].toLowerCase()[0]];
+  return out;
+}
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 // packages/app/src/dandi.ts
@@ -631,7 +792,87 @@ var OTHERS = new RegExp(
   "gi"
 );
 
+// packages/app/src/short-spec.ts
+var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+var END = "!";
+var BACK = 8;
+var shared = (a, b, most) => {
+  let n = 0;
+  while (n < most && a[n] === b[n]) n++;
+  return n;
+};
+var back = (s) => [...s].reverse().join("");
+function packNames(names) {
+  const cap = DIGITS.length - 1;
+  return names.map((name2, i) => {
+    let best = [0, 0, 0];
+    for (let b = 1; b <= Math.min(BACK, i); b++) {
+      const like = names[i - b];
+      const pre = shared(name2, like, Math.min(cap, name2.length, like.length));
+      const suf = shared(back(name2), back(like), Math.min(cap, name2.length - pre, like.length - pre));
+      if (pre + suf > best[1] + best[2]) best = [b, pre, suf];
+    }
+    return best.map((n) => DIGITS[n]).join("") + name2.slice(best[1], name2.length - best[2]);
+  }).join(END);
+}
+function packFiles(files) {
+  const { dandiset, version } = files[0];
+  if (files.length < 2 || !dandiset || !version) return null;
+  if (!files.every((f) => f.dandiset === dandiset && f.version === version && f.path && !f.path.includes(END))) return null;
+  const paths = files.map((f) => f.path);
+  const under = paths[0].slice(0, Math.min(...paths.map((p) => shared(p, paths[0], p.length))));
+  return { dandiset, version, under, names: packNames(paths.map((p) => p.slice(under.length))) };
+}
+var COLUMNS = ["section", "contrast", "position", "from", "error", "pixel", "align"];
+var fromName = (key, path) => path === void 0 ? void 0 : key === "section" ? bidsProperties(path).sample : key === "contrast" ? bidsProperties(path).contrast : void 0;
+var inOrder = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
+function packColumn(key, list, paths) {
+  if (list.every((v) => v === void 0)) return void 0;
+  if (paths.length && list.every((v, i) => v !== void 0 && v === fromName(key, paths[i]))) return "name";
+  if (key === "position" && list.every((v) => Number.isSafeInteger(v)))
+    return { steps: list.map((v, i) => v - (i ? list[i - 1] : 0)).join(END) };
+  const all = list.map((v) => JSON.stringify(v ?? null));
+  const of = [...new Set(all)];
+  if (of.length > DIGITS.length || of.length > list.length / 2) return list.map((v) => v ?? null);
+  return { of: of.map((v) => JSON.parse(v)), ...of.length > 1 ? { at: all.map((v) => DIGITS[of.indexOf(v)]).join("") } : {} };
+}
+function shorten(s) {
+  if (!("asset" in s.files[0])) return { ...s };
+  const files = s.files;
+  const few = packFiles(files);
+  const near = s.beside && packFiles(s.beside);
+  const planes = few && s.planes?.length ? s.planes : null;
+  const paths = planes ? inOrder(files, planes.length, !!s.options.reverse) : [];
+  return {
+    ...s,
+    ...few ? { files: few } : {},
+    ...near ? { beside: near } : {},
+    ...planes ? {
+      planes: {
+        n: planes.length,
+        ...Object.fromEntries(
+          COLUMNS.flatMap((k) => {
+            const c = packColumn(
+              k,
+              planes.map((p) => p[k]),
+              paths
+            );
+            return c === void 0 ? [] : [[k, c]];
+          })
+        )
+      }
+    } : {}
+  };
+}
+var withoutSources = (layers) => layers.map((l) => l.type === "image" ? Object.fromEntries(Object.entries(l).filter(([k]) => k !== "source")) : l);
+
 // packages/app/src/image-spec.ts
+var assetIn = (f) => ({
+  asset: f.dandi?.asset ?? "",
+  dandiset: f.dandi?.dandiset ?? "",
+  version: f.dandi?.version ?? "",
+  ...f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}
+});
 function specOf(v) {
   const all = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
     section,
@@ -647,14 +888,8 @@ function specOf(v) {
   return {
     v: 2,
     id: v.id,
-    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
-      files: v.files.map((f) => ({
-        asset: f.dandi?.asset ?? "",
-        dandiset: f.dandi?.dandiset ?? "",
-        version: f.dandi?.version ?? "",
-        ...f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}
-      }))
-    },
+    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
+    ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
@@ -681,18 +916,22 @@ var sameAxes = (a, b) => isObj(a) && isObj(b) && AXES.every((k) => {
 function ownImage(ng, own) {
   const state = isObj(ng) ? { ...ng } : {};
   const base = layersOf(own).filter((l) => l.type === "image");
-  const want = volume(base[0].source);
+  const want = new Set(base.map((l) => volume(l.source)));
   const left = new Set(base);
   let out = 0;
+  const alone = layersOf(state).filter((l) => l.type === "image").length === 1;
   state.layers = layersOf(state).flatMap((l) => {
     if (l.type !== "image") return [l];
-    const b = volume(l.source) === want ? [...left].find((q) => q.name === l.name) ?? (base.length === 1 ? [...left][0] : void 0) : void 0;
+    const which = volume(l.source);
+    const bare = l.source === void 0;
+    const same = [...left].filter((q) => bare || volume(q.source) === which);
+    const b = same.find((q) => q.name === l.name) ?? (base.length === 1 && (alone || !bare) ? same[0] : void 0);
     if (b) {
       left.delete(b);
       const { localDimensions, localPosition } = b;
       return [{ ...l, name: b.name, source: b.source, ...localPosition ? { localDimensions, localPosition } : {} }];
     }
-    if (volume(l.source) !== want) out++;
+    if (!bare && !want.has(which)) out++;
     return [];
   });
   if (left.size && left.size < base.length) state.layers.push(...[...left].map((b) => ({ ...b, visible: false })));
@@ -708,10 +947,14 @@ function ownImage(ng, own) {
 export {
   fileNgState,
   fileVolumeAddress,
+  filesIn,
   imageLevels,
   ownImage,
   planeLevels,
+  shorten,
   specOf,
   withVoxel,
-  zarrSourceUrl
+  withoutSources,
+  zarrSourceUrl,
+  zarrsIn
 };
