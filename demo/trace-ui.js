@@ -459,9 +459,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // not take the shape too: that needs a pause, or a new choice.
   let pointGone = 0;
   function deleteKey(ev) {
-    if (!sel || ev.repeat) return;
+    if (ev.repeat) { if (pointGone) pointGone = Date.now(); return; }              // held: the pause begins when it is let go
+    if (!sel) return;
     const { id, vertex: v } = sel, whole = ev.shiftKey || v === null;
-    if (whole && !ev.shiftKey && Date.now() - pointGone < 1000) return;
+    if (!ev.shiftKey && Date.now() - pointGone < (whole ? 1000 : 400)) return;   // the next point is chosen after one is gone
     if (!whole) pointGone = Date.now();
     editShape(id, whole ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
   }
