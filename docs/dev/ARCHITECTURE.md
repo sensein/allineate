@@ -523,18 +523,21 @@ spreads the sink rules together with the code-from-strings rules. Build elements
 `packages/app/test/html-sinks.test.ts` also scans `demo/` by line, `demo/*.html` included, which ESLint does not lint.
 
 **Undefined names (issue #256).** The page sources also get `no-undef`, in the same entry, with the globals of where each
-file runs, from the `globals` package: a page's, or, for a module that the runtime's module worker
-(`demo/runtime-worker.js`) imports directly or through other modules, only the names a worker has too (no `document`,
-no `window`). `eslint.config.js` follows the imports from the worker entries (the service worker, `demo/sw.js`,
-imports none) and turns the missing names off for those files. Neuroglancer and Pyodide are read as properties of
-`window`, which `no-undef` does not check. A finding is fixed, or disabled on its line with the reason after `--`.
+file runs, from the `globals` package. A page source gets a page's. The worker entries are the runtime's module worker
+(`demo/runtime-worker.js`), the file reader's (`demo/reader-worker.js`), the chunk unpacker's (`demo/unpack-worker.js`,
+itself a page source, which gets a worker's) and the service worker (`demo/sw.js`, which imports no page source). A
+module that an entry imports, directly or through other modules, gets only the names a page and that worker both have
+(no `document`, no `window`, no `importScripts`). `eslint.config.js` follows the imports and turns the missing names off
+for those files. Neuroglancer and Pyodide are read as properties of `window`, which `no-undef` does not check. A finding
+is fixed, or disabled on its line with the reason after `--`.
 
 Tests: `packages/app/test/no-code-from-strings.test.ts` checks which files the lint covers and gives each rule a failing
 control in a page source and in a package, plus allowed forms that must pass. `packages/app/test/html-sinks.test.ts` does
 the same for the sink rules, and checks that both families fire in one page source and one package, so neither block
 silently replaces the other's rules. `packages/app/test/no-undef.test.ts` gives `no-undef` failing controls (a typo on
-a page, `document` in a module the worker imports), checks the globals of each kind of file and the worker entries, and
-lints the page sources. `packages/runtime/test/remote-code.test.ts` does the same for the scan.
+a page, `document` in a module a worker imports or in a worker entry, `importScripts` in a module that may run on a page),
+checks the globals of each kind of file and that the pages start no worker besides the entries, and lints the page
+sources. `packages/runtime/test/remote-code.test.ts` does the same for the scan.
 
 ### Trusted Types: measured, not yet sent (issue #107)
 
