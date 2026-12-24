@@ -2885,7 +2885,7 @@ var withoutEarlier = (a2) => {
   delete q.comment_open;
   return q;
 };
-var DEAD = 2 * 6e4;
+var DEAD = 12e4;
 var stillOpen = (q, at) => !!q.comment_open && !(Date.parse(at) - Date.parse(q.commented) > DEAD);
 var commentOf = (q) => ({
   structure: q.structure,

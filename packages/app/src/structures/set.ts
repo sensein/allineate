@@ -597,7 +597,7 @@ const withoutEarlier = (a: Answer): Answer => {
   return q;
 };
 /** still being typed. A window that lives finishes a comment 2 seconds after the last letter, so after some minutes it is gone, and the text stands. */
-const DEAD = 2 * 60_000;
+const DEAD = 120_000; // not a product: that would stay in each module that needs only the axes of this file
 const stillOpen = (q: Answer, at: string): boolean => !!q.comment_open && !(Date.parse(at) - Date.parse(q.commented) > DEAD);
 /** a comment alone, as it goes into `earlier` */
 const commentOf = (q: Answer): Answer => ({
