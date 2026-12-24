@@ -220,8 +220,8 @@ if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
   await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
   await until(F.p, () => document.querySelectorAll('#regions-list li').length === 2, null, 5000);
-  const disabled = await F.p.$$eval('#regions-list .region-delete', (bs) => bs.every((b) => b.disabled));
-  check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);
+  const enabled = await F.p.$$eval('#regions-list .region-delete', (bs) => bs.every((b) => !b.disabled));
+  check('reload (export + load): labels and colors intact; loaded rows can be edited (#254)', same(g.shapes, st.shapes) && enabled, `${g.shapes.length} shapes`);
 } else check('fresh page ready', false);
 await F.ctx.close();
 const link = await page.evaluate(() => window.__shell.shareUrl());
