@@ -15,6 +15,7 @@ import {
   packSet,
   progress,
   readAnswers,
+  otherPlaces,
   readReviewSet,
   sha256Of,
   shownVersion,
@@ -77,7 +78,7 @@ describe('a review set', () => {
     ['a color that is style', () => changed((j) => (j.structures[0].color = 'url(x)')), 'color'],
     ['a name that every object has as an id', () => changed((j) => (j.structures[0].id = 'constructor')), 'not an id'],
     ['a prototype as an image', () => changed((j) => (j.places[0].image = 'constructor')), 'no image "constructor"'],
-    ['infinite numbers', () => readReviewSet(EXAMPLE.replace('"position":2834.7', '"position":1e999')), 'needs a `position`'],
+    ['infinite numbers', () => readReviewSet(EXAMPLE.replace('"position":2875.4', '"position":1e999')), 'needs a `position`'],
     ['no points', () => changed((j) => (j.structures[0].versions[0].shapes[0].rings = [[[1, 1]]])), 'fewer than 3 points'],
   ])('refuses %s', (_, read, why) => {
     const r = read();
@@ -139,6 +140,27 @@ describe('the slab on screen', () => {
     ['a strip more on screen', { ...im, stains: { YO: YO.slice(1) } } as SlabImage, {}, '1 more here'],
     ['a stain that is not there', im, { strips: { YO, NN } }, 'no stain LEC'],
   ])('is not: %s', (_, set, o, why) => expect(wrongSlab(set, on(o))).toContain(why));
+});
+
+describe('the places of the strips', () => {
+  const im = readReviewSet(EXAMPLE).set!.images.slab105 as SlabImage;
+  const made = (at: string) => ({ ...im, strip_places: at });
+  it('of the example are those of the page', () => {
+    const table = JSON.parse(readFileSync(new URL('../../../demo/joins.json', import.meta.url), 'utf8')) as { places: string };
+    expect(im.strip_places).toBe(`corrected ${table.places}`);
+  });
+  it('are the stated ones when the set does not say, and only text of that form', () => {
+    const old = changed((j) => delete j.images.slab105.strip_places).set!.images.slab105 as SlabImage;
+    expect(old.strip_places).toBe('stated');
+    expect(changed((j) => (j.images.slab105.strip_places = '<b>')).problems.join()).toContain('strip_places');
+  });
+  it('must be those on screen', () => {
+    expect(otherPlaces(im, im.strip_places)).toBeNull();
+    expect(otherPlaces(im, null)).toBe('');
+    expect(otherPlaces(made('stated'), 'corrected 3.4')).toContain('illumination off');
+    expect(otherPlaces(im, 'stated')).toContain('illumination on');
+    expect(otherPlaces(made('corrected 1'), 'corrected 2')).toContain('corrected 1 places, the page has corrected 2 ones');
+  });
 });
 
 describe('where a slab lies', () => {
@@ -367,7 +389,8 @@ describe('answers', () => {
     }
     expect(mergeAnswers(said('from A, and more', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
     expect(mergeAnswers(said('fr', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
-    expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier).toBeUndefined();
+    // another window that adds to it may still take it out later, so it is kept
+    expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier!.map((q) => q.comment)).toEqual(['from A']);
   });
   it('two windows that type at the same moment leave no half comments', () => {
     const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing: boolean) =>
@@ -389,6 +412,60 @@ describe('answers', () => {
     // the same window goes on after a pause: its text up to the pause is not one of its own
     const more = mergeAnswers(b, type(mergeAnswers(a, b), 'from this window, and more', `t${t}`, 'a', false));
     expect([more.by.granule!.comment, more.by.granule!.earlier!.map((q) => q.comment)]).toEqual(['from this window, and more', [texts[1]]]);
+  });
+  it('a finished comment stays, whoever writes over it, unless its own window changed it', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing = false) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    const kept = (m: ReturnType<typeof newAnswers>) => (m.by.granule!.earlier ?? []).map((q) => q.comment);
+    // A finishes one, B replaces it, A adds to the text of B
+    const a1 = type(newAnswers('t0'), 'the border is too wide', 't10', 'a');
+    const b1 = type(mergeAnswers(newAnswers('t0'), a1), 'looks good', 't20', 'b');
+    expect(kept(b1)).toEqual(['the border is too wide']);
+    const a2 = type(mergeAnswers(a1, b1), 'looks good, but thin', 't30', 'a');
+    for (const m of [a2, mergeAnswers(a2, b1), mergeAnswers(b1, a2), mergeAnswers(a1, a2), mergeAnswers(mergeAnswers(a1, b1), a2)]) {
+      expect(m.by.granule!.comment).toBe('looks good, but thin');
+      expect(kept(m)).toEqual(['the border is too wide', 'looks good']);
+    }
+    // B clears it
+    expect(kept(type(mergeAnswers(newAnswers('t0'), a1), '', 't21', 'b'))).toEqual(['the border is too wide']);
+    // A corrects its own: no trace, also where the other window had the first text
+    const own = type(a1, 'the border is wide', 't11', 'a');
+    for (const m of [own, mergeAnswers(own, a1), mergeAnswers(a1, own)])
+      expect([m.by.granule!.comment, kept(m)]).toEqual(['the border is wide', []]);
+  });
+  it('a half comment of a window that was closed is kept once it has stood for two minutes', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing: boolean) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    const a = type(newAnswers('t0'), 'the border is', '2026-01-01T10:00:00.000Z', 'a', true);
+    for (const [now, kept] of [
+      ['2026-01-01T10:00:30.000Z', undefined],
+      ['2026-01-01T10:02:30.000Z', ['the border is']],
+    ] as const) {
+      const over = type(a, 'mine', now, 'b', false);
+      const apart = mergeAnswers(a, type(newAnswers('t0'), 'mine', now, 'b', false));
+      for (const m of [over, apart]) expect(m.by.granule!.earlier?.map((q) => q.comment)).toEqual(kept);
+    }
+  });
+  it('three windows, at random: no finished comment is lost', () => {
+    let seed = 5;
+    const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+    for (let round = 0; round < 200; round++) {
+      const w = ['a', 'b', 'c'].map((id) => ({ id, m: newAnswers('t0') }));
+      const said = new Map<string, string>(); // finished text -> its window
+      for (let t = 100; t < 125; t++) {
+        const one = w[dice(3)]!;
+        if (dice(3)) {
+          const was = one.m.by.granule;
+          if (was?.comment && was.comment_in === one.id) said.delete(was.comment); // its own: the person changed it
+          const text = `note ${round} ${t}`;
+          one.m = answer(one.m, s0, { comment: text }, { ...at(`t${t}`), window: one.id });
+          said.set(text, one.id);
+        } else one.m = mergeAnswers(one.m, w[dice(3)]!.m);
+      }
+      const all = mergeAnswers(mergeAnswers(w[dice(3)]!.m, w[0]!.m), mergeAnswers(w[1]!.m, w[2]!.m)).by.granule!;
+      const there = [all.comment, ...(all.earlier ?? []).map((q) => q.comment)];
+      expect([...said.keys()].filter((q) => !there.includes(q))).toEqual([]);
+    }
   });
   it('comments never push a judgment out of `earlier`, however many there are', () => {
     let m = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t0001'));

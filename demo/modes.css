@@ -192,6 +192,7 @@ body[data-hw-mode="review"][data-hw-review="set"] .hw-set[data-area="left"] { di
 #hw-set-list li { display:flex; align-items:center; gap:5px; } #hw-set-list li input { flex:none; width:auto; margin:0; }
 #hw-set-list li button { flex:1; min-width:0; margin:1px 0; padding:4px 7px; border-color:transparent; background:transparent; }
 #hw-set-list li button span:first-of-type { flex:1; min-width:0; }
+#hw-set-list li button .hw-badge { flex:0 0 86px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } #hw-set-kept { min-height:3.9em; }   /* room for what an answer adds, so that nothing moves */
 #hw-set-list li button small { color:var(--muted); white-space:nowrap; }
 #hw-set-list li button:hover:not(:disabled) { border-color:var(--line); }
 #hw-set-list li button[aria-current] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
