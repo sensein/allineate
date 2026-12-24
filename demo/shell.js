@@ -339,14 +339,14 @@ const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => 
 /** what was drawn and what models found on the image on screen */
 function foundOn(h) { const l = h && h.ready ? h.core.layers() : []; return { labels: l.some((q) => q.name.startsWith('trace: ')), results: l.filter(isResultLayer).map((q) => q.name) }; }
 const has_ = (c) => (isSlab(c) ? { stains: stainsOf(c), first: c.at.stain, ...besideOf(c).has, near: ['next', 'before'], ...foundOn(hook()) } : hasSets(c) ? { stains: [IMAGE], first: IMAGE, ...foundOn(hook()) } : null);
-/** Results is on, and a result or the first label came or went: its views are made again, once nobody draws. Views that the person changed stay, and the page says what they do not show. */
-let foundThen = '';
+/** Results is on, and a result or the first label came or went: its views are made again, once nobody draws. Views that the person changed stay. What came and stands in no view is named, and so are labels that Explore does not show. */
+let foundThen = null;
 function fitResults(h) {
-  if (!setsOn() || !viewSet || !hasSets(current)) { foundThen = ''; return; } const { set } = h.sets.info(), has = has_(current), next = resultsAgain(set, has, has.first);
+  if (!setsOn() || !viewSet || !hasSets(current)) { foundThen = null; return; } const { set } = h.sets.info(), has = has_(current), next = resultsAgain(set, has, has.first);
   if (next) h.sets.refit(next);
-  const names = has.results, was = foundThen && JSON.parse(foundThen); foundThen = JSON.stringify(names); if (!was || !set.changed) return;
-  const unseen = names.filter((n) => !was.includes(n) && !set.views.some((v) => !v.over || v.over.includes(`result:${n}`)));
-  if (unseen.length) setBar.say(`No view shows ${unseen.join(' and ')}. Choose it in the menu of a view.`);
+  const quick = modeNow() === 'annotate', was = foundThen, names = [...(has.labels ? ['labels'] : []), ...has.results.map((n) => `result:${n}`)]; foundThen = { names, quick }; if (!was) return;
+  const unseen = names.filter((n) => (!was.names.includes(n) || n === 'labels' && was.quick) && !(n === 'labels' && quick) && !(next || set).views.some((v) => !v.over || v.over.includes(n))).map((n) => (n === 'labels' ? 'the labels' : n.slice(7)));   // Annotate draws labels in every view
+  if (unseen.length) setBar.say(`No view shows ${unseen.join(' and ')}. Choose ${unseen.length > 1 || unseen[0] === 'the labels' ? 'them' : 'it'} in the menu of a view.`);
 }
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
