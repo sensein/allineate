@@ -217,9 +217,11 @@ The place of the MRI is approximate: software fitted it, and nobody has checked 
 most slabs, up to 5 mm on some. So use it to find a region, not to measure. Some slabs seem to show another section than their number says.
 The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI, and the page says why.
 
-The MRI was fitted to the places of the strips that the files state. With **Even illumination** on, the strips stand at corrected places, and
-the MRI follows them. Some strips move far, because the files put them at wrong places. A strip that moves more than 0.24 mm (two voxels of
-the MRI) no longer fits the MRI. The page names these strips and says how far off they are.
+The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by
+more than 4 mm. The menu of the MRI view says so too.
+
+For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI follows
+them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,

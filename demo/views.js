@@ -2376,7 +2376,7 @@ function installSetViews(o) {
       rows.push({ text: "All stains combined", on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
     for (const b of beside) rows.push({ text: viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
     if (match && !pic) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
-    openMenu(at, "This view shows", rows, "A name shows only that image. Boxes combine stains in color.");
+    openMenu(at, "This view shows", rows, pic?.trust ?? "A name shows only that image. Boxes combine stains in color.");
   }
   function header(i, h2) {
     const v = set.views[i];

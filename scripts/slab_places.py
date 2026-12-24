@@ -7,7 +7,7 @@ Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.j
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
 state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
 places, and how far the slab is moved down there.
-`moved_mm` lists the strips that stand elsewhere on the page than where the MRI was fitted. Needs the archive for the stated places.
+`moved_mm` lists the strips of a stain that the files put elsewhere than the corrected places have them. Needs the archive for the stated places.
 """
 
 import datetime
@@ -34,7 +34,7 @@ MRI = {
     "origin_um": {"x": -33126.39236450195, "y": -72597.5341796875, "z": -94737.14346438646},
     "range": [14, 48],
 }
-# A strip that the page shows further than this from where the MRI was fitted, um: two voxels of the MRI, so one can see that it does not fit
+# A strip whose stated place is further than this from the corrected one, um: two voxels of the MRI, so one can see that it does not fit
 MOVED_UM = 240
 # Slabs that seem to be another section than their number says, or lie turned over. From the photos and the MRI; the lab has not confirmed it.
 TURNED = "seems to have been imaged turned over"
@@ -93,7 +93,7 @@ def stated(zarr):
 
 
 def moved(table, name, stain, down, entry, assets):
-    """Strips that the page shows more than MOVED_UM from where the MRI was fitted: [[number, mm], ...]."""
+    """Strips that the files put more than MOVED_UM from their corrected place: [[number, mm], ...]."""
     with ThreadPoolExecutor(12) as pool:
         strips = {assets[z]["chunk"]: s for z, s in zip(entry["strips"], pool.map(stated, entry["strips"]))}
     page = StripPlaces(table, name, stain, strips)
@@ -109,10 +109,14 @@ def moved(table, name, stain, down, entry, assets):
         file = (np.array(at) + (np.array(middle) + 0.5) * size)[::-1]
         m = np.array(fitted[n])
         there = np.linalg.solve(most[:, :3], m[:, :3] @ file + m[:, 3] - most[:, 3])[::-1]
-        far = float(np.linalg.norm(shown - there))
-        if far > MOVED_UM:
-            out.append([n, round(far / 1000, 1)])
-    return sorted(out)
+        out.append((n, shown[1], shown - there))
+    # What grows evenly along the slab is the voxel height or the slant of this stain, which its own matrix follows. The rest is a wrong
+    # place: how far a strip is from the line (at most 10 %) that most strips lie on.
+    y, off = np.array([q[1] for q in out]), np.array([q[2] for q in out])
+    slopes = [np.zeros(3), *((off[b] - off[a]) / (y[b] - y[a]) for a in range(len(y)) for b in range(a + 1, len(y)))]
+    lines = [np.linalg.norm(off - off[k] - v * (y - y[k])[:, None], axis=1) for v in slopes if np.abs(v).max() <= 0.1 for k in range(len(y))]
+    far = max(lines, key=lambda f: ((f <= MOVED_UM).sum(), -f[f <= MOVED_UM].sum()))
+    return sorted([n, round(float(f) / 1000, 1)] for (n, *_), f in zip(out, far, strict=True) if f > MOVED_UM)
 
 
 def main():
@@ -156,8 +160,10 @@ def main():
         by, down = join.get("from"), join.get("down", 0)
         if "slab_from_mri_um" not in row["stains"].get(by, {}):
             continue
-        off = moved(table, name, by, down, fit["slabs"][sample]["stains"][by], assets)
-        row["page"] = {"by": by, **({"down_um": down} if down else {}), **({"moved_mm": off} if off else {})}
+        row["page"] = {"by": by, **({"down_um": down} if down else {})}
+        for stain, e in row["stains"].items():
+            if "slab_from_mri_um" in e and stain in join["stains"] and (off := moved(table, name, stain, down, fit["slabs"][sample]["stains"][stain], assets)):
+                e["moved_mm"] = off
     for (sample, session), text in KNOWN.items():
         for q in sorted(sessions[sample]) if session is None else [session]:
             slabs.setdefault(f"{sample} {q}", {"stains": {}})["warn"] = text

@@ -205,13 +205,14 @@ function sourceTransform(slabFromFile, axes, origin, grid) {
 }
 var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
 var list2 = (n) => n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`;
-function misfit(moved) {
+function misplacedBy(moved) {
   const mm = moved.map((q) => q[1]);
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
-  const many = moved.length > 1;
-  return `The MRI does not fit strip${many ? "s" : ""} ${names(moved.map((q) => q[0]))}, whose stated ${many ? "places are" : "place is"} wrong: off by ${size} mm.`;
+  const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
+  return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
+var TRUST = "The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.";
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
@@ -221,7 +222,7 @@ function mriFor(p, at) {
   const misplaced = Object.keys(stains).filter((s) => /wrong places/.test(stains[s].no ?? ""));
   if (own?.no && !fixed && misplaced.includes(at.stain))
     return {
-      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and the MRI fits." : "")
+      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and fit the MRI much better." : "")
     };
   if (at.corrected && !page)
     return {
@@ -238,7 +239,8 @@ function mriFor(p, at) {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
     };
   const down = fixed?.down_um ?? 0;
-  const moved = fixed?.moved_mm ?? [];
+  const moved = !fixed && own?.moved_mm || [];
+  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
   const affine = m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r);
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
@@ -246,8 +248,8 @@ function mriFor(p, at) {
     `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
     ...doubt ? [`This slab ${doubt}.`] : [],
-    ...out?.length && !fixed ? [`${list2(out)} elsewhere.`] : [],
-    ...moved.length ? [misfit(moved)] : [],
+    ...away.length ? [`${list2(away)} elsewhere.`] : [],
+    ...moved.length ? [misplacedBy(moved)] : [],
     ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
   return {
@@ -261,6 +263,7 @@ void main() { emitGrayscale(normalized()); }`,
       blend: "default"
     },
     text,
+    trust: TRUST,
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
