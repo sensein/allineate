@@ -1,0 +1,205 @@
+// A scene file: a view that the makers of a dataset saved from Neuroglancer (issue #242), which puts several of its images together: a whole
+// hemisphere and finer and finer scans inside it. It is a file of the archive, so nothing in it is trusted: the page takes the ids of
+// Zarrs, numbers and short texts out of it, and builds its own view. Addresses, shaders and settings of the file are never loaded. Pure.
+import { applied, besideName, inverse, zarrIdOf, type Affine, type FileRef, type VolumeInfo } from '@hwseg/core';
+import type { ScenePlace } from '@hwseg/readers';
+
+type Three = [number, number, number];
+export interface SceneImage {
+  zarr: string;
+  /** the name of the layer */
+  name: string;
+  place: ScenePlace;
+  /** the values shown from black to white */
+  range?: [number, number];
+  opacity: number;
+  on: boolean;
+}
+export interface Scene {
+  title: string;
+  images: SceneImage[];
+  /** places with a name; x, y, z in um of the scene */
+  points: { name: string; at: Three }[];
+  /** the middle of the view, x, y, z in um, and um for one pixel of the screen */
+  position?: Three;
+  zoom?: number;
+  /** what the page does not show, in words */
+  left: string[];
+}
+/** the largest scene file that is read, and how much of it is used */
+export const SCENE = { bytes: 2e6, layers: 200, images: 24, points: 200 };
+
+type Obj = Record<string, unknown>;
+const obj = (x: unknown): Obj => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Obj) : {});
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+/** a short text on one line, without the characters that turn the direction of writing */
+const text = (x: unknown, n: number): string =>
+  typeof x === 'string'
+    ? x
+        .slice(0, 10 * n)
+        .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+        .trim()
+        .slice(0, n)
+    : '';
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const XYZ = ['x', 'y', 'z'] as const;
+const UM: Record<string, number> = { m: 1e6, mm: 1e3, um: 1, '\u00b5m': 1, nm: 1e-3 };
+
+/** the axes of a space and the um of one step on each; null when it is not a space of x, y and z in a unit of length */
+function spaceOf(x: unknown): { names: string[]; um: number[] } | null {
+  const names = Object.keys(obj(x));
+  const um = names.map((n) => {
+    const [size, unit] = list(obj(x)[n]);
+    return isNum(size) && typeof unit === 'string' && Object.hasOwn(UM, unit) ? size * UM[unit]! : NaN;
+  });
+  return names.length === 3 && XYZ.every((a) => names.includes(a)) && um.every((u) => u >= 1e-6 && u <= 1e6) ? { names, um } : null;
+}
+/** a place in the order x, y, z, in um */
+const placeIn = (s: { names: string[]; um: number[] }, p: unknown): Three | null => {
+  const q = list(p);
+  const at = XYZ.map((a) => Number(q[s.names.indexOf(a)]) * s.um[s.names.indexOf(a)]!) as Three;
+  return q.length === 3 && q.every(isNum) && at.every((v) => Math.abs(v) < 1e9) ? at : null;
+};
+/** where a source lies: null when the file does not say it, undefined when the page cannot follow it */
+function matrixOf(transform: unknown): Affine | null | undefined {
+  if (transform === undefined) return null;
+  const { matrix, outputDimensions, inputDimensions } = obj(transform);
+  const out = spaceOf(outputDimensions);
+  // other steps on the axes of the file itself: no scene of a dataset was seen that has them
+  if (!out || inputDimensions !== undefined) return undefined;
+  if (matrix === undefined) return null;
+  const rows = list(matrix).map(list);
+  if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return undefined;
+  const m = XYZ.map((a) => {
+    const k = out.names.indexOf(a);
+    const r = rows[k] as number[];
+    return [...r.slice(0, 3), r[3]! * out.um[k]!];
+  });
+  // a scan is not stretched a thousand times, and lies within a kilometer
+  const fine = inverse(m) && m.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1e3) && Math.abs(r[3]!) < 1e9);
+  return fine && Math.abs(det(m)) >= 1e-9 ? m : undefined;
+}
+const det = (m: Affine): number =>
+  m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) -
+  m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) +
+  m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
+const rangeOf = (controls: unknown): [number, number] | undefined => {
+  for (const c of Object.values(obj(controls))) {
+    const r = list(obj(c).range);
+    if (r.length === 2 && r.every(isNum) && r[0] !== r[1]) return r as [number, number];
+  }
+  return undefined;
+};
+/** the id of the Zarr that a layer shows, or null: only the archive's own Zarrs, whatever way the address is written */
+const zarrOf = (source: unknown): string | null => {
+  const s = Array.isArray(source) && source.length === 1 ? source[0] : source;
+  const url = typeof s === 'string' ? s : obj(s).url;
+  return typeof url === 'string' ? zarrIdOf(url.replace(/\|zarr[23]?:\/?$/, '').replace(/([^/])$/, '$1/')) : null;
+};
+
+/** Reads a scene file. Throws, with the reason, when nothing in it can be shown. */
+export function readScene(x: unknown): Scene {
+  const s = obj(x);
+  const out: Scene = { title: text(s.title, 120), images: [], points: [], left: [] };
+  const layers = list(s.layers);
+  if (!layers.length) throw new Error('this file is not a scene of the viewer: it has no layers');
+  for (const l of layers.slice(0, SCENE.layers).map(obj)) {
+    const name = text(l.name, 80) || 'a layer without a name';
+    const no = (why: string) => void out.left.push(`"${name}": ${why}`);
+    const source = Array.isArray(l.source) && l.source.length === 1 ? l.source[0] : l.source;
+    if (l.type === 'annotation') {
+      const { url, transform } = obj(source);
+      const space = transform === undefined ? spaceOf(s.dimensions) : spaceOf(obj(transform).outputDimensions);
+      const own = (typeof source === 'string' ? source : url) === 'local://annotations';
+      if (!own || !space || obj(transform).matrix !== undefined || obj(transform).inputDimensions !== undefined) {
+        no('its places are not in the file, or not in a way that this page reads');
+        continue;
+      }
+      for (const a of list(l.annotations).map(obj)) {
+        const at = a.type === 'point' ? placeIn(space, a.point) : null;
+        if (at && out.points.length < SCENE.points)
+          out.points.push({ name: text(a.description, 120) || `place ${out.points.length + 1}`, at });
+      }
+      continue;
+    }
+    // a layer without a type is an image, for the viewer too
+    const zarr = l.type === 'image' || l.type === undefined ? zarrOf(source) : null;
+    const matrix = matrixOf(obj(source).transform);
+    if (!zarr) no('it is not an OME-Zarr image of the archive');
+    else if (matrix === undefined) no('its place is written in a way that this page does not read');
+    else if (out.images.some((i) => i.zarr === zarr)) no('its image is there already');
+    else if (out.images.length >= SCENE.images) no(`a scene can have ${SCENE.images} images here`);
+    else {
+      const range = rangeOf(l.shaderControls);
+      const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
+      // the one thing that is asked of its shader: whether it leaves out the value 0
+      const hollow = typeof l.shader === 'string' && /==\s*0(\.0*)?\s*\)\s*\{?\s*discard/.test(l.shader);
+      out.images.push({
+        zarr,
+        name,
+        place: { matrix, ...(hollow ? { hollow } : {}) },
+        ...(range ? { range } : {}),
+        // what cannot be seen is off: switched on, it is seen
+        opacity: opacity || 1,
+        on: opacity > 0 && l.visible !== false && l.archived !== true,
+      });
+    }
+  }
+  if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join('; ')}`);
+  const space = spaceOf(s.dimensions);
+  const position = space && placeIn(space, s.position);
+  if (position) out.position = position;
+  const zoom = space && isNum(s.crossSectionScale) ? s.crossSectionScale * Math.min(...space.um) : 0;
+  if (zoom > 1e-4 && zoom < 1e6) out.zoom = zoom;
+  return out;
+}
+export const placesOf = (s: Scene): Map<string, ScenePlace> => new Map(s.images.map((i) => [i.zarr, i.place]));
+
+/** The scene as part of the opened image: its file and the named places, for the list, a link and a project. */
+export function sceneOf(s: Scene, back: Affine, file: FileRef): NonNullable<VolumeInfo['scene']> {
+  const at = ([x, y, z]: Three) => applied(back, [z, y, x]);
+  return {
+    file,
+    title: s.title,
+    names: Object.fromEntries(s.images.map((i) => [i.zarr, i.name])),
+    points: s.points.map((p) => ({ name: p.name, at: at(p.at) })),
+  };
+}
+interface Layer {
+  type?: string;
+  name: string;
+  opacity?: number;
+  visible?: boolean;
+  shaderControls?: unknown;
+}
+type State = { dimensions?: unknown; position: number[]; crossSectionScale: number; layers: object[] };
+/** the layer with the named places of a scene */
+export const PLACES = 'scene places';
+/** Shows an opened image as the scene does: place and zoom, how much of each image is seen, its brightness, the named places. In place. */
+export function dressed(state: State, s: Scene, back: Affine, info: VolumeInfo): void {
+  const step = Math.min(...info.voxel.map((v) => v ?? 1));
+  if (s.position) state.position = [...applied(back, [s.position[2], s.position[1], s.position[0]])].reverse();
+  if (s.zoom) state.crossSectionScale = s.zoom / step;
+  const shown = new Map([
+    ['image', info.zarr?.[0]?.zarr] as const,
+    ...(info.beside ?? []).map((b, i) => [besideName(i), b.zarr.zarr] as const),
+  ]);
+  for (const l of state.layers as Layer[]) {
+    const i = s.images.find((q) => q.zarr === shown.get(l.name));
+    if (!i) continue;
+    // under all others, half of the first image would only be a darker one
+    if (l.name !== 'image') l.opacity = i.opacity;
+    if (!i.on) l.visible = false;
+    if (i.range) l.shaderControls = { ...obj(l.shaderControls), value: { range: i.range } };
+  }
+  const points = info.scene?.points ?? [];
+  if (points.length)
+    state.layers.push({
+      type: 'annotation',
+      name: PLACES,
+      // the viewer's own axes: others would move the view (inViewerSpace)
+      source: { url: 'local://annotations', transform: { outputDimensions: state.dimensions } },
+      annotationColor: '#ff5050',
+      annotations: points.map((p, i) => ({ type: 'point', id: `scene${i}`, point: [...p.at].reverse(), description: p.name })),
+    });
+}

@@ -848,7 +848,7 @@ async function lookAtSlide(z) {
 async function startZarr() {
   const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
+  const auto = new URLSearchParams(location.search).get('window') === 'auto' && !o.rgb;   // 'beside': a scene file gave this one its own
   try {
     const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
     const now = core.layers().find((q) => q.name === l.spec.name);
@@ -866,7 +866,7 @@ async function startBeside(b, i) {
   const auto = new URLSearchParams(location.search).has('window') && !b.rgb;
   try {
     const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? 24 : 4 });
-    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n), set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
+    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n); if (q?.shaderControls?.value?.range) return; const set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
   } catch (e) { say(zarrWhy(e).why); }
 }
 if (ownZarr()) (ownZarr().beside || []).forEach(startBeside);

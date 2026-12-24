@@ -209,9 +209,9 @@ function inverse(m) {
   const [a, b, c] = m;
   const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
   const cols = [cross2(b, c), cross2(c, a), cross2(a, b)];
-  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
-  if (!Number.isFinite(det) || det === 0) return null;
-  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const det2 = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det2) || det2 === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det2));
   const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
   return out.every((r) => r.every(Number.isFinite)) ? out : null;
 }
@@ -234,6 +234,10 @@ var box = (m, size2) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -291,7 +295,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -336,9 +340,10 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own, center, hand] = ["space", "own", "center", "hand"].map((h2) => of(h2).length);
+  const [shared, own, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h2) => of(h2).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
@@ -1109,7 +1114,7 @@ async function readOmeZarr(ref, get) {
     notes.push("The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.");
   else if (off > 0.6) notes.push("The file puts its coarser levels beside the finest one: check outlines at full zoom.");
   else if (off > 0.2) notes.push("The coarser levels of the file can lie half a pixel beside the finest one. Check outlines at full zoom.");
-  const placeIn2 = (m, at) => {
+  const placeIn3 = (m, at) => {
     const rows = ["z", "y", "x"].map((k) => at.findIndex((a) => a.kind === k));
     if (rows.some((r, k) => r < 0 !== zyx[k] < 0) || rows.some((r) => r >= 0 && at[r].um === null)) return void 0;
     return rows.map((r, k) => {
@@ -1119,7 +1124,7 @@ async function readOmeZarr(ref, get) {
     });
   };
   const places = [];
-  let ownPlace = spaces.length ? void 0 : placeIn2(top.out, stated);
+  let ownPlace = spaces.length ? void 0 : placeIn3(top.out, stated);
   for (const q of spaces) {
     try {
       const no = (why) => {
@@ -1127,7 +1132,7 @@ async function readOmeZarr(ref, get) {
       };
       const m = q.then ? after(transform(q.then, n, no), top.own) : top.own;
       const at = readAxes(q.axes, no);
-      const p = at.length === n && invertible(m) ? placeIn2(m, at) : void 0;
+      const p = at.length === n && invertible(m) ? placeIn3(m, at) : void 0;
       if (!p) continue;
       if (!q.then) ownPlace = p;
       if (q.name) places.push({ space: q.name, matrix: p });
@@ -1204,6 +1209,20 @@ var systemOf = (q) => {
   const own = q.places.find((p) => p.matrix === q.own);
   return own ? { system: own } : {};
 };
+var XYZ = ["x", "y", "z"];
+function sceneMatrix(q, p, name) {
+  const { axes, shift } = q.part;
+  if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
+    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+  const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
+  if (!p.matrix && q.own) return q.own;
+  return ["z", "y", "x"].map((to) => {
+    const row2 = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
+    const per = axes.map((a, j) => row2[j] * um(a));
+    return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row2[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
+  });
+}
 async function openOmeZarrs(files, get, id = sha256, how) {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -1218,20 +1237,29 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     })
   );
   if (all.length === 1) return stackOf(files, all, id);
+  const scene = typeof how === "object" ? how : null;
   const a = all[0];
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
-  const layable = all.map((q) => ({
+  const stated = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
     places: q.places.filter((p) => !twice.has(p.space)),
     ...q.own ? { own: q.own } : {}
   }));
+  const layable = scene ? placedBy(
+    stated,
+    all.map((q, i) => {
+      const p = scene.scene.get(q.part.zarr);
+      if (!p) throw new ReadError(`the scene does not say where ${files[i].name} lies`);
+      return sceneMatrix(q, p, files[i].name);
+    })
+  ) : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
-  if (how !== "together" && alike && (many || !common)) {
+  if (!how && alike && (many || !common)) {
     const z = await stackOf(files, all, id);
     const pair = commonSpace(layable);
     if (pair)
@@ -1242,7 +1270,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     throw new ReadError(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`
     );
-  const { first, laid } = layTogether(layable, how === "together" ? 0 : void 0);
+  const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
   const base = await stackOf([files[first]], [all[first]], id);
   const beside = all.flatMap(
     (q, i) => i === first ? [] : [
@@ -1258,6 +1286,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
         ...q.apart ? { apart: true } : {},
         ...systemOf(q),
+        ...scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true } : {},
         file: files[i],
         zarr: q.part
       }
@@ -1282,6 +1311,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
+    ...scene ? { inScene: layable[first].places[0].matrix } : {},
     // each is in memory at the same time
     cost: [
       all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
@@ -1600,22 +1630,22 @@ function ordered(items, key) {
 // packages/app/src/side-files.ts
 var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
-var inParts = async (list3, n, f) => {
-  const out = new Array(list3.length);
+var inParts = async (list4, n, f) => {
+  const out = new Array(list4.length);
   let k = 0;
   await Promise.all(
-    Array.from({ length: Math.min(n, list3.length) }, async () => {
-      while (k < list3.length) {
+    Array.from({ length: Math.min(n, list4.length) }, async () => {
+      while (k < list4.length) {
         const i = k++;
-        out[i] = await f(list3[i], i);
+        out[i] = await f(list4[i], i);
       }
     })
   );
   return out;
 };
 var SideFiles = class {
-  constructor(list3, read) {
-    this.list = list3;
+  constructor(list4, read) {
+    this.list = list4;
     this.read = read;
   }
   list;
@@ -1713,8 +1743,8 @@ function locationOf(query) {
   }
   return inZarr(at.replace(/^\/+/, ""));
 }
-function parseTarget(text4) {
-  const t = text4.trim();
+function parseTarget(text5) {
+  const t = text5.trim();
   let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
   if (m) return { dandiset: m[1], ...m[2] ? { version: m[2].toLowerCase() } : {}, ...m[3] ? { path: inZarr(m[3]) } : {} };
   if (IS_UUID.test(t)) return { asset: t };
@@ -1838,6 +1868,11 @@ var DandiCollection = class {
     });
     return `${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`;
   }
+  /** the scene files (scene.ts) of the dandiset, as far as their names say it */
+  async scenes(signal) {
+    const r = obj2(await this.get(this.url("*scene.json", 1), signal));
+    return (Array.isArray(r.results) ? r.results : []).map(row).filter((x) => !!x?.blob && /scene\.json$/i.test(x.path)).map(item);
+  }
   async *items(signal) {
     const seen = /* @__PURE__ */ new Set();
     let total = 0;
@@ -1939,8 +1974,8 @@ var OTHERS = new RegExp(
   "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
   "gi"
 );
-var only = (text4, x) => {
-  const all = Array.from(text4.matchAll(x), (m) => String(Number(m[1])));
+var only = (text5, x) => {
+  const all = Array.from(text5.matchAll(x), (m) => String(Number(m[1])));
   return all.length === 1 ? all[0] : void 0;
 };
 function guessSection(parts) {
@@ -2070,13 +2105,13 @@ var isTyping = (t) => {
 };
 
 // packages/app/src/numbers.ts
-var positive = (text4) => {
-  const t = text4.trim();
+var positive = (text5) => {
+  const t = text5.trim();
   const v = Number(t.replace(",", "."));
   return t && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
 };
-var twoWays = (text4) => {
-  const m = text4.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
+var twoWays = (text5) => {
+  const m = text5.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
   return m ? [m[1] + m[2], String(Number(`${m[1]}.${m[2]}`))] : null;
 };
 
@@ -2545,9 +2580,9 @@ var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH = 1e3;
 var MOST = 2e4;
-function unpackNames(text4) {
+function unpackNames(text5) {
   const out = [];
-  for (const e of text4.split(END)) {
+  for (const e of text5.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
     if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST)
@@ -2620,6 +2655,7 @@ function specOf(v) {
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
     ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
     ...v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {},
+    ...v.scene && v.beside?.length ? { scene: { ...assetIn(v.scene.file), digest: v.scene.file.digest } } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
@@ -2668,6 +2704,9 @@ function readSpec(given) {
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
   if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
   const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
+  if (x.scene !== void 0 && !beside.length) return bad("the scene");
+  const digest = isObj2(x.scene) ? text2(x.scene.digest, 200) : void 0;
+  const scene = x.scene === void 0 ? null : { ...readAsset(x.scene), ...digest ? { digest } : {} };
   const p = isObj2(x.options) ? x.options : {};
   const count2 = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -2695,6 +2734,7 @@ function readSpec(given) {
     files: own ?? assets,
     ...beside.length ? { beside } : {},
     ...hand.some(Boolean) ? { hand } : {},
+    ...scene ? { scene } : {},
     ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -2910,16 +2950,16 @@ function factsIn(entries) {
 var NOTHING_KNOWN = { examples: [], pixels: /* @__PURE__ */ new Map() };
 function readKnown(x) {
   const j = x && typeof x === "object" ? x : {};
-  const list3 = (v) => Array.isArray(v) ? v : [];
+  const list4 = (v) => Array.isArray(v) ? v : [];
   const pixels = /* @__PURE__ */ new Map();
-  for (const g of list3(j.pixel_sizes)) {
+  for (const g of list4(j.pixel_sizes)) {
     const how = typeof g?.how === "string" ? g.how.slice(0, 200) : "";
     for (const [id, v] of Object.entries(g?.assets ?? {}))
       if (Array.isArray(v) && v.length === 2 && v.every((q) => typeof q === "number" && q >= 1e-6 && q <= 1e6))
         pixels.set(id, { um: [v[0], v[1]], how });
   }
   return {
-    examples: list3(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
+    examples: list4(j.examples).filter((e) => typeof e?.name === "string" && typeof e.open === "string").map((e) => ({ name: e.name, open: e.open })),
     pixels
   };
 }
@@ -2940,25 +2980,167 @@ function knownPixel(k, assets, planes) {
   return a;
 }
 
+// packages/app/src/scene.ts
+var SCENE2 = { bytes: 2e6, layers: 200, images: 24, points: 200 };
+var obj4 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var list3 = (x) => Array.isArray(x) ? x : [];
+var text4 = (x, n) => typeof x === "string" ? x.slice(0, 10 * n).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, n) : "";
+var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var XYZ2 = ["x", "y", "z"];
+var UM2 = { m: 1e6, mm: 1e3, um: 1, "µm": 1, nm: 1e-3 };
+function spaceOf(x) {
+  const names = Object.keys(obj4(x));
+  const um = names.map((n) => {
+    const [size2, unit] = list3(obj4(x)[n]);
+    return isNum(size2) && typeof unit === "string" && Object.hasOwn(UM2, unit) ? size2 * UM2[unit] : NaN;
+  });
+  return names.length === 3 && XYZ2.every((a) => names.includes(a)) && um.every((u) => u >= 1e-6 && u <= 1e6) ? { names, um } : null;
+}
+var placeIn2 = (s, p) => {
+  const q = list3(p);
+  const at = XYZ2.map((a) => Number(q[s.names.indexOf(a)]) * s.um[s.names.indexOf(a)]);
+  return q.length === 3 && q.every(isNum) && at.every((v) => Math.abs(v) < 1e9) ? at : null;
+};
+function matrixOf(transform2) {
+  if (transform2 === void 0) return null;
+  const { matrix, outputDimensions, inputDimensions } = obj4(transform2);
+  const out = spaceOf(outputDimensions);
+  if (!out || inputDimensions !== void 0) return void 0;
+  if (matrix === void 0) return null;
+  const rows = list3(matrix).map(list3);
+  if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return void 0;
+  const m = XYZ2.map((a) => {
+    const k = out.names.indexOf(a);
+    const r = rows[k];
+    return [...r.slice(0, 3), r[3] * out.um[k]];
+  });
+  const fine = inverse(m) && m.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1e3) && Math.abs(r[3]) < 1e9);
+  return fine && Math.abs(det(m)) >= 1e-9 ? m : void 0;
+}
+var det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+var rangeOf = (controls) => {
+  for (const c of Object.values(obj4(controls))) {
+    const r = list3(obj4(c).range);
+    if (r.length === 2 && r.every(isNum) && r[0] !== r[1]) return r;
+  }
+  return void 0;
+};
+var zarrOf = (source2) => {
+  const s = Array.isArray(source2) && source2.length === 1 ? source2[0] : source2;
+  const url = typeof s === "string" ? s : obj4(s).url;
+  return typeof url === "string" ? zarrIdOf(url.replace(/\|zarr[23]?:\/?$/, "").replace(/([^/])$/, "$1/")) : null;
+};
+function readScene(x) {
+  const s = obj4(x);
+  const out = { title: text4(s.title, 120), images: [], points: [], left: [] };
+  const layers = list3(s.layers);
+  if (!layers.length) throw new Error("this file is not a scene of the viewer: it has no layers");
+  for (const l of layers.slice(0, SCENE2.layers).map(obj4)) {
+    const name = text4(l.name, 80) || "a layer without a name";
+    const no = (why) => void out.left.push(`"${name}": ${why}`);
+    const source2 = Array.isArray(l.source) && l.source.length === 1 ? l.source[0] : l.source;
+    if (l.type === "annotation") {
+      const { url, transform: transform2 } = obj4(source2);
+      const space2 = transform2 === void 0 ? spaceOf(s.dimensions) : spaceOf(obj4(transform2).outputDimensions);
+      const own = (typeof source2 === "string" ? source2 : url) === "local://annotations";
+      if (!own || !space2 || obj4(transform2).matrix !== void 0 || obj4(transform2).inputDimensions !== void 0) {
+        no("its places are not in the file, or not in a way that this page reads");
+        continue;
+      }
+      for (const a of list3(l.annotations).map(obj4)) {
+        const at = a.type === "point" ? placeIn2(space2, a.point) : null;
+        if (at && out.points.length < SCENE2.points)
+          out.points.push({ name: text4(a.description, 120) || `place ${out.points.length + 1}`, at });
+      }
+      continue;
+    }
+    const zarr = l.type === "image" || l.type === void 0 ? zarrOf(source2) : null;
+    const matrix = matrixOf(obj4(source2).transform);
+    if (!zarr) no("it is not an OME-Zarr image of the archive");
+    else if (matrix === void 0) no("its place is written in a way that this page does not read");
+    else if (out.images.some((i) => i.zarr === zarr)) no("its image is there already");
+    else if (out.images.length >= SCENE2.images) no(`a scene can have ${SCENE2.images} images here`);
+    else {
+      const range = rangeOf(l.shaderControls);
+      const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
+      const hollow = typeof l.shader === "string" && /==\s*0(\.0*)?\s*\)\s*\{?\s*discard/.test(l.shader);
+      out.images.push({
+        zarr,
+        name,
+        place: { matrix, ...hollow ? { hollow } : {} },
+        ...range ? { range } : {},
+        // what cannot be seen is off: switched on, it is seen
+        opacity: opacity || 1,
+        on: opacity > 0 && l.visible !== false && l.archived !== true
+      });
+    }
+  }
+  if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join("; ")}`);
+  const space = spaceOf(s.dimensions);
+  const position = space && placeIn2(space, s.position);
+  if (position) out.position = position;
+  const zoom = space && isNum(s.crossSectionScale) ? s.crossSectionScale * Math.min(...space.um) : 0;
+  if (zoom > 1e-4 && zoom < 1e6) out.zoom = zoom;
+  return out;
+}
+var placesOf = (s) => new Map(s.images.map((i) => [i.zarr, i.place]));
+function sceneOf(s, back, file) {
+  const at = ([x, y, z]) => applied(back, [z, y, x]);
+  return {
+    file,
+    title: s.title,
+    names: Object.fromEntries(s.images.map((i) => [i.zarr, i.name])),
+    points: s.points.map((p) => ({ name: p.name, at: at(p.at) }))
+  };
+}
+var PLACES = "scene places";
+function dressed(state, s, back, info) {
+  const step2 = Math.min(...info.voxel.map((v) => v ?? 1));
+  if (s.position) state.position = [...applied(back, [s.position[2], s.position[1], s.position[0]])].reverse();
+  if (s.zoom) state.crossSectionScale = s.zoom / step2;
+  const shown = new Map([
+    ["image", info.zarr?.[0]?.zarr],
+    ...(info.beside ?? []).map((b, i) => [besideName(i), b.zarr.zarr])
+  ]);
+  for (const l of state.layers) {
+    const i = s.images.find((q) => q.zarr === shown.get(l.name));
+    if (!i) continue;
+    if (l.name !== "image") l.opacity = i.opacity;
+    if (!i.on) l.visible = false;
+    if (i.range) l.shaderControls = { ...obj4(l.shaderControls), value: { range: i.range } };
+  }
+  const points = info.scene?.points ?? [];
+  if (points.length)
+    state.layers.push({
+      type: "annotation",
+      name: PLACES,
+      // the viewer's own axes: others would move the view (inViewerSpace)
+      source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
+      annotationColor: "#ff5050",
+      annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: [...p.at].reverse(), description: p.name }))
+    });
+}
+
 // packages/app/src/layer-list.ts
 var subject = (path) => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
 function besideLayers(v) {
   const whose = (f) => subject(f?.dandi?.path ?? f?.name ?? "");
   const mine = whose(v.files[0]);
   const other = (b) => b.how === "space" && !!mine && !!whose(b.file) && whose(b.file) !== mine;
-  const of = (x, zarr, aligned, layer, unchecked = false, hand = false, beside = -1) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
+  const of = (x, zarr, aligned, layer, unchecked = false, hand = false, beside = -1, how) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
     id: x.apart ? `${zarr}:${i}` : zarr,
     name: x.apart ? `${x.name}, ${c.name}` : x.name,
     layer: layer(i),
     aligned,
     ...unchecked ? { unchecked } : {},
     ...hand ? { hand } : {},
-    ...beside >= 0 && i === 0 ? { beside } : {}
+    ...beside >= 0 && i === 0 ? { beside } : {},
+    ...how ? { how } : {}
   }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? "", true, apartName),
     ...(v.beside ?? []).flatMap(
-      (b, i) => of(b, b.zarr.zarr, b.how === "space" || b.how === "hand", (c) => besideName(i, c), other(b), b.how === "hand", i)
+      (b, i) => of(b, b.zarr.zarr, ["space", "hand", "scene"].includes(b.how), (c) => besideName(i, c), other(b), b.how === "hand", i, b.how)
     )
   ];
 }
@@ -2970,13 +3152,35 @@ function shortNames(names) {
     return names.length > 1 && own.length ? own.join("_") : names[i];
   });
 }
+function namesOf(v, items = besideLayers(v)) {
+  const short2 = shortNames(items.map((i) => i.name));
+  return items.map((i, k) => v.scene?.names[i.id] ?? short2[k]);
+}
+function pixelsAt(v, at, on) {
+  if (!v.beside?.length) return null;
+  const items = besideLayers(v);
+  const names = namesOf(v, items);
+  const holds = (p, size2) => p.every((q, k) => q >= 0 && q <= size2[k]);
+  const here = items.flatMap((i, k) => {
+    const b = i.beside === void 0 ? null : v.beside[i.beside];
+    if (!b && k > 0 || !on(i.layer)) return [];
+    const back = b && inverse(b.matrix);
+    const um = (b ?? v).voxel[2];
+    return um !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size)) ? [{ name: names[k], um, beside: i.beside ?? -1 }] : [];
+  });
+  return {
+    first: { name: names[0], um: v.voxel[2] },
+    finest: here.length ? here.reduce((a, b) => b.um < a.um ? b : a) : null
+  };
+}
 function installLayerList(o) {
   let items = [];
   let sig = "";
   const rows = h("ul", {});
   const note = h("p", { className: "ll-note" });
   const count2 = h("span", {});
-  const box2 = h("details", { open: true }, h("summary", {}, "Images ", count2), rows, note);
+  const places = h("div", { className: "ll-scene", hidden: true });
+  const box2 = h("details", { open: true }, h("summary", {}, "Images ", count2), rows, places, note);
   o.root.replaceChildren(box2);
   const made = /* @__PURE__ */ new Map();
   function refresh() {
@@ -3015,7 +3219,7 @@ function installLayerList(o) {
       sig = "";
       made.clear();
       if (!v || !items.length) return void rows.replaceChildren();
-      const names = shortNames(items.map((i) => i.name));
+      const names = namesOf(v, items);
       count2.textContent = `(${items.length})`;
       rows.replaceChildren(
         ...items.map((i, k) => {
@@ -3034,11 +3238,11 @@ function installLayerList(o) {
             oninput: () => edit({ opacity: Number(opacity.value) })
           });
           const bad = h("p", { className: "ll-bad", hidden: true });
-          const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : null;
-          const tool = (text4, title, onclick) => h("button", { type: "button", title, onclick }, text4);
+          const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : i.how === "scene" ? ["placed by the scene file", "A scene file of the dataset says where it lies. The page does not check it"] : i.how === "space" ? ["placed by its file", "Both files name the same space. The page does not check it"] : null;
+          const tool = (text5, title2, onclick) => h("button", { type: "button", title: title2, onclick }, text5);
           const at = i.beside;
           const place2 = [
-            state ? h("span", { className: i.hand ? "ll-hand" : "ll-loose", title: state[1] }, state[0]) : null,
+            state ? h("span", { className: i.aligned && !i.unchecked ? "ll-hand" : "ll-loose", title: state[1] }, state[0]) : null,
             ...o.hand && at !== void 0 ? [
               tool(
                 "Align…",
@@ -3073,6 +3277,12 @@ function installLayerList(o) {
           return li;
         })
       );
+      const { points = [], file, title } = v.scene ?? {};
+      places.hidden = !v.scene;
+      places.replaceChildren(
+        h("p", { title: file?.dandi?.path ?? "" }, `Scene: ${title || file?.name || ""}`),
+        ...points.map((p) => h("button", { type: "button", title: "Moves the view there", onclick: () => o.go?.(p.at) }, p.name))
+      );
       note.textContent = `${laidText(v.beside, "the first image")} Labels and outlines belong to ${names[0]}.`;
       refresh();
     },
@@ -3089,7 +3299,7 @@ function installCompareBar(o) {
     const v = o.views();
     return v?.on ? v : null;
   };
-  const button = (text4, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text4);
+  const button = (text5, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text5);
   const counts = [1, 2, 3, 4].map((n) => {
     const b = button(String(n), `cmp-${n}`, n === 1 ? "One image" : `${n} images side by side`, () => api()?.setCount(n));
     b.setAttribute("aria-label", n === 1 ? "One view" : `${n} views`);
@@ -3119,9 +3329,9 @@ function installCompareBar(o) {
   const what = h("b", { id: "cmp-what" });
   const say = h("span", { id: "cmp-say", role: "status" });
   const how = h("span", { id: "cmp-how" });
-  const way = (k, text4) => {
+  const way = (k, text5) => {
     const r = h("input", { type: "radio", name: "cmp-way", id: `cmp-way-${k}`, onchange: () => api()?.align.way(k) });
-    return { r, label: h("label", { className: "check" }, r, text4) };
+    return { r, label: h("label", { className: "check" }, r, text5) };
   };
   const points = way("points", "Match points");
   const move = way("move", "Drag and turn");
@@ -3307,16 +3517,16 @@ function stepText(a) {
 }
 function installAlign3dBar(o) {
   const doc = o.bar.ownerDocument;
-  const button = (text4, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text4);
+  const button = (text5, id, title, onclick) => h("button", { type: "button", id, title, onclick }, text5);
   const now = () => {
     const v = o.views();
     return v?.on ? v : null;
   };
   let target = -1;
   const say = h("p", { id: "al3-say", role: "status" });
-  const kinds = KINDS2.map(([k, text4, title]) => {
+  const kinds = KINDS2.map(([k, text5, title]) => {
     const r = h("input", { type: "radio", name: "al3-kind", id: `al3-${k}`, onchange: () => now()?.set({ kind: k }) });
-    return { k, r, label: h("label", { className: "check", title }, r, text4) };
+    return { k, r, label: h("label", { className: "check", title }, r, text5) };
   });
   const mirror = h("input", {
     type: "checkbox",
@@ -3522,8 +3732,17 @@ function installOpenData(o) {
     if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot be open together yet: open them apart");
     const z = await openOmeZarrs(files, zarrJson, void 0, how);
-    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {
-    }, cost: z.cost, heavy: z.heavy };
+    const { info } = z.opened;
+    return {
+      info,
+      opened: z.opened,
+      window: async () => [],
+      close: () => {
+      },
+      cost: z.cost,
+      heavy: z.heavy,
+      ...z.inScene ? { inScene: z.inScene } : {}
+    };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
   function small(of, nx, ny, px) {
@@ -3658,12 +3877,13 @@ function installOpenData(o) {
     void look();
   };
   let closed = null;
-  const tell = (text4, bad = false) => {
-    say.textContent = text4;
+  const tell = (text5, bad = false) => {
+    say.textContent = text5;
     say.className = bad ? "od-bad" : "";
   };
   let collection = null;
   let items = [];
+  let scenes = [];
   let picked = [];
   let said2 = /* @__PURE__ */ new Map();
   let listed = /* @__PURE__ */ new Map();
@@ -3710,6 +3930,7 @@ function installOpenData(o) {
     listBox.hidden = about.hidden = true;
     search.value = filter = "";
     items = [];
+    scenes = [];
     picked = [];
     said2 = /* @__PURE__ */ new Map();
     listed = /* @__PURE__ */ new Map();
@@ -3722,7 +3943,7 @@ function installOpenData(o) {
     more = SHOW2;
     return busy;
   }
-  async function list3(c, mine) {
+  async function list4(c, mine) {
     listBox.hidden = false;
     renderList();
     for await (const part of c.items(mine.signal)) {
@@ -3755,7 +3976,10 @@ function installOpenData(o) {
       if (own.length) siteFacts = factsIn(own);
       if (r.item) lookIn([r.item]);
       if (r.item) return void await examine([r.item]);
-      if (!c || !await list3(c, mine)) return;
+      if (!c || !await list4(c, mine)) return;
+      if (c.under || [...items, ...others].some((i) => i.kind === "zarr")) scenes = await c.scenes(mine.signal).catch(() => []);
+      if (mine.signal.aborted) return;
+      renderScenes();
       if (items.some((i) => listed.get(i.id)?.position !== void 0)) {
         sort = "position";
         renderList();
@@ -3767,7 +3991,9 @@ function installOpenData(o) {
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
       );
-      if (!items.length)
+      if (!items.length && scenes.length)
+        tell(`No images in ${c.under}, but ${scenes.length === 1 ? "a scene" : "scenes"} of dandiset ${info.id}.`);
+      else if (!items.length)
         tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ""}. NIfTI comes later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
@@ -3856,7 +4082,7 @@ function installOpenData(o) {
     furtherButton.hidden = othersButton.hidden = true;
     tell(`Reading the names in "${c.title}"…`);
     try {
-      if (!await list3(c, mine)) return;
+      if (!await list4(c, mine)) return;
       furtherButton.hidden = !c.more;
       const others2 = c.othersText();
       const rest = others2 ? ` ${others2}` : "";
@@ -3901,14 +4127,14 @@ function installOpenData(o) {
   async function keep(changed = false) {
     try {
       if (keepTick.checked && dir) {
-        const list4 = listKey;
+        const list5 = listKey;
         const d = dir;
         const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
-        if (list4 !== listKey) return;
+        if (list5 !== listKey) return;
         keptKey = key;
         const now = [...said2];
         await keepFolder({ key, name: d.name, handle: d, facts: now });
-        if (list4 === listKey) {
+        if (list5 === listKey) {
           for (const [k, f] of now) if (said2.get(k) === f) unkept.delete(k);
         }
       } else if (changed && keptKey !== null) {
@@ -3938,11 +4164,11 @@ function installOpenData(o) {
       type: "button",
       id: "od-all",
       onclick: () => {
-        const list4 = shownItems();
+        const list5 = shownItems();
         const none = picked.length > 0;
-        picked = none ? [] : list4.slice(0, PICK);
+        picked = none ? [] : list5.slice(0, PICK);
         renderRows();
-        if (!none && list4.length > PICK) tell(`The first ${PICK} of ${list4.length} images are picked: "Pick all shown" stops there.`);
+        if (!none && list5.length > PICK) tell(`The first ${PICK} of ${list5.length} images are picked: "Pick all shown" stops there.`);
       }
     },
     "Pick all shown"
@@ -3969,6 +4195,20 @@ function installOpenData(o) {
       void keep();
     }
   });
+  const sceneBox = h("details", { id: "od-scenes", hidden: true });
+  function renderScenes() {
+    sceneBox.hidden = !scenes.length;
+    sceneBox.replaceChildren(
+      h("summary", {}, `Scenes (${scenes.length}): images that the makers of the dataset put together`),
+      ...scenes.map(
+        (i) => h(
+          "button",
+          { type: "button", className: "od-link", title: i.path, onclick: () => void openScene(i) },
+          i.name.replace(/(_neuroglancer)?_scene\.json$/i, "")
+        )
+      )
+    );
+  }
   const rows = h("ol", { id: "od-rows" });
   const moreButton = h(
     "button",
@@ -3978,6 +4218,7 @@ function installOpenData(o) {
   listBox.append(
     h("div", { className: "od-row" }, search, sorting, h("label", { className: "od-check" }, back, "reversed"), all, openButton),
     h("p", { className: "od-note" }, "Pick one image, or several to open them together. Sections become a stack in the order of the list."),
+    sceneBox,
     facts.element,
     rows,
     h("div", { className: "od-row" }, moreButton, furtherButton, othersButton),
@@ -4065,10 +4306,10 @@ function installOpenData(o) {
     rows.replaceChildren();
   }
   function renderRows() {
-    const list4 = shownItems();
+    const list5 = shownItems();
     const on = new Set(picked);
     rows.replaceChildren(
-      ...list4.slice(0, more).map((i) => {
+      ...list5.slice(0, more).map((i) => {
         let li = made.get(i.id);
         if (!li) made.set(i.id, li = rowOf(i));
         box2(li).checked = on.has(i);
@@ -4078,8 +4319,8 @@ function installOpenData(o) {
         return li;
       })
     );
-    moreButton.hidden = list4.length <= more;
-    moreButton.textContent = `Show more (${list4.length - more} left)`;
+    moreButton.hidden = list5.length <= more;
+    moreButton.textContent = `Show more (${list5.length - more} left)`;
     facts.refresh();
     count2();
   }
@@ -4115,17 +4356,17 @@ function installOpenData(o) {
     openButton.textContent = picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? "together" : "as one stack"}` : "Open";
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
-  async function examine(list4, newest = o.turn?.() ?? (() => true)) {
-    if (!list4.length) return;
+  async function examine(list5, newest = o.turn?.() ?? (() => true)) {
+    if (!list5.length) return;
     stop();
     const mine = busy = new AbortController();
     const late = () => mine.signal.aborted || !newest();
     checking = (t) => !late() && tell(t);
-    tell(list4.length > 1 ? `Reading the headers of ${list4.length} files…` : `Reading ${list4[0].name}…`);
+    tell(list5.length > 1 ? `Reading the headers of ${list5.length} files…` : `Reading ${list5[0].name}…`);
     try {
       const c = collection;
-      const r = c ? await c.resolve(list4, mine.signal) : {
-        files: await filesOfSpec({ files: list4.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
+      const r = c ? await c.resolve(list5, mine.signal) : {
+        files: await filesOfSpec({ files: list5.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
         planes: [],
         voxel: [null, null, null]
       };
@@ -4143,7 +4384,7 @@ function installOpenData(o) {
       const { voxel: v } = im.info;
       const at = im.info.beside ? r.files.findIndex((f) => f.url === im.info.files[0].url) : -1;
       const only2 = (l) => at < 0 ? l : l.slice(at, at + 1);
-      const items_ = only2(list4);
+      const items_ = only2(list5);
       const voxel = im.info.beside ? [...v] : [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
       let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
       if (voxel[2] === null && !c)
@@ -4187,6 +4428,53 @@ function installOpenData(o) {
     } catch (e) {
       const c = collection;
       if (!late()) tell(c instanceof FolderCollection && goneText(e, c.title) || String(e.message ?? e), true);
+    }
+  }
+  async function sceneIn(f, signal) {
+    if ((f.size ?? 0) > SCENE2.bytes) throw new ReadError(`${f.name} is ${mb(f.size)}. That is too large for a scene file`);
+    return readScene(await get(f.url, signal));
+  }
+  function inScene(im, info, s, file) {
+    const back2 = im.inScene && inverse(im.inScene);
+    if (!back2) throw new ReadError("the scene has fewer than two images that this page can show");
+    const all2 = { ...info, scene: sceneOf(s, back2, file) };
+    return { info: all2, dress: (state) => dressed(state, s, back2, all2) };
+  }
+  async function openScene(i, newest = o.turn?.() ?? (() => true)) {
+    const c = collection;
+    if (!(c instanceof DandiCollection)) return;
+    stop();
+    const mine = busy = new AbortController();
+    const late = () => mine.signal.aborted || !newest();
+    tell(`Reading ${i.name}…`);
+    try {
+      const s = await sceneIn(i, mine.signal);
+      const of = new Map([...items, ...others].map((x) => [zarrIdOf(x.url ?? ""), x]));
+      const left = [...s.left];
+      const found = [];
+      for (const im2 of s.images) {
+        const here = of.get(im2.zarr);
+        const t = here ? null : await assetOfZarr(im2.zarr, get).catch(() => null);
+        if (here) found.push(here);
+        else if (t?.dandiset === c.info.id) found.push((await assetOf(t.asset, get, mine.signal)).item);
+        else left.push(`"${im2.name}": its image is not in dandiset ${c.info.id} any more`);
+      }
+      if (late()) return;
+      if (found.length < 2)
+        throw new ReadError(`the scene has fewer than two images that this page can show. ${left.slice(0, 3).join("; ")}`);
+      const [r, file] = await Promise.all([c.resolve(found, mine.signal), c.resolve([i], mine.signal)]);
+      const im = await openFiles(r.files, {}, { scene: placesOf(s) });
+      if (late()) return;
+      if (im.cost && !await agreed(im.cost, "Open anyway")) return tell("");
+      if (late()) return;
+      const { info, dress } = inScene(im, describe(im.info, {}), s, file.files[0]);
+      handle?.close();
+      handle = im;
+      dlg.close();
+      const say2 = left.length ? `Not shown from the scene: ${left.slice(0, 5).join("; ")}${left.length > 5 ? `; and ${left.length - 5} more` : ""}.` : "";
+      await o.show({ info, files: r.files, windows: [], dress, ...say2 ? { say: say2 } : {} });
+    } catch (e) {
+      if (!late()) tell(`The scene cannot be opened: ${e.message}`, true);
     }
   }
   async function put(info, files, local, late) {
@@ -4255,7 +4543,7 @@ function installOpenData(o) {
       info.dtype,
       info.format
     ].join(", ");
-    const use = (to, v, text4) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label2()) }, text4);
+    const use = (to, v, text5) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label2()) }, text5);
     const f = h(
       "form",
       { id: "od-ask" },
@@ -4299,13 +4587,13 @@ function installOpenData(o) {
     if (stack && known2.again) {
       const now = Array.from({ length: info.size[0] }, (_, z) => ({ ...info.planes?.[z] }));
       const same = new Set(now.map((p) => p.name)).size < now.length;
-      const list4 = now.map((p, z) => {
+      const list5 = now.map((p, z) => {
         const path = planePath(info, z) ?? p.name ?? "";
         return { key: String(z), name: `${z + 1}. ${same && path || p.name || "plane"}`, path };
       });
       const editor = factsEditor({
         id: "od-this",
-        rows: () => list4,
+        rows: () => list5,
         get: (k) => now[Number(k)],
         set(changes) {
           for (const [k, v] of changes) now[Number(k)] = { ...now[Number(k)], ...v };
@@ -4365,7 +4653,11 @@ function installOpenData(o) {
   }
   async function shownFrom(s, all2, local, note = "") {
     const files = s.beside ? all2.slice(0, 1) : all2;
-    const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(all2, s.options, s.beside && "together"));
+    const sceneFile = s.scene && !local ? (await filesOfSpec({ files: [s.scene] }, get))[0] : null;
+    if (sceneFile && !(sceneFile.dandi?.dandiset && all2.every((f) => f.dandi?.dandiset === sceneFile.dandi.dandiset)))
+      throw new Error("the scene file is not of the same dataset as the images");
+    const scene = sceneFile && await sceneIn(sceneFile);
+    const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(all2, s.options, scene ? { scene: placesOf(scene), first: 0 } : s.beside && "together"));
     const old = s.v === 1 && !!im.info.former?.includes(s.id);
     if (im.info.id !== s.id && !old) {
       im.close();
@@ -4382,12 +4674,13 @@ function installOpenData(o) {
     }
     handle?.close();
     handle = im;
-    const info = describe(im.info, {
+    let info = describe(im.info, {
       voxel: s.voxel,
       shape: s.shape,
       ...s.planes ? { planes: s.planes } : {},
       ...s.hand ? { hand: s.hand } : {}
     });
+    if (scene) ({ info } = inScene(im, info, scene, sceneFile));
     const from = local ? "project file" : "link or file";
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
@@ -4399,14 +4692,15 @@ function installOpenData(o) {
     const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
     const change = contentChange(s.content, im.info.content);
     const changed = change === "same" ? "" : change === "changed" ? changedText(all2.length, !!s.beside) : unknownText(all2.length, !!s.beside);
-    const text4 = [note, changed, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
+    const moved = sceneFile && s.scene.digest && s.scene.digest !== sceneFile.digest ? "The scene file has changed on DANDI since the view was saved. The images can lie in other places now." : "";
+    const text5 = [note, changed, moved, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
       files,
       windows,
       ...local ? { local } : {},
-      ...text4 ? { say: text4 } : {}
+      ...text5 ? { say: text5 } : {}
     };
   }
   function askFolder(s) {
@@ -4468,11 +4762,11 @@ function installOpenData(o) {
   return {
     dialog: dlg,
     /** the dialog, with `text` looked up when given */
-    open(text4 = "") {
+    open(text5 = "") {
       if (!about.hidden) leaveAbout();
       if (!dlg.open) dlg.showModal();
-      if (text4) {
-        input.value = text4;
+      if (text5) {
+        input.value = text5;
         void look();
       } else input.focus();
     },
@@ -4586,6 +4880,7 @@ export {
   installCompareBar,
   installLayerList,
   installOpenData,
+  pixelsAt,
   planePath,
   planeText,
   readSpec,

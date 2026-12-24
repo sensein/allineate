@@ -1,6 +1,6 @@
 // The images that are open together (issue #242), as a small list on the view: each on or off, how much of it is seen, its brightness, and
 // whether it is known where it lies. The page (demo/shell.js) installs it; the list reads and changes the layers through the viewer core.
-import { apartName, besideName, laidText, type BesideImage, type LayerSpec, type VolumeInfo } from '@hwseg/core';
+import { apartName, applied, besideName, inverse, laidText, type BesideImage, type LayerSpec, type VolumeInfo } from '@hwseg/core';
 import { h } from './modes/dom.js';
 
 /** One layer of the opened images. */
@@ -16,11 +16,13 @@ export interface LayerItem {
   unchecked?: true;
   /** true: a person laid it there */
   hand?: true;
+  /** for an image beside the first one: what says where it lies */
+  how?: BesideImage['how'];
   /** the first layer of an image beside the first one: which of them it is */
   beside?: number;
 }
 const subject = (path: string): string | undefined => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
-type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside'>;
+type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside' | 'scene'>;
 /** The layers of an opened image and of those beside it, in the order they are drawn. */
 export function besideLayers(v: Shown): LayerItem[] {
   const whose = (f: VolumeInfo['files'][number] | undefined) => subject(f?.dandi?.path ?? f?.name ?? '');
@@ -34,6 +36,7 @@ export function besideLayers(v: Shown): LayerItem[] {
     unchecked = false,
     hand = false,
     beside = -1,
+    how?: BesideImage['how'],
   ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
@@ -43,11 +46,12 @@ export function besideLayers(v: Shown): LayerItem[] {
       ...(unchecked ? { unchecked } : {}),
       ...(hand ? { hand } : {}),
       ...(beside >= 0 && i === 0 ? { beside } : {}),
+      ...(how ? { how } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
     ...(v.beside ?? []).flatMap((b, i) =>
-      of(b, b.zarr.zarr, b.how === 'space' || b.how === 'hand', (c) => besideName(i, c), other(b), b.how === 'hand', i),
+      of(b, b.zarr.zarr, ['space', 'hand', 'scene'].includes(b.how), (c) => besideName(i, c), other(b), b.how === 'hand', i, b.how),
     ),
   ];
 }
@@ -59,6 +63,39 @@ export function shortNames(names: readonly string[]): string[] {
     const own = q.filter((w) => !all(w));
     return names.length > 1 && own.length ? own.join('_') : names[i]!;
   });
+}
+
+/** what the list calls the layers: by the scene file's names, else by what differs in the names of the files */
+export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v)): string[] {
+  const short = shortNames(items.map((i) => i.name));
+  return items.map((i, k) => v.scene?.names[i.id] ?? short[k]!);
+}
+/**
+ * Of images that are open together: the first one, whose pixels the view counts, and the finest one that is on and holds the place `at`
+ * (z, y, x in voxels of the first), with the um of a pixel. Null for one image alone.
+ */
+export function pixelsAt(
+  v: Shown & Pick<VolumeInfo, 'voxel' | 'size'>,
+  at: readonly number[],
+  on: (layer: string) => boolean,
+): { first: { name: string; um: number | null }; finest: { name: string; um: number; beside: number } | null } | null {
+  if (!v.beside?.length) return null;
+  const items = besideLayers(v);
+  const names = namesOf(v, items);
+  const holds = (p: readonly number[], size: readonly number[]) => p.every((q, k) => q >= 0 && q <= size[k]!);
+  const here = items.flatMap((i, k) => {
+    const b = i.beside === undefined ? null : v.beside![i.beside]!;
+    if ((!b && k > 0) || !on(i.layer)) return [];
+    const back = b && inverse(b.matrix);
+    const um = (b ?? v).voxel[2];
+    return um !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size))
+      ? [{ name: names[k]!, um, beside: i.beside ?? -1 }]
+      : [];
+  });
+  return {
+    first: { name: names[0]!, um: v.voxel[2] },
+    finest: here.length ? here.reduce((a, b) => (b.um < a.um ? b : a)) : null,
+  };
 }
 
 interface Core {
@@ -73,6 +110,8 @@ export interface LayerListOptions {
   /** why a layer cannot be shown, or '' */
   problem(layer: string): string;
   /** aligning by hand: starts it for an image beside the first one, puts it back where its file says, and gives the result as a file */
+  /** moves the view to a place in the voxels of the first image (z, y, x) */
+  go?(at: readonly number[]): void;
   hand?: { start(beside: number, names: { own: string; other: string }): void; back(beside: number): void; save(beside: number): void };
 }
 export function installLayerList(o: LayerListOptions) {
@@ -81,7 +120,8 @@ export function installLayerList(o: LayerListOptions) {
   const rows = h('ul', {});
   const note = h('p', { className: 'll-note' });
   const count = h('span', {});
-  const box = h('details', { open: true }, h('summary', {}, 'Images ', count), rows, note);
+  const places = h('div', { className: 'll-scene', hidden: true });
+  const box = h('details', { open: true }, h('summary', {}, 'Images ', count), rows, places, note);
   o.root.replaceChildren(box);
   const made = new Map<string, { li: HTMLLIElement; on: HTMLInputElement; opacity: HTMLInputElement; bad: HTMLElement }>();
   /** reads the layers of the view; called again and again, it changes the page only when they changed */
@@ -122,7 +162,7 @@ export function installLayerList(o: LayerListOptions) {
       sig = '';
       made.clear();
       if (!v || !items.length) return void rows.replaceChildren();
-      const names = shortNames(items.map((i) => i.name));
+      const names = namesOf(v, items);
       count.textContent = `(${items.length})`;
       rows.replaceChildren(
         ...items.map((i, k) => {
@@ -147,11 +187,15 @@ export function installLayerList(o: LayerListOptions) {
               ? ['not checked', 'Both files name the same space, but they are of different subjects: look whether they fit']
               : i.hand
                 ? ['aligned by hand', 'A person laid it there. Nobody else checked it']
-                : null;
+                : i.how === 'scene'
+                  ? ['placed by the scene file', 'A scene file of the dataset says where it lies. The page does not check it']
+                  : i.how === 'space'
+                    ? ['placed by its file', 'Both files name the same space. The page does not check it']
+                    : null;
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;
           const place = [
-            state ? h('span', { className: i.hand ? 'll-hand' : 'll-loose', title: state[1]! }, state[0]!) : null,
+            state ? h('span', { className: i.aligned && !i.unchecked ? 'll-hand' : 'll-loose', title: state[1]! }, state[0]!) : null,
             ...(o.hand && at !== undefined
               ? [
                   tool('Align…', 'Mark the same places in this image and in the first one', () =>
@@ -187,6 +231,12 @@ export function installLayerList(o: LayerListOptions) {
           made.set(i.layer, { li, on, opacity, bad });
           return li;
         }),
+      );
+      const { points = [], file, title } = v.scene ?? {};
+      places.hidden = !v.scene;
+      places.replaceChildren(
+        h('p', { title: file?.dandi?.path ?? '' }, `Scene: ${title || file?.name || ''}`),
+        ...points.map((p) => h('button', { type: 'button', title: 'Moves the view there', onclick: () => o.go?.(p.at) }, p.name)),
       );
       note.textContent = `${laidText(v.beside, 'the first image')} Labels and outlines belong to ${names[0]}.`;
       refresh();

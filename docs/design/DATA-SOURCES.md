@@ -108,6 +108,12 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
   page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
   projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
+- **Scene files** (`packages/app/src/scene.ts`). A dandiset can hold views that were saved from Neuroglancer (`*scene.json`). The file is
+  untrusted, and it is never loaded as a view. The page takes from it: ids of Zarrs, a matrix for each (three axes, finite, with a way
+  back), brightness ranges, opacity, whether 0 is drawn, named points, position and zoom. A Zarr has to belong to the same dandiset. It takes
+  no address, shader or other setting. The matrix writes lengths over lengths and its shift in steps of the scene, and counts from the
+  viewer's own zero of the file (`ZarrPart.shift`). `VolumeInfo.scene` names the file. Links and projects hold its asset and digest, not
+  the matrices, so a link cannot claim a place that the dataset does not state.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not

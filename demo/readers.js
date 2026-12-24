@@ -110,6 +110,10 @@ var box = (m, size) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -167,7 +171,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -191,9 +195,10 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  const [shared, own, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
@@ -1054,6 +1059,20 @@ var systemOf = (q) => {
   const own = q.places.find((p) => p.matrix === q.own);
   return own ? { system: own } : {};
 };
+var XYZ = ["x", "y", "z"];
+function sceneMatrix(q, p, name) {
+  const { axes, shift } = q.part;
+  if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
+    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+  const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
+  if (!p.matrix && q.own) return q.own;
+  return ["z", "y", "x"].map((to) => {
+    const row = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
+    const per = axes.map((a, j) => row[j] * um(a));
+    return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
+  });
+}
 async function openOmeZarrs(files, get, id = sha256, how) {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -1068,20 +1087,29 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     })
   );
   if (all.length === 1) return stackOf(files, all, id);
+  const scene = typeof how === "object" ? how : null;
   const a = all[0];
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
-  const layable = all.map((q) => ({
+  const stated = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
     places: q.places.filter((p) => !twice.has(p.space)),
     ...q.own ? { own: q.own } : {}
   }));
+  const layable = scene ? placedBy(
+    stated,
+    all.map((q, i) => {
+      const p = scene.scene.get(q.part.zarr);
+      if (!p) throw new ReadError(`the scene does not say where ${files[i].name} lies`);
+      return sceneMatrix(q, p, files[i].name);
+    })
+  ) : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
-  if (how !== "together" && alike && (many || !common)) {
+  if (!how && alike && (many || !common)) {
     const z = await stackOf(files, all, id);
     const pair = commonSpace(layable);
     if (pair)
@@ -1092,7 +1120,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     throw new ReadError(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`
     );
-  const { first, laid } = layTogether(layable, how === "together" ? 0 : void 0);
+  const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
   const base = await stackOf([files[first]], [all[first]], id);
   const beside = all.flatMap(
     (q, i) => i === first ? [] : [
@@ -1108,6 +1136,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
         ...q.apart ? { apart: true } : {},
         ...systemOf(q),
+        ...scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true } : {},
         file: files[i],
         zarr: q.part
       }
@@ -1132,6 +1161,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
+    ...scene ? { inScene: layable[first].places[0].matrix } : {},
     // each is in memory at the same time
     cost: [
       all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),

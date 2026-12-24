@@ -131,6 +131,18 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 - **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
+##### Scenes of a dataset
+
+Some datasets hold scene files: views in which their makers put several images together, such as a whole hemisphere and finer scans in it.
+"Open data" lists them above the images, under **Scenes**.
+
+- The images open together, each where the scene puts it, with its brightness. Switch one on or off in the list, and zoom in.
+- The places that the scene names are buttons in the list. One moves the view there.
+- The list says "placed by the scene file". The page does not check whether the images fit.
+- The bar under the view gives the pixel size of the finest image in the middle of the view, and of the first image, both by name.
+- Only images of the same dataset are opened. The page says what it leaves out.
+- A link and a project file bring the scene back. They say so when the scene file has changed since.
+
 ##### Align them by hand
 
 **Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a

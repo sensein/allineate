@@ -1,10 +1,30 @@
 // "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
 // images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
-import { contentChange, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
+import {
+  contentChange,
+  inverse,
+  zarrIdOf,
+  type Collection,
+  type CollectionItem,
+  type FileRef,
+  type Affine,
+  type PlaneInfo,
+  type VolumeInfo,
+} from '@hwseg/core';
 import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import {
+  assetOf,
+  assetOfZarr,
+  DandiCollection,
+  dandisetInfo,
+  getJson,
+  openTarget,
+  parseTarget,
+  type DandiItem,
+  type Get,
+} from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -35,9 +55,10 @@ import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
+import { dressed, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn } from '@hwseg/core';
-export { besideLayers, installLayerList } from './layer-list.js';
+export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { installCompareBar } from './compare/bar.js';
 export { installAlign3dBar } from './compare/align3d-bar.js';
@@ -49,6 +70,8 @@ export interface ShownImage {
   windows: [number, number][];
   /** the files themselves, when they are on the computer */
   local?: readonly File[];
+  /** the view that a scene file shows, put into the page's own first state of the image */
+  dress?: (state: Parameters<typeof dressed>[0]) => void;
   /** what the person should know about a link or project file that names the image */
   say?: string;
 }
@@ -118,6 +141,8 @@ type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
   /** what looking at it costs, in words, when that is much */
   cost?: string;
   heavy?: boolean;
+  /** where the first image lies in the scene */
+  inScene?: Affine;
 };
 
 /** The answers of the panel about an image. */
@@ -137,13 +162,26 @@ export function installOpenData(o: OpenDataOptions) {
   let handle: Opened | null = null;
   const zarrJson = archiveJson(o.fetch);
   /** opens the files of the archive: images are read here, OME-Zarrs by the viewer (only their metadata are read here) */
-  async function openFiles(files: FileRef[], options: ImageSpec['options'] = {}, how?: 'together'): Promise<Opened> {
+  async function openFiles(
+    files: FileRef[],
+    options: ImageSpec['options'] = {},
+    how?: Parameters<typeof openOmeZarrs>[3],
+  ): Promise<Opened> {
     const zarrs = files.filter(isZarr).length;
     refuseTooLarge(files);
     if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
     const z = await openOmeZarrs(files, zarrJson, undefined, how);
-    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost, heavy: z.heavy };
+    const { info } = z.opened;
+    return {
+      info,
+      opened: z.opened,
+      window: async () => [],
+      close: () => {},
+      cost: z.cost,
+      heavy: z.heavy,
+      ...(z.inScene ? { inScene: z.inScene } : {}),
+    };
   }
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
@@ -298,6 +336,8 @@ export function installOpenData(o: OpenDataOptions) {
   // ------------------------------------------------------------ the list of a dandiset's images
   let collection: DandiCollection | FolderCollection | null = null;
   let items: Item[] = [];
+  /** its scene files */
+  let scenes: DandiItem[] = [];
   let picked: Item[] = [];
   /** what the person said about an image, by its id; the rest comes from its name */
   let said = new Map<string, Facts>();
@@ -359,6 +399,7 @@ export function installOpenData(o: OpenDataOptions) {
     listBox.hidden = about.hidden = true;
     search.value = filter = '';
     items = [];
+    scenes = [];
     picked = [];
     said = new Map();
     listed = new Map();
@@ -408,6 +449,10 @@ export function installOpenData(o: OpenDataOptions) {
       if (r.item) lookIn([r.item]);
       if (r.item) return void (await examine([r.item]));
       if (!c || !(await list(c, mine))) return;
+      // a scene is made of OME-Zarrs; a list without them needs no question to the archive
+      if (c.under || [...items, ...others].some((i) => i.kind === 'zarr')) scenes = await c.scenes(mine.signal).catch(() => []);
+      if (mine.signal.aborted) return;
+      renderScenes();
       if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
         sort = 'position';
         renderList();
@@ -420,7 +465,9 @@ export function installOpenData(o: OpenDataOptions) {
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
           (info.license ? `. License: ${info.license}` : ''),
       );
-      if (!items.length)
+      if (!items.length && scenes.length)
+        tell(`No images in ${c.under}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
+      else if (!items.length)
         tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
@@ -629,6 +676,20 @@ export function installOpenData(o: OpenDataOptions) {
       void keep();
     },
   });
+  const sceneBox = h('details', { id: 'od-scenes', hidden: true });
+  function renderScenes() {
+    sceneBox.hidden = !scenes.length;
+    sceneBox.replaceChildren(
+      h('summary', {}, `Scenes (${scenes.length}): images that the makers of the dataset put together`),
+      ...scenes.map((i) =>
+        h(
+          'button',
+          { type: 'button', className: 'od-link', title: i.path, onclick: () => void openScene(i) },
+          i.name.replace(/(_neuroglancer)?_scene\.json$/i, ''),
+        ),
+      ),
+    );
+  }
   const rows = h('ol', { id: 'od-rows' });
   const moreButton = h(
     'button',
@@ -638,6 +699,7 @@ export function installOpenData(o: OpenDataOptions) {
   listBox.append(
     h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
     h('p', { className: 'od-note' }, 'Pick one image, or several to open them together. Sections become a stack in the order of the list.'),
+    sceneBox,
     facts.element,
     rows,
     h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
@@ -876,6 +938,58 @@ export function installOpenData(o: OpenDataOptions) {
       if (!late()) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
   }
+  async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
+    if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
+    return readScene(await get(f.url!, signal));
+  }
+  /** the opened images of a scene, with the places it names; `dress` shows them as it does */
+  function inScene(im: Opened, info: VolumeInfo, s: Scene, file: FileRef): { info: VolumeInfo; dress: NonNullable<ShownImage['dress']> } {
+    const back = im.inScene && inverse(im.inScene);
+    if (!back) throw new ReadError('the scene has fewer than two images that this page can show');
+    const all = { ...info, scene: sceneOf(s, back, file) };
+    return { info: all, dress: (state) => dressed(state, s, back, all) };
+  }
+  /** opens the images of a scene file together, each where the scene puts it */
+  async function openScene(i: DandiItem, newest: () => boolean = o.turn?.() ?? (() => true)) {
+    const c = collection;
+    if (!(c instanceof DandiCollection)) return;
+    stop();
+    const mine = (busy = new AbortController());
+    const late = () => mine.signal.aborted || !newest();
+    tell(`Reading ${i.name}…`);
+    try {
+      const s = await sceneIn(i, mine.signal);
+      const of = new Map([...items, ...others].map((x) => [zarrIdOf((x as DandiItem).url ?? ''), x]));
+      const left = [...s.left];
+      const found: CollectionItem[] = [];
+      for (const im of s.images) {
+        const here = of.get(im.zarr);
+        const t = here ? null : await assetOfZarr(im.zarr, get).catch(() => null);
+        if (here) found.push(here);
+        // only images of this dataset: a file of it may name any other
+        else if (t?.dandiset === c.info.id) found.push((await assetOf(t.asset, get, mine.signal)).item);
+        else left.push(`"${im.name}": its image is not in dandiset ${c.info.id} any more`);
+      }
+      if (late()) return;
+      if (found.length < 2)
+        throw new ReadError(`the scene has fewer than two images that this page can show. ${left.slice(0, 3).join('; ')}`);
+      const [r, file] = await Promise.all([c.resolve(found, mine.signal), c.resolve([i], mine.signal)]);
+      const im = await openFiles(r.files, {}, { scene: placesOf(s) });
+      if (late()) return;
+      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      if (late()) return;
+      const { info, dress } = inScene(im, describe(im.info, {}), s, file.files[0]!);
+      handle?.close();
+      handle = im;
+      dlg.close();
+      const say = left.length
+        ? `Not shown from the scene: ${left.slice(0, 5).join('; ')}${left.length > 5 ? `; and ${left.length - 5} more` : ''}.`
+        : '';
+      await o.show({ info, files: r.files, windows: [], dress, ...(say ? { say } : {}) });
+    } catch (e) {
+      if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}`, true);
+    }
+  }
   async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
@@ -1070,9 +1184,14 @@ export function installOpenData(o: OpenDataOptions) {
 
   async function shownFrom(s: ImageSpec, all: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
     const files = s.beside ? all.slice(0, 1) : all;
+    const sceneFile = s.scene && !local ? (await filesOfSpec({ files: [s.scene] }, get))[0]! : null;
+    // a scene speaks for the images of its own dataset only: a link could name one of another
+    if (sceneFile && !(sceneFile.dandi?.dandiset && all.every((f) => f.dandi?.dandiset === sceneFile.dandi!.dandiset)))
+      throw new Error('the scene file is not of the same dataset as the images');
+    const scene = sceneFile && (await sceneIn(sceneFile));
     const im: Opened = await (local
       ? reader.open([...local], { ...s.options, known: files })
-      : openFiles(all, s.options, s.beside && 'together'));
+      : openFiles(all, s.options, scene ? { scene: placesOf(scene), first: 0 } : s.beside && 'together'));
     // an id from before ids were lasting: one that this image had
     const old = s.v === 1 && !!im.info.former?.includes(s.id);
     if (im.info.id !== s.id && !old) {
@@ -1091,12 +1210,13 @@ export function installOpenData(o: OpenDataOptions) {
     }
     handle?.close();
     handle = im;
-    const info = describe(im.info, {
+    let info = describe(im.info, {
       voxel: s.voxel,
       shape: s.shape,
       ...(s.planes ? { planes: s.planes } : {}),
       ...(s.hand ? { hand: s.hand } : {}),
     });
+    if (scene) ({ info } = inScene(im, info, scene, sceneFile!));
     const from = local ? 'project file' : 'link or file';
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
@@ -1113,7 +1233,11 @@ export function installOpenData(o: OpenDataOptions) {
     const change = contentChange(s.content, im.info.content);
     const changed =
       change === 'same' ? '' : change === 'changed' ? changedText(all.length, !!s.beside) : unknownText(all.length, !!s.beside);
-    const text = [note, changed, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
+    const moved =
+      sceneFile && s.scene!.digest && s.scene!.digest !== sceneFile.digest
+        ? 'The scene file has changed on DANDI since the view was saved. The images can lie in other places now.'
+        : '';
+    const text = [note, changed, moved, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,

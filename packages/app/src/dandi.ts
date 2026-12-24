@@ -226,6 +226,14 @@ export class DandiCollection implements Collection {
     });
     return `${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`;
   }
+  /** the scene files (scene.ts) of the dandiset, as far as their names say it */
+  async scenes(signal?: AbortSignal): Promise<DandiItem[]> {
+    const r = obj(await this.get(this.url('*scene.json', 1), signal));
+    return (Array.isArray(r.results) ? r.results : [])
+      .map(row)
+      .filter((x): x is Row => !!x?.blob && /scene\.json$/i.test(x.path))
+      .map(item);
+  }
   async *items(signal?: AbortSignal): AsyncGenerator<{ items: DandiItem[]; total?: number }> {
     const seen = new Set<string>();
     let total = 0;
@@ -280,7 +288,7 @@ export class DandiCollection implements Collection {
 }
 
 /** The asset of a Zarr of the archive, known by the id in its address. */
-async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
+export async function assetOfZarr(id: string, get: Get): Promise<{ asset: string; dandiset: string; version: string }> {
   const z = obj(await get(`${API}/zarr/${id}/`));
   const [dandiset, path] = [str(z.dandiset, 10), str(z.name, 1000)];
   if (!/^\d{6}$/.test(dandiset) || !path) throw new DandiError('the archive does not say where this Zarr belongs');
