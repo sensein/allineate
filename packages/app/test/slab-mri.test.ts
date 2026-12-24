@@ -101,6 +101,10 @@ describe('the MRI in the space of a slab', () => {
     matrix(nn).forEach((row, i) => row.forEach((v, k) => expect(v).toBeCloseTo(lec[i]![k]! + (i === 1 && k === 5 ? 250 / 3.625 : 0), 9)));
     expect(nn.text).toMatch(/fitted by software for LEC/);
     expect(nn.text).toMatch(/The MRI does not fit strips 9 and 10, whose stated places are wrong: off by 1\.6 to 3\.6 mm\.$/);
+    p.slabs[key]!.page = { by: 'LEC', moved_mm: [[10, 1]] };
+    expect((mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside).text).toMatch(
+      /strip 10, whose stated place is wrong: off by 1 mm\.$/,
+    );
     p.slabs[key]!.page = { by: 'LEC' };
     expect((mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside).text).not.toMatch(/wrong|elsewhere/);
     expect(mriFor(p, at('110', 'NN'))).toEqual({ no: expect.stringMatching(/With even illumination on/) });

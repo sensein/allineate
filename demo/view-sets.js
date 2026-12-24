@@ -210,7 +210,7 @@ function misfit(moved) {
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
   const many = moved.length > 1;
-  return `The MRI does not fit strip${many ? "s" : ""} ${names(moved.map((q) => q[0]))}, whose stated places are wrong: off by ${size} mm.`;
+  return `The MRI does not fit strip${many ? "s" : ""} ${names(moved.map((q) => q[0]))}, whose stated ${many ? "places are" : "place is"} wrong: off by ${size} mm.`;
 }
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
