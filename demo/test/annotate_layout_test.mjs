@@ -38,6 +38,18 @@ for (const [size, width, height, touch] of SIZES) {
   await p.click('#hw-rail button[data-tool="freehand"]'); await p.click('#hw-fill'); await sleep(200); check(`${size}: and with "Close and fill" on`, await high() === drawn && await p.isVisible('#hw-sub'), `${drawn} ${await high()}`); { const bad = await problems(p); check(`${size}: every button of a drawing tool is in reach`, !bad.length, bad.join('; ')); } await p.click('#hw-fill'); await p.click('#hw-rail button[data-tool="edit"]');
   check(`${size}: the image keeps its height in Edit`, await high() === drawn, `${drawn} ${await high()}`);
   await p.screenshot({ path: path.join(SHOTS, `annotate_${size}.png`) });
+  { // other computers have wider fonts. The words of the bar at the top are spread to one width, whatever the fonts here are (366 px with narrow ones, about
+    // 405 px in CI, 434 px here: some 40 px more for the whole bar than in CI). One row, nothing cut, in each thing that Save can say
+    const bar = await p.evaluate(async () => {
+      const top = document.getElementById('hw-top'), saved = document.getElementById('hw-saved'), [count, text] = saved.children, was = [saved.dataset.n, count.hidden, count.textContent, text.textContent], out = [], one = top.offsetHeight;
+      const wide = document.head.appendChild(document.createElement('style')); const probe = document.getElementById('copy').appendChild(document.createElement('span')); probe.style.cssText = 'position:fixed;white-space:nowrap;'; probe.textContent = 'Explore Annotate Compare Review Workbench Save Share List';
+      const own = probe.getBoundingClientRect().width, more = Math.max(0, (434 - own) / probe.textContent.length); probe.remove(); wide.textContent = `#hw-top, #hw-top * { letter-spacing:${more}px !important; }`;
+      for (const [n, said] of [['0', ''], ['128', ' not saved'], ['0', 'Saved 14:02']]) {
+        saved.dataset.n = n; count.hidden = n === '0'; count.textContent = n; text.textContent = said; await new Promise(requestAnimationFrame);
+        const kids = [...top.querySelectorAll('button, a')].filter((e) => e.getClientRects().length && !e.closest('.hw-pop')), box = kids.map((e) => e.getBoundingClientRect());
+        out.push({ said: said || 'nothing', words: Math.round(own), width: top.scrollWidth, room: top.clientWidth, height: top.offsetHeight, one, outside: kids.filter((e, i) => box[i].left < 0 || box[i].right > innerWidth + 0.5).map((e) => e.id || e.textContent), least: Math.round(Math.min(...box.map((b) => b.width))) }); }
+      wide.remove(); [saved.dataset.n, count.hidden, count.textContent, text.textContent] = was; return out; });
+    check(`${size}: the bar at the top has room for a wider font`, bar.every((b) => b.width <= b.room && b.height <= b.one && !b.outside.length && (!touch || b.least >= 44)), JSON.stringify(bar)); }
 
   // what opens under a button of the bar
   for (const id of ['hw-label', 'hw-bright', 'hw-more']) { await p.keyboard.press('Escape'); await p.click(`#${id}`); await sleep(150); const r = await p.$eval(`#${id}-pop`, (e) => { const b = e.getBoundingClientRect(); return { in: b.x >= 0 && b.y >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.height > 40, wide: e.scrollWidth <= e.clientWidth + 1, open: [...document.querySelectorAll('.hw-pop')].filter((x) => !x.hidden).length }; }); check(`${size}: ${id} opens in the window, alone`, r.in && r.wide && r.open === 1, JSON.stringify(r)); }
@@ -52,7 +64,7 @@ for (const [size, width, height, touch] of SIZES) {
   await p.click('#hw-more'); await p.check('#hw-blind'); await sleep(300); const blind = await p.textContent('#hw-chip'); await p.uncheck('#hw-blind'); await sleep(300); check(`${size}: the image says that one labels blind`, /blind/i.test(blind) && !/blind/i.test(await p.textContent('#hw-chip')), blind); await p.click('#hw-more');
 
   // a window that is too small: a message; the page under it is as it was when there is room again
-  await p.setViewportSize({ width: 720, height: Math.max(height, 790) }); await sleep(400); check(`${size}: at half the width of a laptop Annotate works`, await p.isHidden('#hw-small'));
+  await p.setViewportSize({ width: 720, height: Math.max(height, 790) }); await sleep(400); check(`${size}: at half the width of a laptop Annotate works, and the bar at the top is not cut`, await p.isHidden('#hw-small') && await p.$eval('#hw-top', (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1));
   for (const [w, h] of [[390, 844], [844, 390]]) {
     await p.setViewportSize({ width: w, height: h }); await sleep(400); const shown = await p.isVisible('#hw-small') && /needs a larger window/.test(await p.textContent('#hw-small')) && await p.isVisible('#hw-small-kept');
     await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); await p.keyboard.press('Backspace'); await p.setViewportSize({ width, height }); await sleep(400);
