@@ -54,7 +54,7 @@ the dataset have more than one stain. When an acquisition has only one, the pane
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):
 
 ```
-index.html?sub=MITU01&stain=YO&sample=90&channels=NN
+index.html?sub=MITU01&stain=YO&sample=98&channels=NN
 ```
 
 The extra stains stay when you change the sample: the panel adds the ones the new acquisition has.

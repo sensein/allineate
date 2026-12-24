@@ -323,16 +323,16 @@ first panel; a run forces `layout: 'xy'` when it has to reset the view). Compare
 ## 9. The mode in links
 
 Today a link is `index.html#s=<JSON>` with `{"v": 1, "ui": {...sidebar choices...}, "ng": {...Neuroglancer state...}}`,
-plus the short forms `?stain=YO&sample=90` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
+plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
 keeps `v: 1` (an older page ignores unknown `ui` keys and opens the view in today's layout):
 
 ```json
 {
   "v": 1,
   "ui": {
-    "sub": "MITU01", "stain": "YO", "sample": "90", "mode": "slab",
+    "sub": "MITU01", "stain": "YO", "sample": "98", "mode": "slab",
     "app": "compare",
-    "compare": { "a": "slab (10 strips, stitched)", "b": "NN slab (11 strips)", "link": ["position", "zoom", "plane"] },
+    "compare": { "a": "slab (12 strips, stitched)", "b": "NN slab (12 strips, stitched)", "link": ["position", "zoom", "plane"] },
     "annotate": { "task": "regions", "cls": 5, "stroke": "add", "blind": false },
     "review": { "queue": "<same-origin URL or project entry>", "sha256": "<hash>", "i": 6 }
   },
