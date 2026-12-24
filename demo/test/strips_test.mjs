@@ -102,8 +102,11 @@ await p.screenshot({ path: path.join(SHOTS, 'strips_model.png') }); await p.clos
 // 88: only strip 1 and one other are stated apart; another stain opened beside it comes whole too
 p = await open({ sub: 'MITU01', stain: 'NN', sample: '88', even: true }); d = await drawn(p, 'MITU01/20211112h12m13s25/88', 'NN');
 check('88 NN: every strip is drawn', Object.keys(d).length > 8 && Object.values(d).every((v) => v > 0.5), JSON.stringify(d)); await p.waitForTimeout(8000); await p.screenshot({ path: path.join(SHOTS, 'strips_88_on.png') });
+const reads = new Map(); p.on('request', (q) => { const m = /\/zarr\/([0-9a-f-]{36})\/(\d+)\/\.zarray$/.exec(q.url()); let f = null; try { f = q.frame(); } catch { /* the service worker's */ } if (m && f === p.mainFrame()) reads.set(m[1], [...(reads.get(m[1]) || []), +m[2]].sort()); });
 const both = await p.evaluate(async () => { const c = await window.__shell.openSample({ sub: 'MITU01', sample: '88', stain: 'NN', session: '20211112h12m13s25', channels: ['YO'] }), slabs = () => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('~')[0].split('+').length) : []; }; for (let i = 0; i < 300 && slabs().length < 2; i++) await new Promise((q) => setTimeout(q, 200)); return { slabs: slabs(), c: !!c }; });
-check('... also of a stain added to it', both.slabs.length === 2 && both.slabs.every((n) => n === both.slabs[0]), JSON.stringify(both)); await p.close();
+check('... also of a stain added to it', both.slabs.length === 2 && both.slabs.every((n) => n === both.slabs[0]), JSON.stringify(both));
+const yo = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8')).filter((a) => a.sub === 'MITU01' && a.sample === '88' && a.session === '20211112h12m13s25' && a.stain === 'YO').map((a) => reads.get(a.zarr) || []);
+check('... whose layer is hidden: all its strips are looked up, each at the finest and the coarsest level only', yo.length === both.slabs[1] && yo.every((l) => l.length === 2 && l[0] === 0 && l[1] > 1), JSON.stringify(yo)); await p.close();
 
 // 64 NN: every strip is stated at a wrong place, so there is no other tissue to speak of
 p = await open({ sub: 'MITU01', stain: 'NN', sample: '64', session: '20220113h16m46s11', even: true }); t = await text(p, 'evennote', 'shows them where they belong');

@@ -38,6 +38,10 @@ describe('the voxel size of a strip that says 1 um', () => {
         for (const sp of [z.levels[l]!.sp, z.members[0]!.levels[l]!.sp])
           sp.forEach((v: number, a: number) => expect(v).toBeCloseTo(want[a]!, 6));
       }
+      // the same when only the finest and the coarsest level are read (#329)
+      const part = new Slab(s.strips.map((q) => q.zarr));
+      await part.init(true);
+      expect(part.levels).toEqual(z.levels.map((L, l) => (l === 0 || l === LEVELS - 1 ? L : null)));
       expect(z.members).toHaveLength(s.strips.length); // no strip taken for one that was imaged again
       // neighbors overlap by about a tenth, the first two like the others
       const top = z.members.map((m) => m.levels[0]!.tr[1]! / 3.625);
