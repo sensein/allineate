@@ -30,7 +30,7 @@ export class GPUEngine {
     dims: number[],
     sp: readonly number[],
     zc: number,
-    opts?: { zhi?: number; names?: string[] },
+    opts?: { zhi?: number; names?: string[]; steps?: number; between?: (step: number, steps: number) => Promise<void> | void },
   ): Promise<Record<string, Float32Array>>;
 }
 export function runCPU(prog: Program, logI: Float32Array, dims: number[], sp: readonly number[]): Record<string, Float32Array>;

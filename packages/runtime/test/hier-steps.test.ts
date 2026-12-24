@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HierGPU, parseHier, planSteps, type HierDispatch, type HierProgram } from '@legacy/hier.js';
-import type { GPUEngine } from '@legacy/engine.js';
+import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { onDevice } from '../src/backends/local.js';
 import { WorkerClient, type WorkerLike } from '../src/client.js';
 import { CancelledError } from '../src/index.js';
@@ -78,7 +78,7 @@ function fakeDevice() {
     },
     queue: {
       writeBuffer: (b: Buf, _off: number, data: ArrayBufferView | ArrayBuffer) => {
-        if (b.size === 64) b.data = new Uint32Array(ArrayBuffer.isView(data) ? data.buffer.slice(0) : data.slice(0));
+        if (b.size === 64 || b.size === 80) b.data = new Uint32Array(ArrayBuffer.isView(data) ? data.buffer.slice(0) : data.slice(0));
       },
       submit: (cmds: Pass[][]) => {
         log.push('submit');
@@ -206,7 +206,85 @@ describe('hier GPU work in steps of about one plane (#163)', () => {
       for (const d of ds) expect(seen.get(d)).toBe(d.n);
     }
   });
+});
 
+describe('plain programs in steps: a tile was one step of up to a minute with software drawing (#163)', () => {
+  const read = (key: string): Program => {
+    const idx = JSON.parse(fs.readFileSync(new URL('index.json', MODELS), 'utf8')) as Record<string, { file: string }>;
+    return parseProgram(fs.readFileSync(new URL(idx[key]!.file, MODELS), 'utf8'));
+  };
+  const engine = (dev: unknown) =>
+    new (GPUEngine as unknown as new (d: unknown, l: { maxStorageBufferBindingSize: number; maxBufferSize: number }) => GPUEngine)(dev, {
+      maxStorageBufferBindingSize: 2 ** 30,
+      maxBufferSize: 2 ** 30,
+    });
+  /** the tokens each dispatch works on, with the passes that continue one put together */
+  const runs = (passes: Pass[]) => {
+    const out: { name: string; u: string; from: number; to: number }[] = [];
+    for (const p of passes) {
+      const u = p.u.filter((_, i) => i !== 17).join();
+      const [from, one] = [p.u[17]!, p.name === 'gsum' || p.name === 'gfin'];
+      const to = one ? from : from + p.groups[0] * 64;
+      const prev = out[out.length - 1];
+      if (prev && !one && prev.name === p.name && prev.u === u && prev.to === from) prev.to = to;
+      else out.push({ name: p.name, u, from, to });
+    }
+    return out;
+  };
+
+  for (const key of ['fable_blobs_v2', 'fable_exposure']) {
+    it(`${key}: every token once and in order, whatever the number of steps`, async () => {
+      const prog = read(key);
+      const dims = key === 'fable_exposure' ? [1, 96, 128] : [5, 90, 130];
+      const vol = new Float32Array(dims[0]! * dims[1]! * dims[2]!).fill(1);
+      const one = fakeDevice();
+      const many = fakeDevice();
+      const zc = dims[0]! >> 1;
+      await engine(one.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc, { steps: 1 });
+      await engine(many.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc);
+      expect(one.submits).toHaveLength(1);
+      expect(many.submits.length).toBeGreaterThan(10);
+      expect(many.submits.length).toBeLessThanOrEqual(16);
+      expect(many.log.every((e) => e === 'submit')).toBe(true);
+      expect(runs(many.submits.flat())).toEqual(runs(one.submits.flat()));
+      for (const p of many.submits.flat()) expect(p.groups[0]).toBeLessThanOrEqual(65535);
+    });
+  }
+
+  it('a tile larger than one dispatch can cover goes on where the pass before ended', async () => {
+    const f = fakeDevice();
+    const dims = [1, 2100, 2100];
+    await engine(f.dev).run(read('fable_exposure'), new Float32Array(2100 * 2100), dims, [2.5, 1.2, 1.2], 0, { steps: 1 });
+    const embed = f.submits.flat().filter((p) => p.name === 'embed');
+    expect(embed.map((p) => [p.u[17], p.groups[0]])).toEqual([
+      [0, 65535],
+      [65535 * 64, Math.ceil((2100 * 2100 - 65535 * 64) / 64)],
+    ]);
+  });
+
+  it('a throw between two steps submits nothing more and frees the buffers of the tile', async () => {
+    const f = fakeDevice();
+    const asked: number[] = [];
+    const eng = engine(f.dev);
+    const before = f.bufs.length;
+    const run = eng.run(read('fable_blobs_v2'), new Float32Array(5 * 90 * 130), [5, 90, 130], [2.5, 1.2, 1.2], 2, {
+      between: (k) => {
+        asked.push(k);
+        if (k === 3) throw new CancelledError('the view moved');
+      },
+    });
+    await expect(run).rejects.toThrow('the view moved');
+    expect(asked).toEqual([1, 2, 3]);
+    expect(f.submits).toHaveLength(3);
+    expect(f.log).toEqual(['submit', 'done', 'submit', 'done', 'submit', 'done']);
+    // the weights stay on the device for the next tile
+    const kept = f.bufs.slice(before).filter((b) => !b.destroyed).length;
+    const prog = read('fable_blobs_v2') as unknown as { layers: { heads: unknown[]; mlp: unknown }[] };
+    expect(kept).toBe(prog.layers.reduce((n, L) => n + L.heads.length + (L.mlp ? 1 : 0), 0));
+  });
+});
+
+describe('the worker and its client', () => {
   it('onDevice: between two steps the GPU hold is released, a cancelled request stops there, and the hold is taken again', async () => {
     const gpu: boolean[] = [];
     const c = new AbortController();
