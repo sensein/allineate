@@ -402,10 +402,20 @@ describe('OME-Zarr of the archive', () => {
     });
     expect(digest).toBe(`dandi-zarr:${sum}`);
   });
-  it('without a checksum it is not opened: nobody could tell later whether it changed', async () => {
-    const odd: Get = async (url) =>
-      url.includes('/info/') ? { ...zarr, metadata: { digest: { 'dandi:dandi-zarr-checksum': 'x' } } } : get(url);
-    await expect(assetOf(id('a'), odd)).rejects.toThrow(/no checksum/);
+  it('is listed and opened while the archive states no size and no checksum', async () => {
+    for (const size of [0, null, -1, 'x'])
+      for (const metadata of [undefined, null, {}, { digest: { 'dandi:dandi-zarr-checksum': 'x' } }]) {
+        const raw = { ...zarr, size };
+        const early: Get = async (url) =>
+          url.includes('/info/') ? { ...raw, metadata } : url.includes('/assets/?') ? { count: 1, next: null, results: [raw] } : get(url);
+        const { item, digest } = await assetOf(id('a'), early);
+        expect([item.size, item.props.size, digest]).toEqual([0, undefined, `dandi-zarr-id:${id('b')}`]);
+        const { item: listed } = await openTarget({ dandiset: '000001', path: zarr.path }, early);
+        expect(listed).toMatchObject({ id: id('a'), size: 0 });
+        expect((await openTarget({ zarr: id('b') }, early)).item?.id).toBe(id('a'));
+      }
+    const file: Get = async () => ({ ...zarr, zarr: null, blob: id('d'), size: 0 });
+    expect((await assetOf(id('a'), file)).digest).toBe(`dandi-blob:${id('d')}`);
   });
   it('is found by its address in the storage', async () => {
     expect((await openTarget({ zarr: id('b') }, get)).item).toMatchObject({ id: id('a'), path: zarr.path });

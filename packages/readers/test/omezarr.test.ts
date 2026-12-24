@@ -220,6 +220,9 @@ describe('volumes', () => {
     expect(now.id).toBe(was.id);
     expect([was.content, now.content].every((x) => /^[0-9a-f]{16}$/.test(x!))).toBe(true);
     expect(now.content).not.toBe(was.content);
+    // the archive states no checksum yet: the same image, and nothing to compare
+    const early = await of(plain(), 'dandi-zarr-id:a');
+    expect([early.id, early.content]).toEqual([was.id, undefined]);
     expect((await of(plain([400, 601]), 'dandi-zarr:1')).id).not.toBe(was.id);
     expect((await of(plain(), 'dandi-zarr:1', 'b')).id).not.toBe(was.id);
   });
