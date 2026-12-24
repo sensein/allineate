@@ -301,6 +301,29 @@ describe('strips the archive does not hold completely', () => {
     expect(['a', 'c', 'd'].map((k) => lacking.get(u(k)))).toEqual(['data', 'data', 'place']);
     expect((s.levels[0]!.offs as number[][]).map((o) => o[1])).toEqual([0, 300]);
   });
+  it('where a slab lies is known from the finest and the coarsest level: the others are not read', async () => {
+    const read: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const [, id, file] = url.match(/0([ab])\/(.*)$/)!;
+      read.push(`${id}/${file}`);
+      const l = Number(file![0]);
+      if (file !== '.zattrs') return Response.json({ shape: [1, 1, 8 >> l, 120 >> l, 40 >> l], chunks: [1, 1, 8, 64, 40] });
+      const at = (f: number) => [
+        { type: 'scale', scale: [1, 1, f, f, f] },
+        { type: 'translation', translation: [0, 0, 0, id === 'a' ? 0 : 100, 0] },
+      ];
+      return Response.json({
+        multiscales: [{ datasets: [0, 1, 2].map((k) => ({ path: String(k), coordinateTransformations: at(2 ** k) })) }],
+      });
+    });
+    const [part, whole] = [new Slab(['b', 'a'].map(u)), new Slab(['b', 'a'].map(u))];
+    await part.init(true);
+    expect(read.sort()).toEqual(['a/.zattrs', 'a/0/.zarray', 'a/2/.zarray', 'b/.zattrs', 'b/0/.zarray', 'b/2/.zarray']);
+    await whole.init();
+    expect(part.ids).toEqual(whole.ids);
+    expect(part.top).toBe(2);
+    expect(part.levels).toEqual([whole.levels[0], null, whole.levels[2]]);
+  });
   it('a passing 403, 500 or 503 is asked again and does not leave the strip out; a lasting 403 is a missing file', async () => {
     const delays = Zarr.retryDelays;
     Zarr.retryDelays = [1, 1, 1];

@@ -196,7 +196,7 @@ async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   //
     const ids = assets.filter((a) => a.sub === at.sub && a.sample === at.sample && a.stain === st && a.session === at.session && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
     if (!ids.length) return null;
     try {
-      const z = new Slab(ids); await z.init(); const L0 = z.levels[0], name = `${st} (${z.ids.length} strips)`;
+      const z = new Slab(ids); await z.init(true); const L0 = z.levels[0], name = `${st} (${z.ids.length} strips)`;
       if (!sameSpacing(L0.sp, sp, SP_TOL)) throw new Error(`voxel size ${L0.sp.join(' x ')} um, the main stain has ${sp.join(' x ')} um`);
       if (at.mode !== 'slab' || !swOk) return { stain: st, layer: { ...ngState(z.ids, { sp, off }, view, null).layers[0], name, visible: false } };   // Neuroglancer places each zarr itself
       const l = ngStateVirtual(z.ids, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
