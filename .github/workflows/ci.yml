@@ -297,8 +297,8 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/even_test.mjs
-      - name: Slabs whose strips the archive states on top of others (all are drawn where they belong; labels and a model run on such a slab; about two minutes)
-        if: matrix.shard == 7
+      - name: Slabs whose strips the archive states on top of others (all are drawn where they belong; labels and a model run on such a slab; about three minutes)
+        if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/strips_test.mjs
       - name: Slabs with strips missing in the archive (the others are shown, the page names them; about a minute)
@@ -406,6 +406,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/open_together_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

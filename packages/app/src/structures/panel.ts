@@ -869,7 +869,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     // the image loads while the person reads; a folder on the computer is asked for at Start
     const first = firstId();
     const im = first && imageOf(byIdOf(first)!);
-    if (!(im && im.kind === 'files' && 'path' in im.spec.files[0]!)) firstOne();
+    if (!(im && im.kind === 'files' && !('asset' in im.spec.files[0]!))) firstOne();
     return true;
   }
   // The store writes a moment later, and a busy page can be reloaded before that. So each change also goes into a small note that is written
