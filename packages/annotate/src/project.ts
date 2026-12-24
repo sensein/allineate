@@ -412,7 +412,8 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   else if (v[1] > known[1])
     // what a newer version adds could change what is labeled (a hole, say): never guessed at
     return [
-      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ${LABELS_VERSION}: load the page again to get the newest one`,
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ` +
+        `${LABELS_VERSION}: load the page again to get the newest one`,
     ];
   if (typeof d.doc_id !== 'string' || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;

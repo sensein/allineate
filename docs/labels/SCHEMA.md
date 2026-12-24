@@ -141,6 +141,8 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
+A polygon with `fill: false` is an outline alone. It marks no voxels, and a merge does not count it as an object with an area.
+
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
 `stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
 where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.4`),
