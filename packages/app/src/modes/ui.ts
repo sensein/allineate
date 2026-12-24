@@ -53,6 +53,7 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
+import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   COMPARE_EMPTY,
   COMPARE_EXPLAINER,
@@ -137,6 +138,7 @@ export interface SlabName {
   local?: boolean;
 }
 export interface ShellLike extends ExploreShell {
+  openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
@@ -188,6 +190,8 @@ export interface ModesApi {
   dropReview(): void;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
+  /** the review of labeled structures (#288) */
+  readonly structures: StructuresApi;
   /**
    * Show Workbench with the Python pane open (#218), without changing the open state the person stored: code the person put in
    * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
@@ -314,10 +318,30 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (on) byId('proj-save')?.focus();
     else if (projPop.contains(document.activeElement)) project.focus();
   }
+  // with a review link the page shows the review alone (#288); its name leads to everything else
+  const showGuest = (on: boolean) => {
+    if (on) document.body.dataset.hwGuest = '1';
+    else delete document.body.dataset.hwGuest;
+  };
+  const whole = h(
+    'button',
+    {
+      type: 'button',
+      id: 'hw-whole',
+      title: 'Show the whole page; the review stays open',
+      onclick: () => {
+        structures.whole();
+        showGuest(false);
+        ngResize();
+      },
+    },
+    'allineate',
+  );
   const top = h(
     'header',
     { id: 'hw-top' },
     h('a', { className: 'hw-brand', href: './', title: 'Front page' }, 'allineate'),
+    whole,
     switcher,
     dataLine,
     status,
@@ -687,7 +711,28 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h('div', { className: 'hw-cmp-actions' }, links, h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B')),
   );
 
-  // ------------------------------------------------------------ Review
+  // ------------------------------------------------------------ Review: labeled structures (#288), in place of the queue while a set is open
+  const structures = installStructures({
+    shell: shell as unknown as ReviewShell,
+    core: () => core() as unknown as ReturnType<Parameters<typeof installStructures>[0]['core']>,
+    // the same listener as below, added once however often it is asked for
+    keysInFrame: () => byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true),
+    base: new URL('.', o.css).href,
+    search: o.search,
+    hash: location.hash,
+    onChange: (open) => {
+      document.body.dataset.hwReview = open ? 'set' : 'queue';
+      if (!open) showGuest(false);
+      if (open && session.mode !== 'review') setMode('review');
+      ngResize();
+    },
+  });
+  app.append(structures.left, structures.right, structures.below, structures.card, structures.sign);
+  document.body.dataset.hwReview = structures.pending ? 'set' : 'queue';
+  showGuest(structures.guest);
+  if (structures.pending) session.mode = 'review';
+
+  // ------------------------------------------------------------ Review: the queue of views
   const qList = h('ol', { id: 'hw-queue' });
   const qProgress = h('p', { className: 'note', id: 'hw-progress' });
   const qSlab = h('p', { className: 'note', id: 'hw-queue-slab' });
@@ -695,7 +740,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   panel(
     'review',
     'left',
-    h('h3', {}, 'Queue'),
+    structures.entry,
+    h('h3', {}, 'Queue of views'),
     qProgress,
     h(
       'button',
@@ -1095,6 +1141,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function render() {
     document.body.dataset.hwMode = session.mode;
     placeChannels();
+    structures.setActive(session.mode === 'review');
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
@@ -1736,14 +1783,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const k = e.key.toLowerCase();
     const x = shell.hook();
     const t = x?.views?.on && x.views.info().align ? null : x?.trace;
-    const save = k === 's' && !e.shiftKey && !!projPanel;
+    const save = k === 's' && !e.shiftKey && (!!projPanel || structures.open);
     const undo = k === 'z' && !e.shiftKey;
     const redo = (k === 'y' && !e.shiftKey) || (k === 'z' && e.shiftKey);
     if (!save && !((undo || redo) && session.mode === 'annotate' && t && !isTextField(e.target))) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (save) {
-      if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
+      if (session.mode === 'review' && structures.open) {
+        if (!e.repeat) structures.save(); // the answers of the review, also while a comment is written
+      } else if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
     } else if (undo) t!.undo?.();
     else t!.redo?.();
   }
@@ -1804,6 +1853,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       else if (k === 'a' || k === 's') setStroke(k === 'a' ? 'add' : 'subtract');
       else if (k === 'm') flashReference();
       else used = false;
+    } else if (session.mode === 'review' && structures.open) {
+      used = structures.key(e);
     } else if (session.mode === 'review' && review.items.length) {
       const d = DECISION_KEYS[k];
       used = true;
@@ -1857,7 +1908,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       const names = new Set(c.layers().map((l) => l.name));
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
       if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
-      applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy'));
+      const plan = planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy');
+      // a review of structures looks along the axis of its structure, and has set that already
+      applyViewer(session.mode === 'review' && structures.open ? { ...plan, layout: null } : plan);
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
@@ -1885,6 +1938,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       watchCompare();
       renderPresets();
     }
+    structures.tick();
     renderNgPanel();
     if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
@@ -1929,6 +1983,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     dropReview,
     notice: decoded.notice,
+    structures,
   };
   return api;
 }
