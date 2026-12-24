@@ -14,7 +14,7 @@ import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
-  besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -849,8 +849,17 @@ window.__hwNg.imageState = () => {
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
 // ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
 const LOOK_PIXELS = 512 * 512;
+/** the same for image `i` beside the first one: the part of it under the view, from the corners of the view in its own pixels */
+async function lookBeside(i, gray, whole) {
+  const info = ownZarr(), b = info && info.beside && info.beside[i], back = b && inverse(b.matrix); if (!back || !b.rgb || b.apart) return null;
+  const n = core.dimensionNames(), p = core.position(), r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, half = Math.hypot(r.width, r.height) / 2 * xPerPixel(core.state()), [z, y, x] = ['z', 'y', 'x'].map((k) => p[n.indexOf(k)]);
+  const at = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [z, y + v * half, x + u * half])), box = (k) => (at ? [Math.max(0, Math.min(...at.map((q) => q[k]))), Math.min(b.size[k], Math.max(...at.map((q) => q[k])))] : [0, b.size[k]]);
+  const [ys, xs] = [box(1), box(2)]; if (!(ys[1] > ys[0] && xs[1] > xs[0])) return null;
+  const got = await pixelsIn(zarrLayer(besideName(i))?.live, [b.zarr.axes], 0, 3, { x: xs, y: ys, z: at ? applied(back, [z, y, x])[0] : b.size[0] / 2 }); return colorLook(got.data, got.n, /16/.test(b.dtype) ? 65535 : 255, gray);
+}
 /** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false } = {}) => {
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
+  if (beside >= 0) return lookBeside(beside, gray, whole);
   const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
   const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
   const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };

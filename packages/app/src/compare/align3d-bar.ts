@@ -21,7 +21,13 @@ const KINDS: [FitKind, string, string][] = [
 ];
 /** a length in words */
 export const offText = (v: number, um: boolean): string =>
-  !um ? `${+v.toPrecision(2)} voxels` : v >= 1000 ? `${+(v / 1000).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
+  v < 0.01
+    ? `0 ${um ? 'µm' : 'voxels'}`
+    : !um
+      ? `${+v.toPrecision(2)} voxels`
+      : v >= 1000
+        ? `${+(v / 1000).toPrecision(3)} mm`
+        : `${+v.toPrecision(2)} µm`;
 /** how good a fit is, in plain words */
 export function fitText(f: HandFit, pairs: number): string {
   const s = f.stretch;

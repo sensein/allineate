@@ -3285,7 +3285,7 @@ var KINDS2 = [
   ["similar", "Also change the size", "One stretch for all directions"],
   ["affine", "Stretch each way", "Every direction by itself, with shear (affine). A volume needs 4 pairs, not all in one plane"]
 ];
-var offText = (v, um) => !um ? `${+v.toPrecision(2)} voxels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
+var offText = (v, um) => v < 0.01 ? `0 ${um ? "µm" : "voxels"}` : !um ? `${+v.toPrecision(2)} voxels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
 function fitText(f, pairs) {
   const s = f.stretch;
   const same = Math.max(...s) - Math.min(...s) < 1e-3;

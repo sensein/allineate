@@ -1,8 +1,8 @@
 // The part of the Channels panel for images opened from other data: how a color image is shown (black and white point, brightness, contrast,
 // gamma, saturation, one color as gray), and, for every image, the color around it. The values are the shader controls of the image layer
 // (packages/core/src/color.ts), so links and project files carry them. A stack keeps them per contrast: the panel acts on the contrast of
-// the image on screen, and names it. Docs: docs/user/CHANNELS.md.
-import { COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, colorDisplay, colorSetName, colorSetOf, contrastsOf, isAsStored, isColorShader, isColorStack, withColorDisplay } from './core.js';
+// the image on screen, and names it. Of images that are open together it acts on the first, or on the one chosen with "Adjust". Docs: docs/user/CHANNELS.md.
+import { besideName, COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, colorDisplay, colorSetName, colorSetOf, contrastsOf, isAsStored, isColorShader, isColorStack, withColorDisplay } from './core.js';
 
 const CSS = `
 body.hw-image #chanpanel .ch-slab { display:none; }
@@ -23,6 +23,7 @@ const percent = (v) => `${+(v * 100).toFixed(1)}%`, plain = (v) => v.toFixed(2);
 const SLIDERS = [['black', 'Black point', percent], ['white', 'White point', percent], ['brightness', 'Brightness', plain], ['contrast', 'Contrast', plain], ['gamma', 'Gamma', plain], ['saturation', 'Saturation', plain]];
 const GROUND_KEY = 'allineate.background';                                        // kept for the tab
 const GROUNDS = [['#000000', 'Black'], ['#808080', 'Gray'], ['#ffffff', 'White']];
+const plainName = (im) => im.name.replace(/\.ome\.zarr$/, '');
 const GAP = 0.004;                                                              // black point and white point do not meet
 /** an element with attributes (strings) and children (elements or text, never parsed as markup) */
 function el(tag, attrs = {}, ...kids) {
@@ -59,17 +60,23 @@ export function installColor(o) {
   const text = el('span'), brighten = el('button', { type: 'button', id: 'dark-fix' }, 'Brighten it'), away = el('button', { type: 'button', id: 'dark-no', title: 'Leave it as it is', 'aria-label': 'Leave it as it is' }, '×');
   const dark = el('p', { id: 'darknote', role: 'status', hidden: '' }, text, brighten, away); o.main.append(dark);
 
-  let opened = null;                                                            // the image the lines of the panel are about
+  let opened = '';                                                              // the image the lines of the panel are about
   let view = null;                                                              // what the panel acts on: { h, im, z, set, layer, controls }
   let dragging = false;
   const kept = () => { try { const c = sessionStorage.getItem(GROUND_KEY); return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null; } catch (e) { return null; } };
   const hook = () => { const h = o.hook(); return h && h.ready && h.core && h.colorLook ? h : null; };
-  const layerIn = (h) => h.core.layers().find((l) => l.type === 'image' && isColorShader(l.shader));
+  let chosen = { id: '', beside: -1 };                                          // of images that are open together: the one that the person adjusts; -1: the first
+  /** the image that the panel is about: { im, layer (its name; '': the first color image) } */
+  function aim() {
+    const im = o.image(), b = im && im.beside && chosen.id === im.id ? im.beside[chosen.beside] : null;
+    return b ? { im: { ...b, id: `${im.id}+${chosen.beside}`, shape: 'plane' }, beside: chosen.beside, layer: besideName(chosen.beside) } : { im, beside: -1, layer: '' };
+  }
+  const layerIn = (h, name) => h.core.layers().find((l) => l.type === 'image' && isColorShader(l.shader) && (!name || l.name === name));
   function look() {
-    const h = hook(), im = o.image(); view = null; if (im !== opened) { opened = im; said.textContent = ''; } if (!h || !im || !im.rgb || im.apart) return;
-    const l = layerIn(h); if (!l) return;
+    const h = hook(), { im, beside, layer } = aim(), key = im ? im.id : ''; view = null; if (key !== opened) { opened = key; said.textContent = ''; } if (!h || !im || !im.rgb || im.apart) return;
+    const l = layerIn(h, layer); if (!l) return;
     const z = isColorStack(im) ? Math.max(0, Math.min(im.size[0] - 1, o.plane())) : 0;
-    view = { h, im, z, set: colorSetOf(im, z), layer: l.name, controls: l.shaderControls || {} };
+    view = { h, im, beside, z, set: colorSetOf(im, z), layer: l.name, controls: l.shaderControls || {} };
   }
   const put = (v, change, set = v.set) => { v.controls = withColorDisplay(v.controls, change, set); v.h.core.patchLayer(v.layer, { shaderControls: v.controls }); render(); };
   function edit(change, moved) {
@@ -85,8 +92,8 @@ export function installColor(o) {
     const set = colorSetOf(v.im, z), was = colorDisplay(v.controls, set);
     said.textContent = 'Reading the image…'; auto.disabled = brighten.disabled = true;
     try {
-      const r = await v.h.colorLook({ plane: z, gray: was.gray, whole });
-      look(); if (!view || view.im !== v.im || view.h !== v.h) return;                                      // another image was opened meanwhile
+      const r = await v.h.colorLook({ plane: z, gray: was.gray, whole, beside: v.beside });
+      look(); if (!view || view.im.id !== v.im.id || view.h !== v.h) return;                                      // another image was opened meanwhile
       if (!r) { said.textContent = 'There is no image in view.'; return; }
       put(view, { black: r.black, white: r.white, brightness: 0, contrast: 1, gamma: r.gamma }, set); said.textContent = '';
     } catch (e) { said.textContent = `The image could not be read: ${e.message}`; o.log(`automatic brightness: ${e.message}`, 'error'); } finally { auto.disabled = brighten.disabled = false; }
@@ -107,7 +114,7 @@ export function installColor(o) {
     for (const p of new Set(planes)) {
       const set = colorSetOf(im, p), id = `${im.id}|${p}`; const key = keyOf(im, set); if (left.has(key)) continue;
       if (!isAsStored(colorDisplay(view.controls, set))) { if (!fixed.has(key)) continue; noted = { im, plane: p, set, here: p === z, bright: true }; return; }
-      if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, null); h.colorLook({ plane: p, whole: true }).then((r) => looks.set(id, r), () => {}); }
+      if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, null); h.colorLook({ plane: p, whole: true, beside: view.beside }).then((r) => looks.set(id, r), () => {}); }
       if (looks.get(id)?.dark) { noted = { im, plane: p, set, here: p === z }; return; }
     }
   }
@@ -120,12 +127,12 @@ export function installColor(o) {
 
   const setVal = (e, v) => { if (document.activeElement === e && (dragging || e.type === 'color')) return; if (e.type === 'checkbox') e.checked = !!v; else e.value = String(v); };
   function render() {
-    const h = hook(), im = o.image();
+    const h = hook(), im = o.image(), several = !!(im && im.beside && im.beside.length);
     own.hidden = !view; other.hidden = !im || !!view;
-    if (!other.hidden) other.textContent = !h ? 'The image is loading.' : 'The brightness of this image is set in the panel of the viewer: right-click the name of the layer.';
+    if (!other.hidden) other.textContent = !h ? 'The image is loading.' : several ? 'Press "Adjust" at an image in the list "Images" to set its brightness and colors.' : 'The brightness of this image is set in the panel of the viewer: right-click the name of the layer.';
     if (view) {
       const d = colorDisplay(view.controls, view.set), many = contrastsOf(view.im).length > 1, name = colorSetName(view.im, view.set);
-      of.hidden = !isColorStack(view.im); of.textContent = many ? `Settings for ${name}` : 'Settings for all images';
+      of.hidden = !several && !isColorStack(view.im); of.textContent = several ? `Settings for ${plainName(view.im)}` : many ? `Settings for ${name}` : 'Settings for all images'; of.title = several ? '"Adjust" in the list "Images" chooses the image' : '';
       o.root.querySelector('#ch-sum').textContent = many ? `· ${name}` : '';
       for (const r of rows) { setVal(r.input, d[r.k]); r.out.textContent = r.text(d[r.k]); }
       setVal(gray, d.gray); setVal(invert, d.invert); inverted.hidden = !d.gray;
@@ -138,11 +145,11 @@ export function installColor(o) {
   function tick() {
     look(); findDark(); render();
     dark.hidden = !noted; dark.style.top = view?.h.views?.on ? '62px' : '';                                  // side by side: below the names of the views
-    const name = noted && colorSetName(noted.im, noted.set); const bright = !!noted?.bright;
+    const name = noted && (colorSetName(noted.im, noted.set) || (o.image()?.beside?.length ? plainName(noted.im) : '')); const bright = !!noted?.bright;
     text.textContent = `${name ? `The ${name} image` : 'This image'} is ${bright ? 'brightened' : 'dark'}.`; brighten.textContent = bright ? 'Show as stored' : 'Brighten it'; away.title = bright ? 'Close' : 'Leave it as it is'; away.setAttribute('aria-label', away.title);
   }
   o.root.addEventListener('pointerdown', () => { dragging = true; });
   for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { dragging = false; });
   setInterval(() => { if (document.visibilityState === 'visible') tick(); }, 400);
-  return { /** the background chosen in this tab, for the state of the next image */ ground() { const c = kept(); return c ? { crossSectionBackgroundColor: c, projectionBackgroundColor: c } : {}; }, get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, refresh: tick };
+  return { /** the background chosen in this tab, for the state of the next image */ ground() { const c = kept(); return c ? { crossSectionBackgroundColor: c, projectionBackgroundColor: c } : {}; }, get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, /** the image that the panel acts on, by the name of its layer */ choose(layer) { const im = o.image(); if (im) chosen = { id: im.id, beside: (im.beside || []).findIndex((b, i) => layer === besideName(i) || layer.startsWith(`${besideName(i)}, `)) }; tick(); }, refresh: tick };
 }
