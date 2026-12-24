@@ -101,6 +101,8 @@ export interface ExploreDeps {
   currentChannels(): Channel[];
   /** a view set shows the images: the ticks of the channels wait (#306) */
   viewSetOn(): boolean;
+  /** the image on screen is being opened or loads what is in view */
+  loading(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
@@ -209,7 +211,22 @@ let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+// They also wait while the image on screen loads (#329): the archive gives a browser six connections, and the image needs them.
 const THUMB_CONCURRENCY = 2;
+/** how long they wait at most: an image that never comes to an end must not leave the list without pictures */
+const THUMB_WAIT_MS = 60000;
+/** set by buildExplore: whether the image on screen is still loading */
+let imageLoading: () => boolean = () => false;
+let waitsSince = 0;
+let look: ReturnType<typeof setTimeout> | undefined;
+function imageFirst(): boolean {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 let running = 0;
 const queue: { key: string; run: () => Promise<void> }[] = [];
 const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
@@ -233,12 +250,17 @@ function inSight(key: string): boolean {
   );
 }
 function pump(): void {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
+  }
   // a slot takes its job once the page is idle: what is in sight may have changed by then
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle()
       .then(() => {
-        if (!listShown || !queue.length) return undefined;
+        if (!listShown || !queue.length || imageFirst()) return undefined;
         return queue
           .splice(
             Math.max(
@@ -278,7 +300,7 @@ function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> 
         .map((a) => a.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true); // the finest and the coarsest level are enough
       const L = src.levels[src.top]!;
       const [nz, ny, nx] = L.shape as [number, number, number];
       if (ny * nx > 4e6) return null; // the coarsest level is still large: no thumbnail rather than a big download
@@ -343,6 +365,7 @@ const gapText = (g: Gap): string =>
     : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
 
 export function buildExplore(d: ExploreDeps): ExploreApi {
+  imageLoading = d.loading;
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
