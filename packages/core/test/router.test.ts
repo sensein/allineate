@@ -315,6 +315,27 @@ describe('errors are responses, never bytes', () => {
     await r.route(chunk(TB, 'X'));
     expect(claims).toBe(2);
   });
+  it('a request that is given up makes room at once: no failure of the page, and it is not counted any more', async () => {
+    const B = page('B', (m) => (m.kind === 'hw-claim' ? mineReply(CLAIM.holds) : { never: true }), undefined, TB);
+    const e = env([B]);
+    const ask = e.ask.bind(e);
+    e.ask = async (c, m, ms, signal) => {
+      const r = await ask(c, m, ms);
+      if (!(r as { never?: boolean }).never) return r;
+      return new Promise((_, no) => signal?.addEventListener('abort', () => no(new Error('nobody waits for it any more'))));
+    };
+    const r = routerOf(e, { maxPending: 1 });
+    const gone = new AbortController();
+    const first = r.route(chunk(TB, 'X'), gone.signal);
+    await vi.waitFor(() => expect(B.seen.some((m) => m.kind === 'virtual')).toBe(true));
+    expect((await r.route(chunk(TB, 'X'))).status).toBe(503);
+    gone.abort();
+    expect((await first).status).toBe(499);
+    expect(B.notices).toHaveLength(0);
+    expect(r.ownerOf({ which: 'seg', id: 'X', token: TB })).toBe('B');
+    B.handle = (m) => (m.kind === 'hw-claim' ? mineReply(CLAIM.holds) : { status: 404, type: 'text/plain', body: new ArrayBuffer(0) });
+    expect((await r.route(chunk(TB, 'X'))).status).toBe(404);
+  });
   it('a page that answers a chunk with text (status 200) gets a 502, not labels', async () => {
     const B = page(
       'B',

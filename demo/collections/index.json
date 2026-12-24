@@ -1,0 +1,847 @@
+{
+ "v": 1,
+ "about": "Datasets of the front page and of Explore (issues #289, #269); a dataset is added here, without code. Explore reads id, name, entries, license and citation (packages/app/src/entries.ts); a line without entries is for the front page only. \"front\" belongs to the front page (packages/app/src/front): \"hidden\" keeps a dataset off the page and says why; picture.um is the width of the picture in micrometers, for its scale bar; view is what a link of the app holds after #s=; facts_from says where each fact was looked up. Public data with a clear license only.",
+ "checked": "2026-12-22",
+ "front": {
+  "zoom": {
+   "dataset": "000108",
+   "steps": [
+    {
+     "src": "featured/zoom-slab.webp",
+     "text": "a whole slab",
+     "um": 130000
+    },
+    {
+     "src": "featured/zoom-cortex.webp",
+     "text": "folds of the cortex",
+     "um": 20000
+    },
+    {
+     "src": "featured/zoom-layers.webp",
+     "text": "layers",
+     "um": 4000
+    },
+    {
+     "src": "featured/zoom-cells.webp",
+     "text": "cells",
+     "um": 1000
+    }
+   ],
+   "caption": "One slab of a human brain, from the whole slab down to cells. Nuclei are blue, neurons yellow, blood vessels red.",
+   "made": "Slab 98 of MITU01, with even illumination, from this page's viewer; a white frame shows the next picture"
+  }
+ },
+ "datasets": [
+  {
+   "id": "000108",
+   "name": "Human brain slabs",
+   "license": "CC-BY-4.0",
+   "citation": "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft",
+   "front": {
+    "text": "Slabs of human brain, cut 1 mm thick, cleared and stained. The picture shows one place in three stains: nuclei (YO), neurons (NN) and blood vessels (LEC).",
+    "picture": {
+     "src": "featured/slabs.webp",
+     "alt": "One piece of cortex in three stains side by side: nuclei in blue, neurons in yellow, blood vessels in pink",
+     "made": "Slab 98 of MITU01, one view of 14 mm in three neighboring strips, each in another stain: YOYO-1 (YO), NeuN (NN) and lectin (LEC), with even illumination, from this page's viewer",
+     "um": 14000,
+     "marks": [
+      {
+       "text": "YO",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "text": "NN",
+       "x": 0.3333,
+       "y": 0
+      },
+      {
+       "text": "LEC",
+       "x": 0.6667,
+       "y": 0
+      }
+     ]
+    },
+    "species": "Human",
+    "modality": "light-sheet microscopy",
+    "stains": [
+     "nuclei",
+     "neurons",
+     "blood vessels",
+     "others in some slabs"
+    ],
+    "samples": "175 slabs from 5 subjects",
+    "bytes": 376778821796357,
+    "voxel": "about 2.6 × 3.6 × 2.6 µm",
+    "archive": {
+     "name": "DANDI:000108",
+     "url": "https://dandiarchive.org/dandiset/000108/draft"
+    },
+    "facts_from": {
+     "text": "Description of the dandiset: \"1 mm sections of human brain tissue\", YOYO1, anti-NeuN, lectin",
+     "samples": "Counted on 2026-12-22 in the paths of the draft: subject and sample of each *_SPIM.ome.zarr outside derivatives. samples.tsv of the dandiset lists as many. The data table of this page still has older names for sub-U01hm15x, one per stain. The summary of the archive says 147 samples because it counts a name once for all subjects",
+     "bytes": "Size of the draft, DANDI API, 2026-12-22",
+     "voxel": "OME-Zarr metadata of the slabs of MITU01; other subjects differ a little",
+     "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the slabs",
+    "view": {
+     "v": 1,
+     "ui": {
+      "app": "explore",
+      "sub": "MITU01",
+      "stain": "NN",
+      "sample": "98",
+      "session": "20211020h18m48s11",
+      "mode": "slab",
+      "even": true,
+      "explore": {
+       "filter": {
+        "dataset": "000108"
+       }
+      }
+     },
+     "ng": {
+      "dimensions": {
+       "x": [
+        2.564e-06,
+        "m"
+       ],
+       "y": [
+        3.625e-06,
+        "m"
+       ],
+       "z": [
+        2.564e-06,
+        "m"
+       ]
+      },
+      "position": [
+       25400,
+       10700,
+       968.5
+      ],
+      "crossSectionScale": 51,
+      "projectionScale": 65536,
+      "layers": [
+       {
+        "type": "image",
+        "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/69a14299-aaa4-448a-badc-5c4c6a99c7a3+8c457bfc-e49b-43bd-b2ec-2025a2de9822+c3add3ba-8195-4338-a919-257c31c0995f+7fdece83-1c89-4093-a55e-3e5b448df6c6+a34777f3-4a84-444f-aba3-06d68fd5cc6c+d081d8d8-f6d0-49b2-ad30-5cc95603b8c8+54c99969-0828-4c1f-89aa-b8981bbe279a+2a141c18-27c3-4c22-a91e-0ff048a38afa+9b2d3fe4-a561-44e9-a96a-a2c4a21f3c3a+8e70eed5-3c61-4983-b5f3-a340e9a080a2+3d55a5fd-35a1-47bf-ae4b-aa85e3329a73+f133ef53-7cdd-40b3-aa4b-c0bf29c753c1~j",
+        "tab": "rendering",
+        "opacity": 1,
+        "blend": "additive",
+        "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+        "shaderControls": {
+         "color": "#ffbf33",
+         "lo": 5.1,
+         "hi": 6.3,
+         "gamma": 1.2
+        },
+        "name": "NN slab (12 strips, stitched)"
+       },
+       {
+        "type": "image",
+        "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/a30f4c8b-d19a-4d30-a278-a9ce0d926c36+b35774b1-7135-4f43-9f81-4252810bede3+c915b703-ac97-4665-b411-bb3c7459c86a+ca34d1b0-e027-4c18-984e-4946b3b083a0+015aeeda-09f6-4e9f-93a8-02ab30502647+4a408a05-753f-4314-9737-a0e4008b2a88+8dc3c3cc-0ae5-456e-8026-c4a748fc2174+b7bd0bf2-9843-4bc9-9e41-f12a39fd7de1+16aa7d40-2686-4aeb-81cd-2fce33ac137a+f27409a9-b2f0-4a3a-9150-033dc7fbf5c3+7ca236a6-96a2-42cd-932e-35ba51a570a9+41ab054f-5e98-4875-9321-6b46c18450ae~j",
+        "tab": "rendering",
+        "opacity": 1,
+        "blend": "additive",
+        "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+        "shaderControls": {
+         "color": "#1a5aff",
+         "lo": 5.7,
+         "hi": 7.5,
+         "gamma": 1.3
+        },
+        "name": "YO slab (12 strips, stitched)"
+       },
+       {
+        "type": "image",
+        "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/a7138a26-be93-4b2f-98e3-96f7ba89f1e9+f228bb30-bfee-4537-bbad-02f00d2ee025+33730af9-97d0-4e49-9b46-c0e6eb489314+33d588a0-153b-439b-9336-6404a6326c5c+93cfc3a1-3ede-42ec-b275-e4a10d14b495+5ad7a564-265c-4ee3-be79-4e5aa9fa9d75+3dba8c13-5ae2-4136-961b-6b090d73ff3f+d94c81be-2465-423d-8732-1b98f1da3a61+e6e2ff92-607d-4692-b018-598136f6a7a7+e41844a2-dad0-4b1c-9c53-d55883e0553f+1dbdda43-09ba-4bd4-ad08-6616d0015591+25701fb2-1599-495d-9ff7-534755a30172~j",
+        "tab": "rendering",
+        "opacity": 1,
+        "blend": "additive",
+        "shader": "// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);\n  emitRGB(fire ? fireLut(u) : color * u);\n}",
+        "shaderControls": {
+         "color": "#99004d",
+         "lo": 5.2,
+         "hi": 6.35,
+         "gamma": 1.5
+        },
+        "name": "LEC slab (12 strips, stitched)"
+       }
+      ],
+      "showAxisLines": false,
+      "showDefaultAnnotations": false,
+      "crossSectionBackgroundColor": "#000000",
+      "layout": "xy"
+     }
+    },
+    "note": "Shapes can be drawn on them, and stains compared."
+   }
+  },
+  {
+   "id": "001278",
+   "name": "Human hemispheres in X‑ray",
+   "entries": "001278.json",
+   "license": "CC-BY-4.0",
+   "citation": "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Chourrout, Matthieu; Balbastre, Yaël; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Gunalan, Kabilar; Ghosh, Satrajit; Neudorfer, Clemens; Dey, Mihir; Augustinack, Jean C; Huang, Susie Y; Richardson, Robert M; Schalek, Richard; Keenlyside, Andrew; Karlupia, Neha; Gonzales, Ricardo A.; Huszár, István N.; Wanjau, Eric; Brunet, Joseph; Urban, Theresa; Dejea, Hector; Glickman, Bess; Gaibor, Edward J.; Scherick, James; Bintsi, Kyriaki-Margarita; Mauri, Chiara; Analoro, Cole; Bellier, Alexandre; Fischl, Bruce R.; Tafforeau, Paul; Lee, Peter D.; Lichtman, Jeff W.; Walsh, Claire L.; Haber, Suzanne N; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Human Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001278/draft",
+   "front": {
+    "text": "Whole hemispheres with the cerebellum, scanned in one piece, and closer scans of small regions inside them.",
+    "picture": {
+     "src": "featured/hipct.webp",
+     "alt": "Section through a whole human hemisphere and cerebellum in X-ray: folds of the cortex, white matter and deep nuclei",
+     "made": "sub-Hb2, whole hemisphere, tissue masked, one plane, from Neuroglancer",
+     "um": 222000
+    },
+    "species": "Human",
+    "modality": "X-ray (HiP-CT)",
+    "stains": [],
+    "samples": "2 hemispheres (3 donors in the dandiset)",
+    "bytes": 6910900278488,
+    "voxel": "16 and 20 µm, about 1 µm in small regions",
+    "archive": {
+     "name": "DANDI:001278",
+     "url": "https://dandiarchive.org/dandiset/001278/draft"
+    },
+    "facts_from": {
+     "text": "Files *_XPCT.ome.zarr of sub-Hb1 and sub-Hb2 (sample lefthemi, acq-overview, and zoom1 to zoom3); the cerebellum is seen in the picture",
+     "samples": "Subjects with XPCT files, and numberOfSubjects of the archive",
+     "bytes": "Size of the draft, DANDI API, 2026-12-22",
+     "voxel": "OME-Zarr metadata: 15.732 µm (Hb2) and 20.07 µm (Hb1) overview, 0.857 µm (Hb1, block, zoom1)",
+     "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the volumes",
+    "note": "One scan is stored in very small parts; the app asks before it opens it. One more scan (sub-Hb2, STNblock, zoom1+lowres) is not listed: most of it holds no data in the archive.",
+    "view": {
+     "v": 1,
+     "ui": {
+      "sub": "",
+      "stain": "",
+      "sample": "",
+      "session": "",
+      "mode": "image",
+      "imageId": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
+      "name": "sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
+      "image": {
+       "v": 2,
+       "id": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
+       "content": "d7044b",
+       "files": [
+        {
+         "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+         "dandiset": "001278",
+         "version": "draft",
+         "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr"
+        }
+       ],
+       "options": {},
+       "voxel": [
+        15.732,
+        15.732,
+        15.732
+       ],
+       "shape": "volume",
+       "planes": [
+        {
+         "section": "leftHemi",
+         "from": "stated"
+        }
+       ]
+      },
+      "even": true,
+      "app": "explore",
+      "explore": {
+       "filter": {
+        "dataset": "001278"
+       }
+      }
+     },
+     "ng": {
+      "dimensions": {
+       "x": [
+        1.5731999999999998e-05,
+        "m"
+       ],
+       "y": [
+        1.5731999999999998e-05,
+        "m"
+       ],
+       "z": [
+        1.5731999999999998e-05,
+        "m"
+       ]
+      },
+      "displayDimensions": [
+       "x",
+       "y",
+       "z"
+      ],
+      "position": [
+       4280,
+       3320,
+       5451.5
+      ],
+      "crossSectionScale": 13,
+      "projectionScale": 14172.6,
+      "layers": [
+       {
+        "type": "image",
+        "source": {
+         "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/53e4e1bf-d6a7-4346-9fc8-e500aad10b33/",
+         "subsources": {
+          "default": true
+         },
+         "enableDefaultSubsources": false
+        },
+        "tab": "rendering",
+        "opacity": 1,
+        "shader": "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}",
+        "shaderControls": {
+         "value": {
+          "range": [
+           27585,
+           29982
+          ]
+         }
+        },
+        "name": "image"
+       }
+      ],
+      "showDefaultAnnotations": false,
+      "layout": "xy",
+      "crossSectionOrientation": [
+       0.5,
+       -0.5,
+       0.5,
+       0.5
+      ],
+      "crossSectionBackgroundColor": "#000000",
+      "showAxisLines": false
+     }
+    }
+   }
+  },
+  {
+   "id": "000026",
+   "name": "MRI and slabs of one brain",
+   "entries": "000026.json",
+   "license": "CC-BY-4.0",
+   "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
+   "front": {
+    "text": "The 7 T MRI of a hemisphere, and 102 of its light-sheet slabs put at their place in it. Switch between them at the same place.",
+    "picture": {
+     "src": "featured/mri.webp",
+     "alt": "The same section of one brain twice: the MRI above, and neurons in a light-sheet slab below",
+     "made": "MITU01 in the plane of slab 98: MRI above, NeuN below, from Neuroglancer",
+     "um": 243200,
+     "marks": [
+      {
+       "text": "MRI",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "text": "NN",
+       "x": 0,
+       "y": 0.5
+      }
+     ]
+    },
+    "species": "Human",
+    "modality": "MRI and light-sheet microscopy",
+    "stains": [
+     "nuclei",
+     "neurons",
+     "blood vessels"
+    ],
+    "samples": "1 hemisphere",
+    "bytes": 5079934722,
+    "voxel": "0.12 mm",
+    "archive": {
+     "name": "DANDI:000108, derivatives",
+     "url": "https://dandiarchive.org/dandiset/000108/draft/files?location=derivatives"
+    },
+    "facts_from": {
+     "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: docs/models/STACK.md, and the slabs marked \"shown\" in docs/models/runs/stack/slabs.json",
+     "samples": "derivatives/allineate, sample-hemisphere",
+     "bytes": "Sum of the files under derivatives/EPIC and derivatives/allineate, DANDI API, 2026-12-22",
+     "voxel": "OME-Zarr metadata of the MRI and the stacks",
+     "license": "dataset_description.json of derivatives/EPIC and README of derivatives/allineate; the MRI comes from DANDI:000026",
+     "note": "README of derivatives/allineate: about 1.1 mm in the plane, median per slab, estimated automatically, above 2 mm in 13 slabs. The slab shown: error_in_plane_mm of slab 98 in docs/models/runs/stack/slabs.json, 2.4 to 2.9 mm by stain"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "cite_also": [
+     "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+    ],
+    "browse": "Browse the volumes",
+    "note": "The places were fitted by software, with an error of about 1 mm in most slabs and 2 to 3 mm in the one shown. No anatomist has checked them.",
+    "view": {
+     "v": 1,
+     "ui": {
+      "sub": "",
+      "stain": "",
+      "sample": "",
+      "session": "",
+      "mode": "image",
+      "imageId": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
+      "name": "sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+      "image": {
+       "v": 2,
+       "id": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
+       "content": "22baa9",
+       "files": [
+        {
+         "asset": "ead846ff-77d2-4984-be40-6259148527ed",
+         "dandiset": "000108",
+         "version": "draft",
+         "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
+        }
+       ],
+       "options": {},
+       "voxel": [
+        119.999997318,
+        119.999997318,
+        119.999997318
+       ],
+       "shape": "volume"
+      },
+      "even": true,
+      "app": "explore",
+      "explore": {
+       "filter": {
+        "dataset": "000026"
+       }
+      }
+     },
+     "ng": {
+      "dimensions": {
+       "x": [
+        0.000119999997318,
+        "m"
+       ],
+       "y": [
+        0.000119999997318,
+        "m"
+       ],
+       "z": [
+        0.000119999997318,
+        "m"
+       ]
+      },
+      "displayDimensions": [
+       "x",
+       "y",
+       "z"
+      ],
+      "position": [
+       344.2,
+       802.9,
+       730.2
+      ],
+      "crossSectionScale": 1.15,
+      "projectionScale": 2080,
+      "layers": [
+       {
+        "type": "image",
+        "source": {
+         "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/",
+         "transform": {
+          "matrix": [
+           [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.5
+           ],
+           [
+            0,
+            1,
+            0,
+            0,
+            0,
+            0.5
+           ],
+           [
+            0,
+            0,
+            1,
+            0,
+            0,
+            0.5
+           ],
+           [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0.5
+           ],
+           [
+            0,
+            0,
+            0,
+            0,
+            1,
+            0.5
+           ]
+          ],
+          "outputDimensions": {
+           "d0'": [
+            1,
+            ""
+           ],
+           "d1'": [
+            1,
+            ""
+           ],
+           "z": [
+            0.000119999997318,
+            "m"
+           ],
+           "y": [
+            0.000119999997318,
+            "m"
+           ],
+           "x": [
+            0.000119999997318,
+            "m"
+           ]
+          },
+          "inputDimensions": {
+           "t": [
+            1,
+            ""
+           ],
+           "c'": [
+            1,
+            ""
+           ],
+           "z": [
+            0.000119999997318,
+            "m"
+           ],
+           "y": [
+            0.000119999997318,
+            "m"
+           ],
+           "x": [
+            0.000119999997318,
+            "m"
+           ]
+          }
+         },
+         "subsources": {
+          "default": true
+         },
+         "enableDefaultSubsources": false
+        },
+        "localDimensions": {
+         "d0'": [
+          1,
+          ""
+         ],
+         "d1'": [
+          1,
+          ""
+         ]
+        },
+        "localPosition": [
+         0.5,
+         0.5
+        ],
+        "tab": "rendering",
+        "opacity": 1,
+        "shader": "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}",
+        "shaderControls": {
+         "value": {
+          "range": [
+           16,
+           60
+          ]
+         }
+        },
+        "name": "image"
+       }
+      ],
+      "showDefaultAnnotations": false,
+      "layout": "xy",
+      "crossSectionOrientation": [
+       0.47161,
+       0.32479,
+       -0.44728,
+       0.68705
+      ],
+      "crossSectionBackgroundColor": "#000000",
+      "showAxisLines": false
+     }
+    }
+   }
+  },
+  {
+   "id": "001372",
+   "name": "Macaque brain template",
+   "license": "CC-BY-4.0",
+   "citation": "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Ghosh, Satrajit; Gunalan, Kabilar; Augustinack, Jean C; Huang, Susie Y; Haber, Suzanne N; Gonzales, Ricardo A; Habte, Ermias; Huszar, Istvan N; Dey, Neel; Hoffmann, Malte; Celestine, Marina R.; Lehman, Julia F.; Balbastre, Yaël; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Macaque Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001372/draft",
+   "front": {
+    "hidden": "The dandiset holds NIfTI only. Waits for a Zarr version, or for the decision that one small NIfTI file is good enough",
+    "text": "The average brain of the LINC macaques: MRI, fiber directions and photographs of the cut surface in one space.",
+    "picture": {
+     "src": "featured/macaque.webp",
+     "alt": "Section through the average macaque brain in T2-weighted MRI",
+     "made": "Template T2w, 0.25 mm, one plane, from Neuroglancer",
+     "um": 72000
+    },
+    "species": "Macaque",
+    "modality": "MRI and block-face photographs",
+    "stains": [],
+    "samples": "1 template; 4 subjects in the dandiset",
+    "bytes": 68312664078,
+    "voxel": "0.25 mm (MRI)",
+    "archive": {
+     "name": "DANDI:001372",
+     "url": "https://dandiarchive.org/dandiset/001372/draft"
+    },
+    "facts_from": {
+     "text": "Description of the dandiset and files of derivatives/template",
+     "samples": "numberOfSubjects of the archive",
+     "bytes": "Size of the draft, DANDI API, 2026-12-22",
+     "voxel": "File names (res-250um)",
+     "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "note": ""
+   }
+  },
+  {
+   "id": "001762",
+   "name": "Macaque brain sections",
+   "entries": "001762.json",
+   "license": "CC-BY-4.0",
+   "citation": "Celestine, Marina Rita; Ghosh, Satrajit; Gunalan, Kabilar; Haber, Suzanne; Lehman, Julia; Maffei, Chiara (2026) Haber Lab Connectome - Public data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001762/draft",
+   "front": {
+    "text": "One area of a macaque brain: tracer section in bright field (A), its Nissl neighbor (B), and the tracer section in dark field (C). Contrast is enhanced.",
+    "picture": {
+     "src": "featured/macaque-sections.webp",
+     "alt": "One area of a macaque brain in three strips: brown bright field at the left, violet Nissl in the middle, and dark field at the right with a patch of bright yellow fibers",
+     "made": "Subject MR243, sections c19s21 (bright and dark field) and c09s21 (Nissl), level 5 of the files, 15.6 x 9.75 mm. Bright field laid on dark field by the affine in its file; Nissl registered to the bright field around this place with an affine. Color settings as in the note, computed like packages/core/src/color.ts",
+     "um": 15600,
+     "marks": [
+      {
+       "text": "A",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "text": "B",
+       "x": 0.3333,
+       "y": 0
+      },
+      {
+       "text": "C",
+       "x": 0.6667,
+       "y": 0
+      }
+     ]
+    },
+    "species": "Macaque",
+    "modality": "light microscopy, bright and dark field",
+    "stains": [
+     "Nissl",
+     "tracer"
+    ],
+    "samples": "253 images of 1 brain",
+    "voxel": "0.44 µm",
+    "archive": {
+     "name": "DANDI:001762",
+     "url": "https://dandiarchive.org/dandiset/001762/draft"
+    },
+    "facts_from": {
+     "text": "File names (stain, BF, DF) and derivatives/stack/stack.tsv",
+     "samples": "OME-Zarrs under rawbids, 2026-12-23",
+     "voxel": "OME-Zarr metadata: 0.4387 µm, 0.4397 µm for the dark field shown",
+     "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the sections",
+    "note": "The picture shows sections c19s21 and c09s21. Their distance, about 0.4 mm, and the alignment of the Nissl section are automatic and unchecked. Contrast settings: A, black point 50 %, white point 90 %, saturation 0.7. B, black point 48 %, white point 86 %, saturation 0.9. C, black point 0.2 %, white point 27.8 %. The stored images are not changed.",
+    "view": {
+     "v": 1,
+     "ui": {
+      "sub": "",
+      "stain": "",
+      "sample": "",
+      "session": "",
+      "mode": "image",
+      "imageId": "f3b8ce887c3db30194818aa6905a9ee6373a6817a01525ced2fefa736969cdc58",
+      "name": "sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr",
+      "image": {
+       "v": 2,
+       "id": "f3b8ce887c3db30194818aa6905a9ee6373a6817a01525ced2fefa736969cdc58",
+       "files": [
+        {
+         "asset": "7a273a05-e99b-46b2-9871-b4743c805d7c",
+         "dandiset": "001762",
+         "version": "draft",
+         "path": "rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr"
+        }
+       ],
+       "content": "e841c2",
+       "options": {},
+       "voxel": [
+        null,
+        0.439701,
+        0.439701
+       ],
+       "shape": "plane",
+       "planes": [
+        {
+         "section": "c19s21",
+         "contrast": "DF",
+         "position": -13340,
+         "from": "assumed"
+        }
+       ]
+      },
+      "even": true,
+      "app": "explore",
+      "explore": {
+       "filter": {
+        "dataset": "001762"
+       }
+      }
+     },
+     "ng": {
+      "dimensions": {
+       "x": [
+        4.39701e-07,
+        "m"
+       ],
+       "y": [
+        4.39701e-07,
+        "m"
+       ],
+       "z": [
+        1,
+        ""
+       ]
+      },
+      "displayDimensions": [
+       "x",
+       "y"
+      ],
+      "position": [
+       32295,
+       47248,
+       0.5
+      ],
+      "crossSectionScale": 34,
+      "projectionScale": 1024,
+      "layers": [
+       {
+        "type": "image",
+        "source": {
+         "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/0f17a7c9-2024-4eca-8fcd-c15db7ca23be/",
+         "transform": {
+          "sourceRank": 3,
+          "matrix": [
+           [
+            1,
+            0,
+            0,
+            0,
+            0.5
+           ],
+           [
+            0,
+            1,
+            0,
+            0,
+            0.5
+           ],
+           [
+            0,
+            0,
+            1,
+            0,
+            0.5
+           ],
+           [
+            0,
+            0,
+            0,
+            1,
+            0
+           ]
+          ],
+          "outputDimensions": {
+           "c^": [
+            1,
+            ""
+           ],
+           "y": [
+            4.39701e-07,
+            "m"
+           ],
+           "x": [
+            4.39701e-07,
+            "m"
+           ],
+           "z": [
+            1,
+            ""
+           ]
+          },
+          "inputDimensions": {
+           "c'": [
+            1,
+            ""
+           ],
+           "y": [
+            4.39701e-07,
+            "m"
+           ],
+           "x": [
+            4.39701e-07,
+            "m"
+           ],
+           "plane3": [
+            1,
+            ""
+           ]
+          }
+         },
+         "subsources": {
+          "default": true
+         },
+         "enableDefaultSubsources": false
+        },
+        "tab": "rendering",
+        "opacity": 1,
+        "shader": "// allineate color image v1\n#uicontrol float black slider(min=0, max=1, step=0.002, default=0)\n#uicontrol float white slider(min=0, max=1, step=0.002, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\n#uicontrol float saturation slider(min=0, max=3, step=0.05, default=1)\n#uicontrol int gray slider(min=0, max=4, default=0)\n#uicontrol int invert slider(min=0, max=1, default=0)\nconst vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);\nvec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {\n  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));\n  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are\n  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);\n  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;\n  v = clamp(v, 0.0, 1.0);\n  float m = max(v.r, max(v.g, v.b));\n  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;\n  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);\n  return gray > 0 && invert > 0 ? 1.0 - v : v;\n}\nvoid main() {\n  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));\n  emitRGB(tone(v, black, white, brightness, contrast, gamma, saturation, gray, invert));\n}",
+        "shaderControls": {
+         "black": 0.002,
+         "white": 0.278
+        },
+        "channelDimensions": {
+         "c^": [
+          1,
+          ""
+         ]
+        },
+        "name": "image"
+       }
+      ],
+      "showAxisLines": false,
+      "showDefaultAnnotations": false,
+      "layout": "xy"
+     }
+    }
+   }
+  }
+ ]
+}

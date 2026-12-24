@@ -45,3 +45,29 @@ export function viewKey(state: ViewState, ignoreLayer: (name: string) => boolean
 
 /** Deep copy through JSON (states are JSON by construction). */
 export const cloneState = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+/** Voxels of x per screen pixel. Neuroglancer's zoom counts the smallest voxel side of the axes on display, which need not be that of x. */
+export function xPerPixel(state: ViewState, zoom = state.crossSectionScale ?? 1): number {
+  const d = state.dimensions ?? {};
+  const shown = Array.isArray(state.displayDimensions) ? state.displayDimensions : ['x', 'y', 'z'];
+  const sides = shown.flatMap((k) => (d[k]?.[0] ? [d[k][0]] : []));
+  return sides.length && d.x?.[0] ? (zoom * Math.min(...sides)) / d.x[0] : zoom;
+}
+
+const VIEW_NORMAL: Record<string, [number, number, number]> = { xy: [0, 0, 1], xz: [0, 1, 0], yz: [1, 0, 0] };
+/**
+ * The axis that the plane on screen is square to: x, y or z, also when the view is turned by quarter turns; null when the plane is cut
+ * at an angle. A layout with more than one panel counts by its first, x-y.
+ */
+export function cutAxis(state: ViewState): 'x' | 'y' | 'z' | null {
+  const [a, b, c] = VIEW_NORMAL[typeof state.layout === 'string' ? state.layout : 'xy'] ?? VIEW_NORMAL.xy!;
+  const q = state.crossSectionOrientation;
+  const [x, y, z, w] = Array.isArray(q) && q.length === 4 && q.every(Number.isFinite) ? (q as number[]) : [0, 0, 0, 1];
+  // the normal turned by the quaternion: v + 2 q x (q x v + w v)
+  const [p, r, s] = [y! * c - z! * b + w! * a, z! * a - x! * c + w! * b, x! * b - y! * a + w! * c];
+  const n = [a + 2 * (y! * s - z! * r), b + 2 * (z! * p - x! * s), c + 2 * (x! * r - y! * p)];
+  const i = n.findIndex((v) => Math.abs(v) > 0.9995);
+  const names = Array.isArray(state.displayDimensions) && state.displayDimensions.length === 3 ? state.displayDimensions : ['x', 'y', 'z'];
+  const name = i < 0 ? undefined : names[i];
+  return name === 'x' || name === 'y' || name === 'z' ? name : null;
+}

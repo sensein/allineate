@@ -89,10 +89,10 @@ without a format change.
  "created_by": "annotator name or null",
  "app": {"name": "allineate", "url": "https://sensein.group/allineate/"},
  "view": {
-  "ui": {"stain": "YO", "sub": "MITU01", "sample": "90", "mode": "slab", "model": "hier_regions", "...": "..."},
+  "ui": {"stain": "YO", "sub": "MITU01", "sample": "98", "mode": "slab", "model": "hier_regions", "...": "..."},
   "neuroglancer": {"position": [], "layers": [{"name": "hwseg regions (hierarchical)", "type": "segmentation", "source": "run:0"}]}
  },
- "sources": [{"zarr": "<uuid>", "dandiset": "000108", "sub": "MITU01", "stain": "YO", "sample": "90", "layers": ["..."]}],
+ "sources": [{"zarr": "<uuid>", "dandiset": "000108", "sub": "MITU01", "stain": "YO", "sample": "98", "layers": ["..."]}],
  "model_runs": [
   {"layer": "hwseg regions (hierarchical)", "params": {"kind": "hregions", "level": 3, "...": "..."}, "code": null},
   {"layer": "py: blobs", "params": {"kind": "py", "name": "blobs", "view": {}}, "code": {"entry": "code/1f2e....py", "sha256": "...", "bytes": 512}},
@@ -110,18 +110,19 @@ without a format change.
 | `created_by` | Who saved it (at most 200 characters), or `null` when names were left out. Self-asserted: there is no signature. |
 | `app` | The writer (`{name, url?}`) or `null`. |
 | `title` | Optional, at most 500 characters. |
-| `view.ui` | The page's controls, as shared links store them (`ui` in `#s=`), with the modes UI's own keys: `app` (the mode shown) and `annotate` (label set, class, stroke, blind; in a project file also Annotate's other settings, see [Annotate's settings](#annotates-settings)). The page opens a loaded project in its `app` mode (Annotate instead of Explore; Workbench when the panel code is placed). Loading never turns on "re-run when the view settles". |
+| `view.ui` | The page's controls, as shared links store them (`ui` in `#s=`), with the modes UI's own keys: `app` (the mode shown) and `annotate` (label set, class, stroke, blind; in a project file also Annotate's other settings, see [Annotate's settings](#annotates-settings)). `image` names the files of an opened image and what is known per plane, with `align` (how it is laid on others) and `pixel` (its own pixel size); `views` says which planes are side by side and where each view looks. The page opens a loaded project in its `app` mode (Annotate instead of Explore; Workbench when the panel code is placed). Loading never turns on "re-run when the view settles". |
 | `view.neuroglancer` | The Neuroglancer state, minus the tracing module's own layers (`trace: <set>` and the `trace-*` outlines in `trace outlines`; the label document holds them). A layer backed by a model run has the source `run:<n>`, an index into `model_runs`. Raw `virtual/seg` URLs are refused. Our stitched slab keeps its `virtual/slab/<ids>` URL without a page token: writers drop the `<token>/` of `virtual/<token>/<kind>/` (issue #73), which belongs to the page that saved it; readers accept URLs with or without one, and the loading page puts in its own. |
-| `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. |
+| `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. A file on the person's computer has `computer: true`, `folder` (the folder's name), `asset` (its path in the folder), `size` and `digest`. |
 | `model_runs[]` | `layer`: the view layer it backs, or `null` for a run kept for provenance only. `params`: the parameters the viewer's `SegmentationStore` computes the layer from (packages/core), without Python code. `code`: the Python code entry for `kind: "py"` runs, else `null`. `code_stripped: true`: saved without its code. Such a run backs no layer, and its layer was left out of the view. |
 | `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |
 | label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `hwseg.labels`, `hwseg.project` and project.ts, the limit `hwseg.merge` keeps for `<task>__<author>` names (issue #130). |
 | `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
-text is UTF-8. **Nothing in a project file is ever run on load.** The viewer asks before running a Python run's code
-(approval per load and per code: the approval is keyed by the layer's parameters, code included), and only places editor
-code in the panel if the person agrees.
+text is UTF-8. **Nothing in a project file is ever run on load.** A Python run's code waits in the viewer's review panel
+(docs/user/PYTHON-REVIEW.md; approval per load, per code and per data scope: keyed by the SHA-256 of the code and the
+source, level, box and planes its layers read), and editor code enters the editor only when the person puts it there from
+the panel.
 
 ### Annotate's settings
 
@@ -140,7 +141,7 @@ with the page's defaults for the missing ones.
 | `simplify`, `smooth`, `edit_tol` | One of the tracing panel's choices: `simplify` 0, 0.5, 1 or 2 voxels; `smooth` 0, 1 or 2 passes; `edit_tol` 0.5, 1, 2 or 4 voxels. |
 | `ontologies` | The ontologies the label search uses: `uberon,cl`, `uberon`, `cl` or `""` (free text only). |
 | `label` | The label picked for new shapes, or `null`: a shape label as in [docs/labels/SCHEMA.md](../labels/SCHEMA.md) with `source` `ontology` or `text`. |
-| `hidden` | Shape ids (`[A-Za-z0-9_.-]{1,64}`, at most 200,000) the regions list hid when the file was saved. The page hides those of the loaded label document's shapes. |
+| `hidden` | Shape ids (`[A-Za-z0-9_.-]{1,64}`, at most 200,000) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
 
 Both readers check each key and leave out one that does not fit, with a warning such as
 `a setting was left out (view.ui.annotate.tool: one of freehand, polygon, line, edit)`. The rest of the file still

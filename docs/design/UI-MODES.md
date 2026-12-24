@@ -123,6 +123,9 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ![Annotate mockup](img/mode-annotate.jpg)
 
+The layout has changed since: all tools stand in one bar over the image, sorted by draw, edit, look and align, and the labels and
+the list of annotations are always on screen. See section 4 of docs/user/GUIDE.md.
+
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
   what was drawn on this plane, save with provenance.
@@ -218,6 +221,7 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Segmentation opacity | show | reference overlay | per group | show | fold |
 | Fit whole slab, regenerate segmentations | show | fold | fold | hide | fold |
 | Copy link, save / open project | top bar | top bar | top bar | top bar | top bar |
+| Even illumination: on or stored (#273) | top bar | top bar | top bar | top bar | top bar |
 | Trace: label set, class, stroke, undo/redo, clear | hide | show (palette) | hide | hide | hide |
 | Trace: simplify, smooth, polylines, export/load JSON | hide | fold | hide | hide | hide |
 | Annotator name | hide | show | hide | reviewer name | hide |
@@ -249,7 +253,7 @@ replaces the iframe; a mode switch must not call it).
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
 | Compare pairing (A, B, link flags) | shell + Neuroglancer layout | kept; B's extra layers are hidden outside Compare, never deleted |
-| Review queue, cursor, decisions | shell (and the project file) | kept; leaving Review mid-queue and coming back resumes at the same item |
+| Review queue, cursor, decisions | shell (and the project file) | kept; leaving Review mid-queue and coming back resumes at the same item. Another slab ends the queue (it belongs to its strips, #249); the page asks first when decisions are not exported |
 | Workbench outputs (figures, console) | shell | kept for the session |
 
 Rules:
@@ -322,16 +326,16 @@ first panel; a run forces `layout: 'xy'` when it has to reset the view). Compare
 ## 9. The mode in links
 
 Today a link is `index.html#s=<JSON>` with `{"v": 1, "ui": {...sidebar choices...}, "ng": {...Neuroglancer state...}}`,
-plus the short forms `?stain=YO&sample=90` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
+plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
 keeps `v: 1` (an older page ignores unknown `ui` keys and opens the view in today's layout):
 
 ```json
 {
   "v": 1,
   "ui": {
-    "sub": "MITU01", "stain": "YO", "sample": "90", "mode": "slab",
+    "sub": "MITU01", "stain": "YO", "sample": "98", "mode": "slab",
     "app": "compare",
-    "compare": { "a": "slab (10 strips, stitched)", "b": "NN slab (11 strips)", "link": ["position", "zoom", "plane"] },
+    "compare": { "a": "slab (12 strips, stitched)", "b": "NN slab (12 strips, stitched)", "link": ["position", "zoom", "plane"] },
     "annotate": { "task": "regions", "cls": 5, "stroke": "add", "blind": false },
     "review": { "queue": "<same-origin URL or project entry>", "sha256": "<hash>", "i": 6 }
   },

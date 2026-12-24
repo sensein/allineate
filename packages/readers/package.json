@@ -1,0 +1,17 @@
+{
+  "name": "@hwseg/readers",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "opens images from files (TIFF, OME-TIFF, PNG, JPEG): one description and the stored values, decoded in a worker",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "fzstd": "0.1.1",
+    "geotiff": "3.0.5",
+    "jpeg-js": "0.4.4"
+  }
+}

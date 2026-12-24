@@ -22,20 +22,39 @@ export interface ReviewRecord {
   reviewer: string;
   time: string;
   /** the view when the decision was made (the reviewer may have panned) */
-  view: { position: number[]; crossSectionScale?: number };
+  view: { position: number[]; crossSectionScale?: number; /** the image shown: even, stored, seams or mixed (#273) */ image?: string };
   /** the visible layers when the decision was made */
   layers: string[];
+}
+/** The slab a queue and its decisions belong to: its names, and the zarr ids of its strips (what the positions refer to). */
+export interface ReviewSlab {
+  sub: string;
+  stain: string;
+  sample: string;
+  session: string;
+  /** 'slab', 'strip' for one strip, or 'image' for an image of another dandiset (`sub` is then its name, `strips` its id) */
+  mode: string;
+  strips: string[];
 }
 export interface ReviewState {
   items: ReviewItem[];
   records: Record<string, ReviewRecord>;
   i: number;
+  /** null for the empty queue only */
+  slab: ReviewSlab | null;
+  /** the queue came from a file that names no slab (made before #249): nothing says that its positions belong to `slab` */
+  unnamed?: boolean;
 }
 
 export const MAX_ITEMS = 1000;
 export const MAX_QUEUE_BYTES = 1 << 20;
 
-export const emptyReview = (): ReviewState => ({ items: [], records: {}, i: 0 });
+export const emptyReview = (): ReviewState => ({ items: [], records: {}, i: 0, slab: null });
+
+/** the same strips, in any order: positions of one are positions of the other */
+export const sameStrips = (a: ReviewSlab, b: ReviewSlab): boolean => [...a.strips].sort().join() === [...b.strips].sort().join();
+export const slabTitle = (s: ReviewSlab): string =>
+  s.mode === 'image' ? s.sub : `${s.sub} ${s.stain} sample ${s.sample}${s.mode === 'strip' ? ', one strip' : ''}`;
 
 /** A small seeded generator (mulberry32): the same seed gives the same queue. */
 export function rng(seed: number): () => number {
@@ -76,18 +95,45 @@ export function randomQueue(q: QueueSpec): ReviewItem[] {
   return items;
 }
 
+const MAX_STRIPS = 200;
+const ZARR_ID = /^(?:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|f[0-9a-f]{64})$/;
+/** the `slab` of a queue file (untrusted); null when the file has none */
+function readSlab(x: unknown): ReviewSlab | null {
+  if (x === undefined || x === null) return null;
+  const o = x as Record<string, unknown>;
+  const strips = o.strips;
+  if (
+    !Array.isArray(strips) ||
+    !strips.length ||
+    strips.length > MAX_STRIPS ||
+    !strips.every((v) => typeof v === 'string' && ZARR_ID.test(v))
+  )
+    throw new Error('slab: strips must be a list of zarr ids');
+  const name = (k: string) => (typeof o[k] === 'string' ? o[k].slice(0, 80) : '');
+  return {
+    sub: name('sub'),
+    stain: name('stain'),
+    sample: name('sample'),
+    session: name('session'),
+    mode: o.mode === 'strip' || o.mode === 'image' ? o.mode : 'slab',
+    strips: strips as string[],
+  };
+}
+
 /**
  * Check a queue file (untrusted): `{"items": [...]}` or a list; each item has a position (finite numbers, `dims` of them)
- * and optionally an id, a zoom and a question. Throws with the first problem.
+ * and optionally an id, a zoom and a question. `slab` says which slab the positions are on; it is null for a list and for the
+ * exports made before #249, which do not say. Throws with the first problem.
  */
-export function validateQueue(text: string, dims: number): ReviewItem[] {
+export function readQueue(text: string, dims: number): { items: ReviewItem[]; slab: ReviewSlab | null } {
   if (text.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
   const j: unknown = JSON.parse(text);
   const list = Array.isArray(j) ? j : j && typeof j === 'object' ? (j as { items?: unknown }).items : undefined;
   if (!Array.isArray(list) || !list.length) throw new Error('no items (expected {"items": [...]})');
   if (list.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
+  const slab = Array.isArray(j) ? null : readSlab((j as { slab?: unknown }).slab);
   const seen = new Set<string>();
-  return list.map((x, k) => {
+  const items = list.map((x, k) => {
     const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
     const pos = o.position;
     if (!Array.isArray(pos) || pos.length !== dims || !pos.every((v) => typeof v === 'number' && Number.isFinite(v)))
@@ -101,6 +147,7 @@ export function validateQueue(text: string, dims: number): ReviewItem[] {
     if (typeof o.question === 'string') it.question = o.question.slice(0, 300);
     return it;
   });
+  return { items, slab };
 }
 
 export const clampIndex = (s: ReviewState, i: number): number => Math.max(0, Math.min(s.items.length - 1, i));
@@ -134,13 +181,15 @@ export function progress(s: ReviewState): { done: number; total: number; counts:
   return { done, total: s.items.length, counts };
 }
 
-/** The review as JSON: the queue and one record per decided item. */
+/** The review as JSON: the slab, the queue and one record per decided item. */
 export function exportReview(s: ReviewState, meta: Record<string, unknown> = {}): string {
   return JSON.stringify(
     {
-      schema: 'allineate.review/0',
+      schema: 'allineate.review/1',
       note: 'Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.',
       ...meta,
+      slab: s.slab,
+      ...(s.unnamed ? { queue_without_slab: true } : {}),
       items: s.items,
       records: s.items.map((it) => s.records[it.id]).filter(Boolean),
     },
@@ -156,6 +205,9 @@ const csvCell = (v: unknown): string => {
 };
 export function reviewCsv(s: ReviewState): string {
   const head = ['item', 'decision', 'reasons', 'note', 'reviewer', 'time', 'position', 'crossSectionScale'];
+  head.push('subject', 'stain', 'sample', 'session', 'strips', 'queue_without_slab', 'image');
+  const b = s.slab;
+  const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(' '), s.unnamed ? 'yes' : ''];
   const rows = s.items
     .map((it) => s.records[it.id])
     .filter((r): r is ReviewRecord => !!r)
@@ -168,6 +220,8 @@ export function reviewCsv(s: ReviewState): string {
       r.time,
       r.view.position.join(' '),
       r.view.crossSectionScale ?? '',
+      ...slab,
+      r.view.image ?? '',
     ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 }
