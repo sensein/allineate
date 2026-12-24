@@ -2647,6 +2647,8 @@ function readReviewSet(text3) {
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
+      const at = str2(o, "strip_places", w, 40) ?? "stated";
+      if (!STRIP_PLACES.test(at)) bad(`${w}.strip_places`, '"stated", or "corrected" and a version');
       if (base.unit !== "um" || base.voxel.includes(null)) bad(w, "a slab has a known voxel size: unit um and three numbers");
       images[id2] = {
         ...base,
@@ -2655,7 +2657,8 @@ function readReviewSet(text3) {
         subject: named("subject"),
         session: named("session"),
         sample: named("sample"),
-        stains
+        stains,
+        strip_places: at
       };
     } else if (kind === "files") {
       try {
@@ -2833,6 +2836,15 @@ function wrongSlab(im, o) {
   }
   return null;
 }
+var STRIP_PLACES = /^(stated|corrected [\w.]{1,20})$/;
+function otherPlaces(im, shown) {
+  if (im.kind !== "slab" || shown === im.strip_places) return null;
+  if (!shown) return "";
+  const text3 = (where, now) => `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
+  if (im.strip_places === "stated") return text3("where the archive states them", "Switch even illumination off to answer.");
+  if (shown === "stated") return text3("where they fit together", "Switch even illumination on to answer; if it is on, reload the page.");
+  return text3(`at ${im.strip_places} places, the page has ${shown} ones`, "Ask for a new set.");
+}
 var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
 var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
 var a = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -2873,6 +2885,26 @@ var withoutEarlier = (a2) => {
   delete q.comment_open;
   return q;
 };
+var DEAD = 2 * 6e4;
+var stillOpen = (q, at) => !!q.comment_open && !(Date.parse(at) - Date.parse(q.commented) > DEAD);
+var commentOf = (q) => ({
+  structure: q.structure,
+  name: null,
+  outline: null,
+  correct_label: null,
+  comment: q.comment,
+  shown: q.shown,
+  at: "",
+  judged: "",
+  commented: q.commented,
+  changed: q.commented,
+  seconds: 0,
+  view: null,
+  ...q.comment_from ? { comment_from: q.comment_from } : {},
+  ...q.comment_in ? { comment_in: q.comment_in } : {},
+  ...q.comment_since ? { comment_since: q.comment_since } : {}
+});
+var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.commented > q.commented && (p.comment.includes(q.comment) || (p.comment_since ?? p.commented) <= q.commented);
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
@@ -2898,12 +2930,19 @@ function answer(a2, s, patch, at) {
     ...patch.comment === void 0 ? {
       ...was?.comment_from ? { comment_from: was.comment_from } : {},
       ...was?.comment_in ? { comment_in: was.comment_in } : {},
+      ...was?.comment_since ? { comment_since: was.comment_since } : {},
       ...was?.comment_open ? { comment_open: true } : {}
-    } : { ...at.window ? { comment_in: at.window } : {}, ...at.typing ? { comment_open: true } : {} }
+    } : {
+      ...at.window ? { comment_in: at.window, comment_since: was?.comment_in === at.window ? was.comment_since ?? was.commented : commented } : {},
+      ...at.typing ? { comment_open: true } : {}
+    }
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
   const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
+  if (was?.comment && next.comment !== was.comment && was.comment_in !== at.window && !stillOpen(was, commented)) {
+    if (!earlier.some((q) => q.comment === was.comment)) earlier.push(commentOf(was));
+  }
   if (earlier.length) next.earlier = lastOf(earlier);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
@@ -2924,26 +2963,9 @@ function joinAnswer(a2, b) {
       chain.delete(k);
   const unsaid = said === a2 ? b : a2;
   chain.delete(JSON.stringify([said.comment]));
-  for (const [k, q] of chain)
-    if (!said_(q) && q.comment_in && [said, ...chain.values()].some((p) => p !== q && p.comment_in === q.comment_in && p.commented > q.commented))
-      chain.delete(k);
-  if (unsaid.comment && !unsaid.comment_open && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
-    chain.set(JSON.stringify([unsaid.comment]), {
-      structure: unsaid.structure,
-      name: null,
-      outline: null,
-      correct_label: null,
-      comment: unsaid.comment,
-      shown: unsaid.shown,
-      at: "",
-      judged: "",
-      commented: unsaid.commented,
-      changed: unsaid.commented,
-      seconds: 0,
-      view: null,
-      ...unsaid.comment_from ? { comment_from: unsaid.comment_from } : {},
-      ...unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}
-    });
+  for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
+  if (unsaid.comment && !stillOpen(unsaid, said.commented) && unsaid.comment !== said.comment && !steppedTo(unsaid, said) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
+    chain.set(JSON.stringify([unsaid.comment]), commentOf(unsaid));
   const when = (q) => q.judged || q.commented;
   const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
@@ -2963,6 +2985,7 @@ function joinAnswer(a2, b) {
     ...won.from ? { from: won.from } : {},
     ...said.comment_from ? { comment_from: said.comment_from } : {},
     ...said.comment_in ? { comment_in: said.comment_in } : {},
+    ...said.comment_since ? { comment_since: said.comment_since } : {},
     ...said.comment_open ? { comment_open: true } : {},
     ...earlier.length ? { earlier } : {}
   };
@@ -3059,6 +3082,7 @@ function readAnswers(text3, set, sha256) {
         unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
         stains: Array.isArray(view.stains) ? view.stains.filter((q) => typeof q === "string").slice(0, 50) : [],
         ...typeof view.values === "string" ? { values: view.values.slice(0, 20) } : {},
+        ...typeof view.strip_places === "string" ? { strip_places: view.strip_places.slice(0, 40) } : {},
         ...typeof view.loaded === "boolean" ? { loaded: view.loaded } : {},
         ...isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {},
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
@@ -3067,6 +3091,7 @@ function readAnswers(text3, set, sha256) {
       ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
       ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
       ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {},
+      ...s(v.comment_since, 40) ? { comment_since: s(v.comment_since, 40) } : {},
       ...v.comment_open === true ? { comment_open: true } : {}
     };
   };
@@ -3689,7 +3714,14 @@ function installStructures(o) {
   const showing = (im) => canShow(im) && !refused.has(im);
   const facts = { app: "allineate", images: {} };
   let frames = {};
-  const canAnswer = () => ready && picture;
+  const beside = () => {
+    const s = byIdOf(chosen);
+    return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
+  };
+  let placesWere = "";
+  let looking = false;
+  const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
+  const canAnswer = () => ready && picture && !moved() && beside() === null;
   const placeOf = (s) => set.places.find((p) => p.id === s.place);
   const imageOf = (s) => set.images[placeOf(s).image];
   const byIdOf = (id) => set?.structures.find((s) => s.id === id) ?? null;
@@ -4457,7 +4489,8 @@ Cancel, and press "Save my answers" to keep them.`
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
   const skipBtn = h("button", { type: "button", id: "hw-sign-skip", onclick: () => goNext() }, "Skip");
-  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, signBtn, skipBtn);
+  const evenBtn = h("button", { type: "button", id: "hw-sign-even", onclick: () => shell.toggleEven?.() }, "Switch even illumination");
+  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, evenBtn, signBtn, skipBtn);
   let nothing = false;
   let failed = "";
   function tryAgain() {
@@ -4471,8 +4504,9 @@ Cancel, and press "Save my answers" to keep them.`
   function renderSign() {
     const s = byIdOf(chosen);
     const why = s && refused.get(imageOf(s));
-    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
+    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text3;
+    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
@@ -4546,7 +4580,7 @@ Cancel, and press "Save my answers" to keep them.`
     return {
       voxel: Number.isFinite(worst) ? worst : null,
       // the viewer asks for no finer level than the screen can show
-      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01)
+      good: (need) => layers.length > 0 && layers.every((l) => l.have < Infinity && l.have <= Math.max(need, l.asked) * 1.01)
     };
   }
   const scaleOf = (k) => {
@@ -4596,7 +4630,7 @@ Cancel, and press "Save my answers" to keep them.`
     const c = o.core();
     if (!overlay || !s || !c || !ready) return;
     const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || others && q.place === s.place));
-    overlay.o.set(shown.flatMap(shapesOf), s.id);
+    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s.id);
     overlay.o.show(active && outlinesOn);
     applySides();
   }
@@ -4699,9 +4733,11 @@ Cancel, and press "Save my answers" to keep them.`
           c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
       }
     }
-    ready = true;
+    ready = looking = true;
     await lookAt("structure");
     if (me !== goes) return;
+    looking = false;
+    placesWere = shell.stripPlaces ?? "";
     drawOutlines();
     render2();
     await waitPicture(s, me);
@@ -4905,6 +4941,7 @@ Cancel, and press "Save my answers" to keep them.`
       unit_per_pixel: +perPx.toPrecision(4),
       stains: im.kind === "slab" ? stainsOn() : [],
       ...shell.imageShown ? { values: shell.imageShown } : {},
+      ...im.kind === "slab" && shell.stripPlaces ? { strip_places: shell.stripPlaces } : {},
       loaded: sharp(),
       picture_voxel: at_ !== null && metre ? +(at_ / metre * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id)
@@ -5087,8 +5124,19 @@ Cancel, and press "Save my answers" to keep them.`
     ].filter(Boolean);
     return parts.length ? [parts.join(", "), a2.name === "wrong" || a2.outline === "off" ? "no" : "unsure"] : ["right", "yes"];
   };
+  let [pressed, owed] = [false, false];
+  const held = () => pressed && (owed = true);
+  const letGo = () => {
+    if (!pressed) return;
+    pressed = false;
+    if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
+  };
+  document.addEventListener("pointerdown", (e) => pressed = !!set && !e.target.matches('input[type="range"]'), true);
+  for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, letGo, true);
+  window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
+  window.addEventListener("blur", letGo);
   function renderSaved() {
-    if (!answers) return;
+    if (!answers || held()) return;
     save.classList.toggle("hw-main", !saved);
     saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : "This browser keeps nothing. Save the file before you close the page.";
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
@@ -5146,7 +5194,7 @@ Cancel, and press "Save my answers" to keep them.`
     rows = { of: `${sha} ${refused.size}`, by: by2 };
   }
   function renderList() {
-    if (!set || !answers) return;
+    if (!set || !answers || held()) return;
     if (rows.of !== `${sha} ${refused.size}`) buildList();
     const p = progress2(set, answers, showing);
     title.textContent = set.title;
@@ -5155,7 +5203,7 @@ Cancel, and press "Save my answers" to keep them.`
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text3, kind] = badge(answers.by[id]);
       if (mark.textContent !== text3) mark.textContent = text3;
-      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : "";
+      mark.title = [text3, answers.by[id]?.from && `answered by ${answers.by[id].from}`].filter(Boolean).join(", ");
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute("aria-current", "true");
       else go.removeAttribute("aria-current");
@@ -5175,6 +5223,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   const coverageText = (s) => s.coverage === "sample" ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ""}` : s.coverage_note ?? "";
   function renderRight() {
+    if (held()) return;
     renderSign();
     const can = canAnswer();
     const s = byIdOf(chosen);
@@ -5251,6 +5300,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   let belowKey = "";
   function renderBelow() {
+    if (held()) return;
     const s = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
     if (!s || !v) return;
@@ -5429,6 +5479,13 @@ Cancel, and press "Save my answers" to keep them.`
       tickClock();
       if (active) {
         quiet(true);
+        const s = byIdOf(chosen);
+        if (ready && !looking && s && moved()) {
+          placesWere = shell.stripPlaces;
+          drawOutlines();
+          void waitPicture(s, goes);
+          render2();
+        }
         renderBelow();
         renderSign();
         const text3 = !ready || sharp() ? "" : late ? "The picture is slow to come. The file says that you answered without all of it." : "The image is getting sharper...";
