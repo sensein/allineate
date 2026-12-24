@@ -1,6 +1,7 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
 import { Zarr, Slab, lacking, resized, statedPlace } from './zarr.js';
+import { UNPACK } from './unpack.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
@@ -28,6 +29,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
 // framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
 const FRAMED = crossOriginFramed(window);
+UNPACK.onstop = (e) => banner.log(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 if (FRAMED) { document.documentElement.dataset.framed = 'cross-origin'; banner.log('This page is shown inside a page of another site, which can cover and click it: code from links will not run here. Open the link in its own tab.', 'error'); }
 // the stitched slab is served to Neuroglancer as a virtual volume by sw.js; register it before any iframe is created
 let swOk = false;
