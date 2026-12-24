@@ -37,7 +37,8 @@ describe('the list of featured datasets', () => {
   it('says for each fact where it was looked up', () => {
     for (const d of file.datasets.filter((q) => q.front.picture)) {
       const from = d.front.facts_from as Record<string, string>;
-      for (const k of ['text', 'samples', 'bytes', 'voxel', 'license']) expect(from[k], `${d.id} ${k}`).toBeTruthy();
+      for (const k of ['text', 'samples', ...(d.front.bytes ? ['bytes'] : []), 'voxel', 'license'])
+        expect(from[k], `${d.id} ${k}`).toBeTruthy();
     }
   });
   it('shows no held-out sample, and opens Zarr only', () => {

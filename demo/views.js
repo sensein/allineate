@@ -211,6 +211,22 @@ function inverse(m) {
 }
 var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
 
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
@@ -3082,6 +3098,8 @@ function installAlign3d(o) {
         changed: JSON.stringify(handOf(w)) !== w.was || w.match.own.length !== w.match.other.length
       };
     },
+    /** the layout that comes back afterwards: what a link made now holds */
+    layout: () => before?.layout ?? "xy",
     /** what the person marked, when it gives a fit */
     result: () => w && typeof fitNow() !== "string" ? handOf(w) : null,
     set(next) {
@@ -3139,7 +3157,7 @@ function installAlign3d(o) {
       if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
       else if ((k === "delete" || k === "backspace") && w.picked !== null) api.remove();
-      else return false;
+      else return /^[a-z0-9]$/.test(k);
       return true;
     }
   };

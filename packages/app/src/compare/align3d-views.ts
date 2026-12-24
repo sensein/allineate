@@ -416,6 +416,8 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
         changed: JSON.stringify(handOf(w)) !== w.was || w.match.own.length !== w.match.other.length,
       };
     },
+    /** the layout that comes back afterwards: what a link made now holds */
+    layout: (): unknown => before?.layout ?? 'xy',
     /** what the person marked, when it gives a fit */
     result: (): HandAlign | null => (w && typeof fitNow() !== 'string' ? handOf(w) : null),
     set(next: { kind?: FitKind; mirror?: boolean }): void {
@@ -473,7 +475,8 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
       if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
       else if ((k === 'delete' || k === 'backspace') && w.picked !== null) api.remove();
-      else return false;
+      // letters are the keys of tools and of the viewer: a layer or a plane must not change here
+      else return /^[a-z0-9]$/.test(k);
       return true;
     },
   };
