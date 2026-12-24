@@ -6500,10 +6500,13 @@ async function installModes(o) {
   }
   function enterAnnotate(again = false) {
     const a2 = session.annotate;
+    const cls = a2.cls;
     if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a2.task))
       setControl("trace-task", a2.task);
-    if (classes().includes(a2.cls)) setControl("trace-cls", String(a2.cls));
-    else session.annotate.cls = classes()[0] ?? a2.cls;
+    if (classes().includes(cls)) {
+      session.annotate.cls = cls;
+      setControl("trace-cls", String(cls));
+    } else session.annotate.cls = classes()[0] ?? cls;
     setStroke(a2.stroke);
     if (again && toolIn === core()) setTool(currentTool);
     else setTool("edit");
