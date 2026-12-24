@@ -48,14 +48,14 @@ like the code and the view it contains.
 **Export labels (JSON)** first shows what the file records:
 
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
-- for your labels, the **annotator name** typed in Annotate (or Workbench's tracing controls) and the **export time**;
+- for your labels, the **annotator name** you gave (it stands under **Project**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
-**Omit my current name** writes `anonymous` instead of the name typed in the tracing panel, in the records this export adds
+**Omit my current name** writes `anonymous` instead of the name you gave, in the records this export adds
 (your labels: their provenance, and the author of each shape you drew under that name), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
 loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
 the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes

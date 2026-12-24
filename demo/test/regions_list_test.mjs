@@ -77,7 +77,7 @@ const frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
-await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').open = true; });
+await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').dataset.live = '1'; });
 await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
 await ctl(page, '#trace-annotator', 'tester-a'); await page.dispatchEvent('#trace-annotator', 'change');
 const fb = await page.$('#ng').then((e) => e.boundingBox());
@@ -218,7 +218,7 @@ async function fresh(url = null) {
 let F = await fresh();
 if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
-  await F.p.evaluate(() => { document.getElementById('regionspanel').open = true; });
+  await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
   await until(F.p, () => document.querySelectorAll('#regions-list li').length === 2, null, 5000);
   const disabled = await F.p.$$eval('#regions-list .region-delete', (bs) => bs.every((b) => b.disabled));
   check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);

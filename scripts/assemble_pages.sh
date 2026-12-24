@@ -8,6 +8,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"; NG="${NG_DIST:-$ROOT/build/n
 mkdir -p "$OUT" && cp -r "$ROOT/demo/." "$OUT/" && rm -rf "$OUT/test" && touch "$OUT/.nojekyll"
 # Pyodide and onnxruntime-web, served from vendor/<name>/<version>/: each file is refused unless it matches its pin (demo/vendor/runtime.js)
 node "$ROOT/scripts/vendor_runtime.mjs" "$OUT"
+# lists of anatomical terms for reviews (#288), made from the published ontologies that scripts/terms.lock.json pins; without the
+# network the site has none, and the page then takes names as free text only
+python3 "$ROOT/scripts/build_terms.py" "$OUT" ${VENDOR_CACHE:+--cache "$VENDOR_CACHE/terms"}
+# which version of the page this is: a review says it in its answers (#288)
+printf '{"commit":"%s"}\n' "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-unknown}")" > "$OUT/version.json"
 if [ -d "$NG" ]; then
   mkdir -p "$OUT/ng" && rsync -a --exclude='*.map' "$NG/" "$OUT/ng/"
   node "$ROOT/scripts/check_ng_eval.mjs" --quiet "$OUT/ng"   # fails if a chunk makes code from strings (#94)

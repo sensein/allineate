@@ -10,6 +10,7 @@ import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { 
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { readProject } from '../project.js';
+import { freehand } from './controls.mjs';
 const PORT = +(process.env.PORT || 8451), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -71,7 +72,7 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 /** a new browser profile on the made-up archive; `at`: the address it opens */
 async function fresh(at, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); const p = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
   p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); return p;
 }
 const up = (p, name) => p.waitForFunction((n) => { const s = window.__shell, c = s && s.current, h = c && s.hook(); return c && c.image && (!n || c.image.name.includes(n)) && h && h.ready && h.trace && h.volumes; }, name, { timeout: 120000 });
@@ -93,7 +94,7 @@ const axes = (p) => p.evaluate(() => window.__shell.hook().core.displayDimension
 async function middle(p) { const f = p.frames().find((q) => /\/ng\/index/.test(q.url())), r = await f.evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox(); return [o.x + r[0], o.y + r[1]]; }
 /** a freehand region drawn with the mouse: true when it adds one shape on plane `z` */
 async function drag(p, z) {
-  const n = () => p.evaluate(() => window.__shell.hook().trace.shapes()), was = (await n()).length, [x, y] = await middle(p); await p.mouse.move(x - 40, y - 40); await p.mouse.down(); for (const [a, b] of [[40, -40], [40, 40], [-40, 40], [-40, -36]]) await p.mouse.move(x + a, y + b, { steps: 6 }); await p.mouse.up(); await sleep(1500);
+  const n = () => p.evaluate(() => window.__shell.hook().trace.shapes()), was = (await n()).length, [x, y] = await middle(p); await freehand(p); await p.mouse.move(x - 40, y - 40); await p.mouse.down(); for (const [a, b] of [[40, -40], [40, 40], [-40, 40], [-40, -36]]) await p.mouse.move(x + a, y + b, { steps: 6 }); await p.mouse.up(); await sleep(1500);
   const s = await n(); return s.length === was + 1 && s[s.length - 1].index === z && s[s.length - 1].axis === 'z';
 }
 const say = (p) => p.textContent('#od-say');
