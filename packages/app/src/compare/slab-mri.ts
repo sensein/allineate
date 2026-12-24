@@ -12,6 +12,8 @@ interface Placed {
   voxel_height_um?: number;
   /** numbers of strips that the files put elsewhere */
   strips_elsewhere?: number[];
+  /** strips that the files put more than 0.24 mm (two voxels of the MRI, MOVED_UM) from their corrected place: number, mm */
+  moved_mm?: [number, number][];
   /** why there is no matrix */
   no?: string;
 }
@@ -19,8 +21,6 @@ interface Placed {
 interface Shifted {
   by: string;
   down_um?: number;
-  /** strips that stand more than 0.24 mm (two voxels of the MRI, MOVED_UM) from where the MRI was fitted: number, mm */
-  moved_mm?: [number, number][];
 }
 export interface SlabPlaces {
   mri: { name: string; url: string; axes: string; origin_um: Record<'x' | 'y' | 'z', number>; range: [number, number] };
@@ -44,6 +44,8 @@ export interface Beside {
   layer: LayerSpec;
   /** what it is and how sure its place is */
   text: string;
+  /** how far to trust its place: in the menu of its view */
+  trust?: string;
   /** what a person has to know before it is shown */
   ask?: string;
 }
@@ -76,14 +78,20 @@ export function sourceTransform(
 
 const names = (l: readonly (string | number)[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? ''));
 const list = (n: readonly number[]) => (n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`);
-/** What to say of strips that the corrected places move away from the fit, with the size of the shift. */
-function misfit(moved: readonly [number, number][]) {
+/** What to say of strips that the files put elsewhere than the corrected places have them, with the size of the shift. */
+function misplacedBy(moved: readonly [number, number][]) {
   const mm = moved.map((q) => q[1]);
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
-  const many = moved.length > 1;
-  return `The MRI does not fit strip${many ? 's' : ''} ${names(moved.map((q) => q[0]))}, whose stated ${many ? 'places are' : 'place is'} wrong: off by ${size} mm.`;
+  const [where, they] =
+    moved.length > 1
+      ? ['at wrong places', 'they stand at their corrected places']
+      : ['at a wrong place', 'it stands at its corrected place'];
+  return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
+/** how far to trust the place, in the menu of the view; measured for #313 on slabs 64, 69, 110 and 162 at the corrected places */
+const TRUST =
+  'The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.';
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
@@ -96,7 +104,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     return {
       no:
         `The MRI cannot be shown for this image: ${own.no}.` +
-        (page && !at.corrected ? ' With even illumination on, they stand at their corrected places and the MRI fits.' : ''),
+        (page && !at.corrected ? ' With even illumination on, they stand at their corrected places and fit the MRI much better.' : ''),
     };
   if (at.corrected && !page)
     return {
@@ -117,7 +125,8 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1]!.toFixed(3)} µm high, and the fit has ${high} µm.`,
     };
   const down = fixed?.down_um ?? 0;
-  const moved = fixed?.moved_mm ?? [];
+  const moved = (!fixed && own?.moved_mm) || [];
+  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
   const affine = m!.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as Affine;
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
@@ -125,8 +134,8 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
     ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
     ...(doubt ? [`This slab ${doubt}.`] : []),
-    ...(out?.length && !fixed ? [`${list(out)} elsewhere.`] : []),
-    ...(moved.length ? [misfit(moved)] : []),
+    ...(away.length ? [`${list(away)} elsewhere.`] : []),
+    ...(moved.length ? [misplacedBy(moved)] : []),
     ...(beside.length
       ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]
       : []),
@@ -141,6 +150,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       blend: 'default',
     } as unknown as LayerSpec,
     text,
+    trust: TRUST,
     ...(warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),
   };
 }

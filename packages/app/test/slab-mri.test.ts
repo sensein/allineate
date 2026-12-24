@@ -72,7 +72,8 @@ describe('the MRI in the space of a slab', () => {
       /^MRI, cut in this plane\. Approximate: fitted by software, about [\d.]+ mm off, not checked\.$/,
     );
     expect((mriFor(places, at('32', 'NN')) as Beside).text).toContain('This slab may be section 31.');
-    expect((mriFor(places, at('28', 'NN')) as Beside).text).toContain('Strip 10 lies elsewhere.');
+    expect((mriFor(places, at('100', 'LEC')) as Beside).text).toContain('Strip 11 lies elsewhere.');
+    expect((mriFor(places, at('28', 'NN')) as Beside).text).toMatch(/The files put strip 10 at a wrong place, 1 mm off\./);
     expect((mriFor(places, at('97', 'NN')) as Beside).text).toContain('This slab may be one section off: the MRI fits better');
     expect((mriFor(places, at('76', 'YO')) as Beside).text).toContain('This slab has three strips, 10 to 12, whose place is not known.');
   });
@@ -90,26 +91,37 @@ describe('the MRI in the space of a slab', () => {
     p.slabs[key]!.page = {
       by: 'LEC',
       down_um: 250,
-      moved_mm: [
-        [9, 1.6],
-        [10, 3.6],
-      ],
     };
     const matrix = (b: unknown) => ((b as Beside).layer.source as unknown as { transform: { matrix: number[][] } }).transform.matrix;
     const nn = mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside;
     const lec = matrix(mriFor(p, at('110', 'LEC')));
     matrix(nn).forEach((row, i) => row.forEach((v, k) => expect(v).toBeCloseTo(lec[i]![k]! + (i === 1 && k === 5 ? 250 / 3.625 : 0), 9)));
     expect(nn.text).toMatch(/fitted by software for LEC/);
-    expect(nn.text).toMatch(/The MRI does not fit strips 9 and 10, whose stated places are wrong: off by 1\.6 to 3\.6 mm\.$/);
-    p.slabs[key]!.page = { by: 'LEC', moved_mm: [[10, 1]] };
-    expect((mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside).text).toMatch(
-      /strip 10, whose stated place is wrong: off by 1 mm\.$/,
-    );
-    p.slabs[key]!.page = { by: 'LEC' };
-    expect((mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside).text).not.toMatch(/wrong|elsewhere/);
+    expect(nn.text).not.toMatch(/wrong|elsewhere/);
     expect(mriFor(p, at('110', 'NN'))).toEqual({ no: expect.stringMatching(/With even illumination on/) });
     delete p.slabs[key]!.page;
     expect(mriFor(p, { ...at('110', 'LEC'), corrected: true })).toEqual({ no: expect.stringMatching(/With even illumination off/) });
+  });
+  it('names the strips that the files put at wrong places, with the size of the shift, unless they are corrected', () => {
+    const p = structuredClone(places);
+    const key = Object.keys(p.slabs).find((k) => k.startsWith('162 '))!;
+    const said = (moved: [number, number][], corrected = false) => {
+      p.slabs[key]!.stains.NN!.moved_mm = moved;
+      return (mriFor(p, { ...at('162', 'NN'), corrected }) as Beside).text;
+    };
+    expect(
+      said([
+        [6, 4.5],
+        [7, 8.4],
+      ]),
+    ).toMatch(
+      /The files put strips 6 and 7 at wrong places, 4\.5 to 8\.4 mm off\. With even illumination on, they stand at their corrected places\.$/,
+    );
+    expect(said([[6, 1]])).toMatch(
+      /The files put strip 6 at a wrong place, 1 mm off\. With even illumination on, it stands at its corrected place\.$/,
+    );
+    expect(said([[6, 4.5]], true)).not.toMatch(/wrong/);
+    expect((mriFor(p, at('162', 'NN')) as Beside).trust).toMatch(/placed automatically.*more than 4 mm/);
   });
   it('shows none where the slab is drawn with another voxel size than the fit has', () => {
     expect(mriFor(places, { ...at('99', 'NN'), sp: [1, 1, 1] })).toEqual({
