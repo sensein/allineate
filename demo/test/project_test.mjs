@@ -80,7 +80,8 @@ const runsOf = (j) => Object.fromEntries((j.layers || []).filter((l) => l.type =
   return [l.name, m ? decodeId(m[1]) : u];
 }));
 /**
- * The chunk at the center of the first segmentation layer of `kind`, fetched through the service worker as Neuroglancer does.
+ * The chunk with labels nearest to the center of the first segmentation layer of `kind` (the center itself can lie in a crack of
+ * the slab; `center` is its count), fetched through the service worker as Neuroglancer does.
  * The page runs the probe on its own and the test waits for its answer: a volume being regenerated can keep the request open
  * for minutes, longer than one Playwright call may take (demo/test/guard.mjs), so no single call waits for the fetch.
  */
@@ -98,13 +99,18 @@ async function probeSeg(f, kind) {
         if (P.kind !== k) continue;
         const ir = await fetch(u + '/info'); if (!ir.ok) return { layer: l.name, stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 200) };
         const sc = (await ir.json()).scales[0];
-        const a = [0, 1, 2].map((i) => { const cs = sc.chunk_sizes[0][i], lo = sc.voxel_offset[i] + Math.floor(Math.floor(sc.size[i] / 2) / cs) * cs;
-          return [lo, Math.min(lo + cs, sc.voxel_offset[i] + sc.size[i])]; });
-        const r = await fetch(`${u}/0/${a[0][0]}-${a[0][1]}_${a[1][0]}-${a[1][1]}_${a[2][0]}-${a[2][1]}`);
-        if (!r.ok) return { layer: l.name, status: r.status, text: (await r.text()).slice(0, 200) };
-        const b = new Uint32Array(await r.arrayBuffer()), hist = {}; let labeled = 0;
-        for (const q of b) if (q) { labeled++; if (k !== 'py') hist[q] = (hist[q] || 0) + 1; }
-        return { layer: l.name, status: r.status, voxels: b.length, labeled, ...(k !== 'py' ? { hist } : {}) };
+        const axis = [0, 1, 2].map((i) => { const cs = sc.chunk_sizes[0][i], lo = sc.voxel_offset[i], n = sc.size[i], mid = Math.floor(Math.floor(n / 2) / cs);
+          return Array.from({ length: Math.ceil(n / cs) }, (_, c) => ({ far: Math.abs(c - mid), at: `${lo + c * cs}-${lo + Math.min((c + 1) * cs, n)}` })); });
+        const chunks = axis[2].flatMap((z) => axis[1].flatMap((y) => axis[0].map((x) => ({ far: x.far + y.far + z.far, at: `${x.at}_${y.at}_${z.at}` })))).sort((p, q) => p.far - q.far);
+        let center;
+        for (const { at } of chunks) {
+          const r = await fetch(`${u}/0/${at}`);
+          if (!r.ok) return { layer: l.name, status: r.status, text: (await r.text()).slice(0, 200) };
+          const b = new Uint32Array(await r.arrayBuffer()), hist = {}; let labeled = 0;
+          for (const q of b) if (q) { labeled++; if (k !== 'py') hist[q] = (hist[q] || 0) + 1; }
+          center ??= labeled;
+          if (labeled || at === chunks[chunks.length - 1].at) return { layer: l.name, status: r.status, chunk: at, center, voxels: b.length, labeled, ...(k !== 'py' ? { hist } : {}) };
+        }
       }
       return { error: `no ${k} segmentation layer` };
     })().then((v) => { out[key_] = v; }, (e) => { out[key_] = { thrown: String((e && e.message) || e) }; });
