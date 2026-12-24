@@ -1,0 +1,207 @@
+// Images that are open together, each a layer of its own (issue #242): where each lies on the pixels of the first one. An OME-Zarr can
+// name spaces and say where it lies in each. A name that several files use says where they lie to each other, as far as the files are
+// right: the page does not check it. Without such a name an image is put in the middle, at its size, and is not aligned. Pure.
+import type { FileRef, VolumeInfo } from './source.js';
+import type { ZarrPart } from './zarrimage.js';
+
+/** Three rows of four numbers, z, y, x: from a place in the voxels of an image (z, y, x; voxel i covers i to i + 1) to another space. */
+export type Affine = readonly (readonly number[])[];
+type Three = [number, number, number];
+
+/** Where a file says that it lies: um in the space of this name. */
+export interface StatedPlace {
+  space: string;
+  matrix: Affine;
+}
+/** What is needed of an image to lay it on another one. */
+export interface Layable {
+  size: readonly [number, number, number];
+  voxel: VolumeInfo['voxel'];
+  /** its file has two axes in space, not three */
+  flat: boolean;
+  /** `flat` images say it for two axes; z is then the plane itself */
+  places: readonly StatedPlace[];
+  /** in the file's own space, when the file gives units */
+  own?: Affine;
+}
+/** `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle. */
+export type HowLaid = 'space' | 'own' | 'center';
+export interface Laid {
+  matrix: Affine;
+  how: HowLaid;
+  space?: string;
+  /** `center`: how it can be laid again when the pixel size of the first image is corrected */
+  about?: { size: Three; voxel: VolumeInfo['voxel']; rel: Affine };
+}
+/** An image that is open beside the first one: a layer, or one for each channel. */
+export type BesideImage = Pick<VolumeInfo, 'name' | 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | 'voxel' | 'notes' | 'apart'> &
+  Laid & { file: FileRef; zarr: ZarrPart };
+
+export const SAME: Affine = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+];
+/** first `b`, then `a` */
+export const compose = (a: Affine, b: Affine): Affine =>
+  a.map((r) => [0, 1, 2, 3].map((j) => r[0]! * b[0]![j]! + r[1]! * b[1]![j]! + r[2]! * b[2]![j]! + (j === 3 ? r[3]! : 0)));
+/** the way back; null when there is none */
+export function inverse(m: Affine): Affine | null {
+  const [a, b, c] = m as [number[], number[], number[]];
+  const cross = (p: number[], q: number[]) => [p[1]! * q[2]! - p[2]! * q[1]!, p[2]! * q[0]! - p[0]! * q[2]!, p[0]! * q[1]! - p[1]! * q[0]!];
+  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0]! * cols[0]![0]! + a[1]! * cols[0]![1]! + a[2]! * cols[0]![2]!;
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i]! / det));
+  const out = inv.map((r) => [...r, -(r[0]! * a[3]! + r[1]! * b[3]! + r[2]! * c[3]!)]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+export const applied = (m: Affine, p: readonly number[]): Three =>
+  m.map((r) => r[0]! * p[0]! + r[1]! * p[1]! + r[2]! * p[2]! + r[3]!) as Three;
+
+/** the size of a voxel of one image in voxels of the other; 1 when one of them does not say it */
+const step = (of: number | null, on: number | null): number => (of !== null && on !== null ? of / on : 1);
+/** middle on middle, along the rows of both, at the right size where both give one */
+function centered(a: Pick<Layable, 'size' | 'voxel'>, b: Pick<Layable, 'size' | 'voxel'>): Affine {
+  // sizes count only when both images give them in the plane: else a pixel is drawn as a pixel
+  const measured = [1, 2].every((k) => a.voxel[k] !== null && b.voxel[k] !== null);
+  return [0, 1, 2].map((k) => {
+    const s = measured ? step(b.voxel[k]!, a.voxel[k]!) : 1;
+    const from = b.size[k]! / 2;
+    // a slide stands on a whole plane of a volume, so that it is there when the view is
+    const to = k === 0 && b.size[0] === 1 ? Math.floor(a.size[0] / 2) + 0.5 : a.size[k]! / 2;
+    const r = [0, 0, 0, to - s * from];
+    r[k] = s;
+    return r;
+  });
+}
+const place = (x: Layable, space: string): Affine | undefined => x.places.find((p) => p.space === space)?.matrix;
+const box = (m: Affine, size: readonly number[]): [Three, Three] => {
+  const all = Array.from({ length: 8 }, (_, i) => applied(m, [i & 1 ? size[0]! : 0, i & 2 ? size[1]! : 0, i & 4 ? size[2]! : 0]));
+  return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? 'max' : 'min'](...all.map((p) => p[k]!)))) as [Three, Three];
+};
+/** whether the file says more about its place than that it begins at 0 */
+const says = (x: Layable): boolean => !!x.own?.some((r, k) => Math.abs(r[3]!) > Math.abs(r[k]!) && !(x.flat && k === 0));
+
+/** The images that name a common space, largest group first; an image is in one group at most. */
+function groupsOf(all: readonly Layable[]): { space: string; members: number[] }[] {
+  const left = new Set(all.keys());
+  const out: { space: string; members: number[] }[] = [];
+  for (;;) {
+    let best: { space: string; members: number[] } | null = null;
+    for (const s of new Set([...left].flatMap((i) => all[i]!.places.map((p) => p.space))))
+      for (const flat of [false, true]) {
+        // two axes and three axes of the same name do not fit each other
+        const members = [...left].filter((i) => all[i]!.flat === flat && place(all[i]!, s));
+        if (members.length > 1 && members.length > (best?.members.length ?? 0)) best = { space: s, members };
+      }
+    if (!best) return out;
+    out.push(best);
+    best.members.forEach((i) => left.delete(i));
+  }
+}
+/** the space that most images name, when two or more do */
+export function commonSpace(all: readonly Layable[]): { space: string; n: number } | null {
+  const g = groupsOf(all)[0];
+  return g ? { space: g.space, n: g.members.length } : null;
+}
+/** whether every image names one common space */
+export const share = (all: readonly Layable[]): boolean => groupsOf(all)[0]?.members.length === all.length;
+
+/**
+ * Which image is the first one (its pixels carry the labels, and the view counts them): a volume before a slide, then the largest one, then
+ * the finest, then one that is not turned in the space it names.
+ */
+function firstOf(all: readonly Layable[], groups: readonly { space: string; members: number[] }[]): number {
+  const slide = (x: Layable) => x.size[0] === 1;
+  const extent = (x: Layable) => Math.hypot(...x.size.map((n, k) => (k === 0 && slide(x) ? 0 : n * (x.voxel[k] ?? 0))));
+  const voxel = (x: Layable) => (x.voxel[1] ?? 1) * (x.voxel[2] ?? 1) * (slide(x) ? 1 : (x.voxel[0] ?? 1));
+  const turned = (i: number) => {
+    const g = groups.find((q) => q.members.includes(i));
+    const m = g && place(all[i]!, g.space);
+    if (!m) return 0;
+    const parts = m.flatMap((r, k) => r.slice(0, 3).map((v, j) => ({ v: Math.abs(v), off: j !== k })));
+    return parts.reduce((s, q) => s + (q.off ? q.v : 0), 0) / Math.max(...parts.map((q) => q.v));
+  };
+  const nearly = (p: number, q: number, by: number) => Math.abs(p - q) <= by * Math.max(p, q);
+  return [...all.keys()].reduce((a, b) => {
+    const [p, q] = [all[a]!, all[b]!];
+    if (slide(p) !== slide(q)) return slide(p) ? b : a;
+    if (!nearly(extent(p), extent(q), 0.1)) return extent(q) > extent(p) ? b : a;
+    if (!nearly(voxel(p), voxel(q), 0.01)) return voxel(q) < voxel(p) ? b : a;
+    return turned(b) < turned(a) - 1e-6 ? b : a;
+  });
+}
+
+export interface Together {
+  first: number;
+  /** one per image; that of the first image leaves everything where it is */
+  laid: Laid[];
+}
+/** Lays images on one of them. `first`: which one, when that is settled (a link says it). */
+export function layTogether(all: readonly Layable[], first?: number): Together {
+  const groups = groupsOf(all);
+  const a = first ?? firstOf(all, groups);
+  const base = all[a]!;
+  const laid = all.map((): Laid => ({ matrix: SAME, how: 'space' }));
+  const center = (i: number, lead: Layable, rel: Affine) => {
+    const about = { size: [...lead.size] as Three, voxel: lead.voxel, rel };
+    laid[i] = { matrix: compose(centered(base, about), rel), how: 'center', about };
+  };
+  const done = new Set([a]);
+  for (const { space, members } of groups) {
+    const lead = members.includes(a) ? a : members[0]!;
+    const back = inverse(place(all[lead]!, space)!);
+    if (!back) continue;
+    for (const i of members) {
+      if (done.has(i)) continue;
+      const rel = compose(back, place(all[i]!, space)!);
+      if (lead === a) laid[i] = { matrix: rel, how: 'space', space };
+      else center(i, all[lead]!, rel);
+      done.add(i);
+    }
+  }
+  const back = base.own && inverse(base.own);
+  all.forEach((x, i) => {
+    if (done.has(i)) return;
+    if (back && x.own && x.flat === base.flat && (says(x) || says(base))) {
+      const matrix = compose(back, x.own);
+      const [lo, hi] = box(matrix, x.size);
+      if (lo.every((v, k) => v < base.size[k]! && hi[k]! > 0)) return void (laid[i] = { matrix, how: 'own' });
+    }
+    center(i, x, SAME);
+  });
+  return { first: a, laid };
+}
+/** The places again after the pixel size of the first image was corrected: only what was put in the middle can change. */
+export const laidAgain = (v: Pick<VolumeInfo, 'size' | 'voxel' | 'beside'>): BesideImage[] | undefined =>
+  v.beside?.map((b) => (b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b));
+
+const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
+const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
+const be = (n: number) => (n === 1 ? 'is' : 'are');
+/** One line about how the images lie to each other: which space was used, and what is not aligned. Empty for an image alone. */
+export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel'>[] | undefined, first: string): string {
+  if (!beside?.length) return '';
+  const of = (how: HowLaid) => beside.filter((b) => b.how === how);
+  const spaces = [...new Set(of('space').map((b) => b.space))];
+  const [shared, own, center] = (['space', 'own', 'center'] as const).map((h) => of(h).length) as [number, number, number];
+  return [
+    shared
+      ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
+        'files name. Look whether they fit: the page does not check it.'
+      : 'The files name no common space.',
+    own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
+    center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',
+    beside.some((b) => b.how === 'center' && b.voxel[2] === null)
+      ? 'Where the size of a pixel is not known, a pixel is drawn as a pixel.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+/** all files of an opened image: those of the first one, and of the images beside it */
+export const filesIn = (v: Pick<VolumeInfo, 'files' | 'beside'>): FileRef[] => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+/** all Zarrs that an opened image reads */
+export const zarrsIn = (v: Pick<VolumeInfo, 'zarr' | 'beside'>): string[] =>
+  [...(v.zarr ?? []), ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);

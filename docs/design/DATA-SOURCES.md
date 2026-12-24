@@ -90,11 +90,23 @@ virtual volume of the whole-file images, would decode every chunk twice and need
 - **The image's own pixels.** `packages/core/src/zarrimage.ts` writes the source of the layer with a transform that takes the stated place
   away: the view counts voxels of level 0, and voxel *i* covers *i* to *i + 1*, as for every opened image. Outlines, label grids and fills
   therefore need no change. Labels use the levels of the file, whose factors need not be whole numbers.
-- **Identity.** The id is made from the archive's checksum of the whole Zarr. A link or project file names the asset. The layer source in
-  it is never used: the page writes its own.
+- **Identity.** The id is made from the Zarr id and the axes and sizes of the levels, so it stays when somebody corrects the description of
+  the image (#320). A TIFF, PNG or JPEG of the archive counts by the archive's id of its content. DANDI computes size and checksum of a
+  Zarr in a background task after the upload; its files can be read all the time. So neither the id nor whether an image opens depends on
+  them. A link, a project file and a label file hold a short form of the checksum of each file, when there is one. When it differs later, the page opens
+  the image and says that it has changed; without one it says that it cannot tell. A link or project file names the dandiset, the path and the asset: the page takes what stands at
+  the path, else the asset, because an upload can give a file another asset id. The layer source in it is never used: the page writes its
+  own. Links, project files and labels made when ids still came from the checksum open too, when the page can compute their id again; this will be removed before a release.
 - **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
   comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
   layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.
+- **Images together** (`packages/core/src/together.ts`). One image is the first: a volume before a slide, then the largest, then the finest,
+  then one that is not turned. The view, the labels, tracing and the id are those of this image, so its labels fit it alone too. Each
+  other one (`VolumeInfo.beside`) is a layer of its own with a matrix from its voxels to those of the first. The matrix comes from a space
+  that both files name (0.6: a further coordinate system; the name of a file's own system counts only when another file has a transform
+  into it). Else it comes from the places in the files' own spaces, when they state some and the images meet there. Else middle lies on
+  middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
+  page says which space it used. Slides of one kind that do not all name one space become a stack.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not

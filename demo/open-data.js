@@ -5,7 +5,30 @@ var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
 var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
+]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+function contentChange(was, now) {
+  if (was === now && !was?.includes(".")) return "same";
+  const parts = (s = "") => CONTENT.test(s) ? s.match(/.{6}/g) ?? [] : [];
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]]) : [];
+  return both.includes(false) ? "changed" : "unknown";
+}
 function planeLevels(size2, voxel, target = 1024) {
   const [nz, ny, nx] = size2;
   const out = [];
@@ -36,6 +59,154 @@ function imageLevels(v) {
   if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
+
+// packages/core/src/together.ts
+var SAME = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0]
+];
+var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
+function inverse(m) {
+  const [a, b, c] = m;
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+var step = (of, on) => of !== null && on !== null ? of / on : 1;
+function centered(a, b) {
+  const measured = [1, 2].every((k) => a.voxel[k] !== null && b.voxel[k] !== null);
+  return [0, 1, 2].map((k) => {
+    const s = measured ? step(b.voxel[k], a.voxel[k]) : 1;
+    const from = b.size[k] / 2;
+    const to = k === 0 && b.size[0] === 1 ? Math.floor(a.size[0] / 2) + 0.5 : a.size[k] / 2;
+    const r = [0, 0, 0, to - s * from];
+    r[k] = s;
+    return r;
+  });
+}
+var place = (x, space) => x.places.find((p) => p.space === space)?.matrix;
+var box = (m, size2) => {
+  const all = Array.from({ length: 8 }, (_, i) => applied(m, [i & 1 ? size2[0] : 0, i & 2 ? size2[1] : 0, i & 4 ? size2[2] : 0]));
+  return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
+};
+var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function groupsOf(all) {
+  const left = new Set(all.keys());
+  const out = [];
+  for (; ; ) {
+    let best = null;
+    for (const s of new Set([...left].flatMap((i) => all[i].places.map((p) => p.space))))
+      for (const flat of [false, true]) {
+        const members = [...left].filter((i) => all[i].flat === flat && place(all[i], s));
+        if (members.length > 1 && members.length > (best?.members.length ?? 0)) best = { space: s, members };
+      }
+    if (!best) return out;
+    out.push(best);
+    best.members.forEach((i) => left.delete(i));
+  }
+}
+function commonSpace(all) {
+  const g = groupsOf(all)[0];
+  return g ? { space: g.space, n: g.members.length } : null;
+}
+var share = (all) => groupsOf(all)[0]?.members.length === all.length;
+function firstOf(all, groups) {
+  const slide = (x) => x.size[0] === 1;
+  const extent = (x) => Math.hypot(...x.size.map((n, k) => k === 0 && slide(x) ? 0 : n * (x.voxel[k] ?? 0)));
+  const voxel = (x) => (x.voxel[1] ?? 1) * (x.voxel[2] ?? 1) * (slide(x) ? 1 : x.voxel[0] ?? 1);
+  const turned2 = (i) => {
+    const g = groups.find((q) => q.members.includes(i));
+    const m = g && place(all[i], g.space);
+    if (!m) return 0;
+    const parts = m.flatMap((r, k) => r.slice(0, 3).map((v, j) => ({ v: Math.abs(v), off: j !== k })));
+    return parts.reduce((s, q) => s + (q.off ? q.v : 0), 0) / Math.max(...parts.map((q) => q.v));
+  };
+  const nearly = (p, q, by) => Math.abs(p - q) <= by * Math.max(p, q);
+  return [...all.keys()].reduce((a, b) => {
+    const [p, q] = [all[a], all[b]];
+    if (slide(p) !== slide(q)) return slide(p) ? b : a;
+    if (!nearly(extent(p), extent(q), 0.1)) return extent(q) > extent(p) ? b : a;
+    if (!nearly(voxel(p), voxel(q), 0.01)) return voxel(q) < voxel(p) ? b : a;
+    return turned2(b) < turned2(a) - 1e-6 ? b : a;
+  });
+}
+function layTogether(all, first) {
+  const groups = groupsOf(all);
+  const a = first ?? firstOf(all, groups);
+  const base = all[a];
+  const laid = all.map(() => ({ matrix: SAME, how: "space" }));
+  const center = (i, lead, rel) => {
+    const about = { size: [...lead.size], voxel: lead.voxel, rel };
+    laid[i] = { matrix: compose(centered(base, about), rel), how: "center", about };
+  };
+  const done = /* @__PURE__ */ new Set([a]);
+  for (const { space, members } of groups) {
+    const lead = members.includes(a) ? a : members[0];
+    const back2 = inverse(place(all[lead], space));
+    if (!back2) continue;
+    for (const i of members) {
+      if (done.has(i)) continue;
+      const rel = compose(back2, place(all[i], space));
+      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      else center(i, all[lead], rel);
+      done.add(i);
+    }
+  }
+  const back = base.own && inverse(base.own);
+  all.forEach((x, i) => {
+    if (done.has(i)) return;
+    if (back && x.own && x.flat === base.flat && (says(x) || says(base))) {
+      const matrix = compose(back, x.own);
+      const [lo, hi] = box(matrix, x.size);
+      if (lo.every((v, k) => v < base.size[k] && hi[k] > 0)) return void (laid[i] = { matrix, how: "own" });
+    }
+    center(i, x, SAME);
+  });
+  return { first: a, laid };
+}
+var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
+var count = (n) => n === 1 ? "One image" : `${n} images`;
+var be = (n) => n === 1 ? "is" : "are";
+function laidText(beside, first) {
+  if (!beside?.length) return "";
+  const of = (how) => beside.filter((b) => b.how === how);
+  const spaces = [...new Set(of("space").map((b) => b.space))];
+  const [shared, own, center] = ["space", "own", "center"].map((h2) => of(h2).length);
+  return [
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
+    center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
+    beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
+  ].filter(Boolean).join(" ");
+}
+var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/ng-state.ts
+var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -191,12 +362,12 @@ async function inflateUpTo(data, limit, kind = "zlib") {
     const u = new Decompress(add);
     push = (b, last) => u.push(b, last);
   }
-  let step = 1 << 10;
-  for (let i = 0; i < data.length && !c.full && !ended; i += step) {
-    if (i) step = Math.min(PIECE, step * 2);
-    const piece = data.subarray(i, i + step);
+  let step2 = 1 << 10;
+  for (let i = 0; i < data.length && !c.full && !ended; i += step2) {
+    if (i) step2 = Math.min(PIECE, step2 * 2);
+    const piece = data.subarray(i, i + step2);
     try {
-      push(piece, i + step >= data.length);
+      push(piece, i + step2 >= data.length);
     } catch (e) {
       if (c.full) break;
       throw new ReadError(`the compressed data are cut short or damaged (${e.message})`);
@@ -440,7 +611,7 @@ var list = (x) => Array.isArray(x) ? x : [];
 var text = (x, n = 80) => typeof x === "string" ? x.slice(0, n) : "";
 var numbers = (x, n) => Array.isArray(x) && x.length === n && x.every((v) => typeof v === "number" && Number.isFinite(v)) ? x : null;
 var SPACE = /* @__PURE__ */ new Set(["x", "y", "z"]);
-var ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500 };
+var ZARR_LIMITS = { levels: 16, rank: 8, size: 1e7, jsonBytes: 8e6, slides: 500, layers: 24, systems: 32 };
 var VERSIONS = { 2: ["0.4", "0.5-dev"], 3: ["0.4", "0.5-dev", "0.5", "0.6.dev1", "0.6.dev3", "0.6"] };
 var PREFIX = [
   ["yotta", 24],
@@ -513,6 +684,22 @@ function transform(x, n, bad, inner = false) {
     default:
       return bad(`it uses the transform "${text(t.type, 40) || "without a type"}"`);
   }
+}
+function invertible(m) {
+  const n = m.length;
+  const long = Array.from({ length: n }, (_, j) => Math.hypot(...m.map((r) => r[j])));
+  if (!long.every((s) => Number.isFinite(s) && s > 0) || m.some((r) => !Number.isFinite(r[n]))) return false;
+  const a = m.map((r) => long.map((s, j) => r[j] / s));
+  for (let k = 0; k < n; k++) {
+    const p = a.slice(k).reduce((best, r, i) => Math.abs(r[k]) > Math.abs(a[best][k]) ? k + i : best, k);
+    [a[k], a[p]] = [a[p], a[k]];
+    if (Math.abs(a[k][k]) < 1e-6) return false;
+    for (let i = k + 1; i < n; i++) {
+      const f = a[i][k] / a[k][k];
+      a[i] = a[i].map((v, j) => v - f * a[k][j]);
+    }
+  }
+  return true;
 }
 var transforms = (x, n, bad, inner = false) => list(x).reduce((m, t) => after(transform(t, n, bad, inner), m), eye(n));
 function readAxes(x, bad) {
@@ -621,6 +808,8 @@ function costOfView({ parts, bytes: bytes2 }) {
     return `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
   return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has too few small versions of the image or is stored in large parts. It opens slowly.` : "";
 }
+var ELSEWHERE = "The file also states where the image lies in another space. It is shown in its own pixels.";
+var TURNED = "The file also states how the image is turned in space. It is shown along its own rows and columns.";
 var COLOR2 = ["ff0000", "00ff00", "0000ff"];
 async function readOmeZarr(ref, get) {
   const { name } = ref;
@@ -665,16 +854,23 @@ async function readOmeZarr(ref, get) {
   const sets = list(ms.datasets).map(obj);
   if (!sets.length || sets.length > ZARR_LIMITS.levels)
     return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
-  const nameOf = (x2) => typeof x2 === "string" ? x2 : text(obj(x2).name);
+  const nameOf = (x2) => [x2, obj(x2).name].find((s) => typeof s === "string") ?? "";
   let then = ms.coordinateTransformations;
   let axesJson = ms.axes;
   let ownJson = null;
+  const spaces = [];
   if (systems.length) {
-    const own2 = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
-    const next = list(then).map(obj).find((t) => nameOf(t.input) === own2 && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
+    const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
+    const steps = list(then).map(obj).filter((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
+    const next = steps[0];
+    for (const t of [null, ...steps.slice(0, ZARR_LIMITS.systems)]) {
+      const name2 = t ? nameOf(t.output) : own;
+      const s = systems.find((q) => q.name === name2);
+      if (s) spaces.push({ name: name2, axes: s.axes, then: t });
+    }
     then = next ? [next] : [];
-    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own2)) ?? bad("its coordinate system is not described")).axes;
-    if (next) ownJson = systems.find((s) => s.name === own2)?.axes ?? null;
+    axesJson = (systems.find((s) => s.name === (next ? nameOf(next.output) : own)) ?? bad("its coordinate system is not described")).axes;
+    if (next) ownJson = systems.find((s) => s.name === own)?.axes ?? null;
   }
   const stated = readAxes(axesJson, bad);
   const n = stated.length;
@@ -689,11 +885,12 @@ async function readOmeZarr(ref, get) {
       if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(path) || path.split("/").some((p) => /^\.+$/.test(p)))
         return bad("the path of a level is not clear");
       const a = await get(`${url}${path}/${v === 3 ? "zarr.json" : ".zarray"}`) ?? bad(`its level ${path} is missing`);
-      const own2 = transforms(d.coordinateTransformations, n, bad);
-      return { ...readArray(a, v, name), m: measured ? own2 : after(last, own2), out: after(last, own2) };
+      const own = transforms(d.coordinateTransformations, n, bad);
+      return { ...readArray(a, v, name), m: measured ? own : after(last, own), own, out: after(last, own) };
     })
   );
   const top = arrays[0];
+  if (arrays.some((a) => !invertible(a.own) || !invertible(a.out))) return bad("a transform of it cannot be turned back");
   if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
   if (arrays.some((a) => a.dtype !== top.dtype)) return bad("its levels do not have the same type of values");
   const col = (m, j) => m.map((r) => r[j]);
@@ -702,8 +899,7 @@ async function readOmeZarr(ref, get) {
     return c2.indexOf(Math.max(...c2));
   });
   const flat = !stated.some((a, i) => a.kind === "z" && top.shape[nearest(top.out).indexOf(i)] > 1);
-  const own = flat && measured;
-  const along = nearest(own ? top.m : top.out);
+  const along = nearest(flat ? top.own : top.out);
   if (new Set(along).size !== n) return bad("its axes are turned so that none of them can be told apart");
   const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
   if (size0.some((s) => !(s > 0))) return bad("the size of its pixels is not clear");
@@ -712,11 +908,18 @@ async function readOmeZarr(ref, get) {
   if (old && !straight) return bad("it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow");
   const placed = nearest(top.out);
   if (!isStraight(top.out) || placed.some((i, j) => top.out[i][j] < 0))
-    notes.push(
-      own || measured && placed.every((i, j) => i === j && top.out[i][j] > 0) ? "The file also states where the image lies in another space. It is shown in its own pixels." : "The file also states how the image is turned in space. It is shown along its own rows and columns."
-    );
+    notes.push(ownJson && (flat || measured && placed.every((i, j) => i === j && top.out[i][j] > 0)) ? ELSEWHERE : TURNED);
   const from = nearest(top.m);
-  const axes = along.map((i, j) => ({ ...(own ? inOwn : stated)[i], um: ruler[from[j]].um }));
+  if (measured) {
+    const there = nearest(top.out).map((i, j) => Math.hypot(...col(top.out, j)) * (stated[i].um ?? NaN));
+    const here = from.map((i, j) => size0[j] * (inOwn[i].um ?? NaN));
+    const most = here.map((s, j) => Math.abs(there[j] / s - 1)).reduce((k, v_, j, l) => v_ > (l[k] || 0) ? j : k, 0);
+    if (Math.abs(there[most] / here[most] - 1) > 0.05)
+      notes.push(
+        `A pixel is ${+here[most].toPrecision(4)} µm wide by the image's own system, and ${+there[most].toPrecision(4)} µm in the other space that the file names. The first is used.`
+      );
+  }
+  const axes = along.map((i, j) => ({ ...(flat ? inOwn : stated)[i], um: ruler[from[j]].um }));
   const levels = arrays.map((a) => {
     const factor = Array.from({ length: n }, (_, j) => {
       const [p, q] = [col(a.m, j), col(top.m, j)];
@@ -727,10 +930,11 @@ async function readOmeZarr(ref, get) {
     });
     return { shape: a.shape, factor, t: col(a.m, n) };
   });
+  const first = /wavelet|nearest|subsampl|decimat|stride/i.test(text(ms.type));
   const off = straight ? Math.max(
     ...levels.flatMap(
       (L) => axes.map(
-        (a, j) => a.kind === "c" || a.kind === "rest" ? 0 : Math.abs((L.t[j] - levels[0].t[j]) / size0[j] - (L.factor[j] - 1) / 2) / L.factor[j]
+        (a, j) => a.kind === "c" || a.kind === "rest" ? 0 : Math.abs((L.t[j] - levels[0].t[j]) / size0[j] - (first ? 0 : (L.factor[j] - 1) / 2)) / L.factor[j]
       )
     )
   ) : 0;
@@ -745,10 +949,33 @@ async function readOmeZarr(ref, get) {
   if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a] - out[0].shape[a]) > 2.5 * L.factor[a])))
     notes.push("The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.");
   else if (off > 0.6) notes.push("The file puts its coarser levels beside the finest one: check outlines at full zoom.");
-  else if (off > 0.2)
-    notes.push(
-      "The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a pixel of that zoom: check it at full zoom."
-    );
+  else if (off > 0.2) notes.push("The coarser levels of the file can lie half a pixel beside the finest one. Check outlines at full zoom.");
+  const placeIn2 = (m, at) => {
+    const rows = ["z", "y", "x"].map((k) => at.findIndex((a) => a.kind === k));
+    if (rows.some((r, k) => r < 0 !== zyx[k] < 0) || rows.some((r) => r >= 0 && at[r].um === null)) return void 0;
+    return rows.map((r, k) => {
+      if (r < 0) return [+(k === 0), 0, 0, 0];
+      const a = zyx.map((d) => d < 0 ? 0 : m[r][d] * at[r].um);
+      return [...a, m[r][n] * at[r].um - a.reduce((q, v_) => q + v_ / 2, 0)];
+    });
+  };
+  const places = [];
+  let ownPlace = spaces.length ? void 0 : placeIn2(top.out, stated);
+  for (const q of spaces) {
+    try {
+      const no = (why) => {
+        throw new ReadError(why);
+      };
+      const m = q.then ? after(transform(q.then, n, no), top.own) : top.own;
+      const at = readAxes(q.axes, no);
+      const p = at.length === n && invertible(m) ? placeIn2(m, at) : void 0;
+      if (!p) continue;
+      if (!q.then) ownPlace = p;
+      if (q.name) places.push({ space: q.name, matrix: p });
+    } catch (e) {
+      if (!(e instanceof ReadError)) throw e;
+    }
+  }
   const voxel = zyx.map((d) => d < 0 || axes[d].um === null ? null : +(size0[d] * axes[d].um).toPrecision(12));
   if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad("the size of its pixels is not possible");
   const omero = list(obj(ome.omero).channels).map(obj);
@@ -800,6 +1027,9 @@ async function readOmeZarr(ref, get) {
     voxel,
     notes,
     window: window2,
+    flat: z < 0,
+    places,
+    ...ownPlace ? { own: ownPlace } : {},
     part: {
       zarr,
       url,
@@ -811,7 +1041,7 @@ async function readOmeZarr(ref, get) {
     }
   };
 }
-async function openOmeZarrs(files, get, id = sha256) {
+async function openOmeZarrs(files, get, id = sha256, how) {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
   const all = new Array(files.length);
@@ -824,17 +1054,80 @@ async function openOmeZarrs(files, get, id = sha256) {
       }
     })
   );
+  if (all.length === 1) return stackOf(files, all, id);
+  const a = all[0];
+  const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
+  const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
+  const layable = all.map((q) => ({
+    size: q.size,
+    voxel: q.voxel,
+    flat: q.flat,
+    places: q.places.filter((p) => !twice.has(p.space)),
+    ...q.own ? { own: q.own } : {}
+  }));
+  const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
+  const many = all.length > ZARR_LIMITS.layers;
+  const common = share(layable);
+  if (how !== "together" && alike && (many || !common)) {
+    const z = await stackOf(files, all, id);
+    const pair = commonSpace(layable);
+    if (pair)
+      z.opened.info.notes.push(`${pair.n} of these images name the space "${pair.space}". Open only these to see them on each other.`);
+    return z;
+  }
+  if (many)
+    throw new ReadError(
+      `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`
+    );
+  const { first, laid } = layTogether(layable, how === "together" ? 0 : void 0);
+  const base = await stackOf([files[first]], [all[first]], id);
+  const beside = all.flatMap(
+    (q, i) => i === first ? [] : [
+      {
+        ...laid[i],
+        name: files[i].name,
+        format: q.format,
+        dtype: q.dtype,
+        channels: q.channels,
+        rgb: q.rgb,
+        size: q.size,
+        voxel: q.voxel,
+        notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
+        ...q.apart ? { apart: true } : {},
+        file: files[i],
+        zarr: q.part
+      }
+    ]
+  );
+  const info = { ...base.opened.info };
+  const bytes2 = all.reduce((n, q) => n + q.cost.bytes, 0);
+  const order = [files[first], ...beside.map((b) => b.file)];
+  return {
+    opened: {
+      info: {
+        ...info,
+        content: await contentOf(order, id),
+        notes: [
+          laidText(beside, info.name),
+          ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
+          ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
+        ],
+        beside
+      }
+    },
+    levels: base.levels,
+    windows: base.windows,
+    // each is in memory at the same time
+    cost: [
+      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
+      bytes2 > VIEW_COST.ask.bytes ? `One view of these ${all.length} images together can need ${gb(bytes2)} of memory. They open slowly.` : ""
+    ].filter(Boolean).join(" "),
+    heavy: bytes2 > VIEW_COST.ask.bytes
+  };
+}
+async function stackOf(files, all, id) {
   const a = all[0];
   const one = all.length === 1;
-  all.forEach((q, i) => {
-    const say = (why) => {
-      throw new ReadError(`${files[i].name} and ${files[0].name} cannot stand in one stack: ${why}. Open them one by one`);
-    };
-    if (!one && q.size[0] > 1)
-      throw new ReadError(`${files[i].name} is a volume of ${q.size[0]} planes. A stack is made of single planes: open the volume alone`);
-    if (q.dtype !== a.dtype) say(`the values of one are ${q.dtype}, of the other ${a.dtype}`);
-    if (q.channels.length !== a.channels.length || q.rgb !== a.rgb) say("they do not have the same channels");
-  });
   const size2 = one ? a.size : [all.length, Math.max(...all.map((q) => q.size[1])), Math.max(...all.map((q) => q.size[2]))];
   const uneven = all.some((q) => q.size[1] !== size2[1] || q.size[2] !== size2[2]);
   const near = (p, q) => p === q || p !== null && q !== null && Math.abs(p - q) <= 1e-6 * p;
@@ -849,8 +1142,11 @@ async function openOmeZarrs(files, get, id = sha256) {
     };
   });
   const formats = [...new Set(all.map((q) => q.format))];
+  const zarr = all.map((q) => q.part);
   const info = {
-    id: await id(identityText(files, {})),
+    id: await id(identityText(files, {}, zarr)),
+    former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
+    content: await contentOf(files, id),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size2[0] === 1 ? "plane" : one ? "volume" : "sections",
@@ -864,7 +1160,7 @@ async function openOmeZarrs(files, get, id = sha256) {
     options: {},
     notes: [.../* @__PURE__ */ new Set([...all.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : []])],
     ...size2[0] === 1 || !one ? { planes } : {},
-    zarr: all.map((q) => q.part),
+    zarr,
     ...all.some((q) => q.apart) ? { apart: true } : {}
   };
   return {
@@ -937,8 +1233,8 @@ var ImageHandle = class {
   get info() {
     return this.opened.info;
   }
-  read(level, box) {
-    return this.reader.call({ op: "read", image: this.image, level, box });
+  read(level, box2) {
+    return this.reader.call({ op: "read", image: this.image, level, box: box2 });
   }
   /** per channel, where most values of plane `z` lie */
   window(z) {
@@ -1302,8 +1598,9 @@ var PAGE = 500;
 function row(x) {
   const a = obj2(x);
   const [asset, blob, zarr, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.zarr, 40), str(a.path, 1e3)];
-  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path || !Number.isSafeInteger(a.size) || a.size <= 0) return null;
-  return { asset, ...zarr ? { zarr } : { blob }, path, size: a.size, date: str(a.modified ?? a.created, 40).slice(0, 10) };
+  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path) return null;
+  const size2 = Number.isSafeInteger(a.size) && a.size > 0 ? a.size : 0;
+  return { asset, ...zarr ? { zarr } : { blob }, path, size: size2, date: str(a.modified ?? a.created, 40).slice(0, 10) };
 }
 var blobUrl = (blob) => `${BLOBS}/${blob.slice(0, 3)}/${blob.slice(3, 6)}/${blob}`;
 var item = (r) => ({
@@ -1311,7 +1608,7 @@ var item = (r) => ({
   kind: r.zarr ? "zarr" : "file",
   name: r.path.slice(r.path.lastIndexOf("/") + 1),
   path: r.path,
-  props: { ...bidsProperties(r.path), size: r.size, ...r.date ? { date: r.date } : {} },
+  props: { ...bidsProperties(r.path), ...r.size ? { size: r.size } : {}, ...r.date ? { date: r.date } : {} },
   url: r.zarr ? `${ZARR_BASE}${r.zarr}/` : blobUrl(r.blob),
   size: r.size
 });
@@ -1320,14 +1617,13 @@ async function assetOf(id, get = getJson, signal) {
   const a = obj2(await get(`${API}/assets/${id}/info/`, signal));
   const r = row(a);
   if (!r) throw new DandiError("the archive describes this asset in a way this page does not understand");
+  const said2 = obj2(obj2(a.metadata).digest);
   if (r.zarr) {
-    const sum = str(obj2(obj2(a.metadata).digest)["dandi:dandi-zarr-checksum"], 100);
-    if (!/^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-    return { item: item(r), digest: `dandi-zarr:${sum}` };
+    const sum = str(said2["dandi:dandi-zarr-checksum"], 100);
+    return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum) ? `dandi-zarr:${sum}` : `dandi-zarr-id:${r.zarr}` };
   }
-  const etag = str(obj2(obj2(a.metadata).digest)["dandi:dandi-etag"], 80);
-  if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-  return { item: item(r), digest: `dandi-etag:${etag}` };
+  const etag = str(said2["dandi:dandi-etag"], 80);
+  return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,6}$/.test(etag) ? `dandi-etag:${etag}` : `dandi-blob:${r.blob}` };
 }
 var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);
 var FOLDER_PAGES = 20;
@@ -2071,8 +2367,76 @@ function readAlign(x) {
   };
 }
 
+// packages/app/src/compare/together.ts
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
+// packages/app/src/short-spec.ts
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+var END = "!";
+var PATH = 1e3;
+var MOST = 2e4;
+function unpackNames(text4) {
+  const out = [];
+  for (const e of text4.split(END)) {
+    const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
+    const like = b === 0 ? "" : out[out.length - b];
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST)
+      return void 0;
+    const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
+    if (name.length > PATH) return void 0;
+    out.push(name);
+  }
+  return out;
+}
+function unpackFiles(x) {
+  const { dandiset, version, under, names } = x;
+  if (typeof dandiset !== "string" || typeof version !== "string" || typeof under !== "string" || typeof names !== "string")
+    return void 0;
+  if (under.length > PATH) return void 0;
+  return unpackNames(names)?.map((n) => ({ asset: "", dandiset, version, path: under + n }));
+}
+var COLUMNS = ["section", "contrast", "position", "from", "error", "pixel", "align"];
+var fromName = (key, path) => path === void 0 ? void 0 : key === "section" ? bidsProperties(path).sample : key === "contrast" ? bidsProperties(path).contrast : void 0;
+var inOrder = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
+function unpackColumn(key, x, n, paths) {
+  if (x === "name") return paths.map((p) => fromName(key, p));
+  if (Array.isArray(x)) return x;
+  if (!isObj(x)) return [];
+  if (typeof x.steps === "string") {
+    let at = 0;
+    return x.steps.split(END, n).map((s) => at += Number(s));
+  }
+  const of = Array.isArray(x.of) ? x.of : [];
+  return Array.from({ length: n }, (_, i) => of[typeof x.at === "string" ? DIGITS.indexOf(x.at[i] ?? "") : 0]);
+}
+function lengthen(x) {
+  const files = isObj(x.files) ? unpackFiles(x.files) : x.files;
+  const beside = isObj(x.beside) ? unpackFiles(x.beside) ?? null : x.beside;
+  const p = x.planes;
+  let planes = p;
+  if (isObj(p)) {
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
+    const paths = Array.isArray(files) ? inOrder(files, n, isObj(x.options) && x.options.reverse === true) : [];
+    const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
+    planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
+  }
+  return { ...x, files, ...beside === void 0 ? {} : { beside }, ...planes === void 0 ? {} : { planes } };
+}
+
 // packages/app/src/image-spec.ts
 var SPEC_FILES = 5e3;
+var SPEC_BESIDE = 23;
+var assetIn = (f) => ({
+  asset: f.dandi?.asset ?? "",
+  dandiset: f.dandi?.dandiset ?? "",
+  version: f.dandi?.version ?? "",
+  ...f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}
+});
 function specOf(v) {
   const all = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
     section,
@@ -2086,58 +2450,66 @@ function specOf(v) {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
-    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
-      files: v.files.map((f) => ({
-        asset: f.dandi?.asset ?? "",
-        dandiset: f.dandi?.dandiset ?? "",
-        version: f.dandi?.version ?? ""
-      }))
-    },
+    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
+    ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
+    ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,
     ...planes?.some((p) => Object.values(p).some((x) => x !== void 0)) ? { planes } : {}
   };
 }
-var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var isObj2 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
 var text2 = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
 var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
-var localFiles = (s) => "path" in s.files[0] ? s.files : null;
+var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
+var localFiles = (s) => "asset" in s.files[0] ? null : s.files;
 function readLocal(f) {
-  const o = isObj(f) ? f : {};
+  const o = isObj2(f) ? f : {};
   const { path, size: bytes2, digest } = o;
   return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes2) && bytes2 > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes2, digest } : null;
 }
-function readSpec(x) {
+function readSpec(given) {
   const bad = (why) => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(x) || x.v !== 1) return bad("version");
+  if (!isObj2(given) || given.v !== 1 && given.v !== 2) return bad("version");
+  const x = lengthen(given);
+  const byPath = new Set(
+    [given.files, given.beside].flatMap((l, i) => isObj2(l) ? [x.files, x.beside][i] ?? [] : [])
+  );
   if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
-  const local = isObj(x.files[0]) && "path" in x.files[0];
+  const local = isObj2(x.files[0]) && !("asset" in x.files[0]);
   const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
-  const assets = (own ? [] : x.files).map((f) => {
-    const o = isObj(f) ? f : {};
-    if (typeof o.asset !== "string" || !UUID2.test(o.asset)) return bad("an asset id");
+  const readAsset = (f) => {
+    const o = isObj2(f) ? f : {};
+    const named = byPath.has(f);
+    if (typeof o.asset !== "string" || !named && !UUID2.test(o.asset)) return bad("an asset id");
     const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
     const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
-    return { asset: o.asset, dandiset, version };
-  });
-  const p = isObj(x.options) ? x.options : {};
-  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
+    const path = dandiset && version ? placeIn(o.path) : void 0;
+    if (named && !path) return bad("a path");
+    return { asset: o.asset, dandiset, version, ...path ? { path } : {} };
+  };
+  const assets = (own ? [] : x.files).map(readAsset);
+  if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets.length !== 1))
+    return bad("the images beside it");
+  const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  const p = isObj2(x.options) ? x.options : {};
+  const count2 = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
     ...p.reverse === true ? { reverse: true } : {},
-    ...count(p.series) ? { series: count(p.series) } : {},
-    ...count(p.time) ? { time: count(p.time) } : {}
+    ...count2(p.series) ? { series: count2(p.series) } : {},
+    ...count2(p.time) ? { time: count2(p.time) } : {}
   };
   const v = Array.isArray(x.voxel) ? x.voxel : [];
   const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
-    const o = isObj(q) ? q : {};
+    const o = isObj2(q) ? q : {};
     const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
     return {
       section: text2(o.section, 80),
@@ -2150,56 +2522,65 @@ function readSpec(x) {
     };
   }) : void 0;
   return {
-    v: 1,
+    v: given.v,
     id: x.id,
     files: own ?? assets,
+    ...beside.length ? { beside } : {},
     ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
+    ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
     ...planes ? { planes } : {}
   };
 }
-async function filesOfSpec(s, get = getJson) {
-  const out = new Array(s.files.length);
+async function itemsOfSpec(files, get = getJson) {
+  const out = new Array(files.length);
   const folders = /* @__PURE__ */ new Map();
-  const holds = async (f, path) => {
-    if (!f.dandiset || !f.version) return false;
+  const beside = (f, path) => {
+    if (!f.dandiset || !f.version) return Promise.resolve([]);
     const key = `${f.dandiset}/${f.version}/${folderOf(path)}`;
     let p = folders.get(key);
-    if (!p) folders.set(key, p = folderFiles(f.dandiset, f.version, folderOf(path), get).catch(() => []));
-    return (await p).some((x) => x.asset === f.asset);
+    if (!p) folders.set(key, p = folderFiles(f.dandiset, f.version, folderOf(path), get));
+    return f.asset ? p.catch(() => []) : p;
   };
   let k = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, s.files.length) }, async () => {
-      while (k < s.files.length) {
+    Array.from({ length: Math.min(6, files.length) }, async () => {
+      while (k < files.length) {
         const i = k++;
-        const f = s.files[i];
-        const { item: item2, digest } = await assetOf(f.asset, get);
-        out[i] = {
-          name: item2.name,
-          size: item2.size,
-          digest,
-          url: item2.url,
-          dandi: { ...await holds(f, item2.path) ? f : { asset: f.asset, dandiset: "", version: "" }, path: item2.path }
-        };
+        const f = files[i];
+        const now = f.path ? (await beside(f, f.path)).find((x) => x.path === f.path) : void 0;
+        if (!now && !f.asset) throw new Error(`DANDI:${f.dandiset} no longer has the file ${f.path}`);
+        const { item: item2, digest } = await assetOf(now?.asset ?? f.asset, get);
+        const held = !!now || (await beside(f, item2.path)).some((x) => x.asset === item2.id);
+        const dandi = { asset: item2.id, dandiset: held ? f.dandiset : "", version: held ? f.version : "", path: item2.path };
+        out[i] = { item: item2, file: { name: item2.name, size: item2.size, digest, url: item2.url, dandi } };
       }
     })
   );
   return out;
 }
+var filesOfSpec = async (s, get = getJson) => (await itemsOfSpec(s.files, get)).map((x) => x.file);
 var SIZE_NOTE = /^Pixel size: /;
-var renamedPlanes = (s, files, listed = []) => s.planes?.length === files.length ? files.filter((f, i) => {
+var renamedPlanes = (s, files, listed = []) => s.planes?.length === files.length ? files.flatMap((f, i) => {
   const path = f.dandi?.path ?? f.local?.path ?? f.name;
   const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
   const [section, contrast] = [
     listed[i]?.section ?? own.sample ?? guess.section,
     listed[i]?.contrast ?? own.contrast ?? guess.contrast
   ];
-  const p = s.planes[i];
-  return section !== void 0 && p.section !== section || contrast !== void 0 && p.contrast !== contrast;
-}).length : 0;
+  const p = s.planes[s.options.reverse ? files.length - 1 - i : i];
+  return section !== void 0 && p.section !== section || contrast !== void 0 && p.contrast !== contrast ? [i] : [];
+}) : [];
+function renamedPlanesText(s, files, at, from) {
+  if (!at.length) return "";
+  const i = at[0];
+  const p = s.planes[s.options.reverse ? files.length - 1 - i : i];
+  const said2 = [p.section && `section ${p.section}`, p.contrast].filter(Boolean).join(", ") || "no section and no stain";
+  const more = at.length === 1 ? "" : `, and names ${at.length - 1} more image${at.length === 2 ? "" : "s"} differently`;
+  return `The ${from} says "${said2}" for the file ${files[i].name}${more}. That is not what the file name or the list of this site says.`;
+}
 function describe(read, said2) {
   const planes = Array.from({ length: read.size[0] }, (_, z) => {
     const own = read.planes?.[z];
@@ -2211,9 +2592,12 @@ function describe(read, said2) {
     return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== void 0));
   });
   const known = planes.some((p) => Object.keys(p).length);
+  const voxel = said2.voxel ?? read.voxel;
+  const beside = laidAgain({ ...read, voxel });
   return {
     ...read,
-    voxel: said2.voxel ?? read.voxel,
+    voxel,
+    ...beside ? { beside } : {},
     // where a pixel size came from is not said of another one
     notes: said2.voxel && (said2.voxel[1] !== read.voxel[1] || said2.voxel[2] !== read.voxel[2]) ? read.notes.filter((n) => !SIZE_NOTE.test(n)) : read.notes,
     shape: read.size[0] === 1 ? "plane" : said2.shape ?? read.shape,
@@ -2227,11 +2611,16 @@ function planePath(v, z) {
 function planeText(v, z) {
   const p = v.planes?.[z];
   const twice = p?.name !== void 0 && v.planes.some((q, i) => i !== z && q.name === p.name);
+  const twins = p?.section ? v.planes.filter((q) => q.section === p.section && q.contrast === p.contrast) : [];
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : void 0);
   const block = v.size[0] > 1 && v.files.length === 1;
   const what = [
     p?.section && !block ? `section ${p.section}` : "",
     p?.contrast ?? "",
+    twins.length > 1 && !twice ? tellApart(
+      p.name ?? "",
+      twins.map((q) => q.name ?? "")
+    ) : "",
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
     twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
   ].filter(Boolean);
@@ -2269,12 +2658,13 @@ function parseIndex(json) {
     ];
   });
 }
-function parseOpen(x, dataset, version) {
+function parseOpen(x, dataset, version, path) {
   const o = obj3(x);
   if (Array.isArray(o.assets)) {
     const assets = o.assets.map(obj3).map((a) => {
       const [asset, d, v] = [text3(a.asset, 40), text3(a.dandiset, 40) || dataset, text3(a.version, 40) || version];
-      return UUID3.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+      const at = placeIn(a.path ?? (o.assets.length === 1 ? path : void 0));
+      return UUID3.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
     return assets.length && assets.every((a) => a) ? { assets } : null;
   }
@@ -2293,11 +2683,11 @@ function parseEntries(json, dataset) {
   const seen = /* @__PURE__ */ new Set();
   const entries = rows.map(obj3).flatMap((e) => {
     const [p, f] = [obj3(e.props), obj3(e.facts)];
-    const [id, subject, path, name] = [text3(e.id, 200), text3(p.subject, 80), text3(e.path, 1e3), text3(e.name, 120)];
+    const [id, subject2, path, name] = [text3(e.id, 200), text3(p.subject, 80), text3(e.path, 1e3), text3(e.name, 120)];
     const [section, contrast] = [text3(f.section, 80), text3(f.contrast, 80)];
     const sample = text3(p.sample, 80) || section || name || path.slice(path.lastIndexOf("/") + 1);
-    const open2 = parseOpen(e.open, dataset, version);
-    if (!id || seen.has(id) || !subject || !sample || !open2) return [];
+    const open2 = parseOpen(e.open, dataset, version, path);
+    if (!id || seen.has(id) || !subject2 || !sample || !open2) return [];
     seen.add(id);
     const [date, thumb] = [text3(p.date, 40), text3(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
@@ -2309,7 +2699,7 @@ function parseEntries(json, dataset) {
     };
     return [
       {
-        ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
+        ...{ dataset, id, name, path, subject: subject2, sample, facts, open: open2 },
         region: text3(p.region, 80) || null,
         note: text3(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
@@ -2319,20 +2709,27 @@ function parseEntries(json, dataset) {
   });
   return { entries, dropped: rows.length - entries.length };
 }
-async function listedFacts(base, assets) {
+async function siteEntries(base, dataset = "") {
   const get = async (file) => {
     const r = await fetch(new URL(file, base).href);
     return r.ok ? r.json() : null;
   };
-  const found = /* @__PURE__ */ new Map();
   try {
     const all = await Promise.all(
-      parseIndex(await get("index.json")).filter((d) => d.entries).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
+      parseIndex(await get("index.json")).filter((d) => d.entries && (!dataset || d.id === dataset)).map(async (d) => parseEntries(await get(d.entries), d.id).entries).map((p) => p.catch(() => []))
     );
-    for (const e of all.flat()) if ("assets" in e.open && e.open.assets.length === 1) found.set(e.open.assets[0].asset, e.facts);
+    return all.flat();
   } catch {
+    return [];
   }
-  return assets.map((a) => found.get(a));
+}
+var listedFacts = async (base, images) => images.map(factsIn(await siteEntries(base)));
+function factsIn(entries) {
+  const one = entries.filter((e) => "assets" in e.open && e.open.assets.length === 1);
+  const byAsset = new Map(one.map((e) => [e.open.assets[0].asset, e.facts]));
+  const from = (e) => e.open.assets[0].dandiset;
+  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ["", from(e)].map((d) => [`${d}/${e.path}`, e.facts])));
+  return (i) => byAsset.get(i.id) ?? byPath.get(`${i.dandiset ?? ""}/${i.path}`);
 }
 
 // packages/app/src/known.ts
@@ -2367,6 +2764,132 @@ function knownPixel(k, assets, planes) {
       each: all.map((p) => Math.abs(p.um[0] - p.um[1]) <= 5e-3 * p.um[1] ? { pixel: p.um[1] } : {})
     };
   return a;
+}
+
+// packages/app/src/layer-list.ts
+var subject = (path) => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
+function besideLayers(v) {
+  const whose = (f) => subject(f?.dandi?.path ?? f?.name ?? "");
+  const mine = whose(v.files[0]);
+  const other = (b) => b.how === "space" && !!mine && !!whose(b.file) && whose(b.file) !== mine;
+  const of = (x, zarr, aligned, layer, unchecked = false) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
+    id: x.apart ? `${zarr}:${i}` : zarr,
+    name: x.apart ? `${x.name}, ${c.name}` : x.name,
+    layer: layer(i),
+    aligned,
+    ...unchecked ? { unchecked } : {}
+  }));
+  return [
+    ...of(v, v.zarr?.[0]?.zarr ?? "", true, apartName),
+    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === "space", (c) => besideName(i, c), other(b)))
+  ];
+}
+function shortNames(names) {
+  const words = names.map((n) => n.replace(/\.ome\.zarr\b/, "").split("_"));
+  const all = (w) => words.every((q) => q.includes(w));
+  return words.map((q, i) => {
+    const own = q.filter((w) => !all(w));
+    return names.length > 1 && own.length ? own.join("_") : names[i];
+  });
+}
+function installLayerList(o) {
+  let items = [];
+  let sig = "";
+  const rows = h("ul", {});
+  const note = h("p", { className: "ll-note" });
+  const count2 = h("span", {});
+  const box2 = h("details", { open: true }, h("summary", {}, "Images ", count2), rows, note);
+  o.root.replaceChildren(box2);
+  const made = /* @__PURE__ */ new Map();
+  function refresh() {
+    const c = items.length > 1 ? o.core() : null;
+    if (!c) return;
+    const layers = new Map(c.layers().map((l) => [l.name, l]));
+    const now = items.map((i) => {
+      const l = layers.get(i.layer);
+      return {
+        there: !!l,
+        on: !!l && l.visible !== false,
+        opacity: typeof l?.opacity === "number" ? l.opacity : 0.5,
+        bad: o.problem(i.layer)
+      };
+    });
+    const up = now.some((q) => q.there);
+    const s = JSON.stringify(now);
+    if (s === sig) return;
+    sig = s;
+    items.forEach((i, k) => {
+      const r = made.get(i.layer);
+      const { there, on, opacity, bad } = now[k];
+      r.on.checked = on;
+      r.on.disabled = r.opacity.disabled = !there;
+      if (r.opacity.ownerDocument.activeElement !== r.opacity) r.opacity.value = String(opacity);
+      r.li.classList.toggle("off", !on);
+      r.bad.textContent = up && !there ? "removed from the view" : bad ? `Cannot be shown: ${bad}` : "";
+      r.bad.hidden = !r.bad.textContent;
+    });
+  }
+  return {
+    /** the list of an opened image; hidden for one image alone */
+    show(v) {
+      items = v?.beside?.length ? besideLayers(v) : [];
+      o.root.hidden = !items.length;
+      sig = "";
+      made.clear();
+      if (!v || !items.length) return void rows.replaceChildren();
+      const names = shortNames(items.map((i) => i.name));
+      count2.textContent = `(${items.length})`;
+      rows.replaceChildren(
+        ...items.map((i, k) => {
+          const edit = (patch) => {
+            o.core()?.patchLayer(i.layer, patch);
+            refresh();
+          };
+          const on = h("input", { type: "checkbox", checked: true, onchange: () => edit({ visible: on.checked }) });
+          const opacity = h("input", {
+            type: "range",
+            min: "0",
+            max: "1",
+            step: "0.05",
+            title: "How much of it is seen",
+            "aria-label": `How much of ${names[k]} is seen`,
+            oninput: () => edit({ opacity: Number(opacity.value) })
+          });
+          const bad = h("p", { className: "ll-bad", hidden: true });
+          const li = h(
+            "li",
+            { dataset: { layer: i.layer } },
+            h("label", { title: i.name }, on, h("span", { className: "ll-name" }, names[k])),
+            opacity,
+            h(
+              "button",
+              {
+                type: "button",
+                title: "Brightness and colors",
+                "aria-label": `Brightness and colors of ${names[k]}`,
+                onclick: () => o.adjust(i.layer)
+              },
+              "Adjust"
+            ),
+            i.aligned ? i.unchecked ? h(
+              "span",
+              {
+                className: "ll-loose",
+                title: "Both files name the same space, but they are of different subjects: look whether they fit"
+              },
+              "not checked"
+            ) : null : h("span", { className: "ll-loose", title: "It is not known where this image lies on the first one" }, "not aligned"),
+            bad
+          );
+          made.set(i.layer, { li, on, opacity, bad });
+          return li;
+        })
+      );
+      note.textContent = `${laidText(v.beside, "the first image")} Labels and outlines belong to ${names[0]}.`;
+      refresh();
+    },
+    refresh
+  };
 }
 
 // packages/app/src/compare/bar.ts
@@ -2509,7 +3032,7 @@ function installCompareBar(o) {
     refresh();
   }
   const fits = (f, a) => `The points fit within ${length(f.worst, a.sized)}${f.mirror ? ", with the image mirrored" : ""}${a.stretch ? `, size x ${+f.scale.toPrecision(4)}` : ""}.`;
-  function step(a) {
+  function step2(a) {
     const { view, number, full } = a.next;
     if (view !== null) return `Point ${number}: now click the same place in the ${a.where[view === a.view ? 0 : 1]} image.`;
     if (number === 1) return "Point 1: click a place that you find in both images. Then click the same place in the other image.";
@@ -2550,7 +3073,7 @@ function installCompareBar(o) {
     if (a.asks)
       say.textContent = `${placed === 1 ? "A point is" : `${placed} points are`} placed but not used. End without ${placed === 1 ? "it" : "them"}?`;
     else if (hint || told) say.textContent = hint || told;
-    else if (a.way === "points") say.textContent = step(a);
+    else if (a.way === "points") say.textContent = step2(a);
     else
       say.textContent = `Drag the ${a.where[0]} image to move it alone. The other one stays; drag it to move both.${a.mirror ? " Mirrored." : ""}`;
     how.textContent = a.way === "points" ? `${SCROLL} Z zooms in at the mouse and back. Drag a point to correct it.` : `${SCROLL} The image turns about the middle of the view.`;
@@ -2573,6 +3096,11 @@ function installCompareBar(o) {
 }
 
 // packages/app/src/open-data.ts
+var changedText = (files, together2 = false) => `${files > 1 ? together2 ? "One of these images" : "An image of this stack" : "This image"} has changed on DANDI since the view was saved. Check that the outlines still fit.`;
+var unknownText = (files, together2 = false) => {
+  const which = files === 1 ? "this image is" : together2 ? "all these images are" : "all images of this stack are";
+  return `This page cannot tell whether ${which} still as when the view was saved: DANDI has, or had, no checksum for ${files > 1 ? "some of them" : "it"}.`;
+};
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
 var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 2e8 };
@@ -2601,12 +3129,12 @@ function installOpenData(o) {
   const checker = new Reader(start);
   let handle = null;
   const zarrJson = archiveJson(o.fetch);
-  async function openFiles(files, options = {}) {
+  async function openFiles(files, options = {}, how) {
     const zarrs = files.filter(isZarr2).length;
     refuseTooLarge(files);
     if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
-    if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot stand in one stack: open them apart");
-    const z = await openOmeZarrs(files, zarrJson);
+    if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot be open together yet: open them apart");
+    const z = await openOmeZarrs(files, zarrJson, void 0, how);
     return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {
     }, cost: z.cost, heavy: z.heavy };
   }
@@ -2751,6 +3279,9 @@ function installOpenData(o) {
   let items = [];
   let picked = [];
   let said2 = /* @__PURE__ */ new Map();
+  let listed = /* @__PURE__ */ new Map();
+  let siteFacts = null;
+  let others = [];
   let unkept = /* @__PURE__ */ new Set();
   let listKey = {};
   const madeOf = /* @__PURE__ */ new Map();
@@ -2771,9 +3302,17 @@ function installOpenData(o) {
       ...s !== void 0 ? { section: String(s) } : {},
       ...contrast !== void 0 ? { contrast: String(contrast) } : {},
       ...typeof position === "number" ? { position } : {},
+      ...listed.get(i.id),
       ...said2.get(i.id)
     };
   };
+  const COLLECTIONS = new URL("collections/", import.meta.url).href;
+  function lookIn(l) {
+    for (const i of l) {
+      const f = siteFacts?.(i);
+      if (f) listed.set(i.id, f);
+    }
+  }
   const lost = () => unkept.size ? [
     `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ${dir ? '"Remember this folder", or ' : ""}"Save project" once the images are open)`
   ] : [];
@@ -2786,6 +3325,9 @@ function installOpenData(o) {
     items = [];
     picked = [];
     said2 = /* @__PURE__ */ new Map();
+    listed = /* @__PURE__ */ new Map();
+    siteFacts = null;
+    others = [];
     unkept = /* @__PURE__ */ new Set();
     listKey = {};
     collection = dir = keptKey = null;
@@ -2798,7 +3340,10 @@ function installOpenData(o) {
     renderList();
     for await (const part of c.items(mine.signal)) {
       if (mine.signal.aborted) return false;
-      items.push(...part.items);
+      lookIn(part.items);
+      const whole = !siteFacts || c instanceof DandiCollection && !!c.under;
+      items.push(...whole ? part.items : part.items.filter((i) => listed.has(i.id)));
+      if (!whole) others.push(...part.items.filter((i) => !listed.has(i.id)));
       const { total } = part;
       if (part.items.length) renderList();
       tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ""} images…`);
@@ -2811,15 +3356,26 @@ function installOpenData(o) {
     if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
     if (!await mayReplace()) return;
     const mine = begin();
-    keepBox.hidden = furtherButton.hidden = true;
+    keepBox.hidden = furtherButton.hidden = othersButton.hidden = true;
     tell("Asking the archive…");
     try {
       const r = await openTarget(t, get, thumbnail);
       if (mine.signal.aborted) return;
       const c = r.collection;
       collection = c;
+      const own = c ? await siteEntries(COLLECTIONS, c.info.id) : [];
+      if (mine.signal.aborted) return;
+      if (own.length) siteFacts = factsIn(own);
+      if (r.item) lookIn([r.item]);
       if (r.item) return void await examine([r.item]);
       if (!c || !await list3(c, mine)) return;
+      if (items.some((i) => listed.get(i.id)?.position !== void 0)) {
+        sort = "position";
+        renderList();
+      }
+      if (!items.length) showOthers();
+      othersButton.hidden = !others.length;
+      othersButton.textContent = `Show the ${others.length} other images too`;
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
@@ -2910,13 +3466,13 @@ function installOpenData(o) {
   };
   void showKept(kept, readFolder);
   async function readOn(c, mine) {
-    furtherButton.hidden = true;
+    furtherButton.hidden = othersButton.hidden = true;
     tell(`Reading the names in "${c.title}"…`);
     try {
       if (!await list3(c, mine)) return;
       furtherButton.hidden = !c.more;
-      const others = c.othersText();
-      const rest = others ? ` ${others}` : "";
+      const others2 = c.othersText();
+      const rest = others2 ? ` ${others2}` : "";
       const looked = c.more ? ` The first ${c.seen} files were looked at.` : "";
       if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
       else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
@@ -2937,6 +3493,13 @@ function installOpenData(o) {
     },
     "Look at more files"
   );
+  function showOthers() {
+    items.push(...others);
+    others = [];
+    othersButton.hidden = true;
+    renderList();
+  }
+  const othersButton = h("button", { type: "button", id: "od-others", hidden: true, onclick: showOthers });
   const keepTick = h("input", { type: "checkbox", id: "od-keep", onchange: () => void keep(true) });
   const keepBox = h(
     "div",
@@ -3027,27 +3590,27 @@ function installOpenData(o) {
   );
   listBox.append(
     h("div", { className: "od-row" }, search, sorting, h("label", { className: "od-check" }, back, "reversed"), all, openButton),
-    h("p", { className: "od-note" }, "Pick one image, or several to open them as one stack in the order of the list."),
+    h("p", { className: "od-note" }, "Pick one image, or several to open them together. Sections become a stack in the order of the list."),
     facts.element,
     rows,
-    h("div", { className: "od-row" }, moreButton, furtherButton),
+    h("div", { className: "od-row" }, moreButton, furtherButton, othersButton),
     keepBox
   );
-  const inOrder = (l) => {
+  const inOrder2 = (l) => {
     const o2 = sort === "section" || sort === "position" || sort === "contrast" ? inStackOrder(
       l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
       sort
     ).map((x) => x.i) : ordered(l, sort);
     return reverse ? o2.reverse() : o2;
   };
-  const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
-  const inListOrder = inOrder;
+  const shownItems = () => inOrder2(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
+  const inListOrder = inOrder2;
   function renderList() {
     const names = /* @__PURE__ */ new Set();
     twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
     const f = items.map(factsOf);
     const value = (n, key) => key === "section" || key === "position" || key === "contrast" ? f[n][key] : items[n].props[key];
-    const own = items.some((i) => i.props.section !== void 0 || said2.has(i.id));
+    const own = items.some((i) => i.props.section !== void 0 || said2.has(i.id) || listed.has(i.id));
     const have = (collection?.properties ?? []).filter(
       (p) => (p.key !== "section" || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1
     );
@@ -3060,7 +3623,7 @@ function installOpenData(o) {
     renderRows();
   }
   const made = /* @__PURE__ */ new Map();
-  const box = (li) => li.querySelector("input");
+  const box2 = (li) => li.querySelector("input");
   const wanted = /* @__PURE__ */ new Map();
   const waiting = /* @__PURE__ */ new Map();
   const watch = new IntersectionObserver(
@@ -3092,10 +3655,10 @@ function installOpenData(o) {
     return [
       f.section !== void 0 ? `section ${f.section}` : "",
       f.contrast,
-      f.position !== void 0 ? `at ${f.position} µm` : "",
+      f.position !== void 0 ? `at ${f.position} µm${f.from === "assumed" ? " (assumed)" : ""}` : "",
       i.props.acquisition,
       i.props.format,
-      i.size !== void 0 ? mb(i.size) : ""
+      i.size ? mb(i.size) : ""
     ].filter(Boolean).join(" · ");
   };
   function rowOf(i) {
@@ -3121,7 +3684,7 @@ function installOpenData(o) {
       ...list4.slice(0, more).map((i) => {
         let li = made.get(i.id);
         if (!li) made.set(i.id, li = rowOf(i));
-        box(li).checked = on.has(i);
+        box2(li).checked = on.has(i);
         li.className = on.has(i) ? "on" : "";
         li.querySelector("small").textContent = factText(i);
         li.querySelector(".od-name").firstChild.nodeValue = label(i);
@@ -3131,7 +3694,7 @@ function installOpenData(o) {
     moreButton.hidden = list4.length <= more;
     moreButton.textContent = `Show more (${list4.length - more} left)`;
     facts.refresh();
-    count();
+    count2();
   }
   async function paint(c, i) {
     const g = c.getContext("2d");
@@ -3158,11 +3721,11 @@ function installOpenData(o) {
     const li = made.get(i.id);
     if (li) li.className = on ? "on" : "";
     facts.refresh();
-    count();
+    count2();
   }
-  function count() {
+  function count2() {
     openButton.disabled = !picked.length;
-    openButton.textContent = picked.length > 1 ? `Open ${picked.length} as one stack` : "Open";
+    openButton.textContent = picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? "together" : "as one stack"}` : "Open";
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
   async function examine(list4, newest = o.turn?.() ?? (() => true)) {
@@ -3191,12 +3754,16 @@ function installOpenData(o) {
       if (im.cost && !await agreed(im.cost, "Open anyway")) return tell("");
       if (late()) return;
       const { voxel: v } = im.info;
-      const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
+      const at = im.info.beside ? r.files.findIndex((f) => f.url === im.info.files[0].url) : -1;
+      const only2 = (l) => at < 0 ? l : l.slice(at, at + 1);
+      const items_ = only2(list4);
+      const voxel = im.info.beside ? [...v] : [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
       let from = v[2] !== null ? "From the image file." : "voxelFrom" in r && r.voxelFrom ? `From ${r.voxelFrom}.` : "";
       if (voxel[2] === null && !c)
         from = "Not in the image file. An asset id does not lead to its side files: a link to the dandiset does. ";
       else if (voxel[2] === null && "sideFailed" in r && r.sideFailed) from = "Not in the image file. Its side files could not be read. ";
-      const assets = r.files.map((f) => f.dandi?.asset);
+      const assets = only2(r.files).map((f) => f.dandi?.asset);
+      const sides = only2(r.planes);
       const k = voxel[2] === null ? knownPixel(await known, assets, im.info.planes) : null;
       if (k && "um" in k) {
         [voxel[1], voxel[2]] = k.um;
@@ -3204,16 +3771,16 @@ function installOpenData(o) {
       }
       const each = k && "each" in k ? k.each : [];
       const planes = withFacts(
-        list4.map((_, i) => {
-          const pixel = im.info.planes?.[i]?.pixel ?? r.planes[i]?.pixel ?? each[i]?.pixel;
-          return { ...r.planes[i], ...pixel !== void 0 ? { pixel } : {} };
+        items_.map((_, i) => {
+          const pixel = im.info.planes?.[i]?.pixel ?? sides[i]?.pixel ?? each[i]?.pixel;
+          return { ...sides[i], ...pixel !== void 0 ? { pixel } : {} };
         }),
-        list4.map((i) => said2.get(i.id))
+        items_.map((i) => ({ ...listed.get(i.id), ...said2.get(i.id) }))
       );
-      const sizes = voxel[2] === null && list4.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
+      const sizes = voxel[2] === null && items_.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
       if (sizes.length) {
         const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)].map((v2) => +v2.toPrecision(3));
-        const few = sizes.length < list4.length ? `${sizes.length} of the ${list4.length} images give their pixel size` : "The images have their own pixel sizes";
+        const few = sizes.length < items_.length ? `${sizes.length} of the ${items_.length} images give their pixel size` : "The images have their own pixel sizes";
         from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
       }
       const info = describe(im.info, { voxel, planes });
@@ -3224,7 +3791,7 @@ function installOpenData(o) {
       const complete = sized && (info.size[0] === 1 || slides || voxel[1] !== null && voxel[2] !== null && voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
       handle = im;
-      if (c) madeOf.set(info.id, { list: listKey, ids: list4.map((i) => i.id) });
+      if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
       if (complete) return void await put(info, r.files, local, late);
       tell("");
       ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (answer) => {
@@ -3378,12 +3945,12 @@ function installOpenData(o) {
       e.preventDefault();
       const x = positive(px.value);
       const d = positive(dz.value);
-      for (const [box2, what] of [
+      for (const [box3, what] of [
         [px, "The pixel size"],
         [py, "The height of a pixel"],
         [dz, "The distance between planes"]
       ]) {
-        const t = box2.value.trim();
+        const t = box3.value.trim();
         const two = twoWays(t);
         if (two) return tell(`${what}: ${t} can be read as ${two.join(" or ")}. Write one of these.`, true);
         if (t && positive(t) === null) return tell(`${what} is not a number above 0.`, true);
@@ -3409,10 +3976,16 @@ function installOpenData(o) {
     px.focus();
     px.select();
   }
-  async function shownFrom(s, files, local, note = "") {
-    const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
-    if (im.info.id !== s.id) {
+  async function shownFrom(s, all2, local, note = "") {
+    const files = s.beside ? all2.slice(0, 1) : all2;
+    const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(all2, s.options, s.beside && "together"));
+    const old = s.v === 1 && !!im.info.former?.includes(s.id);
+    if (im.info.id !== s.id && !old) {
       im.close();
+      if (s.v === 1)
+        throw new Error(
+          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. Open the image from "Open data" and save the view again'
+        );
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
     }
     if (im.heavy && im.cost) {
@@ -3423,21 +3996,18 @@ function installOpenData(o) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
-    let n = renamedPlanes(s, files);
-    if (n && !local)
-      n = renamedPlanes(
-        s,
-        files,
-        await listedFacts(
-          new URL("collections/", import.meta.url).href,
-          files.map((f) => f.dandi?.asset ?? "")
-        )
-      );
-    const one = n === 1;
-    const other = n ? `The ${local ? "project" : "link or"} file gives ${n} plane${one ? "" : "s"} another section or contrast than the file name${one ? "" : "s"}.` : "";
+    const from = local ? "project file" : "link or file";
+    let renamed = renamedPlanes(s, files);
+    if (renamed.length && !local) {
+      const asked = files.map((f) => ({ id: f.dandi?.asset ?? "", path: f.dandi?.path ?? "", dandiset: f.dandi?.dandiset || "none" }));
+      renamed = renamedPlanes(s, files, await listedFacts(COLLECTIONS, asked));
+    }
+    const other = renamedPlanesText(s, files, renamed, from);
     const [was, now] = [im.info.voxel[2], info.voxel[2]];
     const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
-    const text4 = [note, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
+    const change = contentChange(s.content, im.info.content);
+    const changed = change === "same" ? "" : change === "changed" ? changedText(all2.length, !!s.beside) : unknownText(all2.length, !!s.beside);
+    const text4 = [note, changed, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
@@ -3537,7 +4107,7 @@ function installOpenData(o) {
         if (from === "link") throw new Error("it is on the computer of the person who made the link, and a link cannot carry it");
         return askFolder(s);
       }
-      return shownFrom(s, await filesOfSpec({ files: s.files }, get));
+      return shownFrom(s, await filesOfSpec({ files: [...s.files, ...s.beside ?? []] }, get));
     },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
@@ -3556,9 +4126,9 @@ function installOpenData(o) {
       };
       try {
         const { dandiset, version } = assets[0];
-        const own = (await Promise.all(assets.map((a) => assetOf(a.asset, get)))).map((g) => g.item);
+        const found = await itemsOfSpec(assets, get);
         const set = dandiset ? await dandisetInfo(dandiset, version || void 0, get) : null;
-        const r = set ? await new DandiCollection(set, "", get).resolve(own) : { files: await filesOfSpec({ files: assets }, get), planes: [], voxel: [null, null, null] };
+        const r = set ? await new DandiCollection(set, "", get).resolve(found.map((x) => x.item)) : { files: found.map((x) => x.file), planes: [], voxel: [null, null, null] };
         if (late()) return;
         refuseTooLarge(r.files);
         if (!await may(costText(r.files)) || late()) return;
@@ -3567,13 +4137,15 @@ function installOpenData(o) {
         if (!await may(im.cost, "Open anyway") || late()) return;
         handle?.close();
         handle = im;
-        const { voxel: v } = im.info;
-        const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
-        const ids = r.files.map((f) => f.dandi?.asset);
+        const { voxel: v, beside } = im.info;
+        const at = beside ? r.files.findIndex((f) => f.url === im.info.files[0].url) : -1;
+        const only2 = (l) => at < 0 ? l : l.slice(at, at + 1);
+        const voxel = beside ? [...v] : [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
+        const ids = only2(r.files).map((f) => f.dandi?.asset);
         const k = voxel[2] === null ? knownPixel(await known, ids, im.info.planes) : null;
         if (k && "um" in k) [voxel[1], voxel[2]] = k.um;
         if (late()) return;
-        const info = describe(im.info, { voxel, planes: withFacts(r.planes, facts2) });
+        const info = describe(im.info, { voxel, planes: withFacts(only2(r.planes), only2(facts2)) });
         if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
         await put(info, r.files, void 0, late);
       } catch (e) {
@@ -3613,9 +4185,12 @@ function installOpenData(o) {
   };
 }
 export {
+  besideLayers,
   costText,
   describe,
+  filesIn,
   installCompareBar,
+  installLayerList,
   installOpenData,
   planePath,
   planeText,

@@ -89,9 +89,9 @@ def scale_bar(im: Image.Image, um: float) -> None:
     )
     d, font = ImageDraw.Draw(im), ImageFont.load_default(size=24)
     w, right = round(bar / um), d.textlength(text, font=font)
-    d.rectangle([0, im.height - 44, max(w, right) + 12, im.height], fill=0)
-    d.text((6, im.height - 42), text, fill=255, font=font)
-    d.rectangle([6, im.height - 11, 6 + w - 1, im.height - 6], fill=255)
+    d.rectangle([0, im.height - 44, max(w, right) + 12, im.height], fill="black")
+    d.text((6, im.height - 42), text, fill="white", font=font)
+    d.rectangle([6, im.height - 11, 6 + w - 1, im.height - 6], fill="white")
 
 
 def main() -> None:
