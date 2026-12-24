@@ -192,7 +192,7 @@ check('B: the bidirectional control and the zero-width space are marked, never s
   !!long && long.marks.some((m) => m.startsWith('U+202E:RLO:') && /rv-bidi/.test(m)) && long.marks.some((m) => m.startsWith('U+200B:ZWSP:'))
   && !/[\u202e\u200b]/.test(long.raw) && long.warn.some((w) => /bidirectional/.test(w)) && long.warn.some((w) => /invisible/.test(w)),
   long ? `${JSON.stringify(long.marks)} | ${JSON.stringify(long.warn)}` : '');
-const srcText = (s) => (s.virtual ? `the stitched slab of ${s.ids.length === 1 ? 'strip' : 'strips'} ${s.ids.join(', ')}${s.seams ? ' (seams on)' : ''}`
+const srcText = (s) => (s.virtual ? `the stitched slab of ${s.ids.length === 1 ? 'strip' : 'strips'} ${s.ids.join(', ')}${s.seams ? ' (seams on)' : s.joined ? ' (strips at corrected places)' : ''}`
   : s.ids.length > 1 ? `the strips ${s.ids.join(', ')}` : `the volume ${s.ids[0]}`);
 const scopeText = (v) => `Reads ${srcText(v.src)}, level ${v.level}: planes ${v.zA}–${v.zB - 1}, y ${v.box[0]}–${v.box[1] - 1}, x ${v.box[2]}–${v.box[3] - 1}`;
 check('B: each piece of code is shown with the data it reads (volume, level, planes, box)',

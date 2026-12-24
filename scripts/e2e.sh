@@ -5,6 +5,7 @@
 #   scripts/e2e.sh --all               also the manual diagnostics (demo/test/slurm-only.txt, reason "manual: ..."), skipped otherwise
 #   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), live support, reason
 #   scripts/e2e.sh --only smoke,trace  run only these tests (names without _test.mjs; the fixed order is kept; manual ones too)
+#   scripts/e2e.sh --shard 3           run only the tests of that shard of CI (.github/workflows/ci.yml)
 #   scripts/e2e.sh --live URL          run the tests that support a deployed site (they read LIVE) against URL; builds nothing
 #   scripts/e2e.sh --live local        the same against the local tree, assembled and served on 127.0.0.1
 #   scripts/e2e.sh --serve             assemble the local tree and serve it on 127.0.0.1 until interrupted
@@ -25,16 +26,16 @@ TESTS_DIR="$ROOT/demo/test" CI_YML="$ROOT/.github/workflows/ci.yml" SLURM_ONLY="
 usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; }
 die() { echo "e2e.sh: $*" >&2; exit 2; }
 
-LIST=0 SERVE=0 KEEP=0 ALLT=0 ONLY="" LIVE_URL="" SITE_ARG="" NGD="${NG_DIST:-}" OUT="${E2E_OUT:-}" TMO="${E2E_TIMEOUT:-2400}"
+LIST=0 SERVE=0 KEEP=0 ALLT=0 ONLY="" SHARD="" LIVE_URL="" SITE_ARG="" NGD="${NG_DIST:-}" OUT="${E2E_OUT:-}" TMO="${E2E_TIMEOUT:-2400}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
     --all) ALLT=1 ;;
     --serve) SERVE=1 ;;
     --keep-site) KEEP=1 ;;
-    --only | --live | --site | --ng-dist | --out | --timeout)
+    --only | --shard | --live | --site | --ng-dist | --out | --timeout)
       [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
-      case "$1" in --only) ONLY="$2" ;; --live) LIVE_URL="$2" ;; --site) SITE_ARG="$2" ;; --ng-dist) NGD="$2" ;; --out) OUT="$2" ;; --timeout) TMO="$2" ;; esac
+      case "$1" in --only) ONLY="$2" ;; --shard) SHARD="$2" ;; --live) LIVE_URL="$2" ;; --site) SITE_ARG="$2" ;; --ng-dist) NGD="$2" ;; --out) OUT="$2" ;; --timeout) TMO="$2" ;; esac
       shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "e2e.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -81,6 +82,16 @@ if [ "$LIST" = 1 ]; then
 fi
 
 # ---- selection
+if [ -n "$SHARD" ]; then   # a step of ci.yml names its shard in `if: matrix.shard == N`, before its `run:`
+  [ -z "$ONLY" ] || die "--shard and --only exclude each other"
+  [[ "$SHARD" =~ ^[0-9]+$ ]] || die "--shard needs a number"
+  ONLY="$(awk -v k="$SHARD" '
+    /^ *- name:/ { s = "" }
+    match($0, /matrix\.shard == [0-9]+/) { s = substr($0, RSTART + 16, RLENGTH - 16) + 0 }
+    s == k && match($0, /demo\/test\/[A-Za-z0-9_-]+_test\.mjs/) { print substr($0, RSTART + 10, RLENGTH - 19) }
+  ' "$CI_YML" | paste -sd, -)"
+  [ -n "$ONLY" ] || die "ci.yml has no tests in shard $SHARD"
+fi
 SEL=() SKIPPED=()
 if [ -n "$ONLY" ]; then
   declare -A WANT=()

@@ -2712,6 +2712,8 @@ function readReviewSet(text3) {
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
+      const at = str2(o, "strip_places", w, 40) ?? "stated";
+      if (!STRIP_PLACES.test(at)) bad(`${w}.strip_places`, '"stated", or "corrected" and a version');
       if (base.unit !== "um" || base.voxel.includes(null)) bad(w, "a slab has a known voxel size: unit um and three numbers");
       images[id2] = {
         ...base,
@@ -2720,7 +2722,8 @@ function readReviewSet(text3) {
         subject: named("subject"),
         session: named("session"),
         sample: named("sample"),
-        stains
+        stains,
+        strip_places: at
       };
     } else if (kind === "files") {
       try {
@@ -2897,6 +2900,15 @@ function wrongSlab(im, o) {
     if (how) return `the strips of ${stain} are not the ones of the set (${how})`;
   }
   return null;
+}
+var STRIP_PLACES = /^(stated|corrected [\w.]{1,20})$/;
+function otherPlaces(im, shown) {
+  if (im.kind !== "slab" || shown === im.strip_places) return null;
+  if (!shown) return "";
+  const text3 = (where, now) => `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
+  if (im.strip_places === "stated") return text3("where the archive states them", "Switch even illumination off to answer.");
+  if (shown === "stated") return text3("where they fit together", "Switch even illumination on to answer; if it is on, reload the page.");
+  return text3(`at ${im.strip_places} places, the page has ${shown} ones`, "Ask for a new set.");
 }
 var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
 var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
@@ -3111,6 +3123,7 @@ function readAnswers(text3, set, sha256) {
         unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
         stains: Array.isArray(view.stains) ? view.stains.filter((q) => typeof q === "string").slice(0, 50) : [],
         ...typeof view.values === "string" ? { values: view.values.slice(0, 20) } : {},
+        ...typeof view.strip_places === "string" ? { strip_places: view.strip_places.slice(0, 40) } : {},
         ...typeof view.loaded === "boolean" ? { loaded: view.loaded } : {},
         ...isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {},
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
@@ -3740,7 +3753,14 @@ function installStructures(o) {
   const showing = (im) => canShow(im) && !refused.has(im);
   const facts = { app: "allineate", images: {} };
   let frames = {};
-  const canAnswer = () => ready && picture;
+  const beside = () => {
+    const s = byIdOf(chosen);
+    return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
+  };
+  let placesWere = "";
+  let looking = false;
+  const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
+  const canAnswer = () => ready && picture && !moved() && beside() === null;
   const placeOf = (s) => set.places.find((p) => p.id === s.place);
   const imageOf = (s) => set.images[placeOf(s).image];
   const byIdOf = (id) => set?.structures.find((s) => s.id === id) ?? null;
@@ -4508,7 +4528,8 @@ Cancel, and press "Save my answers" to keep them.`
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
   const skipBtn = h("button", { type: "button", id: "hw-sign-skip", onclick: () => goNext() }, "Skip");
-  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, signBtn, skipBtn);
+  const evenBtn = h("button", { type: "button", id: "hw-sign-even", onclick: () => shell.toggleEven?.() }, "Switch even illumination");
+  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, evenBtn, signBtn, skipBtn);
   let nothing = false;
   let failed = "";
   function tryAgain() {
@@ -4522,8 +4543,9 @@ Cancel, and press "Save my answers" to keep them.`
   function renderSign() {
     const s = byIdOf(chosen);
     const why = s && refused.get(imageOf(s));
-    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
+    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text3;
+    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
@@ -4565,7 +4587,7 @@ Cancel, and press "Save my answers" to keep them.`
     return {
       voxel: Number.isFinite(worst) ? worst : null,
       // the viewer asks for no finer level than the screen can show
-      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01)
+      good: (need) => layers.length > 0 && layers.every((l) => l.have < Infinity && l.have <= Math.max(need, l.asked) * 1.01)
     };
   }
   const scaleOf = (k) => {
@@ -4615,7 +4637,7 @@ Cancel, and press "Save my answers" to keep them.`
     const c = o.core();
     if (!overlay || !s || !c || !ready) return;
     const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || others && q.place === s.place));
-    overlay.o.set(shown.flatMap(shapesOf), s.id);
+    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s.id);
     overlay.o.show(active && outlinesOn);
     applySides();
   }
@@ -4718,9 +4740,11 @@ Cancel, and press "Save my answers" to keep them.`
           c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
       }
     }
-    ready = true;
+    ready = looking = true;
     await lookAt("structure");
     if (me !== goes) return;
+    looking = false;
+    placesWere = shell.stripPlaces ?? "";
     drawOutlines();
     render2();
     await waitPicture(s, me);
@@ -4923,6 +4947,7 @@ Cancel, and press "Save my answers" to keep them.`
       unit_per_pixel: +perPx.toPrecision(4),
       stains: im.kind === "slab" ? stainsOn() : [],
       ...shell.imageShown ? { values: shell.imageShown } : {},
+      ...im.kind === "slab" && shell.stripPlaces ? { strip_places: shell.stripPlaces } : {},
       loaded: sharp(),
       picture_voxel: at_ !== null && metre ? +(at_ / metre * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id)
@@ -5440,6 +5465,13 @@ Cancel, and press "Save my answers" to keep them.`
       tickClock();
       if (active) {
         quiet(true);
+        const s = byIdOf(chosen);
+        if (ready && !looking && s && moved()) {
+          placesWere = shell.stripPlaces;
+          drawOutlines();
+          void waitPicture(s, goes);
+          render2();
+        }
         renderBelow();
         renderSign();
         const text3 = !ready || sharp() ? "" : late ? "The picture is slow to come. The file says that you answered without all of it." : "The image is getting sharper...";
