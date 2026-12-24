@@ -232,6 +232,21 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
 
+- **MRI**: the MRI of the same brain, cut in the plane of the slab, beside the stains. For most slabs of MITU01.
+
+The place of the MRI is approximate: software fitted it, and nobody has checked it. Each view says how far off it may be: about 1 mm on
+most slabs, up to 5 mm on some. So use it to find a region, not to measure. Some slabs seem to show another section than their number says.
+The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI: its button is pale, and a click says why.
+
+The MRI was placed automatically. The number that each view gives for its own slab is the one that counts: a few are far off, such as LEC of
+104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and
+some places are off by more than 4 mm. The menu of the MRI view says so too.
+
+Shapes are drawn and changed in the views of stains only. In the MRI, dragging with **Select** moves the image, also on a point of a shape.
+
+For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI follows
+them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
+
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
 four at most. The page then says **changed**, and **Back to Stains** undoes it.
@@ -241,7 +256,7 @@ next. Double-click a view in Explore, press Enter or use its button to make it l
 shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
 
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in one view shows in all of them. Models, exports and labels do not depend on the views.
+that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 
