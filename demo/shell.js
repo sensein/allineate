@@ -202,7 +202,7 @@ async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   //
     const ids = assets.filter((a) => a.sub === at.sub && a.sample === at.sample && a.stain === st && a.session === at.session && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
     if (!ids.length) return null;
     try {
-      const z = new Slab(ids); await z.init(); const L0 = z.levels[0], name = `${st} (${(at.mode === 'slab' && swOk ? z.listed : z.ids).length} strips)`;
+      const z = new Slab(ids); await z.init(true); const L0 = z.levels[0], name = `${st} (${(at.mode === 'slab' && swOk ? z.listed : z.ids).length} strips)`;
       if (!sameSpacing(L0.sp, sp, SP_TOL)) throw new Error(`voxel size ${L0.sp.join(' x ')} um, the main stain has ${sp.join(' x ')} um`);
       if (at.mode !== 'slab' || !swOk) return { stain: st, layer: { ...ngState(z.ids, { sp, off }, view, null).layers[0], name, visible: false } };   // Neuroglancer places each zarr itself
       const l = ngStateVirtual(z.listed, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
@@ -231,7 +231,7 @@ async function wholeSlabs(ng, ids, rows, skip) {
     const a = assets.find((q) => q.zarr === some[0]); if (!a || some.length < 2) return;
     const all = rows.includes(a) ? rows : assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain && !skip.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk);
     if (!some.every((id) => all.some((q) => q.zarr === id)) || some.length === all.length) return;
-    const z = all === rows ? null : new Slab(all.map((q) => q.zarr)); if (z) await z.init().catch(() => {});
+    const z = all === rows ? null : new Slab(all.map((q) => q.zarr)); if (z) await z.init(true).catch(() => {});
     known.set(some.join(), z ? z.listed : ids);
   }));
   return withWholeSlabs(ng, (some) => { const all = known.get(some.join()); return all && all.length ? all : null; });
@@ -255,12 +255,13 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     }
     const virtual = at.mode === 'slab' && swOk, join = virtual ? await joins.of(src).catch(() => null) : null, whole = join ? src.joined(join) : src; if (!latest()) return replaced(bt);   // a table that cannot be read: the viewer's page says so
     const L0 = (slabValues() === 'joined' ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
+    const others = hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, { cx: 0, cy: 0, z: 0, p: 1 }, skip); others.catch(() => {});   // read while the opening plane is looked up; their layers do not hold a place
     const z0 = ngOverride ? L0.shape[0] / 2 : await openingPlane(src, slabValues() === 'joined' ? join : null); if (!latest()) return replaced(bt);
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
-    for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
+    for (const { stain, layer } of await others) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
     if (!ngOverride) Object.assign(state, colors.ground());
     if (ngOverride && virtual) ngOverride = await wholeSlabs(ngOverride, ids, rows, skip);
     if (ngOverride) Object.assign(state, admitView(ngOverride, what, whole, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)

@@ -14,7 +14,7 @@ const key = (a: JoinAsset) => [a.sub, a.session, a.sample, a.stain].join('/');
 const places = new Map(Object.entries(stated.images).map(([k, v]) => [k, new Map(v.map((r) => [r[0]!, r]))]));
 
 /** the slab of these strips, as the page opens it, without reading anything */
-async function slabOf(ids: string[]): Promise<Slab> {
+async function slabOf(ids: string[], ends = false): Promise<Slab> {
   const s = new Slab(ids);
   s.members = ids.map((id) => {
     const a = assets.find((q) => q.zarr === id)!;
@@ -23,7 +23,15 @@ async function slabOf(ids: string[]): Promise<Slab> {
     m.levels = [
       { path: '0', shape: [2048, 2048, 40000], chunks: [128, 128, 128], sp: h === 1 ? [1, 1, 1] : [2.563, h, 2.563], tr: [z, y, x] },
     ];
-    m.top = 0;
+    // `ends`: as init(true) leaves them, without the levels between the finest and the coarsest
+    if (ends)
+      m.levels.push(null as never, {
+        ...m.levels[0]!,
+        path: '2',
+        shape: [512, 512, 10000],
+        sp: m.levels[0]!.sp.map((v) => v * 4) as never,
+      });
+    m.top = m.levels.length - 1;
     m.init = async () => {};
     return m;
   });
@@ -75,6 +83,16 @@ describe('strips on screen', () => {
       expect(mid[1]! - mid[0]!, name).toBeGreaterThan(1750);
       expect(mid[1]! - mid[0]!, name).toBeLessThan(1900);
     }
+  });
+  it('a stain that is not on screen, read at two levels only, has all its strips as well', async () => {
+    const rows = images.get('MITU01/20210910h16m27s07/110/NN')!.map((a) => a.zarr);
+    const [s, whole] = [await slabOf(rows, true), await slabOf(rows)];
+    expect(s.listed).toEqual(whole.listed);
+    expect(s.listed).toHaveLength(11);
+    const v = s.joined(joinOf(s, table, assets)!);
+    expect(v.ids).toHaveLength(11);
+    expect(v.levels.map((L) => !!L)).toEqual([true, false, true]);
+    expect(v.levels[0]).toEqual(whole.joined(joinOf(whole, table, assets)!).levels[0]);
   });
   it('the archive states strips on top of others in many images: at the stated places they stay out', () => {
     expect(cut.length).toBeGreaterThanOrEqual(42);

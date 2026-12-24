@@ -33,7 +33,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
-| `zarr.js`, `blosc.js`                        | `core`                    | pilot |
+| `zarr.js`, `unpack.js`, `blosc.js`           | `core`                    | pilot |
 | `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
 | `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
@@ -199,7 +199,7 @@ Rules the core keeps:
 
 Not done yet: adding or removing a layer still rebuilds the whole layer list (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
-export. `zarr.js` and `blosc.js` have not moved.
+export. `zarr.js`, `unpack.js` and `blosc.js` have not moved.
 
 ## Segmentation runtime (issue #4)
 
@@ -405,6 +405,13 @@ also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming
 loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
 view needs, and reads on when a view comes back. What Neuroglancer gives up itself reaches the page through the service
 worker (`hw-cancel`) and is not read either.
+
+**Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
+answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
+wants any more leaves. While 16 wait, no more of that level or a finer one are read. Without workers the page unpacks them itself;
+it also does so once a worker fails, or has work and says nothing for 20 seconds. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
+(`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
+the image on screen has all it shows, but not longer than a minute.
 
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
