@@ -399,6 +399,65 @@ describe('slides', () => {
     const into = from({ a: other('physical 2', null, [40, 40], ['y', 'x']), b: itself });
     expect((await openOmeZarrs([file('a'), file('b')], into)).opened.info.beside).toMatchObject([{ how: 'space', space: 'physical 2' }]);
   });
+  it('a further file does not make the own systems of two others one space', async () => {
+    const axes = ['z', 'y', 'x'];
+    const alone = (n: number, o: Json = {}) =>
+      v3(
+        {
+          coordinateSystems: [{ name: 'physical', axes: um(...axes) }],
+          datasets: sets([{ ...scale(1, 1, 1), input: { path: '0' }, output: { name: 'physical' } }]),
+          ...o,
+        },
+        [arr3([n, n, n])],
+        '0.6',
+      );
+    // c is measured in a system of its own, and says how it gets to "physical": to which one, nobody knows
+    const c = v3(
+      {
+        coordinateSystems: ['stage', 'physical'].map((name) => ({ name, axes: um(...axes) })),
+        datasets: sets([{ ...scale(1, 1, 1), input: { path: '0' }, output: { name: 'stage' } }]),
+        coordinateTransformations: [
+          { type: 'translation', translation: [1, 2, 3], input: { name: 'stage' }, output: { name: 'physical' } },
+        ],
+      },
+      [arr3([20, 20, 20])],
+      '0.6',
+    );
+    const how = async (...l: string[]) =>
+      (
+        await openOmeZarrs(
+          l.map((q) => file(q)),
+          from({ a: alone(40), b: alone(30), c }),
+        )
+      ).opened.info.beside!.map((q) => q.how);
+    expect(await how('a', 'b')).toEqual(['center']);
+    expect(await how('a', 'b', 'c')).toEqual(['center', 'center']);
+    expect(await how('a', 'c')).toEqual(['space']);
+  });
+  it('names of spaces that differ only after 80 letters are two spaces', async () => {
+    const long = 's'.repeat(90);
+    const open = async (...l: string[]) =>
+      (
+        await openOmeZarrs(
+          [file('a'), file('b')],
+          from({ a: other(l[0]!, null, [40, 40], ['y', 'x']), b: other(l[1]!, null, [40, 40], ['y', 'x']) }),
+        )
+      ).opened.info;
+    expect((await open(`${long}1`, `${long}2`)).shape).toBe('sections');
+    const same = await open(`${long}1`, `${long}1`);
+    expect(same.beside).toMatchObject([{ how: 'space', space: `${long}1` }]);
+    expect(same.notes[0]).toMatch(/placed by the space "s{79}\u2026"/);
+  });
+  it('the memory of all images together is counted, and asked about', async () => {
+    // stored in one part of 1.6 GB
+    const big = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
+      arr3([4, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 10000, 10000] } } }),
+    ]);
+    const get = from({ a: big, b: big });
+    expect(await openOmeZarrs([file('a')], get)).toMatchObject({ cost: '', heavy: false });
+    const two = await openOmeZarrs([file('a'), file('b')], get);
+    expect([two.heavy, two.cost]).toEqual([true, 'One view of these 2 images together can need 3.2 GB of memory. They open slowly.']);
+  });
   it('volumes and slides without a common space are open together, not aligned', async () => {
     const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
     const v = (await openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: block }))).opened.info;

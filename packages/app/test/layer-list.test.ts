@@ -61,6 +61,18 @@ describe('images open together', () => {
     ]);
     expect(state().layers.map((l) => l.name)).toEqual(besideLayers(v).map((l) => l.layer));
   });
+  it('one space, two subjects: not checked', () => {
+    const at = (path: string) =>
+      beside('b', { file: { ...file('b'), dandi: { dandiset: '000001', version: 'draft', asset: id('b'), path } } });
+    const seen = (b: BesideImage) => besideLayers({ ...v, beside: [b] })[1]!.unchecked;
+    expect(seen(at('sub-1/micr/sub-1_XPCT.ome.zarr'))).toBeUndefined();
+    expect(seen(at('sub-2/micr/sub-2_XPCT.ome.zarr'))).toBe(true);
+    expect(seen(at('derivatives/tpl-MNI/tpl-MNI_T1w.ome.zarr'))).toBe(true);
+    // nobody says whose it is
+    expect(seen(at('scan.ome.zarr'))).toBeUndefined();
+    // what is not placed by a space is "not aligned" already
+    expect(seen({ ...at('sub-2/sub-2_XPCT.ome.zarr'), how: 'center' })).toBeUndefined();
+  });
   it('names are cut to what differs', () => {
     expect(shortNames(['sub-1_stain-FS_BF.ome.zarr', 'sub-1_stain-FS_DF.ome.zarr'])).toEqual(['BF', 'DF']);
     expect(shortNames(['a_b.ome.zarr', 'a_b.ome.zarr'])).toEqual(['a_b.ome.zarr', 'a_b.ome.zarr']);

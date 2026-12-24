@@ -1,6 +1,6 @@
 // The images that are open together (issue #242), as a small list on the view: each on or off, how much of it is seen, its brightness, and
 // whether it is known where it lies. The page (demo/shell.js) installs it; the list reads and changes the layers through the viewer core.
-import { apartName, besideName, laidText, type LayerSpec, type VolumeInfo } from '@hwseg/core';
+import { apartName, besideName, laidText, type BesideImage, type LayerSpec, type VolumeInfo } from '@hwseg/core';
 import { h } from './modes/dom.js';
 
 /** One layer of the opened images. */
@@ -12,20 +12,33 @@ export interface LayerItem {
   layer: string;
   /** false: it is not known where it lies on the first image */
   aligned: boolean;
+  /** true: placed by a space that both files name, but the two are of different subjects */
+  unchecked?: true;
 }
-type Shown = Pick<VolumeInfo, 'name' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside'>;
+const subject = (path: string): string | undefined => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
+type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside'>;
 /** The layers of an opened image and of those beside it, in the order they are drawn. */
 export function besideLayers(v: Shown): LayerItem[] {
-  const of = (x: Pick<VolumeInfo, 'name' | 'channels' | 'apart'>, zarr: string, aligned: boolean, layer: (c: number) => string) =>
+  const whose = (f: VolumeInfo['files'][number] | undefined) => subject(f?.dandi?.path ?? f?.name ?? '');
+  const mine = whose(v.files[0]);
+  const other = (b: BesideImage) => b.how === 'space' && !!mine && !!whose(b.file) && whose(b.file) !== mine;
+  const of = (
+    x: Pick<VolumeInfo, 'name' | 'channels' | 'apart'>,
+    zarr: string,
+    aligned: boolean,
+    layer: (c: number) => string,
+    unchecked = false,
+  ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
       name: x.apart ? `${x.name}, ${c.name}` : x.name,
       layer: layer(i),
       aligned,
+      ...(unchecked ? { unchecked } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
-    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === 'space', (c) => besideName(i, c))),
+    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === 'space', (c) => besideName(i, c), other(b))),
   ];
 }
 /** the part of each name that differs: names of one dataset begin and end alike */
@@ -73,6 +86,8 @@ export function installLayerList(o: LayerListOptions) {
         bad: o.problem(i.layer),
       };
     });
+    // before the first of them is there, the view is still being built
+    const up = now.some((q) => q.there);
     const s = JSON.stringify(now);
     if (s === sig) return;
     sig = s;
@@ -83,8 +98,8 @@ export function installLayerList(o: LayerListOptions) {
       r.on.disabled = r.opacity.disabled = !there;
       if (r.opacity.ownerDocument.activeElement !== r.opacity) r.opacity.value = String(opacity);
       r.li.classList.toggle('off', !on);
-      r.bad.textContent = bad ? `Cannot be shown: ${bad}` : '';
-      r.bad.hidden = !bad;
+      r.bad.textContent = up && !there ? 'removed from the view' : bad ? `Cannot be shown: ${bad}` : '';
+      r.bad.hidden = !r.bad.textContent;
     });
   }
   return {
@@ -130,7 +145,16 @@ export function installLayerList(o: LayerListOptions) {
               'Adjust',
             ),
             i.aligned
-              ? null
+              ? i.unchecked
+                ? h(
+                    'span',
+                    {
+                      className: 'll-loose',
+                      title: 'Both files name the same space, but they are of different subjects: look whether they fit',
+                    },
+                    'not checked',
+                  )
+                : null
               : h('span', { className: 'll-loose', title: 'It is not known where this image lies on the first one' }, 'not aligned'),
             bad,
           );

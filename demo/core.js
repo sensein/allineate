@@ -1155,6 +1155,7 @@ function layTogether(all, first) {
   return { first: a, laid };
 }
 var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
 var count = (n) => n === 1 ? "One image" : `${n} images`;
 var be = (n) => n === 1 ? "is" : "are";
 function laidText(beside, first) {
@@ -1163,7 +1164,7 @@ function laidText(beside, first) {
   const spaces = [...new Set(of("space").map((b) => b.space))];
   const [shared, own, center] = ["space", "own", "center"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${spaces[0]}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -2450,7 +2451,7 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x);
 var isInt = (x) => Number.isInteger(x);
 var json = (x) => JSON.stringify(x);
-var short = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
+var short2 = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
 function runSource(p) {
   if (!isObj(p)) return void 0;
   return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
@@ -2462,12 +2463,12 @@ function checkSlabId(id, zarrIds) {
 }
 function int(e, v, where, lo, hi) {
   if (isInt(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function num(e, v, where, lo, hi) {
   if (isNum(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function checkSrc(e, v, where, ctx) {
@@ -2485,7 +2486,7 @@ function checkSrc(e, v, where, ctx) {
         if (!ctx.fileIds?.has(id)) e.push(`${where}.ids: an image from a file that is not open here`);
         else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
           e.push(`${where}: an image from a file is read alone, as stored`);
-      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
+      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short2(json(id) ?? "", 60)} is not a zarr id`);
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
@@ -2536,14 +2537,14 @@ function checkTile(e, v, rule, what) {
     e.push("tile: {core, halo, align} required");
     return;
   }
-  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short(k, 40)}: unexpected`);
+  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short2(k, 40)}: unexpected`);
   if (!TILE_ALIGNS.includes(v.align)) e.push(`tile.align: one of ${TILE_ALIGNS.join(", ")} required`);
   if (!rule) {
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
   int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
-  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
+  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short2(json(v.halo) ?? String(v.halo), 40)})`);
 }
 var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
@@ -2552,12 +2553,12 @@ function checkRunParams(p, ctx, levels = null) {
   const ref = ctx.refKinds.has(kind);
   const okey = ref ? "ref" : kind;
   const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
-  if (!spec || !ref && okey === "ref") return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  if (!spec || !ref && okey === "ref") return [`kind ${short2(json(kind), 40)} is neither a built-in kind nor a reference model`];
   if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
   const e = [];
   if (p.v !== void 0) {
     if (!isInt(p.v) || p.v < 1)
-      return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? "", 20)})`];
+      return [`v: a run schema version (an integer from 1) required (got ${short2(json(p.v) ?? "", 20)})`];
     if (p.v > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
     if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
@@ -2580,7 +2581,7 @@ function checkRunParams(p, ctx, levels = null) {
     for (const k of Object.keys(v))
       if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx", "stain"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
     if (v.stain !== void 0 && !(typeof v.stain === "string" && ctx.stains?.has(v.stain)))
-      e.push(`view.stain: ${short(json(v.stain) ?? "", 40)} is not a stain this site lists`);
+      e.push(`view.stain: ${short2(json(v.stain) ?? "", 40)} is not a stain this site lists`);
     checkSrc(e, v.src, "view.src", ctx);
     const L2 = checkLevel(e, v.level, "view.level", levels);
     checkBox(e, v.box, "view.box", L2);
@@ -2604,18 +2605,18 @@ function checkRunParams(p, ctx, levels = null) {
   const reg = ctx.registry;
   if (kind === "cells" || kind === "vessels") {
     for (const k of ["family", "model"])
-      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short(json(p[k]) ?? "", 40)} is not a known model`);
+      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short2(json(p[k]) ?? "", 40)} is not a known model`);
     const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
+    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short2(fam.backend, 40)}, not on a WGSL program`);
     if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
+      e.push(`family: ${fam.id} is a ${short2(String(fam.task), 40)} model, not ${kind}`);
     if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
     if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
   }
   if (ref) {
     if (p.model !== kind) e.push("model: must equal kind for a reference model");
     const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
+    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short2(ent.backend, 40)}, not as a reference model`);
     num(e, p.diamUm, "diamUm", 0.1, 1e3);
     if (p.norm !== null) {
       if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
@@ -2631,13 +2632,13 @@ function checkRunParams(p, ctx, levels = null) {
   if (kind === "onnx") {
     const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
-      e.push(`model: ${short(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
+      e.push(`model: ${short2(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;
     }
     const precision = p.precision === void 0 ? "fp32" : p.precision;
     const have = precisionsOf(ent);
     if (typeof precision !== "string" || !PRECISION.test(precision) || !have.includes(precision))
-      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short(json(precision) ?? "", 20)})`);
+      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short2(json(precision) ?? "", 20)})`);
     if (p.tile !== void 0) checkTile(e, p.tile, onnxTileRule(ent), `the exported network ${ent.id}`);
     const hi = ent.input?.spacing_um?.[1];
     const sp = L?.sp[2];
@@ -2699,7 +2700,7 @@ function classifySource(url, ctx) {
   if (url === "local://annotations") return { kind: "local", url };
   if (/[\s|\\\u0000-\u001f]/.test(url)) return refused("spaces, pipes or control characters in the source URL");
   const chain = url.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)+)/);
-  if (!chain) return refused(`not a URL: ${short(url, 60)}`);
+  if (!chain) return refused(`not a URL: ${short2(url, 60)}`);
   const schemes = chain[1].split("://").slice(0, -1).map((s) => s.toLowerCase());
   const rest = url.slice(chain[1].length);
   const login = schemes.find((s) => LOGIN_SCHEME.test(s));
@@ -2716,7 +2717,7 @@ function classifySource(url, ctx) {
   try {
     u = new URL(`${transport}://${rest}`);
   } catch {
-    return refused(`not a valid URL: ${short(url, 60)}`);
+    return refused(`not a valid URL: ${short2(url, 60)}`);
   }
   if (u.username || u.password) return refused("credentials in the source URL");
   const fmt = formats[0] ?? null;
@@ -2736,12 +2737,12 @@ function classifySource(url, ctx) {
     }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
-      if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
+      if (!s) return refused(`the stitched slab ${short2(id, 80)} names ids that are not DANDI zarrs this site lists`);
       return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, url: at2("slab") };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
-    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short(stamp, 40)} is malformed`);
+    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short2(stamp, 40)} is malformed`);
     let params;
     try {
       params = decodeParams(pid);
@@ -2807,7 +2808,7 @@ function sanitizeState(state, ctx) {
   for (const k of Object.keys(out))
     if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
       delete out[k];
-      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
+      res.notes.push({ layer: null, reason: `${short2(k, 40)} ignored (not a view setting this page takes from a shared state)` });
     }
   const raw = out.layers === void 0 ? [] : Array.isArray(out.layers) ? out.layers : [];
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
@@ -2817,7 +2818,7 @@ function sanitizeState(state, ctx) {
   const kept = [];
   let annotations = 0;
   for (const l of raw.slice(0, limits.layers)) {
-    const name = isObj(l) && typeof l.name === "string" ? short(l.name, 80) : null;
+    const name = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name, reason });
     if (!isObj(l)) {
       refuse("a layer that is not an object");
@@ -2829,7 +2830,7 @@ function sanitizeState(state, ctx) {
     }
     const type = l.type;
     if (typeof type !== "string" || !LAYER_TYPES.has(type)) {
-      refuse(`layer type ${short(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
+      refuse(`layer type ${short2(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
       continue;
     }
     const list = l.source === void 0 ? [] : Array.isArray(l.source) ? l.source : [l.source];
@@ -2847,7 +2848,7 @@ function sanitizeState(state, ctx) {
         for (const k of Object.keys(obj))
           if (!SOURCE_KEYS.has(k)) {
             delete obj[k];
-            res.notes.push({ layer: l.name, reason: `source key ${short(k, 40)} ignored` });
+            res.notes.push({ layer: l.name, reason: `source key ${short2(k, 40)} ignored` });
           }
         if (obj.transform !== void 0 && (!isObj(obj.transform) || json(obj.transform).length > limits.transformChars))
           why.push("a malformed source transform");
@@ -2857,7 +2858,7 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : "") });
+        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
         if (!hosts.has(c.host)) need.push(c.host);
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
@@ -2877,7 +2878,7 @@ function sanitizeState(state, ctx) {
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
     for (const k of dropped) delete layer[k];
     if (dropped.length)
-      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short2(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
     for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
       const v = layer[k];
       if (v === void 0) continue;

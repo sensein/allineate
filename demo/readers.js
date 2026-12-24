@@ -184,6 +184,7 @@ function layTogether(all, first) {
   });
   return { first: a, laid };
 }
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
 var count = (n) => n === 1 ? "One image" : `${n} images`;
 var be = (n) => n === 1 ? "is" : "are";
 function laidText(beside, first) {
@@ -192,7 +193,7 @@ function laidText(beside, first) {
   const spaces = [...new Set(of("space").map((b) => b.space))];
   const [shared, own, center] = ["space", "own", "center"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${spaces[0]}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -845,7 +846,7 @@ async function readOmeZarr(ref, get) {
   const sets = list(ms.datasets).map(obj);
   if (!sets.length || sets.length > ZARR_LIMITS.levels)
     return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
-  const nameOf = (x2) => typeof x2 === "string" ? x2 : text(obj(x2).name);
+  const nameOf = (x2) => [x2, obj(x2).name].find((s) => typeof s === "string") ?? "";
   let then = ms.coordinateTransformations;
   let axesJson = ms.axes;
   let ownJson = null;
@@ -1047,13 +1048,13 @@ async function openOmeZarrs(files, get, id = sha256, how) {
   );
   if (all.length === 1) return stackOf(files, all, id);
   const a = all[0];
-  const own = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix === q.own).map((p) => p.space)));
-  const goal = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix !== q.own).map((p) => p.space)));
+  const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
+  const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
   const layable = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
-    places: q.places.filter((p) => !own.has(p.space) || goal.has(p.space)),
+    places: q.places.filter((p) => !twice.has(p.space)),
     ...q.own ? { own: q.own } : {}
   }));
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
@@ -1091,6 +1092,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     ]
   );
   const info = { ...base.opened.info };
+  const bytes2 = all.reduce((n, q) => n + q.cost.bytes, 0);
   const order = [files[first], ...beside.map((b) => b.file)];
   return {
     opened: {
@@ -1107,8 +1109,12 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? "",
-    heavy: all.reduce((n, q) => n + q.cost.bytes, 0) > VIEW_COST.ask.bytes
+    // each is in memory at the same time
+    cost: [
+      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
+      bytes2 > VIEW_COST.ask.bytes ? `One view of these ${all.length} images together can need ${gb(bytes2)} of memory. They open slowly.` : ""
+    ].filter(Boolean).join(" "),
+    heavy: bytes2 > VIEW_COST.ask.bytes
   };
 }
 async function stackOf(files, all, id) {

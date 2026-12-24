@@ -344,7 +344,8 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   const sets = list(ms.datasets).map(obj);
   if (!sets.length || sets.length > ZARR_LIMITS.levels)
     return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
-  const nameOf = (x: unknown): string => (typeof x === 'string' ? x : text(obj(x).name));
+  // never cut: two long names can differ at their end only
+  const nameOf = (x: unknown): string => ([x, obj(x).name].find((s) => typeof s === 'string') as string | undefined) ?? '';
   let then: unknown = ms.coordinateTransformations;
   let axesJson: unknown = ms.axes;
   // the image's own system: its pixels are measured there. A transform into a further one says where the image lies in another space
@@ -595,14 +596,15 @@ export async function openOmeZarrs(
   );
   if (all.length === 1) return stackOf(files, all, id);
   const a = all[0]!;
-  // a name that every file uses is only its own name for its pixels, unless a file says how it gets there
-  const own = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix === q.own).map((p) => p.space)));
-  const goal = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix !== q.own).map((p) => p.space)));
+  // a name that two or more files give to their own pixels, such as "physical", means another space in each of them. That a further file
+  // says how it gets to one of that name does not tell which
+  const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
+  const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
   const layable = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
-    places: q.places.filter((p) => !own.has(p.space) || goal.has(p.space)),
+    places: q.places.filter((p) => !twice.has(p.space)),
     ...(q.own ? { own: q.own } : {}),
   }));
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
@@ -642,6 +644,7 @@ export async function openOmeZarrs(
         ],
   );
   const info = { ...base.opened.info };
+  const bytes = all.reduce((n, q) => n + q.cost.bytes, 0);
   const order = [files[first]!, ...beside.map((b) => b.file)];
   return {
     opened: {
@@ -658,8 +661,16 @@ export async function openOmeZarrs(
     } as OpenedInfo,
     levels: base.levels,
     windows: base.windows,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? '',
-    heavy: all.reduce((n, q) => n + q.cost.bytes, 0) > VIEW_COST.ask.bytes,
+    // each is in memory at the same time
+    cost: [
+      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
+      bytes > VIEW_COST.ask.bytes
+        ? `One view of these ${all.length} images together can need ${gb(bytes)} of memory. They open slowly.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    heavy: bytes > VIEW_COST.ask.bytes,
   };
 }
 /** One image, or slides of one kind as a stack. */

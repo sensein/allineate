@@ -177,6 +177,7 @@ export function layTogether(all: readonly Layable[], first?: number): Together {
 export const laidAgain = (v: Pick<VolumeInfo, 'size' | 'voxel' | 'beside'>): BesideImage[] | undefined =>
   v.beside?.map((b) => (b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b));
 
+const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
 const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
 const be = (n: number) => (n === 1 ? 'is' : 'are');
 /** One line about how the images lie to each other: which space was used, and what is not aligned. Empty for an image alone. */
@@ -187,7 +188,7 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   const [shared, own, center] = (['space', 'own', 'center'] as const).map((h) => of(h).length) as [number, number, number];
   return [
     shared
-      ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${spaces[0]}", which their ` +
+      ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
         'files name. Look whether they fit: the page does not check it.'
       : 'The files name no common space.',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
