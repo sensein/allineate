@@ -322,6 +322,26 @@ def test_reexport_of_a_loaded_document_keeps_it_untouched(ng):
     assert int(back.label_sets["regions"].prov.get()[6].max()) == p1          # the loaded voxels keep their provenance
 
 
+def test_reexport_of_a_1_2_document_keeps_its_consensus_as_truth(ng):
+    # label schema 1.3.0 (#25): a consensus record is truth only when its params.status is "accepted". A 1.2 document
+    # from elsewhere, loaded and re-exported by the viewer, is written as 1.3.0, and its consensus voxels stay truth
+    src = L.LabelDocument(L.VolumeRef.from_dict(VOLUME), doc_id="doc-1-2")
+    p1 = src.add_provenance("human", annotator="a1")
+    pc = src.add_provenance("consensus", annotator="adj", derived_from=[p1])
+    src.add_label_set("regions", "regions")
+    src.paint("regions", (slice(6, 7), slice(0, 10), slice(0, 10)), "white_matter", pc)
+    before = {**json.loads(L.canonical_json(src.to_dict())), "schema_version": "1.2.0"}
+    vol, _, _ = ng.trace.load(before)
+    new = stroke(ng, "regions", 5, "add", [[20, 20], [20, 30], [30, 30], [30, 20]], index=4)
+    out = json.loads(ng.trace.document_js(json.dumps(vol), json.dumps([{**{k: v for k, v in new.items() if k != "data"}, "offset": 0,
+                                                                          "length": int(new["data"].size)}]), new["data"].tobytes(), "tracer", "ignored",
+                                          json.dumps(before)))
+    assert out["schema_version"] == L.SCHEMA_VERSION == "1.3.0" and L.validate(out) == []
+    assert out["provenance"][pc - 1]["params"] == {"status": "accepted", "legacy_1_2": {}}
+    ev = L.evaluation_labels(L.LabelDocument.from_dict(out), "regions", strict=True)
+    assert int((ev[6] == L.class_id("white_matter")).sum()) == 100 and int((ev[4] == L.class_id("cortex")).sum()) == 100
+
+
 # ---- vector shapes bound to a plane (issue #145): open lines, click-placed polygons, freehand regions
 def shape(ng, task, cls, kind, verts, index=4, axis="z", fill=True, mode="add", sid=None):
     closed = kind != "line"
@@ -343,7 +363,7 @@ def test_shapes_export_and_load_identically(ng):
              shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
     doc = ng.trace.document(VOLUME, edits, annotator="tester")
     d = json.loads(L.canonical_json(doc.to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION == "1.2.0" and L.validate(d) == []
+    assert d["schema_version"] == L.SCHEMA_VERSION == "1.3.0" and L.validate(d) == []
     back = L.LabelDocument.from_dict(d)
     a = {x.id: x for x in back.annotations.values()}
     assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
@@ -364,6 +384,17 @@ def test_shapes_export_and_load_identically(ng):
         assert (o["kind"], o["axis"], o["index"], o["cls"], o["mode"], o["fill"], o["author"], o["created"], o["label"]) == \
             (s["kind"], s["axis"], s["index"], s["cls"], s["mode"], s["fill"], s["author"], s["created"], s["label"])
         assert o["vertices"] == s["vertices"] if s["kind"] != "freehand" else np.allclose(o["vertices"], s["vertices"])
+
+
+@pytest.mark.parametrize("dz", [0.0043, 0.0002, 1.0])
+def test_a_line_lies_on_its_plane_however_thin(ng, dz):
+    vol = {**VOLUME, "voxel_size_um": [dz, 0.0043, 0.0043], "origin_um": [dz / 2, 0.00215, 0.00215]}
+    for axis in ("z", "x"):
+        doc = ng.trace.document(vol, [shape(ng, "regions", 5, "line", [[2, 3], [4, 9]], index=3, axis=axis)], annotator="t")
+        d = json.loads(L.canonical_json(doc.to_dict()))
+        assert L.validate(d) == []
+        _, _, (o,) = ng.trace.load(d)
+        assert o["index"] == 3 and np.allclose(o["vertices"], [[2, 3], [4, 9]], atol=0.05 if dz > 0.004 else 0.5)
 
 
 def test_older_documents_and_strokes_still_load(ng):
@@ -478,14 +509,14 @@ ONTO = {"source": "ontology", "text": "cerebral cortex", "term": "UBERON:0000956
 
 def test_label_sources_export_with_curies(ng):
     # one shape per label source (#148): a list label, an ontology term and free text; the export carries the CURIE and
-    # IRI, validates as 1.2.0, and loads back with the labels unchanged
+    # IRI, validates as 1.2.0 (and as the current 1.3.0), and loads back with the labels unchanged
     edits = [shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]], sid="slist"),
              shape(ng, "regions", 5, "polygon", [[11, 10], [11, 20], [18, 15]], sid="sonto"),
              shape(ng, "regions", 6, "line", [[2, 3], [8, 9]], sid="stext")]
     edits[1]["shape"]["label"] = ONTO
     edits[2]["shape"]["label"] = {"source": "text", "text": "odd streak", "class": 6}
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
-    assert d["schema_version"] == "1.2.0" and L.validate(d) == []
+    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == [] and L.validate({**d, "schema_version": "1.2.0"}) == []
     labels = [a["label"] for a in d["annotations"]]
     assert [x["source"] for x in labels] == ["list", "ontology", "text"]
     assert labels[1] == ONTO and "UBERON:0000956" in L.canonical_json(d)
@@ -510,7 +541,7 @@ def test_label_records_1_2_rules_and_1_1_documents(ng):
                                                            {**good, "id": "ok", "label": ONTO}]}
     assert L.validate(old) == []
     out = json.loads(L.canonical_json(L.LabelDocument.from_dict(old).to_dict()))
-    assert out["schema_version"] == "1.2.0" and L.validate(out) == []
+    assert out["schema_version"] == L.SCHEMA_VERSION and L.validate(out) == []
     a = {x["id"]: x for x in out["annotations"]}
     # the label 1.2.0 refuses is kept, unchanged, under legacy_1_1; a valid one passes through
     assert a[good["id"]]["legacy_1_1"] == {"label": {"source": "ontology", "text": "cortex", "term": "cortex-term"}} and "label" not in a[good["id"]]

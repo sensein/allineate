@@ -9,6 +9,7 @@ import { REF, ndInfo, ndJobStart, refTile } from '@legacy/nd/nd-seg.js';
 import { FAMILIES } from '@legacy/route.js';
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume, type VolumeLike } from '@legacy/seg.js';
 import { Slab, Zarr } from '@legacy/zarr.js';
+import { Joins, type JoinAsset } from '@hwseg/core';
 import type { Backend, BackendCapabilities, Detection, PreparedJob, TileContext, TileOutput } from '../backend.js';
 import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
@@ -73,11 +74,25 @@ interface Rec {
 /** Volumes by source (zarr strip or stitched slab), opened once (a few kept). */
 class Volumes {
   private readonly m = new ByteLru<Promise<VolumeLike>>(6, 6);
-  constructor(private readonly base: string) {}
+  private readonly joins: Joins;
+  constructor(private readonly base: string) {
+    let assets: Promise<JoinAsset[]> | null = null;
+    const site = new URL('../', base).href; // `base` is the folder of the models
+    this.joins = new Joins(site, () => {
+      assets ??= fetch(new URL('assets.json', site)).then((r) => {
+        if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`);
+        return r.json() as Promise<JoinAsset[]>;
+      });
+      assets.catch(() => (assets = null));
+      return assets;
+    });
+  }
   open(src: JobSource | null): Promise<VolumeLike> {
     if (!src || (!src.ids.length && !src.synthetic && !src.raw)) return Promise.reject(new Error('the job names no image source'));
     if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
-    const key = src.raw ? 'raw:' + src.raw.url : src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
+    const key = src.raw
+      ? 'raw:' + src.raw.url
+      : src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '') + (src.joined ? 'j' : '');
     if (src.raw) {
       let r = this.m.get(key);
       if (!r) this.m.set(key, (r = Promise.resolve(new RawVolume(src.raw, this.base) as unknown as VolumeLike)), 1);
@@ -90,7 +105,13 @@ class Volumes {
           const s = new Slab(src.ids);
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
-          return s;
+          const join =
+            src.virtual && src.joined
+              ? await this.joins.of(s).catch((e: Error) => {
+                  throw new Error(`the corrected places of the strips could not be read (${e.message}); reload the page`);
+                })
+              : null;
+          return join ? s.joined(join, true) : s;
         }
         const z = new Zarr(src.ids[0]!);
         await z.init();

@@ -4,8 +4,10 @@
 // - A 'queue' lane (regenerations from a link: one per segmentation layer) runs its jobs in order.
 // Lower priority numbers run first across lanes; ties keep submission order. A running job that calls `ctx.pause()` between
 // its steps (the runner does before each tile) gives its slot to a waiting job with a lower priority number, and goes on from
-// there once that one ends (issue #110: Detect does not wait behind regenerations from a link). Every job gets an AbortSignal;
-// progress and state changes are reported as events (for the status line, the shell banner and the tests).
+// there once that one ends (issue #110: Detect does not wait behind regenerations from a link). While it waits on work that
+// needs no slot (`ctx.pauseDuring`: the runner's prepare), it gives the slot to such a job at once, even one submitted meanwhile
+// (issue #255). Every job gets an AbortSignal; progress and state changes are reported as events (for the status line, the
+// shell banner and the tests).
 import { CancelledError, cancel, cancelReason, isCancelled, raceCancel } from './cancel.js';
 import { PriorityQueue } from './queue.js';
 
@@ -46,6 +48,12 @@ export interface JobContext {
    * (it waits ahead of the jobs of its own priority); at once when none waits. Rejects with CancelledError if cancelled meanwhile.
    */
   pause(): Promise<void>;
+  /**
+   * wait for `work` that needs no slot (a prepare step: a model to load, metadata to read; issue #255): a job with a lower
+   * priority number that waits, or is submitted before the work ends, takes the slot meanwhile. Resolves with the work's value
+   * once this job runs again (as after pause); at once when none came. Rejects with CancelledError if cancelled meanwhile.
+   */
+  pauseDuring<T>(work: Promise<T>): Promise<T>;
 }
 
 export interface SubmitOptions {
@@ -81,6 +89,8 @@ interface Entry {
   seq: number;
   /** a paused job: continues it when it gets a slot again */
   resume?: () => void;
+  /** while it waits on work that needs no slot (pauseDuring): pause for a job that runs first, submitted meanwhile */
+  yieldSlot?: () => void;
   run: (ctx: JobContext) => Promise<unknown>;
   ctrl: AbortController;
   resolve: (v: unknown) => void;
@@ -128,6 +138,7 @@ export class JobScheduler {
     }
     this.queue.push(e, e.priority, e.seq);
     this.emit('queued', e);
+    for (const a of [...this.active]) a.yieldSlot?.();
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = 'cancelled') => this.cancelEntry(e, reason) };
   }
@@ -190,6 +201,34 @@ export class JobScheduler {
     return raceCancel(resumed, e.ctrl.signal);
   }
 
+  /** JobContext.pauseDuring: a job waiting on work that needs no slot pauses for one that runs first, now or once submitted */
+  private async pauseDuring<T>(e: Entry, work: Promise<T>): Promise<T> {
+    const pause = () => {
+      const p = this.pause(e);
+      p.catch(() => {}); // a cancel is reported by the work's race below
+      return p;
+    };
+    let turn = pause();
+    e.yieldSlot = () => {
+      if (e.info.state === 'running') turn = pause();
+    };
+    try {
+      const v = await raceCancel(work, e.ctrl.signal);
+      delete e.yieldSlot;
+      await turn;
+      return v;
+    } catch (err) {
+      // failed work ends the job at once: one that gave its slot leaves the queue (it holds no slot to free)
+      if (e.info.state === 'paused') {
+        this.queue.remove((x) => x === e);
+        delete e.resume;
+      }
+      throw err;
+    } finally {
+      delete e.yieldSlot;
+    }
+  }
+
   private finish(e: Entry, state: 'done' | 'failed' | 'cancelled', v: unknown, beforeStart = false): void {
     if (e.info.state === 'done' || e.info.state === 'failed' || e.info.state === 'cancelled') return;
     e.info.state = state;
@@ -238,6 +277,7 @@ export class JobScheduler {
           this.emit('progress', e);
         },
         pause: () => this.pause(e),
+        pauseDuring: (work) => this.pauseDuring(e, work),
       };
       // a cancelled job ends at once, whatever it is waiting for (a fetch, the page's planning): the slot frees and the
       // next job starts; the job's own code stops at its next cancellation check and its outcome is ignored

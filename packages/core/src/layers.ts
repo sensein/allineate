@@ -1,5 +1,6 @@
 // Layer specifications (the JSON Neuroglancer keeps in `state.layers`) and pure edits of a layer list. The viewer adapter
 // (viewer.ts) applies an edited list without touching the view; nothing here reads or writes the viewer.
+import { parseFileVolumeAddress } from './source.js';
 import type { Dimensions } from './view.js';
 import { parseSlabId, volumeIdOf } from './volumes.js';
 
@@ -180,19 +181,29 @@ export interface ImageSource {
   ids: string[];
   virtual: boolean;
   seams: boolean;
+  /** the strips at corrected places, joined as the page shows them (issue #295); absent: as the archive places them */
+  joined?: true;
 }
 
-/** The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. */
-export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSource {
+/**
+ * The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. `opened`: the id of the
+ * image this page shows, when a source is that of an OME-Zarr from "Open data" (zarrimage.ts).
+ */
+export function imageSource(layers: readonly LayerSpec[] | undefined, opened?: (source: unknown) => string | null): ImageSource {
   const L = (layers ?? []).find((l) => l.type === 'image');
   if (!L) throw new Error('no image layer');
+  const own = opened?.(L.source);
+  if (own) return { ids: [own], virtual: true, seams: false };
   // our stitched slab, with or without a page token (the core's parser, so both URL forms mean the same here and everywhere)
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
+    const file = v && v.which === 'vol' ? parseFileVolumeAddress(v.id) : null; // an image opened from files
+    if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
-    // even illumination is for looking only: models and Python read the stored counts, so it is not part of the source (#236)
+    // even illumination is for looking only: models and Python read the counts without it, so it is not part of the source (#236).
+    // Places are: a result must lie on the tissue that the person sees
     // key order matters: the object is part of the run parameters encoded in segmentation volume ids
-    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams, ...(slab.joined ? { joined: true as const } : {}) };
   }
   const txt = JSON.stringify(L.source);
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''))];

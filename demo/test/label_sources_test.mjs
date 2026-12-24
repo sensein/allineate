@@ -3,7 +3,7 @@
 // the class's list label, one with a UBERON term found by searching (CURIE, IRI, ontology and its release recorded), one line
 // with free text. A repeated search is answered from the browser's cache; a picked label is offered again as a recent label;
 // with the service down the picker says so and keeps free text; a hostile answer (a javascript: IRI, markup in a label) is
-// dropped or shown as text; relabeling a shape is one undo step. The export (label schema 1.2.0) shows the CURIEs; a reload in a fresh page with the
+// dropped or shown as text; relabeling a shape is one undo step. The export (label schema 1.3.0) shows the CURIEs; a reload in a fresh page with the
 // ontology service unreachable (export + load, and a shared link) keeps every label intact and makes no ontology request.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
@@ -147,7 +147,8 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button', 'UBERON:0001950');
 await tool('edit'); await page.mouse.click(cx - 80, cy - 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, st.shapes[0].id, 5000);
-const before = st, r1 = st.rev; await press(page, '#trace-relabel'); await waitRev(r1);
+await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[aria-current]'), null, 5000);   // Workbench does not show the list
+const before = st, r1 = st.rev; await press(page, '#regions-list li[aria-current] .region-relabel'); await waitRev(r1);
 st = await T();
 check('relabel gives the selected shape the current label (its fill and class unchanged)', st.shapes[0].label.term === 'UBERON:0001950' && st.shapes[0].label.class === 5 && st.shapes[0].cls === 5
   && JSON.stringify(st.counts) === JSON.stringify(before.counts), JSON.stringify(st.shapes[0].label));
@@ -156,11 +157,11 @@ st = await T();
 check('undo restores the earlier label', same(st.shapes, before.shapes), JSON.stringify(st.shapes[0].label));
 const shapes = st.shapes;
 
-// ---------------------------------------------------------------- export: label schema 1.2.0, the CURIEs shown
+// ---------------------------------------------------------------- export: label schema 1.3.0, the CURIEs shown
 await ctl(page, '#trace-on', false);
 const text = await page.evaluate(() => window.__shell.hook().trace.exportJson()), doc = JSON.parse(text);
 const labs = doc.annotations.map((a) => a.label);
-check('the export (schema 1.2.0) carries one label of each source, with the CURIE and IRI of the term', doc.schema_version === '1.2.0' && labs.map((l) => l.source).sort().join() === 'list,ontology,text'
+check('the export (schema 1.3.0) carries one label of each source, with the CURIE and IRI of the term', doc.schema_version === '1.3.0' && labs.map((l) => l.source).sort().join() === 'list,ontology,text'
   && text.includes('"UBERON:0000956"') && text.includes('http://purl.obolibrary.org/obo/UBERON_0000956') && labs.some((l) => l.version === '2026-11-05'), JSON.stringify(labs));
 
 // ---------------------------------------------------------------- reload with the ontology service unreachable

@@ -8,7 +8,7 @@
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
   isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL,
-  setBlend, setDisplay, setMuted, setOverlay, setSolo, zarrIdsOf,
+  setBlend, setDisplay, setMuted, setOverlay, setSolo, tissueWindow, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
 import { ZARR_URL, virtualUrl } from './ng-state.js';
@@ -74,8 +74,8 @@ export function installChannels(o) {
       + 'The first channel is the main stain and the model input.'),
     el('div', { class: 'ch-stains', id: 'ch-stains' }),
     el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p, title: `preset: ${p}` }, PRESET_LABEL[p]))),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
-      ' additive blending (off: each channel over the ones before it)'),
+    el('label', { class: 'check', title: 'Off: each channel covers the ones before it' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
+      ' Add the channels up'),
     el('div', { id: 'ch-rows' }),
     el('div', { id: 'ch-ovs' }),
     el('p', { class: 'note', id: 'ch-status' }));
@@ -119,14 +119,14 @@ export function installChannels(o) {
     if (!rows) throw new Error(`${stain} was not imaged in this acquisition`);
     let source, name;
     if (g.mode === 'slab' && g.swOk) {                                         // our stitched slab of this stain, on the first channel's grid
-      const z = new Slab(rows.map((r) => r.zarr)); await z.init();
+      const z = new Slab(rows.map((r) => r.zarr)); await z.init(true);
       const L0 = z.levels[0];
       if (!sameSpacing(L0.sp, g.sp, SP_TOL)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
       const h = live ? o.hook() : null;
       if (live && !(h && h.volumes && h.volumes.slabUrl)) throw new Error('the viewer has not started');
-      const url = live ? h.volumes.slabUrl(z.ids, g.values) : 'precomputed://' + virtualUrl(z.ids, g.values, location.href);
+      const url = live ? h.volumes.slabUrl(z.listed, g.values) : 'precomputed://' + virtualUrl(z.listed, g.values, location.href);
       const t = offsetTransform(g.origin, L0.origin, g.sp);
-      source = t ? { url, transform: t } : url; name = `${stain} slab (${z.ids.length} strips, stitched)`;
+      source = t ? { url, transform: t } : url; name = `${stain} slab (${z.listed.length} strips, stitched)`;
     } else if (g.mode === 'slab') {                                            // no service worker: Neuroglancer's own multi-source layer
       source = rows.map((r) => ZARR_URL(r.zarr)); name = `${stain} slab (${rows.length} strips)`;
     } else {                                                                   // one strip: the same strip (chunk) of this stain
@@ -187,11 +187,11 @@ export function installChannels(o) {
   // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
   // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
   // strip directly), then percentiles (channels.js autoWindow)
-  async function samplePlane(layer) {
+  async function samplePlane(layer, whole = false) {
     const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
     if (!vol) throw new Error('not a DANDI image');
     const names = c.dimensionNames(), [ix, iy, iz] = ['x', 'y', 'z'].map((k) => names.indexOf(k)), pos = c.position();
-    let fov = null; try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
+    let fov = null; if (!whole) try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
     const range = (i, o) => (fov ? [fov.tl[i] - o, fov.br[i] - o] : [-Infinity, Infinity]);
     if (vol.kind === 'zarr') {
       const zr = new Zarr(vol.ids[0]); await zr.init();
@@ -292,7 +292,7 @@ export function installChannels(o) {
     renderStains();
     const s = state, n = s ? s.channels.length : 0;
     const more = available().length - 1;
-    $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
+    if (!document.body.classList.contains('hw-image')) $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
       : more > 0 ? `· ${more} more stain(s) here` : '';
     if (!s) return;
     const key = JSON.stringify([s.channels.map((c) => [c.layer, c.kind, c.stain]), s.overlays.map((v) => v.layer), o.at().stain]);
@@ -333,7 +333,9 @@ export function installChannels(o) {
   }, 700);
 
   return {
-    decorate,
+    decorate, stainOf,
+    /** the range of a stain where the views of a set combine several (issue #306), from the whole plane on screen, or `here`: from its part on screen; null: hardly any tissue in it */
+    rangeOf: async (layer, here = false) => tissueWindow(await samplePlane(layer, !here)),
     /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
      * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
     reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); status(''); },

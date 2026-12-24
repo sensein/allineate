@@ -10,14 +10,22 @@ sufficient: a model can be perfectly consistent and consistently wrong. Accuracy
 consensus labels (the gold set and the held-out subject of [docs/labels/QA.md](../labels/QA.md)). Those labels do not
 exist yet, so on real data the accuracy family reports "not run".
 
-**Status: part of #16.** Built: the five families below, the report outputs and the gate mapping. Declared in
-QA.md or the issue but **not built yet** (details under [What is not done](#what-is-not-done)):
+**Status: part of #16.** Built: the five families below, the report outputs and the gate mapping, and, inside the
+accuracy family, the metrics QA.md lists for instances, boundaries and probabilities (see
+[Instance detection, boundary error and ROC-AUC](#instance-detection-boundary-error-and-roc-auc)):
 
-- instance detection against truth: precision / recall / F1 at IoU 0.5 and over 0.5-0.9, and counts per area against
+- instance detection against truth: one-to-one matching by IoU (masks) and by centroid distance (cells), precision /
+  recall / F1 at IoU 0.5, average precision over IoU 0.5-0.9, splits and merges, counts per area or volume against
   truth;
-- boundary error for layers and cortex / white matter;
-- ROC-AUC next to PR-AUC;
-- the inter-annotator agreement ceiling shown next to model numbers;
+- boundary error for regions and layers (cortex / white matter, layers 1-6): ASSD, HD95 and a boundary F-score, in
+  micrometers;
+- ROC-AUC next to PR-AUC, with the prevalence and a partial ROC-AUC over the false-positive rates that matter at that
+  prevalence.
+
+Declared in QA.md or the issue but **not built yet** (details under [What is not done](#what-is-not-done)):
+
+- the inter-annotator agreement ceiling shown next to model numbers: left to the agreement step of #25
+  (`hwseg.evaluate.agreement`, milestone M2 of the merge design, `ANNOTATION-MERGE.md` in PR #57, not merged);
 - a gold-set manifest with a version check (the report records each label document's hash and version, but nothing
   checks them against a released gold set);
 - any accuracy number on real data (no annotations exist).
@@ -27,8 +35,24 @@ QA.md or the issue but **not built yet** (details under [What is not done](#what
 All intervals are 95 % percentile bootstrap CIs that resample whole clusters, never voxels. Consistency families
 resample acquisitions by default (`--ci-unit`). Accuracy resamples donors (`--accuracy-ci-unit`: donor, subject or
 acquisition; never views). With fewer than 2 donors (the held-out subject split always has one), accuracy CIs resample
-acquisitions instead, and with fewer than 2 acquisitions no interval is given. The report and the card section name
-the unit each split actually used.
+acquisitions instead, and with fewer than 2 acquisitions no interval is given. With 2 to 4 clusters no interval is
+given either (`stats.MIN_CI_CLUSTERS` = 5): a percentile bootstrap over so few clusters has only 3 to 35 distinct
+draws, so its interval is the spread of those clusters, not a 95 % CI. Such numbers keep their estimate, with `lo` and
+`hi` null and `n_clusters` next to them; the report prints "no CI: 3 clusters", and an accuracy split says so in its
+`ci_note` and in `ci.ci_withheld`. This applies to every family (`stats.summary`, `stats.share` and
+`stats.bootstrap_metric`). The report and the card section name the unit each split actually used.
+
+The threshold counts the clusters that inform each metric, not the clusters in the split (#131). With five donors and
+all truth positives in one of them, recall is one donor's recall: every draw without that donor has no recall and is
+dropped, and every other draw repeats the same donor, so the percentile interval collapses onto the estimate (0.40 with
+"0.40-0.40" in the review's case). `stats.bootstrap_metric` therefore records, for every metric, `n_clusters` (the
+clusters that inform it), `n_clusters_total` and `n_valid_draws` (the finite draws, out of `n_boot`, that the interval
+is taken from), and withholds the interval of a metric with fewer than 5 contributing clusters while keeping its
+estimate; the report prints "no CI: 1 of 5 clusters inform it". A cluster informs a metric when the metric is defined
+on that cluster alone: donors with truth positives for recall, F1, `ap_dsb` and the count ratio; donors with predicted
+instances for precision; donors with background voxels for the false-positive rate, so donors without positives stay
+in the false-positive metrics. For the class-averaged summaries (balanced accuracy, macro-F1, MCC, macro PR-AUC and
+ROC-AUC) it is the fewest donors holding any one class present in the split.
 
 | # | family | what is compared | main numbers |
 |---|---|---|---|
@@ -37,7 +61,7 @@ the unit each split actually used.
 | 3 | **empty views** (`consistency.empty_behavior`) | zeros, flat, dark (I x 0.002), saturated (min(I, q30)) made from each view; the bank's heuristic `empty` stratum | foreground fraction (worst and median); objects found; share over the registry's 0.001 |
 | 4a | **reference agreement** (`consistency.reference_agreement`) | the model and each reference model on the same views | foreground Dice / IoU / Cohen's kappa; Dice per same-name class (or `--class-map`); object F1 at IoU 0.5 and count ratio |
 | 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the center |
-| 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; the false-positive rate on background voxels; positives per class; the same per stratum (stain x level band x tissue); per-class cutoffs by nested subject-grouped CV |
+| 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC / ROC-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; the false-positive rate on background voxels; positives per class; instance detection (cells, vessel segments) and boundary error (regions, layers) with CIs; the same per stratum (stain x level band x tissue); per-class cutoffs by nested subject-grouped CV |
 
 Definitions used throughout:
 
@@ -53,7 +77,8 @@ Definitions used throughout:
 - **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
   (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
 - **Positives** (accuracy): for cells and vessel segments, the number of truth instances (distinct instance ids, or
-  3-D connected components when the truth has none); for regions and layers, the number of views where the class is
+  3-D connected components with `--instance-connectivity` when the truth has none, the same instances detection
+  matches); for regions and layers, the number of views where the class is
   present. A split or stratum where a foreground class has 1 to 29 positives (`--min-positives`, default 30, as in
   QA.md) is not summarized as a single number: no balanced accuracy, macro-F1, MCC or PR-AUC, only per-class numbers.
   A stratum with no foreground positives (empty views) reports false positives only.
@@ -70,6 +95,98 @@ Definitions used throughout:
 - View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
+
+## Instance detection, boundary error and ROC-AUC
+
+These are part of the accuracy family: they compare the model with human or consensus labels, so they are accuracy
+(on the gold set or a held-out subject), never consistency. Each is computed per view, summed or averaged over the
+views of a split, and given a 95 % cluster-bootstrap CI over the same clusters as the split's other numbers (donors,
+else acquisitions; never views or voxels). Strata get point estimates. Defaults can be changed with
+`accuracy(..., shape=ShapeOptions(...))` or the CLI options below; the report records them under
+`families.accuracy.settings.shape`.
+
+**Instance detection** (`instances.py`), for the instance classes (`nucleus_soma`, `vessel_segment` and the model's
+object classes). The true instances are the instance ids of the label set (or its connected components when it has
+none), restricted to the annotated voxels. The model's instances are the connected components of its predicted class
+inside the annotated voxels (26-connected by default; `--instance-connectivity face` for 6). The same setting makes
+the true instances of a label set without ids, and the positives of the split and its strata are counted on those same
+maps, so the summary and the detection table always count the same objects and flag the same minimum (#132: a diagonal
+line of 30 voxels is 30 nuclei with face connectivity and one with full connectivity, in both). So a model's object
+outside the annotated part of a view is neither a hit nor a false positive.
+
+- **Matching by IoU**: one to one, pairs need IoU >= the threshold, and the matching maximizes the number of pairs,
+  then their summed IoU. At thresholds of 0.5 and above, greedy matching by decreasing IoU gives exactly that
+  optimum: instances within one label map are disjoint, so an instance overlaps at most one other with IoU > 0.5
+  (and at IoU exactly 0.5 only as two halves inside it, which tie). Below 0.5, the Hungarian algorithm
+  (`scipy.optimize.linear_sum_assignment`) runs on each connected group of candidate pairs.
+- **Reuse**: `hwseg.labels.instance_agreement` (used by `hwseg.train.dense_eval` for its instance F1 at IoU 0.5, and by
+  the reference-agreement family) matches greedily too. The new matcher gives the same matched / unmatched counts and
+  mean IoU at every threshold >= 0.5 (tested on random label maps), so one implementation could serve both without
+  changing any training number. `labels.py` and the training code are left unchanged here; pointing
+  `instance_agreement` at `instances.match_iou` is a one-line follow-up for its owners.
+- **Matching by centroid distance** for point-like classes (`nucleus_soma`): centroids in micrometers (voxel centers
+  at (i + 0.5) x voxel size, so anisotropic voxels count correctly), pairs at most `--centroid-max-um` apart (default
+  5 um, about a soma radius), the most pairs, then the smallest summed distance. A cell is one voxel or less from
+  level 2 on, where IoU says little and the centroid still does; raise the distance for coarse levels.
+- **Scores**: precision, recall and F1 at the first threshold (`--iou-thresholds`, default 0.50, 0.55, ..., 0.90, as
+  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb` in `report.json`), the mean over thresholds of AP(t) = TP /
+  (TP + FP + FN). This is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and StarDist report it.
+  The model's instances have no confidence score, so it is not the score-ranked AP or mAP of COCO or PASCAL VOC, and
+  the report does not call it mAP. Reports written before the rename used the key `map`; `instances.summarize` still
+  writes `map` as an alias, and `render` reads either.
+- **Splits and merges**: a predicted instance belongs to the true instance that holds more than half of its voxels
+  (`--split-merge-fraction`, 0.5 to 1). A true instance with two or more predicted instances is a split. A predicted
+  instance holding more than half of each of two or more true instances is a merge. More than half of an instance can
+  lie in at most one other, so no tie is broken and the counts do not depend on the ids (tested).
+- **Counts per area against truth**: the numbers of true and predicted instances, their ratio (with a CI), and both as
+  densities per mm^3 of annotated voxels (per mm^2 for single-plane views).
+- A class with 1 to 29 true instances in a split is flagged `below_minimum` (QA.md); its numbers are still shown, since
+  they are per class. ROC entries carry the same flag, counted in the class's positives unit (instances, or views for
+  region classes), and `report.html` marks both "(below minimum)".
+
+**Boundary error** (`boundary.py`), for the other foreground classes (tissue, cortex, white matter, layers):
+
+- A boundary voxel of a class is a voxel of it with a face neighbor that is annotated and of another class. Neighbors
+  outside the view or outside the annotation do not count: the edge of a crop, or of the annotated part of it, is not a
+  boundary of the region. So boundaries are measured only where the annotation covers both sides; an unannotated band
+  along an uncertain boundary leaves nothing to measure there (tested).
+- Distances run between voxel centers, from each boundary voxel of one side to the nearest boundary voxel of the
+  other, with the voxel size as sampling (`scipy.ndimage.distance_transform_edt`), so anisotropic voxels are handled.
+- **ASSD** (average symmetric surface distance) pools the distances of all boundary voxels of both sides over the
+  views of the split. **HD95** is, per view, the larger of the two directed 95th percentiles (the convention of MONAI
+  and DeepMind's surface-distance package), averaged over the views. The **boundary F-score** at `--boundary-tol-um`
+  (default 50 um) counts the boundary voxels within the tolerance of the other side's boundary, pooled.
+- When only one side has a boundary in a view (an empty prediction or an empty truth), its distances are set to the
+  view's diagonal, the largest distance in it, and the view is counted as one-sided; its F-score contribution is 0.
+  When neither side has a boundary (the class is absent from both, or fills the annotated voxels in both), the view
+  is left out and counted.
+- One tolerance in micrometers is used for every level. At levels 5-6 a voxel is 70-230 um, so read the boundary
+  F-score per stratum (level band) there.
+
+**ROC-AUC** (`roc.py`), per class one-vs-rest, for models that give probabilities:
+
+- The exact estimate is the Mann-Whitney statistic: the probability that a random positive voxel scores above a
+  random negative one, ties counting one half. It is reported next to PR-AUC and its floor (the prevalence), as
+  QA.md asks ("ROC-AUC only alongside PR-AUC"), never alone. Macro ROC-AUC (over the classes present) joins macro
+  PR-AUC in the split's summary and its CI, and is withheld below the minimum of positives like the other
+  single-number summaries.
+- ROC-AUC does not depend on prevalence: at 1 % prevalence a model can reach 0.99 while most of its positive calls
+  are wrong. To make it prevalence-aware, each class also gets `fpr_max` = min(1, prevalence / (1 - prevalence)), the
+  false-positive rate at which false positives equal all the positives (beyond it, precision is below 0.5 even at
+  full recall), and **McClish's standardized partial ROC-AUC** over FPR in [0, fpr_max]: 0.5 is chance and 1 is
+  perfect, and with balanced classes it equals ROC-AUC.
+- CIs come from 512-bin score histograms per view, as for PR-AUC; `binned_est` gives the binned value next to the
+  exact estimate.
+
+In `report.json`, each accuracy split has `detection` (per instance class), `boundary` (per region class) and `roc`
+(`per_class`) blocks, each with its `ci`, plus `shape_ci` (clusters and replicates). The per-class report gains
+`roc_auc`, `roc_auc_floor`, `roc_pauc_std` and `roc_fpr_max` next to `pr_auc` and `pr_auc_floor`, and each stratum gains
+`detection` and `boundary` point estimates. `report.html` shows the three tables under each split; the card section
+adds a macro ROC-AUC column and instance-detection and boundary-error tables.
+
+Cost: on 48 synthetic views of 16 x 128 x 128 voxels per task (cells with 60 instances per view; regions with one
+boundary), the accuracy family with these metrics and 1000 replicates took about 5 s and 1.4 GB on CPU (Slurm job
+33384872). The bootstrap reuses per-view counts, distances and score histograms, so it never revisits voxels.
 
 ## How the scale family handles the field of view
 
@@ -144,6 +261,9 @@ models). Useful options:
 - `--max-views`: subsample views for the contrast, empty and reference families.
 - `--n-boot`: number of bootstrap replicates.
 - `--min-positives`: positives per foreground class needed to summarize a split or stratum (default 30).
+- `--iou-thresholds` (default 0.50-0.90 in steps of 0.05; the first is the headline threshold), `--centroid-max-um`
+  (5), `--split-merge-fraction` (0.5), `--instance-connectivity` (`full` or `face`): instance detection.
+- `--boundary-tol-um` (50): tolerance of the boundary F-score.
 - `--families`: run a subset of the families.
 
 Outputs in `--out`:
@@ -180,6 +300,10 @@ python scripts/model_gates/report.py --apply   # needs a registry entry with id 
 Coverage (`coverage.mjs`) and time (`gpu_time.mjs`) measure the browser path and are not produced by the harness. A
 model gated only through the harness therefore stays `experimental`, which is the decision rule of #6.
 
+No registry gate uses the accuracy family, including the new detection, boundary and ROC numbers. The registry has
+no accuracy gate, and QA.md sets no pass/fail cutoff on agreement (point 4). They reach the report and the model card,
+not `gate_content`, which is unchanged.
+
 If `docs/models/eval/<id>/card-section.md` exists, `report.py` appends it to the generated card of model `<id>`. That
 is the only change to `scripts/model_gates/report.py`. No such file exists yet, so the generated cards are unchanged.
 
@@ -215,6 +339,33 @@ How the harness differs from `content.py`:
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
+`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (34 test
+functions, 48 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
+
+- known answers: a perfect match, a split, a merge, empty prediction or truth (both for detection and boundaries), a
+  shift by 1, 2 or 4 voxels along each axis with anisotropic voxels (ASSD = HD95 = k x voxel size, the boundary F-score
+  switching at the tolerance), crop edges and unannotated bands that are not boundaries;
+- brute force on small random cases: Hungarian matching and point matching against every one-to-one matching,
+  splits and merges from their definition, boundary voxels, ASSD, HD95 and boundary F from all pairwise distances;
+- greedy matching equal to Hungarian at IoU >= 0.5 and to `labels.instance_agreement`, and greedy not optimal below;
+- ROC-AUC equal to the Mann-Whitney statistic (with ties), the histogram version equal to the exact one on binned
+  scores, and the partial AUC reacting to prevalence where ROC-AUC does not;
+- invariance of every detection count to relabeling the instance ids;
+- the accuracy family (detection with a merge, a split and the annotated part of a view; boundary error with a known
+  shift; ROC-AUC next to PR-AUC, withheld below the minimum), the HTML and card sections, and the CLI end to end;
+- the review cases of #131 and #132: five donors with all positives in one (recall 0.40 keeps its estimate, its
+  interval is withheld with 1 of 5 contributing donors, the false-positive rate keeps all five) against positives
+  spread over five donors (every metric gets its interval); the positives and the detection count the same truth
+  instances, with the same minimum flag, for face and full connectivity and for explicit instance ids;
+- the detection score under its name `ap_dsb`, and a report with the earlier key `map` rendering the same page.
+
+The tests were run against deliberately broken versions of the code, one change at a time: greedy matching below
+0.5, no IoU tie-break in the Hungarian matching, centroids at voxel corners, ties broken by id in splits and merges,
+distances without the voxel size, HD95 from pooled distances, crop edges as boundaries, one-sided views dropped, ROC
+ties as separate steps, `fpr_max` = prevalence, boundaries measured across unannotated voxels, and predicted instances
+counted outside the annotation. Each broken version fails at least one test. Reversing the greedy order changes
+nothing at IoU >= 0.5, as the argument above says it must; only the below-0.5 test notices it.
+
 ## Runs so far
 
 One run on the bank's held-out splits (Slurm job 33306507, commit 603ae02, CPU, `--n-boot 1000`, CIs over
@@ -240,13 +391,21 @@ volume at each coarser level, the same trend as the voxel-scale detector.
   annotation issues). The code path is tested on synthetic label documents only.
 - **No gold-set manifest or version check**: the report cites each label document's content hash and committed
   version, but there is no released gold-set manifest to check them against yet.
-- Not implemented from the QA metric list:
-  - instance-level detection against truth (precision / recall / F1 over IoU 0.5-0.9, counts per area against truth);
-    instance matching exists only for reference agreement, at one IoU threshold.
-  - boundary error for layers and cortex / white matter.
-  - ROC-AUC.
-  - inter-annotator agreement shown next to model numbers (`hwseg.labels.semantic_agreement` computes it, but the
-    report does not include it yet).
+- **Inter-annotator agreement next to model numbers** (the ceiling of QA.md) is left to the agreement step of #25
+  (`hwseg.evaluate.agreement`, from the raw author layers of merged annotations). It can reuse `instances.detect` and
+  `boundary.boundary_stats` for pairwise object and boundary agreement. `hwseg.labels.semantic_agreement` computes the
+  semantic part, but the report does not include it yet. The card section says so under its detection and boundary
+  tables.
+- Instance detection and boundary error:
+  - the model's instances are connected components of its predicted class: models that output instance ids (a
+    distance or flow decoder, such as the U-Net's nuclei head in #12) need an instance output in `EvalModel`, which
+    does not exist yet;
+  - point annotations (`type: point` in the label schema) are not read as truth; centroid matching uses the centroids
+    of the true instance masks;
+  - AP_DSB has no score ranking (COCO-style AP would need a confidence per predicted instance);
+  - the boundary tolerance is one number in micrometers for every level;
+  - the reference-agreement family still reports object F1 at one IoU threshold (`instance_agreement`) and no
+    boundary error; it is consistency either way.
 - Accuracy for view classifiers: the label schema has no view-level truth.
 - The flat (non-hierarchical) programs are not wrapped as reference models. Cellpose / StarDist / cellfinder /
   VesselBoost need their ONNX files, fetched at run time in the browser. Once those are on disk, they can be loaded
@@ -254,6 +413,7 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 - The public sample holds single middle planes as uint8 with a per-plane contrast stretch. It exercises the code, but
   numbers from it describe that rendering, not the 16-plane float views.
 - Bootstrap CIs over the bank's few acquisitions (6 per main stain in train; 3 per held-out split) and 1-2 donors
-  under-cover. The report says so whenever there are fewer than 6 acquisitions or 3 donors.
+  under-cover, and with fewer than 5 clusters they are withheld (estimates only). The report says so whenever there
+  are fewer than 6 acquisitions or 3 donors.
 - `torch-run:` depends on `hwseg.train`'s config and model registry. When #12 adds the U-Net there, the adapter picks it
   up if `hwseg.train.model.build(cfg, n_classes)` and the checkpoint layout (`model` state dict) stay as they are.

@@ -10,3 +10,5 @@ scripts/neuroglancer/* text eol=lf
 # The stored reference of the real-weights test (demo/test/onnx_csp/, #109): raw float32 and uint8 arrays
 *.f32 binary
 *.u8 binary
+# images the reader tests open, byte for byte
+packages/readers/test/fixtures/* -text

@@ -57,9 +57,21 @@ export function planeAxis(normal: ArrayLike<number>, displayIdx: ArrayLike<numbe
     }
   }
   if (best < 0 || Math.abs(bestAbs / Math.sqrt(norm) - 1) > tol) return null;
-  const name = names[displayIdx[best] ?? -1];
+  const d = displayIdx[best] ?? -1;
+  let name = d >= 0 ? names[d] : undefined;
+  if (d < 0) {
+    // only two axes are displayed (sections shown one at a time): the panel looks along the one of x, y, z that is not
+    const rest = names.filter((n, i) => /^[xyz]$/.test(n) && !Array.from(displayIdx).includes(i));
+    if (rest.length === 1) name = rest[0];
+  }
   return name === 'x' || name === 'y' || name === 'z' ? name : null;
 }
+
+/** How many level-0 voxels one voxel of a level spans: one number, or one per axis (z, y, x) for a stack whose planes are never
+ * averaged with each other (docs/design/DATA-SOURCES.md). */
+export type Factor = number | Vec3;
+/** The factor along one axis. */
+export const factorAt = (f: Factor, axis: Axis): number => (typeof f === 'number' ? f : f[AXIS_INDEX[axis]]);
 
 /** Global level-0 coordinate -> continuous voxel coordinate of level `f` = 2^level (voxel centres at integers). */
 export const toLevelCoord = (g: number, off: number, f: number): number => (g - off) / f - 0.5;
@@ -88,11 +100,11 @@ export const inSlab = (g: number, { plane, half }: { plane: number; half: number
  */
 export function fractionalTransform(
   off: ArrayLike<number>,
-  f: number,
+  f: Factor,
   spUm: ArrayLike<number>,
 ): { outputDimensions: Record<string, [number, string]>; matrix: number[][] } | null {
   const fr = [2, 1, 0].map((a) => {
-    const q = (off[a] ?? 0) / f;
+    const q = (off[a] ?? 0) / (typeof f === 'number' ? f : f[a]!);
     return q - Math.round(q);
   });
   if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
@@ -132,15 +144,18 @@ export function pathToPlane(
   axis: Axis,
   dimIdx: Record<Axis, number>,
   off: Vec3,
-  f: number,
+  f: Factor,
 ): { index: number; vertices: [number, number][] } {
   if (!points.length) return { index: 0, vertices: [] };
   const [pa, pb] = inPlaneAxes(axis);
   const ga = (p: ArrayLike<number>, ax: Axis) => p[dimIdx[ax]] ?? 0;
-  const index = toLevelIndex(ga(points[0]!, axis), off[AXIS_INDEX[axis]], f);
+  const index = toLevelIndex(ga(points[0]!, axis), off[AXIS_INDEX[axis]], factorAt(f, axis));
   const vertices: [number, number][] = [];
   for (const p of points) {
-    const v: [number, number] = [toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], f), toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], f)];
+    const v: [number, number] = [
+      toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], factorAt(f, pa)),
+      toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], factorAt(f, pb)),
+    ];
     const last = vertices[vertices.length - 1];
     if (!last || Math.abs(last[0] - v[0]) > 1e-6 || Math.abs(last[1] - v[1]) > 1e-6) vertices.push(v);
   }
@@ -403,11 +418,11 @@ export function outlinePoints(
   s: Pick<Shape, 'axis' | 'index' | 'vertices' | 'closed'>,
   names: readonly string[],
   off: Vec3,
-  f: number,
+  f: Factor,
   rest: (k: string) => number,
 ): number[][] {
   const [pa, pb] = inPlaneAxes(s.axis);
-  const at = (ax: Axis, v: number) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const at = (ax: Axis, v: number) => fromLevelCoord(v, off[AXIS_INDEX[ax]], factorAt(f, ax));
   const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]!] : s.vertices;
   return vs.map(([a, b]) => names.map((k) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k))));
 }
@@ -618,13 +633,13 @@ export function shapeGlobal(
   position: ArrayLike<number>,
   dimIdx: Record<Axis, number>,
   off: Vec3,
-  f: number,
+  f: Factor,
 ): number[][] {
   const [pa, pb] = inPlaneAxes(s.axis);
   return s.vertices.map(([a, b]) => {
     const g = Array.from(position);
-    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
-    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], factorAt(f, pa));
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], factorAt(f, pb));
     return g;
   });
 }
@@ -633,23 +648,26 @@ export function shapeGlobal(
  * Where to look at a shape (regions list, #149): the global level-0 coordinates of its plane (the centre of its label voxel
  * along its axis) and of the centre of its vertices' bounding box in the plane.
  */
-export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: number): Record<Axis, number> {
+export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: Factor): Record<Axis, number> {
   const [pa, pb] = inPlaneAxes(s.axis);
   const mid = (i: 0 | 1) => {
     const v = s.vertices.map((p) => p[i]);
     return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
   };
   const out = { z: 0, y: 0, x: 0 } as Record<Axis, number>;
-  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
-  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
-  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], factorAt(f, s.axis));
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], factorAt(f, pa));
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], factorAt(f, pb));
   return out;
 }
 
 /** A global position -> its in-plane label-level voxel coordinates [a, b] on a plane normal to `axis`. */
-export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: number): V2 {
+export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: Factor): V2 {
   const [pa, pb] = inPlaneAxes(axis);
-  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+  return [
+    toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], factorAt(f, pa)),
+    toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb)),
+  ];
 }
 
 /** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
@@ -836,6 +854,12 @@ export class TraceStore {
   add(...edits: Edit[]): void {
     if (edits.length) this.commit([...this.edits, ...edits]);
   }
+  /** Edits that are there from the start of the history, as those of a loaded file: undo never takes them off. Redo stays. */
+  addBase(...edits: Edit[]): void {
+    if (!edits.length) return;
+    this.history = this.history.map((h) => [...h, ...edits]);
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id: number, next: Edit): boolean {
     const i = this.edits.findIndex((e) => e.id === id);
@@ -854,6 +878,16 @@ export class TraceStore {
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid: string): Edit | undefined {
     return this.edits.find((e) => e.shape?.id === sid);
+  }
+  /** Change edits in every step of the history (a name given later, say): undo does not take it back. `f` returns an unchanged edit as it is. */
+  rewrite(f: (e: Edit) => Edit): void {
+    const seen = new Map<Edit, Edit>();
+    const now = (e: Edit) => {
+      if (!seen.has(e)) seen.set(e, f(e));
+      return seen.get(e)!;
+    };
+    this.history = this.history.map((h) => h.map(now));
+    this.rev++;
   }
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);
@@ -886,4 +920,39 @@ export class TraceStore {
   counts(task: string): Record<number, number> {
     return countLabels(this.edits, task);
   }
+}
+
+/**
+ * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
+ * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
+ * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
+ * checksum was that of the other coordinates.
+ */
+export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
+  const doc = JSON.parse(text) as Record<string, unknown>;
+  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as Record<string, unknown>;
+  const k = [0, 1, 2].map((a) => to[a]! / from[a]!) as Vec3;
+  const zyx = (p: unknown) => (Array.isArray(p) && p.length === 3 ? p.map((v: number, a) => v * k[a]!) : p);
+  const vol = lab.volume as Record<string, unknown>;
+  vol.voxel_size_um = zyx(vol.voxel_size_um);
+  vol.origin_um = zyx(vol.origin_um);
+  if (pixelAxes.length) vol.pixel_axes = [...pixelAxes];
+  else delete vol.pixel_axes;
+  for (const an of (Array.isArray(lab.annotations) ? lab.annotations : []) as Record<string, unknown>[]) {
+    const g = an.geometry as Record<string, unknown> | undefined;
+    if (!g || typeof g !== 'object') continue;
+    const plane = g.plane as { axis?: Axis; position_um?: number } | undefined;
+    if (plane && plane.axis !== undefined && typeof plane.position_um === 'number') {
+      const [pa, pb] = inPlaneAxes(plane.axis);
+      plane.position_um *= k[AXIS_INDEX[plane.axis]]!;
+      if (Array.isArray(g.vertices_um))
+        g.vertices_um = (g.vertices_um as [number, number][]).map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+    }
+    if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
+    for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
+    if (typeof g.radius_um === 'number') g.radius_um *= k[2];
+  }
+  delete lab.version;
+  delete lab.history;
+  return JSON.stringify(doc);
 }

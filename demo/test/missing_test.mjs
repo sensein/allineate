@@ -21,6 +21,14 @@ async function open(url, answer) {
     const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
     return status ? r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '<?xml version="1.0"?><Error/>' }) : r.continue();
   });
+  await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, async (r) => {           // a listing: as in the archive, without the chunks the test says are missing
+    let q = null; for (let i = 0; i < 6; i++) { q = await r.fetch().catch(() => null); if (!q || q.ok()) break; await new Promise((w) => setTimeout(w, 1000 * 2 ** i)); }
+    if (!q) return;                                                                                       // the page was closed meanwhile
+    if (!q.ok()) { console.log(`the archive answers a listing with ${q.status()}`); return r.fulfill({ response: q }).catch(() => {}); }   // passed on: no keys in an error does not mean no data
+    const text = await q.text().catch(() => null); if (text === null) return;                                // closed while the answer was read
+    const keys = [...text.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).filter((k) => { const [, id, file] = k.match(/^zarr\/([0-9a-f-]{36})\/(.*)$/); return !answer(id, file); });
+    return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
+  });
   await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
   return page;
 }
@@ -45,6 +53,17 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
+
+p = await open(link(SLAB), (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && /^[1-9]\/0\//.test(f)) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'incomplete');
+check('strips with parts missing (a few pieces of one level, or all but the finest level): one sentence names them', t.trim() === `Strips ${NN[1].chunk} and ${NN[2].chunk} of this slab (NN) are incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`, t); await p.context().close();
+
+// a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
+p = await open(link({ sub: 'MITU01', stain: 'YO', sample: '128', mode: 'slab' }), () => undefined); await viewer(p);
+await p.waitForFunction(() => /This plane is/.test(document.getElementById('slabdepth').textContent), null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#slabdepth');
+check('a slab opens on a plane inside the tissue', /from the middle of the slab here/.test(t) && !/outside/.test(t), t); await p.screenshot({ path: path.join(SHOTS, 'opens_inside.png') }); await p.context().close();
+// ... and all stains of an acquisition on the same one: the best planes of these two, each alone, are 2 mm apart
+const planes = []; for (const stain of ['YO', 'NN']) { p = await open(link({ sub: 'MITU01h3', stain, sample: '12', session: '20220219h16m37s36', mode: 'slab' }), () => undefined); await viewer(p); planes.push(await p.evaluate(() => { const h = window.__shell.hook(), c = window.__shell.current; return h.core.position()[h.core.dimensionNames().indexOf('z')] * c.sp[0] + c.off[0]; })); await p.context().close(); }
+check('two stains of an acquisition open on the same plane', Math.abs(planes[0] - planes[1]) < 5, planes.map((v) => v.toFixed(0)).join(' and ') + ' um');
 
 // Explore opens the other stains as hidden layers: each at its own place, also when its outermost strip is missing
 const LEC = assets.filter((q) => q.sub === 'MITU01h3' && q.sample === '4' && q.stain === 'LEC' && q.session === SLAB.session).map((q) => q.zarr);
@@ -84,6 +103,15 @@ const both = async (o, main, other) => { const p_ = await open(link({ ...o, stai
 const far = await both({ sub: 'MITU01', sample: '25', session: '20220315h17m32s36' }, 'YO', 'NN');
 check('two stains that the archive places apart: a note with the size, once both are shown', far[0] === '' && far[1] === 'The archive states different positions for these stains; they may not line up: most strips of NN are up to 3.8 mm from YO along y.', JSON.stringify(far));
 const near = await both({ sub: 'MITU01h3', sample: '4', session: SLAB.session }, 'LEC', 'NN'); check('two stains at the same stated place: no note', near.join('') === '', JSON.stringify(near));
+// a strip whose file says 1 um, where all the others agree on another size: the slab has theirs, and the page says so
+const bar = (q) => q.evaluate(async () => { const h = window.__shell.hook(), u = h.core.layerSourceUrls()[0].replace('precomputed://', ''), i = await (await document.getElementById('ng').contentWindow.fetch(u + '/info')).json(), d = h.core.state().dimensions; return { even: h.core.layerSourceUrls()[0].endsWith('~j'), nm: i.scales[0].resolution.map((v) => +v.toFixed(1)), um: ['x', 'y', 'z'].map((k) => +(d[k][0] * 1e6).toFixed(3)), high: Math.round(i.scales[0].size[1] * i.scales[0].resolution[1] / 1e6) }; });
+const right = (b) => b.nm.join() === '2563.3,3625,2563.3' && b.um.join() === '2.563,3.625,2.563' && b.high > 50;
+p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'slab' }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); const b1 = await bar(p);
+check('the page says that the size of strip 1 was replaced, and by what', /^The file of strip 1 of this slab \(LEC\) states a voxel size of 1 x 1 x 1 µm\. All other strips state 2\.563 x 3\.625 x 2\.563 µm, so the page uses that for it too\.$/.test(t.trim()), t);
+await p.waitForTimeout(6000); await p.screenshot({ path: path.join(SHOTS, 'strip1_size.png') }); await p.click('#even'); await p.waitForTimeout(3000); const b2 = await bar(p);
+check('the slab has that size, with even illumination on and off', right(b1) && right(b2) && b1.even !== b2.even, JSON.stringify([b1, b2])); await p.context().close();
+const S110 = assets.filter((q) => q.sub === 'MITU01' && q.sample === '110' && q.stain === 'LEC').sort((x, y) => x.chunk - y.chunk);
+p = await open(link({ sub: 'MITU01', stain: 'LEC', sample: '110', mode: 'strip', strip: S110[0].zarr }), () => undefined); await viewer(p); t = await missnote(p, 'voxel size'); check('that strip alone: the page says that its scale bar is wrong', /Sizes and the scale bar are wrong here/.test(t), t); await p.context().close();
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

@@ -14,11 +14,13 @@ export function installProject(opts: {
   $: (id: string) => unknown;
   hook: () => ProjectUiHook | null;
   uiState: () => Record<string, unknown>;
-  restore: (saved: { ui: Record<string, unknown>; ng: unknown }) => Promise<void>;
+  restore: (saved: { ui: Record<string, unknown>; ng: unknown }, source?: string) => Promise<void>;
   banner: { log: (msg: string, level?: string) => void };
   assets: { zarr: string }[];
+  /** code for the Python editor from the file: waits in the review panel (shell.js, issue #67) */
+  offerEditorCode: (code: string, source: string) => void;
   /** the modes UI (window.__modes), or null without it */
   modes?: () => { readonly mode: string; setMode: (m: string) => void } | null;
 }): void;
 /** the mode a loaded project opens in */
-export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined, codePlaced: boolean): string;
+export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined): string;

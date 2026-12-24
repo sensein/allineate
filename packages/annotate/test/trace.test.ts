@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  rescaleLabels,
   TraceStore,
   changedVoxels,
   constantAxis,
@@ -137,6 +138,17 @@ describe('panel geometry', () => {
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
+  it('keeps the edits of a loaded file through undo and redo', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('mine'));
+    s.undo();
+    s.addBase(edit('file'), edit('file'));
+    expect(s.undo()).toBe(false);
+    expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
+    expect(s.redo()).toBe(true);
+    expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
   it('places a plane mask on each orientation', () => {
     const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns
     const z = strokeEdit(1, 't', 'add', 5, 'z', 4, 10, 20, 2, 3, m, []);
@@ -270,5 +282,42 @@ describe('layer placement and link outlines', () => {
     expect(outlineSkipReason({ task: 'regions', cls: '5', mode: 'add' }, T)).toMatch(/class/);
     expect(outlineSkipReason({ task: 'regions', cls: 5, mode: 'paint' }, T)).toMatch(/mode/);
     expect(outlineSkipReason({ task: 'regions', cls: 255, mode: 'add', loaded: 1 }, T)).toMatch(/loaded/);
+  });
+});
+
+describe('a panel that shows two axes', () => {
+  it('looks along the third', () => {
+    expect(planeAxis([0, 0, 1], [0, 1, -1], ['x', 'y', 'z'])).toBe('z');
+    expect(planeAxis([0, 0, 1], [1], ['z', 'y', 'x', 'c^'])).toBeNull(); // x or z
+    expect(planeAxis([0, 0, 1], [2, 1, -1], ['z', 'y', 'x', 'c^'])).toBe('z');
+    expect(planeAxis([0, 1, 0], [0, 1, -1], ['x', 'y', 'z'])).toBe('y');
+  });
+});
+
+describe('another pixel size for the same image (#269)', () => {
+  const doc = (f: number) => ({
+    schema: 'hwseg.labels',
+    volume: { shape: [2, 10, 10], voxel_size_um: [1, 2 * f, 2 * f], origin_um: [0.5, f, f] },
+    annotations: [
+      {
+        geometry: {
+          plane: { axis: 'z', position_um: 1.5 },
+          vertices_um: [
+            [3 * f, 4 * f],
+            [7 * f, 4 * f],
+          ],
+        },
+      },
+      { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },
+      { geometry: { position_um: [0.5, f, 2 * f], radius_um: 4 * f } },
+      { geometry: { min_um: [0, 0, 0], max_um: [1, 6 * f, 8 * f] } },
+    ],
+  });
+  it('moves no shape: each place is still that of the same pixel', () => {
+    const px = { ...doc(1), version: { number: 1, content_hash: 'x' }, history: [] };
+    Object.assign(px.volume, { pixel_axes: ['z', 'y', 'x'] });
+    const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
+    expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
+    expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
   });
 });
