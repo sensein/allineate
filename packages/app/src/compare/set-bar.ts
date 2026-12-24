@@ -11,12 +11,14 @@ import {
   SET_NAMES,
   stainRole,
   stainsIn,
+  viewText,
   type Has,
   type SetId,
   type SetLayout,
   type ViewSet,
 } from './view-set.js';
 
+export { mriFor } from './slab-mri.js';
 export { fitTo, readViewSet } from './view-set.js';
 
 export interface SetBarOptions {
@@ -36,6 +38,7 @@ const TIPS: Record<SetId | '', string> = {
   '': 'One view, with the channels as they are set',
   flip: 'One view: step through the stains with F',
   stains: 'Each stain in a view, and all of them combined',
+  mri: 'The MRI of the same brain, cut in the plane of the slab, beside the stains',
 };
 /** below this width the sets stand behind one button */
 const ROOM = 760;
@@ -55,6 +58,11 @@ export function installSetBar(o: SetBarOptions) {
   };
   const button = (label: string, id: string, title: string, onclick: (e: Event) => void) =>
     h('button', { type: 'button', id, title, onclick }, label);
+  const lacks = (b: HTMLElement) => {
+    b.className = 'vs-no';
+    b.setAttribute('aria-disabled', 'true');
+    return b;
+  };
   function layoutRows(): MenuRow[] {
     const v = api();
     if (!v) return [];
@@ -72,7 +80,8 @@ export function installSetBar(o: SetBarOptions) {
   }
   const addRows = (has: Has): MenuRow[] => [
     ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
-    { text: 'All stains combined', onclick: () => api()?.add([ALL]) },
+    ...(has.stains.length > 1 ? [{ text: 'All stains combined', onclick: () => api()?.add([ALL]) }] : []),
+    ...(has.others ?? []).map((k) => ({ text: viewText([k]), onclick: () => api()?.add([k]) })),
   ];
   const headed = (head: string, rows: MenuRow[]): MenuRow[] => rows.map((r, i) => (i ? r : { ...r, head }));
   /** the images one can step through where one view shows them, and those that are on screen; null: several views, or one stain only */
@@ -95,12 +104,24 @@ export function installSetBar(o: SetBarOptions) {
     const i = api()?.info();
     const set = i?.set ?? null;
     const now = set?.set ?? '';
-    o.bar.hidden = !offered.length && !text;
+    // the button stays where the slab has no MRI, and says why
+    const no = offered.some((s) => s.set === 'mri') ? '' : has?.missing?.mri;
+    o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
-    const key = JSON.stringify([offered.map((s) => s.set), now, !!set?.changed, set?.views.length, text, wide, has?.stains]);
+    const key = JSON.stringify([
+      offered.map((s) => s.set),
+      now,
+      !!set?.changed,
+      set?.views.length,
+      text,
+      wide,
+      has?.stains,
+      has?.others,
+      has?.missing?.mri,
+    ]);
     if (key === drawn) return;
     drawn = key;
-    const ids: (SetId | '')[] = offered.length ? ['', ...offered.map((s) => s.set)] : [];
+    const ids: (SetId | '')[] = offered.length || no ? ['', ...offered.map((s) => s.set)] : [];
     const name = (id: SetId | '') => (id ? SET_NAMES[id] : CHANNELS);
     const sets = wide
       ? h(
@@ -111,10 +132,12 @@ export function installSetBar(o: SetBarOptions) {
             b.setAttribute('aria-pressed', String(id === now));
             return b;
           }),
+          ...(no ? [lacks(button(SET_NAMES.mri, 'set-no-mri', no, () => say(no)))] : []),
         )
       : button(`Views: ${name(now)}${set?.changed ? ' *' : ''} ▾`, 'set-menu', '', (e) =>
           openMenu(e.currentTarget as HTMLElement, 'Views', [
             ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+            ...(no ? [{ text: SET_NAMES.mri, note: 'not for this slab: why', onclick: () => say(no) }] : []),
             ...(set && has && set.views.length < MAX_VIEWS ? headed('Add a view', addRows(has)) : []),
             ...(set && set.views.length > 1 ? headed('Layout', layoutRows()) : []),
             ...(set?.changed ? headed('Changed', [{ text: `Back to ${name(now)}`, onclick: () => choose(now) }]) : []),

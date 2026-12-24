@@ -195,8 +195,8 @@ function fit(h2, b, a, lookMirrored) {
   let mirrored2 = !flat && det3(m) < 0;
   if (lookMirrored && h2.kind !== "affine" && n > 3 && sp.values[2] >= FLAT * sp.values[0]) {
     const { mirror, ...rest } = h2;
-    const other = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
-    mirrored2 = typeof other !== "string" && other.rms < rms / 2;
+    const other2 = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
+    mirrored2 = typeof other2 !== "string" && other2.rms < rms / 2;
   }
   const stretch = [0, 1, 2].map((j) => Math.hypot(...m.map((r) => r[j])));
   return { matrix, off, um: um2, rms, spare: n - min, stretch, mirrored: mirrored2 };
@@ -466,8 +466,8 @@ function fitPoints(im, from, to, o) {
 }
 function fitEitherWay(im, from, to, o) {
   const as = fitPoints(im, from, to, o);
-  const other = Math.min(from.length, to.length) > 2 ? fitPoints(im, from, to, { ...o, mirror: !o.mirror }) : null;
-  return as && other && other.rms < as.rms / 2 ? other : as;
+  const other2 = Math.min(from.length, to.length) > 2 ? fitPoints(im, from, to, { ...o, mirror: !o.mirror }) : null;
+  return as && other2 && other2.rms < as.rms / 2 ? other2 : as;
 }
 var laidTogether = (al, a, b) => a === b || !!al[a] && al[a].set === al[b]?.set;
 function lay(images, al, z, ref, pose, how = "hand") {
@@ -799,9 +799,9 @@ function roughFit(a, b) {
       }
     return best;
   };
-  const [as, other] = [search(false), search(true)];
-  const mirror = other.o > as.o + MIRROR_GAIN;
-  const f = mirror ? other : as;
+  const [as, other2] = [search(false), search(true)];
+  const mirror = other2.o > as.o + MIRROR_GAIN;
+  const f = mirror ? other2 : as;
   if (f.o < ROUGH_MIN) return null;
   const [cos, sin] = [Math.cos(f.turn * Math.PI / 180), Math.sin(f.turn * Math.PI / 180)];
   const [mx, my] = [(a.w / 2 - p.x) * a.um * (mirror ? -1 : 1), (a.h / 2 - p.y) * a.um];
@@ -842,6 +842,12 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-head button { cursor:pointer; } @media (pointer:coarse) { .hwv-head :is(select, button) { min-width:44px; min-height:44px; } }
 .hwv-head :is(select, button):focus-visible { outline:2px solid #4da3ff; }
 .hwv-head .warn { color:#ffc56b; }
+.hwv-what { position:absolute; left:8px; top:6px; max-width:calc(100% - 16px); box-sizing:border-box; padding:2px 8px; border-radius:5px; }
+.hwv-what { color:#eee; background:rgba(20,21,26,.8); font:12px/1.45 system-ui, sans-serif; }
+.hwv-what.ask { inset:0; margin:auto; width:fit-content; height:fit-content; max-width:min(80%, 34em); padding:14px 16px; pointer-events:auto; }
+.hwv-what.ask { font-size:14px; border:1px solid #e0a040; color:#ffd9a0; background:#1b1c22; }
+.hwv-what button { display:block; margin:10px 0 0; padding:5px 12px; font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; }
+.hwv-what button { border-radius:6px; cursor:pointer; }
 .hwv-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
 .hwv-scale i { display:block; height:4px; background:#fff; }
 .hwv-none { position:absolute; inset:0; margin:auto; width:fit-content; height:fit-content; max-width:80%; }
@@ -2107,14 +2113,16 @@ var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
 var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
+var otherIn = (show, has) => has.others?.find((k) => show.includes(k)) ?? null;
+var nameOf = (r) => stainIn(r) ?? (r === "mri" ? "MRI" : r);
 var sameImages = (a, b) => a.join() === b.join();
 function viewText(show) {
-  return show.map((r) => r === ALL ? "All stains combined" : stainIn(r) ?? r).join(" + ");
+  return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
 }
 function nextImage(has, show, by) {
-  const n = has.stains.length;
-  const i = show.length === 1 ? has.stains.findIndex((s) => stainRole(s) === show[0]) : -1;
-  return n ? [stainRole(has.stains[i < 0 ? 0 : (i + by + n) % n])] : [...show];
+  const all = [...has.stains.map(stainRole), ...has.others ?? []];
+  const i = show.length === 1 ? all.indexOf(show[0]) : -1;
+  return all.length ? [all[i < 0 ? 0 : (i + by + all.length) % all.length]] : [...show];
 }
 function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
   const of = (columns, rows) => ({ columns, rows, width: Math.min(width / columns, (height / rows - head) * shape) });
@@ -2131,14 +2139,18 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 // packages/app/src/compare/set-views.ts
 var WAIT = 3e4;
 var SAY = 250;
+var LONG = 15e3;
 var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
 var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
+var other = (role) => `view: ${role}, no stain`;
 function installSetViews(o) {
   const { core } = o;
   const viewer = core.viewer;
   let stains = [];
+  let beside = [];
+  const known = /* @__PURE__ */ new Set();
   let set = null;
   let told = () => {
   };
@@ -2150,7 +2162,12 @@ function installSetViews(o) {
   let size = { width: 1, height: 1 };
   let quick = false;
   let enlarged = null;
-  const has = () => ({ stains: stains.map((s) => s.stain) });
+  const has = () => ({ stains: stains.map((s) => s.stain), others: beside.map((b) => b.role) });
+  const besideIn = (show2) => beside.find((b) => b.role === otherIn(show2, has()));
+  const asks = (show2) => {
+    const b = besideIn(show2);
+    return b?.ask && !known.has(b.ask) ? b.ask : "";
+  };
   function tight() {
     if (!set || set.views.length < 2) return false;
     if (set.layout === "single") return true;
@@ -2170,6 +2187,8 @@ function installSetViews(o) {
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
   function namesOf(show2) {
+    const b = besideIn(show2);
+    if (b) return asks(show2) ? [] : [other(b.role)];
     const of = stainsIn(show2, has());
     return of.length === 1 ? [alone(of[0])] : of.map(inColor);
   }
@@ -2204,11 +2223,12 @@ function installSetViews(o) {
         ...hidden(inColor(s.stain))
       });
     }
+    for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
     return out;
   }
   function groups(all) {
     const names = all.map((l) => l.name);
-    const mine = new Set(stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]));
+    const mine = /* @__PURE__ */ new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
     const own = names.filter((n) => !mine.has(n));
     const images = new Set(all.filter((l) => l.type === "image").map((l) => l.name));
     const used = /* @__PURE__ */ new Set();
@@ -2321,9 +2341,10 @@ function installSetViews(o) {
     if (viewer.showScaleBar) viewer.showScaleBar.value = on ? false : was?.scale ?? true;
     if (viewer.showAxisLines) viewer.showAxisLines.value = on ? false : was?.lines ?? true;
   }
-  function start(of, next, um2) {
+  function start(of, next, um2, others = []) {
     const first = !set;
     stains = [...of];
+    beside = [...others];
     ranges = /* @__PURE__ */ new Map();
     size = um2;
     panels = [];
@@ -2361,9 +2382,9 @@ function installSetViews(o) {
     core.refreshViews();
     chrome(false);
     const before = new Set(old);
-    const late = performance.now() + 1e3;
+    const late2 = performance.now() + 1e3;
     const again = () => {
-      if (set || !fits || performance.now() > late) return;
+      if (set || !fits || performance.now() > late2) return;
       const p = slicePanels(viewer)[0];
       if (p && !before.has(p) && p.element.clientWidth) fit2();
       else requestAnimationFrame(again);
@@ -2405,7 +2426,7 @@ function installSetViews(o) {
   }
   async function show(i, next) {
     const v = set?.views[i];
-    if (!set || !v || sameImages(v.show, next) || !stainsIn(next, has()).length || o.drawing()) return;
+    if (!set || !v || sameImages(v.show, next) || !(stainsIn(next, has()).length || besideIn(next)) || o.drawing()) return;
     const before = v.show;
     v.show = [...next];
     if (set.set !== "flip" || next.length > 1 || next[0] === ALL) set.changed = true;
@@ -2431,6 +2452,7 @@ function installSetViews(o) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i].show));
+    if (!names.size) return true;
     const { managedLayers } = core.viewer.layerManager;
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
     return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
@@ -2494,6 +2516,7 @@ function installSetViews(o) {
   }
   const el2 = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
   let over = [];
+  let noDraw = 0;
   let mouse = null;
   let frame = 0;
   const draw = () => {
@@ -2505,11 +2528,13 @@ function installSetViews(o) {
   const drop = (h2) => (h2.box.remove(), h2.head.remove());
   const many = () => seen().length > 1;
   function makeOver(i) {
-    const [box, head, scale, say, cross2] = ["hwv", "hwv-head", "hwv-scale", "hwv-none", "hwv-cross"].map((c) => el2("div", c));
-    box.append(cross2, scale, say);
+    const [box, head, scale, say, cross2, what] = ["hwv", "hwv-head", "hwv-scale", "hwv-none", "hwv-cross", "hwv-what"].map(
+      (c) => el2("div", c)
+    );
+    box.append(cross2, what, scale, say);
     head.addEventListener("mousedown", () => many() && setActive(seen()[i]));
     document.body.append(box, head);
-    return { box, head, scale, say, cross: cross2, key: "" };
+    return { box, head, scale, say, cross: cross2, what, key: "" };
   }
   const button = (text, label, onclick) => {
     const b = Object.assign(document.createElement("button"), { type: "button", textContent: text, title: label, onclick });
@@ -2531,6 +2556,7 @@ function installSetViews(o) {
   const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color ?? "#ffffff";
   function menu(at, i) {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
+    const pic = besideIn(set?.views[i]?.show ?? []);
     const roles = (l) => has().stains.filter((s) => l.includes(s)).map(stainRole);
     const rows = has().stains.map((s) => ({
       text: s,
@@ -2549,8 +2575,9 @@ function installSetViews(o) {
     }));
     if (has().stains.length > 1)
       rows.push({ text: "All stains combined", on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    if (match) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
-    openMenu(at, "This view shows", rows, "A name shows only that image. Boxes combine stains in color.");
+    for (const b of beside) rows.push({ text: viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    if (match && !pic) rows.push({ text: "Match brightness to this place", onclick: () => (closeMenu(), match?.(now())) });
+    openMenu(at, "This view shows", rows, pic?.trust ?? "A name shows only that image. Boxes combine stains in color.");
   }
   function header(i, h2) {
     const v = set.views[i];
@@ -2609,13 +2636,48 @@ function installSetViews(o) {
         bar.style.width = `${b.px.toFixed(1)}px`;
         h2.scale.replaceChildren(b.text, bar);
       }
+      words(h2, set.views[i].show);
       const wait = going?.slow && going.view === i || empty(set.views[i].show);
-      h2.say.style.display = wait ? "" : "none";
-      h2.say.textContent = wait ? `Loading ${viewText(set.views[i].show)}…` : "";
+      const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
+      const lost = failed(set.views[i].show);
+      const slow = late(set.views[i].show);
+      const name = viewText(set.views[i].show);
+      h2.say.style.display = wait || here || lost || slow ? "" : "none";
+      h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `The ${name} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  function words(h2, show_) {
+    const b = besideIn(show_);
+    const ask = asks(show_);
+    const text = ask || b?.text || "";
+    if (h2.what.dataset.text === text) return;
+    h2.what.dataset.text = text;
+    h2.what.className = ask ? "hwv-what ask" : "hwv-what";
+    h2.what.style.display = text ? "" : "none";
+    const go = () => {
+      known.add(ask);
+      changed();
+    };
+    h2.what.replaceChildren(text, ...ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []);
+  }
+  function failed(show_) {
+    const b = besideIn(show_);
+    if (!b) return "";
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : "";
+  }
+  const askedAt = /* @__PURE__ */ new Map();
+  function late(show_) {
+    const b = besideIn(show_);
+    if (!b || asks(show_)) return null;
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    if (drawn) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
   function empty(show_) {
     const names = new Set(namesOf(show_));
@@ -2652,8 +2714,15 @@ function installSetViews(o) {
   addEventListener(
     "mousedown",
     (e) => {
-      const k = set && many() ? viewAt(e.target) : -1;
-      if (k >= 0) setActive(seen()[k]);
+      const k = set ? viewAt(e.target) : -1;
+      if (k < 0) return;
+      if (many()) setActive(seen()[k]);
+      if (e.button || !o.tool?.() || !besideIn(set.views[seen()[k]].show)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      noDraw = performance.now() + 2500;
+      draw();
+      setTimeout(draw, 2600);
     },
     true
   );
@@ -2736,6 +2805,16 @@ function installSetViews(o) {
     },
     onChange(cb) {
       told = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began */
+    offer(others) {
+      if (set && !beside.length) beside = [...others];
+      told();
+    },
+    /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
+    noStain(target) {
+      const k = set ? viewAt(target) : -1;
+      return k >= 0 && !!besideIn(set.views[seen()[k]].show);
     },
     start,
     stop,
@@ -3077,25 +3156,25 @@ function installAlign3d(o) {
   }
   function cut(side, to) {
     if (!w || w.cuts[w.joined ? "other" : side] === to) return;
-    const [own, other] = [lookOf("own"), lookOf("other")];
+    const [own, other2] = [lookOf("own"), lookOf("other")];
     w.cuts[w.joined ? "other" : side] = to;
-    layout({ ...own && !w.joined ? { own } : {}, ...other ? { other } : {} });
+    layout({ ...own && !w.joined ? { own } : {}, ...other2 ? { other: other2 } : {} });
     told();
   }
   function join(on) {
     if (!w || w.joined === on) return "";
     const f = fitNow();
     if (on && typeof f === "string") return f;
-    const [own, other] = [lookOf("own"), lookOf("other")];
+    const [own, other2] = [lookOf("own"), lookOf("other")];
     const place = own && toImage("own", own.at);
     w.joined = on;
     shownBy = on ? f.matrix : plainOn(beside(), w.info);
     core.refreshViews();
-    const back = !on && other && typeof f !== "string" ? inverse(f.matrix) : null;
-    const at = back ? applied(back, other.at) : place;
+    const back = !on && other2 && typeof f !== "string" ? inverse(f.matrix) : null;
+    const at = back ? applied(back, other2.at) : place;
     layout({
-      ...other ? { other } : {},
-      ...!on && at ? { own: { at: toView("own", at), ...other ? { zoom: other.zoom } : {} } } : {}
+      ...other2 ? { other: other2 } : {},
+      ...!on && at ? { own: { at: toView("own", at), ...other2 ? { zoom: other2.zoom } : {} } } : {}
     });
     return "";
   }

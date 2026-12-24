@@ -79,7 +79,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
@@ -422,9 +422,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // chosen: the shape that the list marks: selected here, picked in the list, or drawn last (fresh). A picked one is also outlined on the
   // image, with any tool; sel is the one that Edit changes.
   let chosen = null, fresh = false;
-  const panelOf = (s) => [...core.viewer.display.panels].filter((q) => q.sliceView && q.element).map((q) => slicePanelAt(q.element)).find((q) => q && showsPlane(q, s)) || null;
+  const panelOf = (s) => [...core.viewer.display.panels].filter((q) => q.sliceView && q.element).map((q) => slicePanelAt(q.element)).find((q) => takes(q) && showsPlane(q, s)) || null;
   let sel = null, drag = null, editOv = null, editRaf = 0, editing = Promise.resolve();
   const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
+  /** a shape is changed only where a stain is drawn: a picture beside the stains (the MRI) can lie a little off (#306) */
+  const takes = (panel) => !!panel && !noStain(panel.element);
   function showsPlane(panel, s) {
     if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
     return inSlab(panel.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
@@ -480,7 +482,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function drawSelection() {
     editRaf = 0; if (!chosen || fresh) return;
     const e = store.shapeEdit(chosen), s = e && e.shape, vs = drag ? drag.draft : s && s.vertices, edits = !!sel && opt.on && opt.tool === 'edit';
-    const old = sel && sel.panel, panel = s && !hidden.has(s.id) && !drawing ? (old && old.element.isConnected && showsPlane(old, s) ? old : panelOf(s)) : null, visible = !!panel;
+    const old = sel && sel.panel, panel = s && !hidden.has(s.id) && !drawing ? (old && old.element.isConnected && takes(old) && showsPlane(old, s) ? old : panelOf(s)) : null, visible = !!panel;
     if (sel && panel) sel.panel = panel;
     const NS = 'http://www.w3.org/2000/svg';
     if (!editOv) {
@@ -504,7 +506,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // the image, also one that begins in a shape; without a move it was a click, which selects the shape there, or nothing.
   let press = null;
   /** what of the selected shape is at a point of a panel */
-  const handleAt = (panel, p) => { const e = sel && grid && store.shapeEdit(sel.id), s = e && !hidden.has(sel.id) && e.shape; return s && showsPlane(panel, s) ? hitShape(panel, s, p) : null; };
+  const handleAt = (panel, p) => { const e = sel && grid && store.shapeEdit(sel.id), s = e && !hidden.has(sel.id) && e.shape; return s && takes(panel) && showsPlane(panel, s) ? hitShape(panel, s, p) : null; };
   function clickAt(panel, p) {
     const hit = pickShape(panel, p); if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
     const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
@@ -546,7 +548,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }, true);
   window.addEventListener('dblclick', (ev) => {
     if (!sel || !opt.on || opt.tool !== 'edit') return;
-    const panel = slicePanelAt(ev.target), e = store.shapeEdit(sel.id); if (!panel || !e || !showsPlane(panel, e.shape)) return;
+    const panel = slicePanelAt(ev.target), e = store.shapeEdit(sel.id); if (!panel || !e || !takes(panel) || !showsPlane(panel, e.shape)) return;
     const h = hitShape(panel, e.shape, [ev.clientX, ev.clientY]); if (!h || h.part !== 'vertex') return;
     stop(ev); editShape(sel.id, { op: 'delete', i: h.i }).catch((err) => note('trace: ' + (err.message || err)));
   }, true);
@@ -819,7 +821,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     thickness,
     clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
-    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
+    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
