@@ -369,6 +369,39 @@ describe('answers', () => {
     expect(mergeAnswers(said('fr', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
     expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier).toBeUndefined();
   });
+  it('two windows that type at the same moment leave no half comments', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing: boolean) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    let [a, b] = [newAnswers('t0'), newAnswers('t0')];
+    const texts = ['from this window', 'second window'];
+    let t = 1000;
+    for (let n = 1; n <= texts[0]!.length; n++) {
+      a = mergeAnswers(type(a, texts[0]!.slice(0, n), `t${t++}`, 'a', true), b);
+      b = mergeAnswers(type(b, texts[1]!.slice(0, n), `t${t++}`, 'b', true), a);
+    }
+    expect([a.by.granule!.earlier, b.by.granule!.earlier]).toEqual([undefined, undefined]);
+    a = type(a, texts[0]!, `t${t++}`, 'a', false);
+    b = type(mergeAnswers(b, a), texts[1]!, `t${t++}`, 'b', false);
+    for (const m of [mergeAnswers(a, b), mergeAnswers(b, a), mergeAnswers(mergeAnswers(a, b), a)]) {
+      expect([m.by.granule!.comment, m.by.granule!.comment_open]).toEqual([texts[1], undefined]);
+      expect(m.by.granule!.earlier!.map((q) => q.comment)).toEqual([texts[0]]);
+    }
+    // the same window goes on after a pause: its text up to the pause is not one of its own
+    const more = mergeAnswers(b, type(mergeAnswers(a, b), 'from this window, and more', `t${t}`, 'a', false));
+    expect([more.by.granule!.comment, more.by.granule!.earlier!.map((q) => q.comment)]).toEqual(['from this window, and more', [texts[1]]]);
+  });
+  it('comments never push a judgment out of `earlier`, however many there are', () => {
+    let m = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t0001'));
+    m = answer(m, s0, { outline: 'off' }, at('t0002'));
+    for (let i = 0; i < 120; i++) {
+      const one = answer(newAnswers('t0'), s0, { comment: `comment ${i}` }, { ...at(`t1${String(i).padStart(3, '0')}`), window: `w${i}` });
+      m = mergeAnswers(m, one);
+    }
+    const kept = m.by.granule!.earlier!;
+    expect(kept.filter((q) => q.name).map((q) => q.outline)).toEqual(['right']);
+    expect(kept.filter((q) => !q.name).length).toBe(50);
+    expect(kept.at(-1)!.comment).toBe('comment 118');
+  });
   it('answers of two people say who gave which', async () => {
     const sha = await sha256Of(EXAMPLE);
     const day = (n: number) => `2026-01-0${n}T00:00:00.000Z`;

@@ -90,7 +90,7 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 - **`correct_label`** is a term from a list, with the version of the list, or free text. It can stand with `wrong` and `not there`.
 - **`view`** and **`at`** belong to the last answer about name or outline. A comment or a name typed later does not change them. `loaded`
   is false when the picture was still getting sharper. `picture_voxel` says how sharp it was: the voxel size, in the unit of the image, of
-  the finest level that was there all over the view (null: none yet). `outlines` is false when they were hidden.
+  the finest level that was there all around the structure, or all over the view when the structure was not in it (null: none yet). `outlines` is false when they were hidden.
 - **`images`** says what each image consisted of on the screen, and **`app`** which version of the page it was.
 - **`judged`** is the last change of the judgment (name, outline, right name), **`commented`** of the comment, and `changed` the later of
   the two. Two copies of the answers, from two windows or a file, are joined with them: the later judgment and the later comment, each for
@@ -100,7 +100,8 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
   lost, because another window wrote a later one, stands there as an entry with a comment and no judgment. An answer given after the
   person had opened the maker's notes has `after_notes`. `notes_seen` says when they were opened.
 - **`from`** and **`comment_from`** name another person: their file was added to the answers of `reviewer`, and this judgment or this
-  comment is theirs. **`comment_in`** says which window of the page wrote the comment. Answers of one person never go under the name of
+  comment is theirs. **`comment_in`** says which window of the page wrote the comment. **`comment_open`** marks one that was still being typed;
+  such a half comment does not go into `earlier`. Of both kinds, judgments and comments, `earlier` holds the last 50. Answers of one person never go under the name of
   another without a question: the page asks when a name is changed and when the file of somebody else is loaded, and it keeps the answers
   of each person apart.
 - **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good

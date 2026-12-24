@@ -4,6 +4,7 @@
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
 import { byId, download, h } from '../modes/dom.js';
+import { blocksAround, type Box3, type SliceViewLike } from './around.js';
 import { boxOf, createOverlay, onPlane, thickness, type DrawnShape, type Overlay, type OverlayViewer } from './overlay.js';
 import {
   AXES,
@@ -675,9 +676,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         { className: 'hw-keys' },
         ...(window.matchMedia('(pointer: coarse)').matches
           ? ([
-              ['Two fingers', 'move and zoom the image'],
-              ['One finger', 'up and down: go through the planes'],
-              ['Buttons', 'under the image: stains, outlines, zoom'],
+              ['One finger', 'moves the image'],
+              ['Two fingers', 'zoom, down to single cells'],
+              ['Under the image', 'the planes, stains, outlines and zoom'],
             ] as const)
           : ([
               ['Drag', 'move the image'],
@@ -1053,44 +1054,75 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     spatialScales: Map<number, number>;
     value: ArrayLike<number>;
   }
-  const levelCounts = (): LevelCounts[] => {
+  interface DrawnLayer {
+    renderScaleHistogram?: LevelCounts;
+  }
+  const drawnLayers = (): { layer: DrawnLayer; counts: LevelCounts }[] => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = (o.core()?.viewer.layerManager?.managedLayers ?? []) as unknown as {
       name: string;
       visible: boolean;
-      layer?: { renderLayers?: { renderScaleHistogram?: LevelCounts }[] } | null;
+      layer?: { renderLayers?: DrawnLayer[] } | null;
     }[];
     return all
       .filter((m) => m.visible && on.has(m.name))
-      .flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+      .flatMap((m) => m.layer?.renderLayers ?? [])
+      .flatMap((layer) => (layer.renderScaleHistogram ? [{ layer, counts: layer.renderScaleHistogram }] : []));
   };
   const framesDrawn = (): Map<LevelCounts, number> => {
     try {
-      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
+      return new Map(drawnLayers().map(({ counts: q }) => [q, q.frameNumber]));
     } catch {
       return new Map();
     }
   };
+  /** the chosen structure on its outlined plane, with some room around it, along the axes on display */
+  function aroundIt(): Box3 | null {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c) return null;
+    const m = madeShape(s);
+    const b = boxOf(outlinesWith(s, m));
+    const names = c.dimensionNames();
+    const min = [-Infinity, -Infinity, -Infinity];
+    const max = [Infinity, Infinity, Infinity];
+    const shown = c.viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? [];
+    for (let i = 0; i < 3; i++) {
+      const k = IN_PLANE[m.axis].indexOf(names[shown[i] ?? -1] as Axis);
+      if (k !== 0 && k !== 1) continue;
+      const room = (b.max[k] - b.min[k]) * 0.15;
+      [min[i], max[i]] = [b.min[k] - room, b.max[k] + room];
+    }
+    return { min, max };
+  }
   /**
-   * How sharp the picture is: the voxel size (in the viewer's unit) of the finest level that is there all over the view, null when none is.
+   * How sharp the picture is: the voxel size (in the viewer's unit) of the finest level that is there all around the structure, or all over
+   * the view when the structure is not in it; null when none is.
    * With `before`, only what was drawn after that counts: the frame before belongs to another view.
    */
   function pictureNow(before?: Map<LevelCounts, number>): { voxel: number | null; good(need: number): boolean } {
     const layers: { have: number; asked: number }[] = [];
     try {
-      for (const q of levelCounts()) {
+      const box = aroundIt();
+      const views = [...(o.core()?.viewer.display.panels ?? [])].flatMap((p) =>
+        p.sliceView ? [p.sliceView as unknown as SliceViewLike] : [],
+      );
+      for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue; // a layer that draws nothing in a cross-section
         let [have, asked] = [Infinity, Infinity];
-        if (before?.get(q) !== q.frameNumber)
+        if (before?.get(q) !== q.frameNumber) {
+          const near = box ? blocksAround(views, layer, box) : null;
+          for (const [voxel, n] of near ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
             for (let k = 0; k < q.numBins; k++) {
               here += q.value[row * q.numBins * 2 + k]!;
               missing += q.value[row * q.numBins * 2 + q.numBins + k]!;
             }
-            if (here && !missing) have = Math.min(have, voxel);
+            if (!near?.size && here && !missing) have = Math.min(have, voxel);
             asked = Math.min(asked, voxel);
           }
+        }
         layers.push({ have, asked });
       }
     } catch {
@@ -1346,6 +1378,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => (Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best));
   };
+  /** all outlines of a structure on the plane of this one */
+  const outlinesWith = (s: Structure, m: DrawnShape) =>
+    shapesOf(s).flatMap((q) => (q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
   async function lookAt(what: 'structure' | 'place' | 'all') {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -1368,7 +1403,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const place = { center: [p.center[0] / u, p.center[1] / v] as Pair, field: [p.field[0] / u, p.field[1] / v] as Pair };
     if (what === 'place' && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
     // several outlines of one structure can lie on this plane: all of them
-    const box = boxOf(shapesOf(s).flatMap((q) => (q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : [])));
+    const box = boxOf(outlinesWith(s, m));
     const size: Pair = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid: Pair = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     // room around it, so that the border can be judged; a small thing keeps a part of its surroundings
@@ -1503,11 +1538,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       clock += Math.min(t - clockAt, 2000);
     clockAt = t;
   };
-  function put(patch: AnswerPatch) {
+  function put(patch: AnswerPatch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab });
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -1562,18 +1597,27 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (to) void choose(to);
   }
   let guest = false;
+  // A comment is kept with each letter, so that a reload loses nothing. It is finished when the person leaves the field or pauses: only a
+  // finished one is kept among the earlier ones when another window writes over it.
+  const PAUSE = 2000;
   let commentFor: string | null = null;
+  let pausing = 0;
   comment.oninput = () => {
     commentFor = chosen;
-    flushComment(); // each letter: a reload loses nothing
+    takeComment(true);
+    clearTimeout(pausing);
+    pausing = window.setTimeout(flushComment, PAUSE);
   };
-  function flushComment() {
+  const flushComment = () => takeComment(false);
+  function takeComment(typing: boolean) {
     if (commentFor === null || commentFor !== chosen || !answers) return;
-    commentFor = null;
-    const text = comment.value.trim();
-    if (text !== (answers.by[chosen]?.comment ?? '')) {
-      put({ comment: text });
+    if (!typing) {
+      clearTimeout(pausing);
+      commentFor = null;
     }
+    const text = comment.value.trim();
+    const was = answers.by[chosen];
+    if (text !== (was?.comment ?? '') || (!typing && was?.comment_open)) put({ comment: text }, typing);
   }
   /** what is typed and not taken over yet: the comment, and a name that was not picked in the list */
   function flush() {
