@@ -20,7 +20,9 @@ async function slabOf(ids: string[]): Promise<Slab> {
     const a = assets.find((q) => q.zarr === id)!;
     const [, z, y, x, h] = places.get(key(a))!.get(a.chunk)! as [number, number, number, number, number];
     const m = new Zarr(id);
-    m.levels = [{ path: '0', shape: [2048, 2048, 40000], chunks: [128, 128, 128], sp: [2.563, h, 2.563], tr: [z, y, x] }];
+    m.levels = [
+      { path: '0', shape: [2048, 2048, 40000], chunks: [128, 128, 128], sp: h === 1 ? [1, 1, 1] : [2.563, h, 2.563], tr: [z, y, x] },
+    ];
     m.top = 0;
     m.init = async () => {};
     return m;
@@ -48,6 +50,30 @@ describe('strips on screen', () => {
         j.order.map((i) => j.strips[i]!.chunk).sort((a, b) => a - b),
         name,
       ).toEqual(want.sort((a, b) => a - b));
+    }
+  });
+  it('where the file of strip 1 says 1 um, the joined slab has the size of the others, and stains fit', async () => {
+    const [t110, t112] = ['20210910h16m27s07/110', '20210911h19m39s42/112'];
+    const two = ['20210709h05m43s00/154/NN', '20210704h12m16s34/160/NN'];
+    const six = [`${t110}/LEC`, `${t110}/YO`, `${t112}/NN`, `${t112}/YO`, ...two];
+    for (const name of six.map((k) => 'MITU01/' + k)) {
+      const s = await slabOf(images.get(name)!.map((a) => a.zarr));
+      expect(places.get(name)!.get(1)![4], name).toBe(1);
+      const j = joinOf(s, table, assets)!;
+      const v = s.joined(j);
+      expect(v.levels[0]!.sp, name).toEqual([2.563, 3.625, 2.563]);
+      for (const m of v.members) expect(m.levels[0]!.sp[1]).toBeCloseTo(3.625, 3);
+      // the middle of strip 1 is on screen 1024 rows below its top, and strip 2 follows about 1840 rows further down
+      const mid = [1, 2].map(
+        (c) =>
+          j.pageOf(
+            j.strips.findIndex((q) => q.chunk === c),
+            [1000, 1024, 20000],
+          )[1],
+      );
+      expect(Math.abs(mid[0]! - 1024), name).toBeLessThan(12);
+      expect(mid[1]! - mid[0]!, name).toBeGreaterThan(1750);
+      expect(mid[1]! - mid[0]!, name).toBeLessThan(1900);
     }
   });
   it('the archive states strips on top of others in many images: at the stated places they stay out', () => {
