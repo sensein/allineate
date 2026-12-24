@@ -2314,6 +2314,51 @@ function reviewCsv(s) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/app/src/structures/around.ts
+var DRAWN = 0;
+var WIDE = 1e9;
+function filled(l, view) {
+  if (l.finiteRank >= 3) return l;
+  const t = Array.from(l.transform);
+  for (let d = l.finiteRank; d < 3; d++) {
+    t[12 + d] = view[12 + d] - WIDE / 2;
+    t[5 * d] = WIDE;
+  }
+  return { size: l.size, transform: t, finiteRank: l.finiteRank };
+}
+function touches(l, at, box) {
+  for (let o = 0; o < 3; o++) {
+    let [lo, hi] = [l.transform[12 + o], l.transform[12 + o]];
+    for (let i = 0; i < 3; i++) {
+      const step2 = l.transform[4 * i + o] * l.size[i];
+      const [p, q] = [at[i] * step2, (at[i] + 1) * step2];
+      lo += Math.min(p, q);
+      hi += Math.max(p, q);
+    }
+    if (hi <= box.min[o] || lo >= box.max[o]) return false;
+  }
+  return true;
+}
+var middle = (v) => [v[0], v[1], v[2]].sort((a2, b) => a2 - b)[1];
+function blocksAround(views, layer, box) {
+  const out = /* @__PURE__ */ new Map();
+  for (const v of views)
+    for (const level of v.visibleLayers.get(layer)?.visibleSources ?? []) {
+      const l = filled(level.chunkLayout, v.projectionParameters.value.invViewMatrix);
+      v.forEachVisibleChunk(level, l, (key) => {
+        const at = level.chunkDisplayDimensionIndices.map((d) => d < 0 ? 0 : level.curPositionInChunks[d] ?? 0);
+        while (at.length < 3) at.push(0);
+        if (!touches(l, at, box)) return;
+        const size3 = middle(level.effectiveVoxelSize);
+        const n = out.get(size3) ?? { here: 0, missing: 0 };
+        if (level.source.chunks.get(key)?.state === DRAWN) n.here++;
+        else n.missing++;
+        out.set(size3, n);
+      });
+    }
+  return out;
+}
+
 // packages/annotate/src/trace.ts
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
@@ -2678,9 +2723,15 @@ var latest = (a2, b) => a2 > b ? a2 : b;
 var sameLabel = (a2, b) => a2?.text === b?.text && a2?.term === b?.term;
 var replaced = (was, next) => was.name !== null && was.name !== next.name || was.outline !== null && was.outline !== next.outline || was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label);
 var EARLIER = 50;
+var said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
+function lastOf(all) {
+  const drop = new Set([true, false].flatMap((kind) => all.filter((q) => said_(q) === kind).slice(0, -EARLIER)));
+  return all.filter((q) => !drop.has(q));
+}
 var withoutEarlier = (a2) => {
   const q = { ...a2 };
   delete q.earlier;
+  delete q.comment_open;
   return q;
 };
 function answer(a2, s, patch, at) {
@@ -2705,12 +2756,16 @@ function answer(a2, s, patch, at) {
     view: looked ? at.view : was?.view ?? null,
     ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
     ...!judges && was?.from ? { from: was.from } : {},
-    ...patch.comment === void 0 ? { ...was?.comment_from ? { comment_from: was.comment_from } : {}, ...was?.comment_in ? { comment_in: was.comment_in } : {} } : at.window ? { comment_in: at.window } : {}
+    ...patch.comment === void 0 ? {
+      ...was?.comment_from ? { comment_from: was.comment_from } : {},
+      ...was?.comment_in ? { comment_in: was.comment_in } : {},
+      ...was?.comment_open ? { comment_open: true } : {}
+    } : { ...at.window ? { comment_in: at.window } : {}, ...at.typing ? { comment_open: true } : {} }
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
   const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
-  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
+  if (earlier.length) next.earlier = lastOf(earlier);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
 var judgmentKey = (a2) => JSON.stringify(
@@ -2718,7 +2773,6 @@ var judgmentKey = (a2) => JSON.stringify(
 );
 function joinAnswer(a2, b) {
   const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
-  const said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
   const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
   const chain = /* @__PURE__ */ new Map();
@@ -2731,7 +2785,10 @@ function joinAnswer(a2, b) {
       chain.delete(k);
   const unsaid = said === a2 ? b : a2;
   chain.delete(JSON.stringify([said.comment]));
-  if (unsaid.comment && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
+  for (const [k, q] of chain)
+    if (!said_(q) && q.comment_in && [said, ...chain.values()].some((p) => p !== q && p.comment_in === q.comment_in && p.commented > q.commented))
+      chain.delete(k);
+  if (unsaid.comment && !unsaid.comment_open && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
     chain.set(JSON.stringify([unsaid.comment]), {
       structure: unsaid.structure,
       name: null,
@@ -2749,7 +2806,7 @@ function joinAnswer(a2, b) {
       ...unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}
     });
   const when = (q) => q.judged || q.commented;
-  const earlier = [...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0).slice(-EARLIER);
+  const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
     structure: won.structure,
     name: won.name,
@@ -2767,6 +2824,7 @@ function joinAnswer(a2, b) {
     ...won.from ? { from: won.from } : {},
     ...said.comment_from ? { comment_from: said.comment_from } : {},
     ...said.comment_in ? { comment_in: said.comment_in } : {},
+    ...said.comment_open ? { comment_open: true } : {},
     ...earlier.length ? { earlier } : {}
   };
 }
@@ -2869,14 +2927,15 @@ function readAnswers(text3, set, sha256) {
       ...v.after_notes === true ? { after_notes: true } : {},
       ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
       ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
-      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}
+      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {},
+      ...v.comment_open === true ? { comment_open: true } : {}
     };
   };
   const by2 = {};
   for (const v of Array.isArray(j.answers) ? j.answers : []) {
     const a2 = one(v);
     if (!a2) continue;
-    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 100).map(one);
+    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 2 * EARLIER).map(one);
     if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
     by2[a2.structure] = a2;
   }
@@ -3944,9 +4003,9 @@ function installStructures(o) {
         "dl",
         { className: "hw-keys" },
         ...(window.matchMedia("(pointer: coarse)").matches ? [
-          ["Two fingers", "move and zoom the image"],
-          ["One finger", "up and down: go through the planes"],
-          ["Buttons", "under the image: stains, outlines, zoom"]
+          ["One finger", "moves the image"],
+          ["Two fingers", "zoom, down to single cells"],
+          ["Under the image", "the planes, stains, outlines and zoom"]
         ] : [
           ["Drag", "move the image"],
           ["Wheel", "go through the planes"],
@@ -4280,34 +4339,59 @@ Cancel, and press "Save my answers" to keep them.`
     if (signText.textContent !== text3) signText.textContent = text3;
   }
   const PATIENCE = 3e4;
-  const levelCounts = () => {
+  const drawnLayers = () => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
-    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []).flatMap((layer) => layer.renderScaleHistogram ? [{ layer, counts: layer.renderScaleHistogram }] : []);
   };
   const framesDrawn = () => {
     try {
-      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
+      return new Map(drawnLayers().map(({ counts: q }) => [q, q.frameNumber]));
     } catch {
       return /* @__PURE__ */ new Map();
     }
   };
+  function aroundIt() {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c) return null;
+    const m = madeShape(s);
+    const b = boxOf(outlinesWith(s, m));
+    const names = c.dimensionNames();
+    const min = [-Infinity, -Infinity, -Infinity];
+    const max = [Infinity, Infinity, Infinity];
+    const shown = c.viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? [];
+    for (let i = 0; i < 3; i++) {
+      const k = IN_PLANE[m.axis].indexOf(names[shown[i] ?? -1]);
+      if (k !== 0 && k !== 1) continue;
+      const room = (b.max[k] - b.min[k]) * 0.15;
+      [min[i], max[i]] = [b.min[k] - room, b.max[k] + room];
+    }
+    return { min, max };
+  }
   function pictureNow(before) {
     const layers = [];
     try {
-      for (const q of levelCounts()) {
+      const box = aroundIt();
+      const views = [...o.core()?.viewer.display.panels ?? []].flatMap(
+        (p) => p.sliceView ? [p.sliceView] : []
+      );
+      for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
         let [have, asked] = [Infinity, Infinity];
-        if (before?.get(q) !== q.frameNumber)
+        if (before?.get(q) !== q.frameNumber) {
+          const near2 = box ? blocksAround(views, layer, box) : null;
+          for (const [voxel, n] of near2 ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
             for (let k = 0; k < q.numBins; k++) {
               here += q.value[row * q.numBins * 2 + k];
               missing += q.value[row * q.numBins * 2 + q.numBins + k];
             }
-            if (here && !missing) have = Math.min(have, voxel);
+            if (!near2?.size && here && !missing) have = Math.min(have, voxel);
             asked = Math.min(asked, voxel);
           }
+        }
         layers.push({ have, asked });
       }
     } catch {
@@ -4540,6 +4624,7 @@ Cancel, and press "Save my answers" to keep them.`
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
   };
+  const outlinesWith = (s, m) => shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []);
   async function lookAt(what) {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -4560,7 +4645,7 @@ Cancel, and press "Save my answers" to keep them.`
     const [u, v] = IN_PLANE[p.axis].map(unitOf);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
-    const box = boxOf(shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
+    const box = boxOf(outlinesWith(s, m));
     const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
@@ -4685,11 +4770,11 @@ Cancel, and press "Save my answers" to keep them.`
       clock += Math.min(t - clockAt, 2e3);
     clockAt = t;
   };
-  function put(patch) {
+  function put(patch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab });
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -4741,18 +4826,25 @@ Cancel, and press "Save my answers" to keep them.`
     if (to) void choose(to);
   }
   let guest = false;
+  const PAUSE = 2e3;
   let commentFor = null;
+  let pausing = 0;
   comment.oninput = () => {
     commentFor = chosen;
-    flushComment();
+    takeComment(true);
+    clearTimeout(pausing);
+    pausing = window.setTimeout(flushComment, PAUSE);
   };
-  function flushComment() {
+  const flushComment = () => takeComment(false);
+  function takeComment(typing) {
     if (commentFor === null || commentFor !== chosen || !answers) return;
-    commentFor = null;
-    const text3 = comment.value.trim();
-    if (text3 !== (answers.by[chosen]?.comment ?? "")) {
-      put({ comment: text3 });
+    if (!typing) {
+      clearTimeout(pausing);
+      commentFor = null;
     }
+    const text3 = comment.value.trim();
+    const was = answers.by[chosen];
+    if (text3 !== (was?.comment ?? "") || !typing && was?.comment_open) put({ comment: text3 }, typing);
   }
   function flush() {
     flushComment();

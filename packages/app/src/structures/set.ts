@@ -527,6 +527,8 @@ export interface Answer {
   comment_from?: string;
   /** the window the comment was typed in: a later text of the same window replaces it for good */
   comment_in?: string;
+  /** the comment is still being typed: not kept when another one replaces it */
+  comment_open?: true;
   /** what was replaced or lost, in the order of time. One without a name and an outline is a comment that lost against another. */
   earlier?: Answer[];
 }
@@ -558,9 +560,16 @@ const replaced = (was: Answer, next: Answer): boolean =>
   (was.outline !== null && was.outline !== next.outline) ||
   (was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label));
 const EARLIER = 50;
+const said_ = (q: Answer) => q.name !== null || q.outline !== null || q.correct_label !== null;
+/** the last ones of each kind: comments never push out a judgment */
+function lastOf(all: Answer[]): Answer[] {
+  const drop = new Set([true, false].flatMap((kind) => all.filter((q) => said_(q) === kind).slice(0, -EARLIER)));
+  return all.filter((q) => !drop.has(q));
+}
 const withoutEarlier = (a: Answer): Answer => {
   const q = { ...a };
   delete q.earlier;
+  delete q.comment_open;
   return q;
 };
 /**
@@ -572,7 +581,7 @@ export function answer(
   a: Answers,
   s: Structure,
   patch: AnswerPatch,
-  at: { now: string; view: SeenView | null; seconds: number; window?: string },
+  at: { now: string; view: SeenView | null; seconds: number; window?: string; typing?: boolean },
 ): Answers {
   const was = a.by[s.id];
   const looked = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
@@ -596,15 +605,17 @@ export function answer(
     ...((judges ? s.id in a.notesSeen : was?.after_notes) ? { after_notes: true as const } : {}),
     ...(!judges && was?.from ? { from: was.from } : {}),
     ...(patch.comment === undefined
-      ? { ...(was?.comment_from ? { comment_from: was.comment_from } : {}), ...(was?.comment_in ? { comment_in: was.comment_in } : {}) }
-      : at.window
-        ? { comment_in: at.window }
-        : {}),
+      ? {
+          ...(was?.comment_from ? { comment_from: was.comment_from } : {}),
+          ...(was?.comment_in ? { comment_in: was.comment_in } : {}),
+          ...(was?.comment_open ? { comment_open: true as const } : {}),
+        }
+      : { ...(at.window ? { comment_in: at.window } : {}), ...(at.typing ? { comment_open: true as const } : {}) }),
   };
   if (next.name === 'not there') next.outline = null;
   if (next.name === 'right') next.correct_label = null;
   const earlier = [...(was?.earlier ?? []), ...(was && (replaced(was, next) || (judges && was.from)) ? [withoutEarlier(was)] : [])];
-  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
+  if (earlier.length) next.earlier = lastOf(earlier);
   return { ...a, by: { ...a.by, [s.id]: next } };
 }
 /** which judgment this is: the same one has the same key in every copy; a comment that lost is known by its text */
@@ -621,7 +632,6 @@ const judgmentKey = (a: Answer) =>
  */
 function joinAnswer(a: Answer, b: Answer): Answer {
   const [ka, kb] = [judgmentKey(a), judgmentKey(b)];
-  const said_ = (q: Answer) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a.judged > b.judged || (a.judged === b.judged && ka >= kb) ? [a, b] : [b, a];
   const said = a.commented > b.commented || (a.commented === b.commented && a.comment >= b.comment) ? a : b;
   const chain = new Map<string, Answer>();
@@ -635,8 +645,17 @@ function joinAnswer(a: Answer, b: Answer): Answer {
       chain.delete(k);
   const unsaid = said === a ? b : a;
   chain.delete(JSON.stringify([said.comment]));
+  // what a window wrote before its later text
+  for (const [k, q] of chain)
+    if (
+      !said_(q) &&
+      q.comment_in &&
+      [said, ...chain.values()].some((p) => p !== q && p.comment_in === q.comment_in && p.commented > q.commented)
+    )
+      chain.delete(k);
   if (
     unsaid.comment &&
+    !unsaid.comment_open &&
     !said.comment.includes(unsaid.comment) &&
     (!said.comment_in || said.comment_in !== unsaid.comment_in) &&
     (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) &&
@@ -659,7 +678,7 @@ function joinAnswer(a: Answer, b: Answer): Answer {
       ...(unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}),
     });
   const when = (q: Answer) => q.judged || q.commented;
-  const earlier = [...chain.values()].sort((p, q) => (when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0)).slice(-EARLIER);
+  const earlier = lastOf([...chain.values()].sort((p, q) => (when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0)));
   return {
     structure: won.structure,
     name: won.name,
@@ -677,6 +696,7 @@ function joinAnswer(a: Answer, b: Answer): Answer {
     ...(won.from ? { from: won.from } : {}),
     ...(said.comment_from ? { comment_from: said.comment_from } : {}),
     ...(said.comment_in ? { comment_in: said.comment_in } : {}),
+    ...(said.comment_open ? { comment_open: true as const } : {}),
     ...(earlier.length ? { earlier } : {}),
   };
 }
@@ -824,13 +844,14 @@ export function readAnswers(text: string, set: ReviewSet, sha256: string): Answe
       ...(s(v.from, 200) ? { from: s(v.from, 200) } : {}),
       ...(s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {}),
       ...(s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}),
+      ...(v.comment_open === true ? { comment_open: true as const } : {}),
     };
   };
   const by: Answers['by'] = {};
   for (const v of Array.isArray(j.answers) ? j.answers : []) {
     const a = one(v);
     if (!a) continue;
-    const earlier = (Array.isArray((v as Obj).earlier) ? ((v as Obj).earlier as unknown[]) : []).slice(0, 100).map(one);
+    const earlier = (Array.isArray((v as Obj).earlier) ? ((v as Obj).earlier as unknown[]) : []).slice(0, 2 * EARLIER).map(one);
     if (earlier.some((q) => q)) a.earlier = earlier.filter((q): q is Answer => !!q);
     by[a.structure] = a;
   }

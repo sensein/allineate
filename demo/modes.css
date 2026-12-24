@@ -129,7 +129,7 @@ body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; ga
 .hw-cls[aria-selected="true"] { background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:var(--accent); }
 .hw-cls span { flex:1; } .hw-swatch { width:12px; height:12px; border-radius:3px; flex:none; }
 #hw-planenav { display:none; align-items:center; gap:6px; padding:5px 10px; } #hw-planenav.hw-panel { border-top:0; border-bottom:1px solid var(--line); } #hw-planenav select { width:auto; padding:4px 5px; } #hw-plane-z { white-space:nowrap; min-width:6.4em; }
-body[data-hw-mode="annotate"] #hw-planenav { display:flex; }
+body[data-hw-mode="annotate"] #hw-planenav { display:flex; } body:not([data-hw-mode="annotate"]) #told { display:none; }   /* what it says is about drawing */
 #hw-planenav button { width:auto; margin:0; padding:2px 9px; }
 #hw-planenav input[type=range] { flex:1; min-width:40px; }
 @media (max-width:1300px) { #hw-planenav.hw-panel { border-bottom:0; border-top:1px solid var(--line); } }
