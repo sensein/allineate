@@ -112,6 +112,7 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.htm
 
 // what the archive says of the images of the first views: tests do not ask the live API
 const INFO = { '7a273a05-e99b-46b2-9871-b4743c805d7c': ['0f17a7c9-2024-4eca-8fcd-c15db7ca23be', 'rawbids/sub-MR243/micr/sub-MR243_sample-c19s21_stain-FS_DF.ome.zarr', 846128024, '495429354b612f5204044a789d9be43c-19--846128024'], '521153a6-7b11-4ce3-96ff-813cc77e6ed4': ['53e4e1bf-d6a7-4346-9fc8-e500aad10b33', 'derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr', 225002504509, 'e105d763ffc07fb421f85f6d1a4c88e6-761--225002504509'], 'ead846ff-77d2-4984-be40-6259148527ed': ['cbaf26b7-01c0-49dc-9674-7bfe9a4b0759', 'derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr', 4368212520, 'e584f22d6fb48762a4a14a8d688a19a4-11--4368212520'] };
+const SLABS = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).map((a) => a.zarr));
 const archive = (q) => stubDandiApi(q.context(), (r) => { const id = /\/assets\/([0-9a-f-]{36})\/info\//.exec(r.request().url())?.[1], [zarr, path, size, sum] = INFO[id] || [];
   return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(zarr ? { asset_id: id, blob: null, zarr, path, size, modified: '2026-12-22T00:00:00Z', metadata: { digest: { 'dandi:dandi-zarr-checksum': sum } } } : { count: 0, next: null, previous: null, results: [] }) }); });
 // 5b. the other datasets open in Explore too, with their images beside the view (images come from the archive)
@@ -123,9 +124,12 @@ for (const d of f.datasets.filter((x) => x.entries && !x.front.hidden)) { const 
   check(`with the images of ${d.id} beside it`, await q.waitForFunction((n) => document.body.dataset.hwList === 'thumbs' && [...document.querySelectorAll('.hw-panel[data-for="explore"] img')].filter((i) => i.naturalWidth).length >= Math.min(n, 4), n, { timeout: 30000 }).then(() => true, () => false));
   await q.waitForTimeout(+(process.env.VIEW_MS || 8000)); await q.screenshot({ path: path.join(OUT, `front-opened-${d.id}.png`) }); await q.context().close(); }
 
-for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.hidden)) { const q = await open(BASE); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
+for (const d of f.datasets.filter((x) => x.entries && x.front.browse && !x.front.hidden)) { const q = await open(BASE), asked = []; await archive(q); q.context().on('request', (r) => asked.push(r.url())); await front(q); await q.click(`.f-card[data-dataset="${d.id}"] .f-go .f-browse`); await shell(q);
   const n = JSON.parse(fs.readFileSync(path.join(ROOT, 'collections', d.entries), 'utf8')).entries.length; await q.waitForTimeout(6000); const t = await q.evaluate(() => document.body.innerText);
-  check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); await q.screenshot({ path: path.join(OUT, `front-browse-${d.id}.png`) }); await q.context().close(); }
+  check(`"Browse" lists ${d.id} in Explore`, t.includes(d.citation.slice(0, 30)), `${n} entries`); const other = asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
+  const first = d.front.view.ui.name;
+  check('... with the image of the card beside the list, which stays open', await q.waitForFunction((f) => { const c = window.__shell.current; return !!(c && c.image && c.image.name === f && c.drawn && document.body.dataset.hwExplore === 'browse'); }, first, { timeout: 60000 }).then(() => true, () => false), first);
+  check(`... and nothing of 000108 is loaded for it`, !other.length, other.slice(0, 2).join(' ')); await q.screenshot({ path: path.join(OUT, `front-browse-${d.id}.png`) }); await q.context().close(); }
 
 // 6. a folder and a project file open the app in place
 { const q = await open(BASE); await front(q); await q.click('#f-folder'); const up = await shell(q); await q.waitForSelector('dialog[open]', { timeout: 90000 });

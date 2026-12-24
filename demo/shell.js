@@ -308,9 +308,16 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     return current;
   });
 }
-/** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset */
-function noImage(dataset) {
-  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); if (window.__modes) window.__modes.follow(dataset, { list: true });
+/** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset; `keep`: it is already, with its filters */
+function noImage(dataset, keep = false) {
+  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
+}
+/** the list of one other dataset, with the image of its card on the front page beside it, else the first of the list; nothing of 000108 is read */
+async function openList({ dataset, all }) {
+  const n = clearView('Opening an image of the list…', 'No image'), rows = all ? await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []) : [];
+  if (n !== opens) return; const card = (rows || []).find((d) => d.id === dataset), view = card && card.front && card.front.view;
+  if (view && view.ui && view.ui.image) { const mine = listed = { files: view.ui.image.files }; try { await openSpec(view.ui.image, view.ng, 'link'); } finally { if (listed === mine) listed = null; } return; }
+  if (!await window.__modes.openFirst() && !current) noImage(dataset, true);
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null) {
@@ -1101,4 +1108,5 @@ else if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else i
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(location.search)[1]); } catch (e) { /* as the browser reads it */ }
   clearView('', 'Open data'); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));
 }
+else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf);
 else await open(shared && shared.ng ? rebase(shared.ng) : null);
