@@ -44,11 +44,15 @@ export interface Beside {
   /** what stands over the view; left out: what the role says */
   name?: string;
   /** without a name: the views give it one */
-  layer: LayerSpec;
+  layer?: LayerSpec;
+  /** without a layer: makes it when a view first shows the picture */
+  load?: () => Promise<LayerSpec>;
   /** what it is and how sure its place is */
   text: string;
   /** how far to trust its place: in the menu of its view */
   trust?: string;
+  /** it could not be opened; `text` says why */
+  lost?: boolean;
   /** what a person has to know before it is shown */
   ask?: string;
 }
@@ -79,8 +83,11 @@ export function sourceTransform(
   };
 }
 
-const names = (l: readonly (string | number)[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? ''));
-const list = (n: readonly number[]) => (n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`);
+export const names = (l: readonly (string | number)[]) =>
+  l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? '');
+/** strips that the files put elsewhere, in words */
+export const strips = (n: readonly number[]): string =>
+  n.length > 1 ? `Strips ${names(n)} lie elsewhere.` : `Strip ${n[0]} lies elsewhere.`;
 /** What to say of strips that the files put elsewhere than the corrected places have them, with the size of the shift. */
 function misplacedBy(moved: readonly [number, number][]) {
   const mm = moved.map((q) => q[1]);
@@ -112,7 +119,7 @@ function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain'
   const down = fixed?.down_um ?? 0;
   return { by, place: m.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as unknown as Affine };
 }
-const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
+export const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
 export const placeOf = (p: SlabPlaces, at: SlabGrid): Affine | null => fitted(p, at)?.place ?? null;
 
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
@@ -155,7 +162,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${off ? `about ${off} mm off` : 'error not known'}, not checked.`,
     ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
     ...(doubt ? [`This slab ${doubt}.`] : []),
-    ...(away.length ? [`${list(away)} elsewhere.`] : []),
+    ...(away.length ? [strips(away)] : []),
     ...(moved.length ? [misplacedBy(moved)] : []),
     ...(beside.length
       ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]

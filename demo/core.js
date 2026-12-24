@@ -2141,7 +2141,7 @@ function refillGroups(spec, layers) {
 }
 function fillGroups(spec, groups, layers) {
   const all = [...spec.subsets ?? []];
-  if (all.length !== groups.length) return;
+  if (all.length !== groups.length) groups = all.map(() => layers.map((l) => l.name));
   const now = new Map(layers.map((l) => [l.name, l]));
   all.forEach((s, i) => {
     const has = s.layerManager.managedLayers;

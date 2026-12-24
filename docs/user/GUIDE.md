@@ -214,12 +214,14 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Flip**: one stain at a time. `F` goes to the next stain at the same place and zoom, `Shift+F` goes back.
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
+- **MRI and photo**: the MRI of the same brain, cut in the plane of the slab, the photo of the cut face, and the stains. For most slabs of
+  MITU01. The button says **MRI** or **Photo** when a slab has only one of them.
 
-- **MRI**: the MRI of the same brain, cut in the plane of the slab, beside the stains. For most slabs of MITU01.
-
-The place of the MRI is approximate: software fitted it, and nobody has checked it. Each view says how far off it may be: about 1 mm on
-most slabs, up to 5 mm on some. So use it to find a region, not to measure. Some slabs seem to show another section than their number says.
-The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI, and the page says why.
+The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
+be: for the MRI about 1 mm on most slabs, up to 5 mm on some; for the photo about half a millimeter where the fit is good. So use them to
+find a region, not to measure. The photo is one plane and stays the same at every depth. Some slabs seem to show another section than their
+number says, and some photos fit badly. The page says that first, and shows the picture when you ask for it. Where the place is not known,
+there is no picture, and the page says why.
 
 The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by
 more than 4 mm. The menu of the MRI view says so too.
@@ -236,7 +238,7 @@ next. Double-click a view in Explore, press Enter or use its button to make it l
 shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
 
 The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
-that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI. Models, exports and labels do not depend on the views.
+that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI or the photo. Models, exports and labels do not depend on the views.
 
 ### Compare stains and sections
 

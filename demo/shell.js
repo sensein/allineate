@@ -18,7 +18,7 @@ import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain, COMPARE_GONE } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain, COMPARE_GONE } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -388,15 +388,23 @@ const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabH
   pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); }
-// The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
-let places = null, placesAsked = null, placesFailed = '';
-const readPlaces = () => (placesAsked ||= fetch('slab-places.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { places = d; placesFailed = ''; }, (e) => { placesAsked = null; placesFailed = 'The page could not read where the MRI lies. Reload it to try again.'; banner.log('the place of the MRI is not available: ' + e.message, 'error'); }));
+// The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
+// that brain is on screen. The photo itself is read when a view shows it.
+let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
+const placesFile = (key, name, what) => fetch(name).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { delete placesFailed[key]; return d; }, (e) => { placesAsked = null; placesFailed[key] = `The page could not read where the ${what} lies. Reload it to try again.`; banner.log(`the place of the ${what} is not available: ${e.message}`, 'error'); return null; });
+const readPlaces = () => (placesAsked ||= Promise.all([places || placesFile('mri', 'slab-places.json', 'MRI'), photoPlaces || placesFile('photo', 'photo-places.json', 'photo')]).then(([m, p]) => { places = m; photoPlaces = p; }));
+const photos = new Map();
+/** the photo of a section, opened once */
+function openPhoto(asset) {
+  if (!photos.has(asset)) { const p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' })).then(({ info, files }) => { window.__openImages.set(info.id, { info, files: files.map(({ name, size, url }) => ({ name, size, url })) }); return info; }); photos.set(asset, p); p.catch(() => photos.delete(asset)); }
+  return photos.get(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+}
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
-  const none = { list: [], has: {} }; if (c.at.sub === 'MITU01' && placesFailed) return { list: [], has: { missing: { mri: placesFailed } } };
-  if (!places || c.at.sub !== 'MITU01') return none;
-  const m = mriFor(places, { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked });   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
-  return m && m.layer ? { list: [m], has: { others: ['mri'] } } : m ? { list: [], has: { missing: { mri: m.no } } } : none;
+  if (c.at.sub !== 'MITU01') return { list: [], has: {} };
+  const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
+  const all = { mri: places && mriFor(places, at), photo: photoPlaces && photoFor(photoPlaces, at, c.shape[0], openPhoto) }, list = Object.values(all).filter((b) => b && b.role);
+  return { list, has: { others: list.map((b) => b.role), missing: { ...placesFailed, ...Object.fromEntries(Object.entries(all).filter(([, b]) => b && b.no).map(([k, b]) => [k, b.no])) } } };
 }
 /** another slab for a view: `next`, `before` or `slab:MITU01/91/YO`; { no } says why there is none */
 async function nearSlab(role, c, h) {
@@ -426,7 +434,7 @@ async function showBeside(role) {
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over }) => ({ show, ...(over ? { over } : {}) })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
-  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(refreshSets);
+  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !placesAsked && h && h.ready) readPlaces().then(refreshSets);
   if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;

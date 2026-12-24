@@ -4163,6 +4163,17 @@ function installOpenData(o) {
       }
       return shownFrom(s, await filesOfSpec({ files: [...s.files, ...s.beside ?? []] }, get));
     },
+    /** One image of the archive that the page draws beside another: read here, not shown. In pixels; the page says where it lies. */
+    async readAsset(a) {
+      const files = await filesOfSpec({ files: [a] }, get);
+      refuseTooLarge(files);
+      const im = await openFiles(files);
+      try {
+        return { info: describe(im.info, { voxel: [1, 1, 1] }), files };
+      } finally {
+        im.close();
+      }
+    },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
      * each. Without a pixel size the image opens in pixels, and the bar under it says so. The dialog appears only to ask about an image that

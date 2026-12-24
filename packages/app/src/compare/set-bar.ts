@@ -7,7 +7,7 @@ import type { SetViewsApi } from './set-views.js';
 import {
   ALL,
   defaultSets,
-  SET_NAMES,
+  setName,
   stainRole,
   viewText,
   type Has,
@@ -18,6 +18,7 @@ import {
 } from './view-set.js';
 
 export { mriFor } from './slab-mri.js';
+export { photoFor } from './slab-photo.js';
 export { slabBeside } from './slab-near.js';
 export { COMPARE_GONE, isResultLayer, isTraceLayer } from '../modes/state.js';
 export { fitTo, isNear, readViewSet, resultsAgain } from './view-set.js';
@@ -39,7 +40,7 @@ const TIPS: Record<SetId | '', string> = {
   '': 'One view, with the channels as they are set',
   flip: 'One view: step through the stains with F',
   stains: 'Each stain in a view, and all of them combined',
-  mri: 'The MRI of the same brain, cut in the plane of the slab, beside the stains',
+  mri: 'The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains',
   samples: 'This sample and the next one of the list',
   results: 'What each model found, and your labels, side by side over the same image',
 };
@@ -96,7 +97,7 @@ export function installSetBar(o: SetBarOptions) {
     if (key === drawn) return;
     drawn = key;
     const ids: (SetId | '')[] = offered.length ? ['', ...offered.map((s) => s.set)] : [];
-    const name = (id: SetId | '') => (id ? SET_NAMES[id] : CHANNELS);
+    const name = (id: SetId | '') => (id ? setName(id, has) : CHANNELS);
     const sets = wide
       ? h(
           'span',

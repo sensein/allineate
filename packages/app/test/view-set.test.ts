@@ -7,6 +7,7 @@ import {
   nextImage,
   readViewSet,
   resultsAgain,
+  setName,
   stainsIn,
   viewText,
   type ViewSet,
@@ -98,6 +99,18 @@ describe('two samples side by side', () => {
     expect(fitTo(s, { stains: ['YO'], near: ['next', 'slab:MITU01/91/YO'] })).toEqual({ set: s, note: '' });
     expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
     expect(readViewSet(made('samples', ['slab:../x/YO']))).toBeNull();
+  });
+});
+
+describe('the MRI and the photo beside the stains', () => {
+  it('stand in one set, which is named after what is there', () => {
+    const both = { ...three, others: ['mri', 'photo'] as const };
+    const s = defaultSets(both, 'NN').find((q) => q.set === 'mri')!;
+    expect([shows(s), setName('mri', both)]).toEqual([['mri', 'photo', 'stains'], 'MRI and photo']);
+    expect([setName('mri', { ...three, others: ['photo'] }), setName('mri', { ...three, others: ['mri'] })]).toEqual(['Photo', 'MRI']);
+    const r = fitTo(s, { ...three, others: ['mri'], missing: { photo: 'There is no photo of this slab.' } }, 'NN');
+    expect([shows(r.set), r.note]).toEqual([['mri', 'stains'], 'There is no photo of this slab.']);
+    expect(nextImage(both, ['mri'], 1)).toEqual(['photo']);
   });
 });
 

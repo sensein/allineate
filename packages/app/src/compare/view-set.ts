@@ -4,7 +4,8 @@
 import { MAX_VIEWS, readPlace, type Place } from './arrangement.js';
 
 /**
- * What a view can show: `stain:YO`; `stains`: all stains of the sample, laid over each other in colors; `mri`: the MRI of the same brain;
+ * What a view can show: `stain:YO`; `stains`: all stains of the sample, laid over each other in colors; `mri`: the MRI of the same
+ * brain; `photo`: that of the section;
  * `next` and `before`: the samples beside this one in the list; `slab:MITU01/91/YO`: that sample, whichever one is on screen.
  */
 export type Role = string;
@@ -17,12 +18,12 @@ export interface SetView {
   own?: Place;
 }
 /**
- * `flip`: one view, and one steps through the images; `stains`: every stain, and all of them combined; `mri`: the MRI, and the stains
- * combined; `samples`: this sample and the next one; `results`: labels and what each model found, over the same image
+ * `flip`: one view, and one steps through the images; `stains`: every stain, and all of them combined; `mri`: the MRI, the photo, and
+ * the stains combined; `samples`: this sample and the next one; `results`: labels and what each model found, over the same image
  */
 export type SetId = 'flip' | 'stains' | 'mri' | 'samples' | 'results';
 /** pictures that are no stains */
-export type Other = 'mri';
+export type Other = 'mri' | 'photo';
 export type SetLayout = 'auto' | 'row' | 'column' | 'single';
 export interface ViewSet {
   set: SetId;
@@ -49,6 +50,11 @@ export interface Has {
   results?: readonly string[];
 }
 export const SET_NAMES: Record<SetId, string> = { flip: 'Flip', stains: 'Stains', mri: 'MRI', samples: 'Samples', results: 'Results' };
+/** the name of a set on this sample: the MRI and the photo are there or not */
+export function setName(id: SetId, has?: Has | null): string {
+  const photo = has?.others?.includes('photo');
+  return id === 'mri' && photo ? (has!.others!.includes('mri') ? 'MRI and photo' : 'Photo') : SET_NAMES[id];
+}
 export const LABELS = 'labels';
 export const resultOver = (layer: string): string => `result:${layer}`;
 /** another sample, which has its own place and its own labels */
@@ -63,7 +69,7 @@ export const stainsIn = (show: readonly Role[], has: Has): string[] =>
 /** The picture that is no stain of this sample, which a view shows alone. */
 export const otherIn = (show: readonly Role[], has: Has): Role | null =>
   [...(has.others ?? []), ...(has.near ?? [])].find((k) => show.includes(k)) ?? null;
-const NAMES: Record<Role, string> = { mri: 'MRI', next: 'the next sample', before: 'the sample before' };
+const NAMES: Record<Role, string> = { mri: 'MRI', photo: 'photo', next: 'the next sample', before: 'the sample before' };
 const nameOf = (r: Role) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split('/').join(' ') : r);
 export const sameImages = (a: readonly Role[], b: readonly Role[]): boolean => a.join() === b.join();
 /** what a person reads */
@@ -124,13 +130,16 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why, what] = {
-      mri: [has.missing?.mri ?? 'The place of this slab in the MRI is not known.', 'it'],
+      mri: [has.missing?.mri ?? has.missing?.photo ?? 'The place of this slab in the MRI is not known.', 'one of them'],
       samples: [has.missing?.next ?? 'There is no other sample in the list.', 'one beside it'],
       results: ['There is no model result on this image.', 'one'],
       flip: ['This slab has one stain here, so one view is shown.', 'more'],
       stains: ['This slab has one stain here, so one view is shown.', 'more'],
     }[chosen.set];
-    return { set: null, note: `${why} ${SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.` };
+    return {
+      set: null,
+      note: `${why} ${chosen.set === 'mri' ? 'The set' : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`,
+    };
   }
   const layout = chosen.layout ? { layout: chosen.layout } : {};
   const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
@@ -140,7 +149,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     return { set: fresh, note };
   }
   if (fresh && !chosen.changed && chosen.set !== 'flip')
-    return { set: fresh, note: chosen.set === 'samples' ? (has.missing?.next ?? '') : '' };
+    return { set: fresh, note: { samples: has.missing?.next, mri: has.missing?.mri ?? has.missing?.photo }[chosen.set as string] ?? '' };
   const there = (r: Role) =>
     r === ALL || has.stains.includes(stainIn(r) ?? '') || !!(has.others as Role[])?.includes(r) || !!has.near?.includes(r);
   const missing = asked.filter((r) => !there(r));
@@ -173,7 +182,7 @@ export function bestGrid(n: number, width: number, height: number, shape: number
 
 const obj = (x: unknown): Record<string, unknown> =>
   x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
-const ROLE = /^(stain:[\w-]{1,24}|stains|mri|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
+const ROLE = /^(stain:[\w-]{1,24}|stains|mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
 /** A set from a link or a project file; null when it is not one (an arrangement of a stack, say). */
 export function readViewSet(x: unknown): ViewSet | null {
   const o = obj(x);
