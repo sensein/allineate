@@ -37,7 +37,7 @@ The page is laid out in modes. The Channels panel goes where the mode shows the 
 - **Explore**: beside the view, below the sample's stain boxes, open. When Explore opens a sample, its other stains are
   already in the view, hidden; the boxes show or hide them, and the panel colors them (a preset or a color turns a hidden
   stain into a channel). Opening the sample again keeps one layer per stain.
-- **Annotate**: in the right panel, folded.
+- **Annotate**: under **Stains** in the bar at the top.
 - **Workbench**: with the other controls, folded.
 - **Compare** and **Review** do not show it.
 
