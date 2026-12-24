@@ -116,7 +116,8 @@ try {
   await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
   // labels and models keep to the slab while the view of the MRI is the active one
   await page.click('#hw-coarse-ok'); await f().locator('.hwv-head').nth(0).click(); const active = () => page.evaluate(() => window.__shell.hook().sets.info().set.active); check('the view of the MRI is the active one', (await active()) === 0);
-  await page.evaluate(() => document.getElementById('trace-export').click()); await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
+  await page.evaluate(() => document.getElementById('trace-export').click()); await page.waitForFunction(() => document.getElementById('who').open || document.getElementById('export-dialog')?.open, null, { timeout: 60000 }); await page.evaluate(() => { const d = document.getElementById('who'); if (d.open) d.close('save'); });
+  await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
   const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#export-dialog-named')]), J = JSON.parse(fs.readFileSync(await file.path(), 'utf8')), g = await page.evaluate(() => window.__shell.current);
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
