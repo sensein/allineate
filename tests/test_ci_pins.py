@@ -219,6 +219,9 @@ def test_neuroglancer_commit_is_a_full_sha_defined_once():
     assert not others, f"the Neuroglancer pin is repeated outside {SCRIPT.name}: {others}"
     for path in WORKFLOWS:
         text = path.read_text()
+        if path.name == "upstream.yml":   # the weekly test builds the newest commit instead (issue #311)
+            text = text.replace("NG_COMMIT: ${{ needs.find.outputs.commit }}", "")
+            text = text.replace("'^NG_COMMIT=.*'", "")
         assert not re.search(r"\bNG_COMMIT\s*[:=]", text), f"{path.name} sets NG_COMMIT; the script holds the pin"
 
 
