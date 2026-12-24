@@ -30,7 +30,7 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
   annotate: { label: 'Annotate', hint: 'Trace regions plane by plane', layout: 'xy', ui: { showTopBar: null, showLayerPanel: false } },
   review: {
     label: 'Review',
-    hint: 'Step through a queue of views and decide',
+    hint: 'Judge labeled structures, or a queue of views',
     layout: 'xy',
     ui: { showTopBar: false, showLayerPanel: false },
   },
@@ -165,17 +165,16 @@ export function encodeModes(s: ModeSession): Record<string, unknown> {
 export interface Tool {
   /** the name on the button */
   name: string;
-  /** #trace-tool's value, or 'pan' */
+  /** #trace-tool's value */
   id: string;
   key: string;
   how: string;
 }
 export const TOOLS: readonly Tool[] = [
-  { name: 'Pan', id: 'pan', key: 'v', how: 'move and zoom the image, without drawing' },
+  { name: 'Select', id: 'edit', key: 'v', how: 'drag to move the image, click a shape to select it, drag its points' },
   { name: 'Freehand', id: 'freehand', key: 'd', how: 'drag around a region' },
   { name: 'Polygon', id: 'polygon', key: 'p', how: 'click the corners; Enter or a double-click finishes' },
   { name: 'Line', id: 'line', key: 'l', how: 'drag, or click the points; Enter finishes' },
-  { name: 'Edit', id: 'edit', key: 'e', how: 'click a shape; drag its points, press on the outline to add one' },
 ];
 /** The list of keys in Annotate (the ? key). The tools come from TOOLS, so that the list and the keys are one. */
 export const KEY_LIST: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
@@ -185,7 +184,7 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     keys: [
       ['Enter', 'finish the shape'],
       ['Backspace', 'take back the last point'],
-      ['Esc', 'cancel the shape'],
+      ['Esc', 'cancel the shape; once more: back to Select'],
       ['1 to 9', 'choose a class'],
       ['A or S', 'add, or subtract'],
     ],
@@ -194,14 +193,15 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     title: 'Changes',
     keys: [
       ['Ctrl or Cmd + Z', 'undo; with Shift: do it again'],
-      ['Delete', 'Edit: delete the chosen point; with Shift: the shape'],
+      ['Shift + drag', 'move the selected shape'],
+      ['Delete', 'delete the chosen point; with Shift: the shape'],
       ['Ctrl or Cmd + S', 'save the project'],
     ],
   },
   {
     title: 'The image',
     keys: [
-      ['Space + drag', 'move it, with any tool; so does the middle button'],
+      ['Space + drag', 'always moves the image; so does the middle button'],
       ['Ctrl + wheel', 'zoom (or pinch)'],
       ['Wheel or , .', 'next plane, plane before'],
       ['M', 'hide or show model results'],

@@ -303,6 +303,13 @@ describe('the identity of an image', () => {
     const im = await OpenedImage.open([file('gray8.png', 'a.png')], { known });
     expect(im.opened.info.id).toMatch(/^f[0-9a-f]{64}$/);
     expect(im.opened.info.files).toEqual(known);
+    // a file of the archive counts by the id of its content, not by the checksum or size that the archive has or has not yet
+    const url = 'https://dandiarchive.s3.amazonaws.com/blobs/19f/870/19f870dd-0cf3-4ff7-b7b4-b74a32a74278';
+    const of = async (size: number, digest: string) =>
+      (await OpenedImage.open([file('gray8.png', 'a.png')], { known: [{ name: 'a.png', size, digest, url }] })).opened.info;
+    const [late, early] = [await of(9, 'dandi-etag:x-1'), await of(0, 'dandi-blob:y')];
+    expect(late.id).toBe(early.id);
+    expect(late.former).toHaveLength(1);
   });
 });
 

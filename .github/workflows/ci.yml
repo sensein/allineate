@@ -281,10 +281,14 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/vendor_test.mjs
-      - name: Vector shapes on a plane (line, polygon, freehand on x-y / x-z / y-z; fill on its plane only, undo, own-plane display after a dimension reorder, export / reload, links, older files and links; issue #145)
+      - name: Vector shapes on a plane (line, polygon, freehand on x-y / x-z / y-z; fill on its plane only, undo, own-plane display after a dimension reorder; issue #145)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shapes_test.mjs
+      - name: Files and links of vector shapes (export / reload, a link, older files and links; the same shapes on their planes; about three minutes)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shapes_files_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
@@ -293,6 +297,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/even_test.mjs
+      - name: Slabs whose strips the archive states on top of others (all are drawn where they belong; labels and a model run on such a slab; about three minutes)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/strips_test.mjs
       - name: Slabs with strips missing in the archive (the others are shown, the page names them; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -390,16 +398,24 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/review_panel_test.mjs
+      - name: Review of labeled structures (list, questions, names from a list, reload, the file to send back; issue #288)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/structures_test.mjs
       - name: The plane stays while a shape is drawn (wheel, keys, slider and list during a polygon, a freehand line and an edit; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/open_together_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_zarr_test.mjs
-      - name: The MRI beside the stains of a slab (issue #306 - known points in a made-up MRI, warnings, link, drawing; about two minutes)
-        if: matrix.shard == 8
+      - name: The MRI beside the stains of a slab (issue #306 - known points in a made-up MRI, warnings, link, drawing, export, a model run; about four minutes)
+        if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/slab_mri_test.mjs
       - name: Zooming out of a slab (the fine chunks left behind are given up, the coarse picture comes first; under a minute)
@@ -407,17 +423,21 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/zoom_out_test.mjs
       - name: Front page (the bare address only, nothing heavy loaded, keyboard, phone, datasets, project and folder; issue #289)
-        if: matrix.shard == 8
+        if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/front_test.mjs
       - name: A shape that is still being filled is in every file, link and warning (slowed filling; about three minutes)
-        if: matrix.shard == 8
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fill_wait_test.mjs
       - name: Drawing by touch (one finger draws, two move and zoom, buttons for Enter, Backspace and Esc, Edit, a pen with a resting hand; issue #310; about a minute)
-        if: matrix.shard == 8
+        if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/touch_test.mjs
+      - name: Layout of Annotate at four window sizes (tools, labels and list on screen without scrolling, what opens from the bar; about two minutes)
+        if: matrix.shard == 8
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/annotate_layout_test.mjs
       - name: Annotate by hand (undo, redo and save by key from anywhere, plane numbers, colors, thick label planes, list, keys, moving the image, messages; about two minutes)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -459,6 +479,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/compare_images_test.mjs
+      - name: Color images (as stored, black and white point, gray, per contrast, dark images, links) and the background
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/color_test.mjs
       - name: Matching points and drawing side by side (trackpad drift and scrolling, no change of image in the middle of a shape, subjects, sizes; about two minutes)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -468,7 +492,7 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@24" }
         run: node demo/test/runtime_test.mjs
-      # -- the project file test, alone in shard 6 (~11 min: model runs regenerated in three fresh profiles on software WebGPU)
+      # -- the project file test and, further up, fill_wait: shard 6 (~14 min; model runs regenerated in three fresh profiles on software WebGPU)
       - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -26,7 +26,7 @@ export function modeAfterLoad(savedUi) {
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, banner, assets, offerEditorCode, modes = () => null }) {
+export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, banner, assets, offerEditorCode, modes = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -76,6 +76,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
+    if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
     const done = savePoint(h), { labels, said } = await labelsToSave(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({

@@ -14,6 +14,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { freehand } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -132,7 +133,7 @@ try {
     await o.evaluate(() => { const e = document.getElementById('hw-plane-slider'); e.value = String(+e.value + 25); e.dispatchEvent(new Event('input')); window.__hwT = +e.value; const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 6; const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); }); await o.waitForTimeout(1500);
     w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/z (\d+)/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
     const b = await o.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], shapes = () => o.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return (l && l.annotations) || []; });
-    await o.mouse.move(c[0] - 60, c[1] - 40); await o.mouse.down(); for (const [x, y] of [[60, -40], [60, 40]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 });
+    await freehand(o); await o.mouse.move(c[0] - 60, c[1] - 40); await o.mouse.down(); for (const [x, y] of [[60, -40], [60, 40]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 });
     const during = await o.evaluate(() => { const q = window.__shell.hook().sets, was = JSON.stringify(q.set()); q.setLayout('row'); q.setLinked(false); return JSON.stringify(q.set()) === was; }); check('the layout waits for a shape that is being drawn', during);
     for (const [x, y] of [[-60, 40], [-60, -38]]) await o.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await o.mouse.up(); let l = []; for (let i = 0; i < 60 && !l.length; i++) { await o.waitForTimeout(500); l = await shapes(); }
     // the list says the plane that the shape was drawn on (its outline is at the middle of a label voxel, which can hold two planes)
@@ -160,7 +161,7 @@ try {
   await page.evaluate(() => { const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 12; }); await page.waitForTimeout(1500);
   { const b = await f().locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; }), was = await n();
     await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); });
-    await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); for (let i = 0; i < 40 && (await n()) <= was; i++) await page.waitForTimeout(500);
+    await freehand(page); await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); for (let i = 0; i < 40 && (await n()) <= was; i++) await page.waitForTimeout(500);
     check('a shape drawn in the second view is there, in all of them', (await n()) > was && await ng(page).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.layerManager.managedLayers.some((l) => l.name === 'trace outlines'))), `${was} to ${await n()}`);
     check('the views stay right after it', right(await views(page))); await page.screenshot({ path: path.join(OUT, 'view_sets_annotate.png') }); }
   await mode(page, 'review'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);

@@ -8,6 +8,7 @@
 // - in Annotate one draws in the views of the stains only.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
+import { ctl, press } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -35,7 +36,7 @@ const srv = http.createServer((q, r) => {
   let b = fs.readFileSync(f); if (u.endsWith('/slab-places.json')) { const d = JSON.parse(b); d.mri = { ...d.mri, url: `http://127.0.0.1:${PORT}/made/|zarr3:`, origin_um: AT, range: [0, cells.length] }; b = JSON.stringify(d); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(b);
 }).listen(PORT, '127.0.0.1');
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser), errs = [];
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -49,7 +50,7 @@ const loaded = (page) => page.waitForFunction(() => { const v = window.__shell.h
 const names = async (page) => { await page.waitForTimeout(700); return ng(page).evaluate(() => [...document.querySelectorAll('.hwv-head')].map((h) => [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join()).join(' | ')); };
 const words = (page) => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-what')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join(' // '));
 /** numbers of the voxels under the mouse at 40 places of the MRI's view, against those the fit gives for the same places */
-async function points(page, sample, stain, places = [...Array(40).keys()], wait = 400) {
+async function points(page, sample, stain, places = [...Array(40).keys()], wait = 400, down = 0) {
   const got = await ng(page).evaluate(async ([places, wait]) => {
     const v = window.__hwNg.core.viewer, l = v.layerManager.managedLayers.find((m) => m.name === 'view: mri, no stain'), out = [];
     const e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect();
@@ -62,13 +63,13 @@ async function points(page, sample, stain, places = [...Array(40).keys()], wait 
   const g = await page.evaluate(() => ({ sp: window.__shell.current.sp, off: window.__shell.current.off })), A = FIT[sample].stains[stain].scanner_um_from_file_um, k = [N.x, N.y, N.z];
   let right = 0, wrong = [], out = 0; const late = [];
   for (const [n, [p, value]] of got.entries()) {
-    const um = [0, 1, 2].map((i) => (p[i] - 0.5) * g.sp[2 - i] + g.off[2 - i]), at = A.map((r, i) => (r[0] * um[0] + r[1] * um[1] + r[2] * um[2] + r[3] - [AT.x, AT.y, AT.z][i]) / STEP + 0.5);   // voxel edges are whole numbers here
+    const um = [0, 1, 2].map((i) => (p[i] - 0.5) * g.sp[2 - i] + g.off[2 - i] - (i === 1 ? down : 0)), at = A.map((r, i) => (r[0] * um[0] + r[1] * um[1] + r[2] * um[2] + r[3] - [AT.x, AT.y, AT.z][i]) / STEP + 0.5);   // voxel edges are whole numbers here
     if (at.some((q, i) => q < 0 || q >= k[i])) { out++; continue; }
     if (at.some((q) => Math.abs(q - Math.round(q)) < 0.02)) continue;   // on the border of two voxels
     const v = Math.floor(at[0]) + N.x * Math.floor(at[1]) + N.x * N.y * Math.floor(at[2]); if (v === value) right++; else { late.push(places[n]); wrong.push([p.map((q) => +q.toFixed(1)), value, v]); }
   }
   // on a slow machine the value of the place before can still stand there: those places once more, with more time
-  if (wrong.length && wrong.length < 10 && wait < 1000) { const again = await points(page, sample, stain, late, 3000); return { right: right + again.right, wrong: again.wrong, out }; }
+  if (wrong.length && wrong.length < 10 && wait < 1000) { const again = await points(page, sample, stain, late, 3000, down); return { right: right + again.right, wrong: again.wrong, out }; }
   return { right, wrong, out };
 }
 
@@ -97,6 +98,13 @@ try {
   p = await points(page, '150', 'NN'); check('at the place of the fit', p.right >= 15 && !p.wrong.length, JSON.stringify(p));
   await go(page, '108', 'NN'); await page.waitForFunction(() => /not known/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
   check('a slab without a place says so and offers no MRI', !(await page.$('#set-mri')) && !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
+  // the files put the strips of 69 NN at wrong places: no MRI there, but at the corrected places, where all stains stand as LEC is stated
+  await go(page, '69', 'NN'); await page.waitForFunction(() => /wrong places.*even illumination on/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 60000 });
+  check('strips at wrong places: no MRI, and what helps', !(await page.evaluate(() => window.__shell.hook().sets.on)), await page.textContent('#set-note'));
+  await ctl(page, '#even', true); await on(page, 2); check('it comes with the corrected places', await loaded(page) && /fitted by software for LEC/.test(await words(page)), await words(page));
+  const { page: shift } = JSON.parse(fs.readFileSync(path.join(ROOT, 'slab-places.json'))).slabs[`69 ${await page.evaluate(() => window.__shell.current.at.session)}`];
+  p = await points(page, '69', shift.by, undefined, undefined, shift.down_um || 0); check('at the place of the fit, moved with the slab', shift.down_um > 0 && p.right >= 15 && !p.wrong.length, JSON.stringify(p));
+  await ctl(page, '#even', false); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 60000 }); check('and goes with them', !(await page.$('#set-mri')));
   await go(page, '99', 'NN'); await on(page, 2); check('and the set comes back after it', await names(page) === 'MRI | YO,NN,LEC');
 
   await page.evaluate(() => window.__modes.setMode('annotate')); await page.waitForTimeout(600); await on(page, 2); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
@@ -104,7 +112,18 @@ try {
   const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
   check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
-  await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); await page.context().close();
+  await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
+  // labels and models keep to the slab while the view of the MRI is the active one
+  await page.click('#hw-coarse-ok'); await f().locator('.hwv-head').nth(0).click(); const active = () => page.evaluate(() => window.__shell.hook().sets.info().set.active); check('the view of the MRI is the active one', (await active()) === 0);
+  await page.evaluate(() => document.getElementById('trace-export').click()); await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#export-dialog-named')]), J = JSON.parse(fs.readFileSync(await file.path(), 'utf8')), g = await page.evaluate(() => window.__shell.current);
+  check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
+  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
+  const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
+  check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
+  await page.context().close();
 
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(OUT, 'slab_mri_fail.png') }).catch(() => {}); }
