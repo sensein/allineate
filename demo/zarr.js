@@ -35,12 +35,12 @@ export function agreedSize(sizes) {
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
-async function meta(url) {
+async function meta(url, later = false) {   // later: after the other reads that wait for a connection
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, later ? { priority: 'low' } : undefined);
       if (r.ok) return await r.json();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
@@ -82,16 +82,16 @@ export class Zarr {
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
   /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies and for a small picture; the levels between stay empty */
-  async init(ends = false) {
-    try { await this._init(ends); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
+  async init(ends = false, later = false) {
+    try { await this._init(ends, later); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
-  async _init(ends) {
-    const attrs = await meta(this.base + '/.zattrs');
+  async _init(ends, later) {
+    const attrs = await meta(this.base + '/.zattrs', later);
     const ds = attrs.multiscales[0].datasets;
     if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
     this.levels = await Promise.all(ds.map(async (d, l) => {
       if (ends && l > 0 && l < ds.length - 1) return null;
-      const za = await meta(`${this.base}/${d.path}/.zarray`), ct = d.coordinateTransformations;
+      const za = await meta(`${this.base}/${d.path}/.zarray`, later), ct = d.coordinateTransformations;
       const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
       const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
       return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
@@ -216,15 +216,15 @@ export class Slab {
   get stat() { const t = { inflight: 0, chunks: 0, bytes: 0 }; for (const m of this.members) { t.inflight += m.stat.inflight; t.chunks += m.stat.chunks; t.bytes += m.stat.bytes; } return t; }
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
-  async init(ends = false) {   // ends: as for Zarr.init
+  async init(ends = false, later = false) {   // as for Zarr.init
     // a strip the archive does not hold completely is left out; any other failure fails the slab
-    const got = await Promise.allSettled(this.members.map((m) => m.init(ends))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
+    const got = await Promise.allSettled(this.members.map((m) => m.init(ends, later))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
     if (bad) throw bad.reason;
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
     const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
-    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) L.sp = L.sp.map((v, a) => v * size.used[a]); }
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
