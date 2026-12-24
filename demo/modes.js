@@ -2409,6 +2409,45 @@ function readQueue(text3, dims) {
   });
   return { items, slab };
 }
+function readReview(x, dims) {
+  const o = x && typeof x === "object" && !Array.isArray(x) ? x : {};
+  if (o.schema !== "allineate.review/1") throw new Error("not a review (allineate.review/1)");
+  const q = readQueue(JSON.stringify({ items: o.items, slab: o.slab ?? null }), dims);
+  if (!q.slab) throw new Error("it does not say which slab it is for");
+  const ids = new Set(q.items.map((it) => it.id));
+  if (!Array.isArray(o.records) || o.records.length > q.items.length) throw new Error("records: a list of at most one per item required");
+  const records = {};
+  const text3 = (v, max, what) => {
+    if (typeof v !== "string" || v.length > max) throw new Error(`${what}: a text of at most ${max} characters required`);
+    return v;
+  };
+  const nums = (v) => Array.isArray(v) && v.length === dims && v.every((n) => typeof n === "number" && Number.isFinite(n));
+  o.records.forEach((x2, k) => {
+    const r = x2 && typeof x2 === "object" ? x2 : {};
+    const at = `record ${k + 1}`;
+    if (typeof r.item !== "string" || !ids.has(r.item) || records[r.item]) throw new Error(`${at}: an item of the queue, once, required`);
+    if (!DECISIONS.includes(r.decision)) throw new Error(`${at}: decision must be one of ${DECISIONS.join(", ")}`);
+    if (!Array.isArray(r.reasons) || r.reasons.length > REASONS.length) throw new Error(`${at}: reasons must be a list`);
+    const view = r.view && typeof r.view === "object" ? r.view : {};
+    if (!nums(view.position)) throw new Error(`${at}: view.position must be ${dims} numbers`);
+    const scale = view.crossSectionScale;
+    if (scale !== void 0 && !(typeof scale === "number" && scale > 0 && Number.isFinite(scale)))
+      throw new Error(`${at}: view.crossSectionScale must be a positive number`);
+    if (!Array.isArray(r.layers) || r.layers.length > 200) throw new Error(`${at}: layers must be a list of at most 200 names`);
+    records[r.item] = {
+      item: r.item,
+      decision: r.decision,
+      reasons: r.reasons.map((v, i) => text3(v, 80, `${at}: reason ${i + 1}`)),
+      note: text3(r.note, 2e3, `${at}: note`),
+      reviewer: text3(r.reviewer, 200, `${at}: reviewer`),
+      time: text3(r.time, 40, `${at}: time`),
+      view: { position: [...view.position], ...scale !== void 0 ? { crossSectionScale: scale } : {} },
+      layers: r.layers.map((v, i) => text3(v, 200, `${at}: layer ${i + 1}`))
+    };
+  });
+  const first = q.items.findIndex((it) => !records[it.id]);
+  return { items: q.items, records, i: first < 0 ? 0 : first, slab: q.slab, ...o.queue_without_slab === true ? { unnamed: true } : {} };
+}
 var clampIndex = (s, i) => Math.max(0, Math.min(s.items.length - 1, i));
 var step = (s, delta) => ({ ...s, i: clampIndex(s, s.i + delta) });
 function decide(s, rec) {
@@ -2440,7 +2479,7 @@ function exportReview(s, meta = {}) {
   return JSON.stringify(
     {
       schema: "allineate.review/1",
-      note: "Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.",
+      note: "Reviewer names are self-asserted (no signatures yet).",
       ...meta,
       slab: s.slab,
       ...s.unnamed ? { queue_without_slab: true } : {},
@@ -6011,8 +6050,8 @@ async function installModes(o) {
     };
     chips.append(c);
   }
-  const note = h("textarea", { id: "hw-note", rows: 3, placeholder: "note (optional)" });
-  const reviewer = h("input", { type: "text", id: "hw-reviewer", placeholder: "anonymous" });
+  const note = h("textarea", { id: "hw-note", rows: 3, maxLength: 2e3, placeholder: "note (optional)" });
+  const reviewer = h("input", { type: "text", id: "hw-reviewer", maxLength: 200, placeholder: "anonymous" });
   try {
     reviewer.value = localStorage.getItem("hw-reviewer") ?? "";
   } catch {
@@ -6048,7 +6087,11 @@ async function installModes(o) {
       h("button", { type: "button", id: "hw-export-json", onclick: () => exportNow("json") }, "Export JSON"),
       h("button", { type: "button", onclick: () => exportNow("csv") }, "Export CSV")
     ),
-    h("p", { className: "note" }, "Decisions are kept in this page only (export them as JSON or CSV); project files do not hold them yet.")
+    h(
+      "p",
+      { className: "note" },
+      "Decisions are kept in this page: export them as JSON or CSV, or save them with the queue and its slab in a project file."
+    )
   );
   const wbCode = h("div", { className: "hw-wb-code" });
   adopt(wbCode, ["pydemo", "pycode"]);
@@ -6850,13 +6893,13 @@ async function installModes(o) {
       qProgress.textContent = "Could not load the queue: " + (e instanceof Error ? e.message : String(e));
     }
   }
-  function goItem(i) {
+  function goItem(i, move = true) {
     syncReview();
     review = { ...review, i: Math.max(0, Math.min(review.items.length - 1, i)) };
     if (session.review) session.review = { ...session.review, i: review.i };
     const it = review.items[review.i];
     const v = viewer();
-    if (it && v) setCamera(v, it.position, it.crossSectionScale);
+    if (it && v && move) setCamera(v, it.position, it.crossSectionScale);
     chipOn.clear();
     for (const ch of chips.children) ch.setAttribute("aria-pressed", "false");
     const rec = it ? review.records[it.id] : void 0;
@@ -6936,6 +6979,38 @@ async function installModes(o) {
       setMode("review");
       if (i !== null) goItem(i);
     });
+  }
+  function restoreReview(x) {
+    const c = core();
+    const slab = slabNow();
+    try {
+      if (!c || !slab) throw new Error("no slab is on screen");
+      const r = readReview(x, Object.keys(c.state().dimensions ?? {}).length);
+      if (!sameStrips(r.slab, slab))
+        throw new Error(
+          slabTitle(r.slab) === slabTitle(slab) ? `it is for other strips of ${slabTitle(slab)} than the ones on screen` : `it is for ${slabTitle(r.slab)}: open that slab first`
+        );
+      review = { ...r, slab };
+      exportedRecords = review.records;
+      session.review = null;
+      reviewReturn = null;
+      backToReview.hidden = true;
+      goItem(review.i, false);
+      const n = progress(review).done;
+      return { ok: true, message: `review queue of ${slabTitle(slab)}: ${review.items.length} items, ${n} decision${n === 1 ? "" : "s"}` };
+    } catch (e) {
+      return { ok: false, message: "the review queue was not loaded: " + (e instanceof Error ? e.message : String(e)) };
+    }
+  }
+  function reviewToSave() {
+    syncReview();
+    const now = review;
+    return {
+      review: now.items.length && now.slab ? JSON.parse(exportReview(now)) : null,
+      saved: () => {
+        if (review.records === now.records) exportedRecords = now.records;
+      }
+    };
   }
   function exportNow(kind) {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -7166,6 +7241,8 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    restoreReview,
+    reviewToSave,
     notice: decoded.notice,
     structures
   };
@@ -7219,6 +7296,7 @@ export {
   progress,
   randomQueue,
   readQueue,
+  readReview,
   reviewCsv,
   rng,
   sameStrips,

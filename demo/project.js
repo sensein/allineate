@@ -467,20 +467,20 @@ function listZip(bytes, limits = DEFAULT_ZIP_LIMITS) {
   if (end < 0) throw new ZipError("not a ZIP file (no end of central directory)");
   const disk = dv.getUint16(end + 4, true);
   const cdDisk = dv.getUint16(end + 6, true);
-  const count = dv.getUint16(end + 8, true);
+  const count2 = dv.getUint16(end + 8, true);
   const total = dv.getUint16(end + 10, true);
   const cdSize = dv.getUint32(end + 12, true);
   const cdOff = dv.getUint32(end + 16, true);
-  if (disk !== 0 || cdDisk !== 0 || count !== total) throw new ZipError("multi-disk ZIP files are not supported");
-  if (count === 65535 || cdSize === 4294967295 || cdOff === 4294967295) throw new ZipError("zip64 files are not supported");
+  if (disk !== 0 || cdDisk !== 0 || count2 !== total) throw new ZipError("multi-disk ZIP files are not supported");
+  if (count2 === 65535 || cdSize === 4294967295 || cdOff === 4294967295) throw new ZipError("zip64 files are not supported");
   if (cdOff + cdSize > end) throw new ZipError("central directory outside the file");
-  if (count > limits.maxEntries) throw new ZipError(`${count} entries (limit ${limits.maxEntries})`);
+  if (count2 > limits.maxEntries) throw new ZipError(`${count2} entries (limit ${limits.maxEntries})`);
   const dec = new TextDecoder("utf-8", { fatal: true });
   const out = [];
   const names = /* @__PURE__ */ new Set();
   let p = cdOff;
   let sum = 0;
-  for (let k = 0; k < count; k++) {
+  for (let k = 0; k < count2; k++) {
     if (p + 46 > cdOff + cdSize || dv.getUint32(p, true) !== CENTRAL) throw new ZipError("corrupt central directory");
     const flags = dv.getUint16(p + 8, true);
     const method = dv.getUint16(p + 10, true);
@@ -955,6 +955,68 @@ function withAnnotateSettings(ui) {
   const rest = isObj(ui.annotate) ? Object.fromEntries(Object.entries(ui.annotate).filter(([k]) => !SETTING_KEYS.includes(k))) : {};
   return { ui: { ...ui, annotate: { ...rest, ...settings } }, dropped };
 }
+var REVIEW_SCHEMA = "allineate.review/1";
+var REVIEW_LIMITS = { items: 1e3, strips: 200, reasons: 10, note: 2e3, reviewer: 200, layers: 200 };
+var REVIEW_DECISIONS = ["accept", "reject", "unsure"];
+var REVIEW_SLAB_NAMES = ["sub", "stain", "sample", "session"];
+function reviewErrors(r) {
+  if (!isObj(r)) return ["review: an object required"];
+  const R = REVIEW_LIMITS;
+  const e = [];
+  const text = (v, max) => typeof v === "string" && v.length <= max;
+  const nums = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 32 && v.every((n) => typeof n === "number" && Number.isFinite(n));
+  const scale = (v) => v === void 0 || typeof v === "number" && v > 0 && Number.isFinite(v);
+  if (r.schema !== REVIEW_SCHEMA) e.push(`review.schema: ${JSON.stringify(REVIEW_SCHEMA)} required`);
+  const slab = r.slab;
+  if (!isObj(slab)) e.push("review.slab: the slab of the queue required");
+  else {
+    const st = slab.strips;
+    if (!Array.isArray(st) || !st.length || st.length > R.strips || !st.every((v) => typeof v === "string" && UUID.test(v)))
+      e.push(`review.slab.strips: 1 to ${R.strips} zarr ids required`);
+    for (const k of REVIEW_SLAB_NAMES)
+      if (slab[k] !== void 0 && !text(slab[k], 80)) e.push(`review.slab.${k}: a name of at most 80 characters required`);
+    if (slab.mode !== void 0 && slab.mode !== "slab" && slab.mode !== "strip") e.push("review.slab.mode: slab or strip required");
+  }
+  if (r.queue_without_slab !== void 0 && typeof r.queue_without_slab !== "boolean")
+    e.push("review.queue_without_slab: true or false required");
+  const ids = /* @__PURE__ */ new Set();
+  const items = r.items;
+  if (!Array.isArray(items) || !items.length || items.length > R.items) e.push(`review.items: a list of 1 to ${R.items} items required`);
+  else
+    items.forEach((it, i) => {
+      const w = `review.items[${i}]`;
+      if (!isObj(it)) return void e.push(`${w}: an object required`);
+      if (!text(it.id, 80) || ids.has(it.id)) e.push(`${w}.id: an id of at most 80 characters, not used before, required`);
+      else ids.add(it.id);
+      if (!nums(it.position)) e.push(`${w}.position: a list of numbers required`);
+      if (!scale(it.crossSectionScale)) e.push(`${w}.crossSectionScale: a positive number required`);
+      if (it.question !== void 0 && !text(it.question, 300)) e.push(`${w}.question: a text of at most 300 characters required`);
+    });
+  const recs = r.records;
+  if (!Array.isArray(recs) || recs.length > ids.size) e.push("review.records: a list of at most one record per item required");
+  else {
+    const done = /* @__PURE__ */ new Set();
+    recs.forEach((x, i) => {
+      const w = `review.records[${i}]`;
+      if (!isObj(x)) return void e.push(`${w}: an object required`);
+      if (typeof x.item !== "string" || !ids.has(x.item) || done.has(x.item)) e.push(`${w}.item: an item of the queue, once, required`);
+      else done.add(x.item);
+      if (!REVIEW_DECISIONS.includes(x.decision)) e.push(`${w}.decision: one of ${REVIEW_DECISIONS.join(", ")} required`);
+      if (!Array.isArray(x.reasons) || x.reasons.length > R.reasons || !x.reasons.every((v) => text(v, 80)))
+        e.push(`${w}.reasons: a list of at most ${R.reasons} texts required`);
+      if (!text(x.note, R.note)) e.push(`${w}.note: a text of at most ${R.note} characters required`);
+      if (!text(x.reviewer, R.reviewer)) e.push(`${w}.reviewer: a name of at most ${R.reviewer} characters required`);
+      if (typeof x.time !== "string" || !DATE.test(x.time)) e.push(`${w}.time: an ISO 8601 date-time required`);
+      if (!isObj(x.view) || !nums(x.view.position) || !scale(x.view.crossSectionScale))
+        e.push(`${w}.view: {position, crossSectionScale?} required`);
+      if (!Array.isArray(x.layers) || x.layers.length > R.layers || !x.layers.every((v) => text(v, 200)))
+        e.push(`${w}.layers: a list of at most ${R.layers} layer names required`);
+    });
+  }
+  return e;
+}
+var count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+var reviewSlabText = (s) => shownText(`${String(s.sub ?? "")} ${String(s.stain ?? "")} sample ${String(s.sample ?? "")}${s.mode === "strip" ? ", one strip" : ""}`);
 var isTracedShape = (a) => isObj(a) && isObj(a.properties) && a.properties.tool === "trace" && ["line", "polygon", "freehand"].includes(a.properties.kind);
 var annotationsList = (doc) => (doc.annotations ?? []).filter(isObj);
 var shapesText = (n) => n ? `${n} traced shape${n === 1 ? "" : "s"} (lines, polygons, freehand regions)` : "no traced shapes";
@@ -1175,6 +1237,13 @@ async function buildProject(input) {
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, "editor") : null;
+  let review = input.review ? clone(input.review) : null;
+  const reviewBad = review ? reviewErrors(review) : [];
+  if (reviewBad.length) review = null;
+  const records = review?.records ?? [];
+  if (review && !includeNames) for (const r of records) r.reviewer = ANON;
+  const reviewNotes = records.filter((r) => r.note).length;
+  if (review && !includeNames && reviewNotes) kept.push(`the review: ${reviewNotes} decision note${reviewNotes > 1 ? "s" : ""}`);
   const manifest = {
     schema: PROJECT_SCHEMA,
     schema_version: PROJECT_VERSION,
@@ -1186,19 +1255,22 @@ async function buildProject(input) {
     sources: [...viewSources(ng, input.assets, input.dandiset), ...clone(input.extraSources ?? [])],
     model_runs: runs,
     labels,
-    editor_code: editor
+    editor_code: editor,
+    ...review ? { review } : {}
   };
   for (const [k, v] of Object.entries(input.extra ?? {})) if (!(k in manifest)) manifest[k] = clone(v);
   const errs = validateManifest(manifest);
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + "\n") });
   const pythonRuns = runs.filter((r) => r.code).length;
-  const names = !!manifest.created_by || namedDocs;
+  const names = !!manifest.created_by || namedDocs || records.some((r) => r.reviewer !== ANON);
+  const reviewOf = review && `${reviewSlabText(review.slab)} (${count(review.items.length, "item")}`;
   const own = manifest.sources.filter((s) => s.computer === true).length;
   const contains = [
     "view (position, zoom, layers)",
     ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
     ...summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : [],
+    ...review ? [`the review queue of ${reviewOf}, ${count(records.length, "decision")})`] : reviewBad.length ? [`not the review queue (${reviewBad[0]})`] : [],
     ...pythonRuns || editor ? [
       `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? "s" : ""}` : "", editor ? "editor" : ""].filter(Boolean).join(", ")})`
     ] : [],
@@ -1325,6 +1397,11 @@ async function readProject(bytes, opts = {}) {
   const kept = withAnnotateSettings(m.view.ui);
   m.view.ui = kept.ui;
   for (const d of kept.dropped) warnings.push(`a setting was left out (${d})`);
+  const reviewBad = m.review === void 0 ? [] : reviewErrors(m.review);
+  if (reviewBad.length) {
+    delete m.review;
+    warnings.push(`the review queue was left out (${reviewBad.slice(0, 3).join("; ")}${reviewBad.length > 3 ? "; ..." : ""})`);
+  }
   const code = /* @__PURE__ */ new Map();
   for (const ref of [...m.model_runs.map((r) => r.code), m.editor_code]) {
     if (!ref || code.has(ref.entry)) continue;
@@ -1451,6 +1528,11 @@ function describeProject(p) {
     lines.push(
       `Annotate settings${an.tool ? ` (tool ${an.tool}${an.label ? `, label "${shownText(an.label.text)}"` : ""})` : ""}` + (hid ? `, ${hid} shape${hid > 1 ? "s" : ""} hidden in the regions list` : "")
     );
+  const rv = m.review;
+  if (rv) {
+    const n = `${count(rv.items.length, "item")}, ${count(rv.records.length, "decision")}`;
+    lines.push(`the review queue of ${reviewSlabText(rv.slab)}: ${n} (shown only on that slab)`);
+  }
   const strip = m.model_runs.filter((r) => r.code_stripped).length;
   if (strip) lines.push(`${strip} Python run${strip > 1 ? "s" : ""} saved without code (not shown)`);
   return [...lines, ...p.warnings];
@@ -1467,6 +1549,8 @@ export {
   PROJECT_SUFFIX,
   PROJECT_VERSION,
   ProjectError,
+  REVIEW_LIMITS,
+  REVIEW_SCHEMA,
   SET_NAME_MAX,
   SIGNING_PARAMS,
   TRACE,
@@ -1487,6 +1571,7 @@ export {
   readAnnotateSettings,
   readProject,
   resolveView,
+  reviewErrors,
   runParamsOf,
   sha256Hex,
   shownText,

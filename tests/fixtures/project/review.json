@@ -1,0 +1,61 @@
+{
+ "schema": "allineate.review/1",
+ "note": "Reviewer names are self-asserted (no signatures yet).",
+ "slab": {
+  "sub": "MITU01",
+  "stain": "YO",
+  "sample": "90",
+  "session": "20210919h18m20s55",
+  "mode": "slab",
+  "strips": [
+   "209597b8-a433-4411-8697-ec99138fc7f6",
+   "52cc05ca-d4af-4ca5-a25a-1ae7abdae442"
+  ]
+ },
+ "items": [
+  {
+   "id": "v1",
+   "position": [
+    412.5,
+    300.5,
+    12.5
+   ],
+   "crossSectionScale": 2,
+   "question": "Is the result on this view right?"
+  },
+  {
+   "id": "v2",
+   "position": [
+    610.5,
+    455.5,
+    12.5
+   ],
+   "crossSectionScale": 2,
+   "question": "Is the result on this view right?"
+  }
+ ],
+ "records": [
+  {
+   "reasons": [
+    "boundary off"
+   ],
+   "note": "the pial boundary drifts here",
+   "reviewer": "reviewer-r",
+   "time": "2026-12-16T11:30:00.000Z",
+   "view": {
+    "position": [
+     415.5,
+     301.5,
+     12.5
+    ],
+    "crossSectionScale": 2
+   },
+   "layers": [
+    "YO slab (2 strips, stitched)",
+    "hwseg regions (hierarchical): depth bands / white matter"
+   ],
+   "decision": "reject",
+   "item": "v1"
+  }
+ ]
+}

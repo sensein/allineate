@@ -440,6 +440,106 @@ def _with_annotate_settings(ui: dict) -> tuple[dict, list[str]]:
     return {**ui, "annotate": {**rest, **settings}}, dropped
 
 
+# --------------------------------------------------------------------------------------------- the review queue
+
+REVIEW_SCHEMA = "allineate.review/1"
+REVIEW_LIMITS = {"items": 1000, "strips": 200, "reasons": 10, "note": 2000, "reviewer": 200, "layers": 200}
+_DECISIONS = ("accept", "reject", "unsure")
+
+
+def review_errors(r: Any) -> list[str]:
+    """The problems of the review queue of a project file (``review``, 1.1.0, issue #253; empty: none), as the browser reader
+    finds them: the viewer's Review export (``allineate.review/1``) with the slab it is for (its names and the zarr ids of its
+    strips), the queue's items and one record per decided item."""
+    if not isinstance(r, dict):
+        return ["review: an object required"]
+    R, e = REVIEW_LIMITS, []
+
+    def text(v, n):
+        return isinstance(v, str) and len(v) <= n
+
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    def nums(v):
+        return isinstance(v, list) and 1 <= len(v) <= 32 and all(num(x) for x in v)
+
+    def scale(d, k):
+        return k not in d or (num(d[k]) and d[k] > 0)
+
+    if r.get("schema") != REVIEW_SCHEMA:
+        e.append(f"review.schema: {json.dumps(REVIEW_SCHEMA)} required")
+    slab = r.get("slab")
+    if not isinstance(slab, dict):
+        e.append("review.slab: the slab of the queue required")
+    else:
+        st = slab.get("strips")
+        if not isinstance(st, list) or not 1 <= len(st) <= R["strips"] or not all(isinstance(v, str) and _UUID.match(v) for v in st):
+            e.append(f"review.slab.strips: 1 to {R['strips']} zarr ids required")
+        e += [f"review.slab.{k}: a name of at most 80 characters required" for k in ("sub", "stain", "sample", "session")
+              if k in slab and not text(slab[k], 80)]
+        if "mode" in slab and slab["mode"] not in ("slab", "strip"):
+            e.append("review.slab.mode: slab or strip required")
+    if "queue_without_slab" in r and not isinstance(r["queue_without_slab"], bool):
+        e.append("review.queue_without_slab: true or false required")
+    ids: set[str] = set()
+    items = r.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= R["items"]:
+        e.append(f"review.items: a list of 1 to {R['items']} items required")
+    else:
+        for i, it in enumerate(items):
+            w = f"review.items[{i}]"
+            if not isinstance(it, dict):
+                e.append(f"{w}: an object required")
+                continue
+            if not text(it.get("id"), 80) or it["id"] in ids:
+                e.append(f"{w}.id: an id of at most 80 characters, not used before, required")
+            else:
+                ids.add(it["id"])
+            if not nums(it.get("position")):
+                e.append(f"{w}.position: a list of numbers required")
+            if not scale(it, "crossSectionScale"):
+                e.append(f"{w}.crossSectionScale: a positive number required")
+            if "question" in it and not text(it["question"], 300):
+                e.append(f"{w}.question: a text of at most 300 characters required")
+    recs = r.get("records")
+    if not isinstance(recs, list) or len(recs) > len(ids):
+        e.append("review.records: a list of at most one record per item required")
+    else:
+        done: set[str] = set()
+        for i, x in enumerate(recs):
+            w = f"review.records[{i}]"
+            if not isinstance(x, dict):
+                e.append(f"{w}: an object required")
+                continue
+            if not isinstance(x.get("item"), str) or x["item"] not in ids or x["item"] in done:
+                e.append(f"{w}.item: an item of the queue, once, required")
+            else:
+                done.add(x["item"])
+            if x.get("decision") not in _DECISIONS:
+                e.append(f"{w}.decision: one of {', '.join(_DECISIONS)} required")
+            rs = x.get("reasons")
+            if not isinstance(rs, list) or len(rs) > R["reasons"] or not all(text(v, 80) for v in rs):
+                e.append(f"{w}.reasons: a list of at most {R['reasons']} texts required")
+            if not text(x.get("note"), R["note"]):
+                e.append(f"{w}.note: a text of at most {R['note']} characters required")
+            if not text(x.get("reviewer"), R["reviewer"]):
+                e.append(f"{w}.reviewer: a name of at most {R['reviewer']} characters required")
+            if not isinstance(x.get("time"), str) or not _DATE.match(x["time"]):
+                e.append(f"{w}.time: an ISO 8601 date-time required")
+            v = x.get("view")
+            if not isinstance(v, dict) or not nums(v.get("position")) or not scale(v, "crossSectionScale"):
+                e.append(f"{w}.view: {{position, crossSectionScale?}} required")
+            ls = x.get("layers")
+            if not isinstance(ls, list) or len(ls) > R["layers"] or not all(text(v, 200) for v in ls):
+                e.append(f"{w}.layers: a list of at most {R['layers']} layer names required")
+    return e
+
+
+def _review_slab(s: dict) -> str:
+    return f"{s.get('sub', '')} {s.get('stain', '')} sample {s.get('sample', '')}" + (", one strip" if s.get("mode") == "strip" else "")
+
+
 # --------------------------------------------------------------------------------------------- the project
 
 
@@ -465,6 +565,11 @@ class Project:
     @property
     def sources(self) -> list[dict]:
         return self.manifest["sources"]
+
+    @property
+    def review(self) -> dict | None:
+        """The viewer's review queue and decisions with their slab (``allineate.review/1``), or None."""
+        return self.manifest.get("review")
 
     @property
     def created(self) -> str:
@@ -519,6 +624,10 @@ class Project:
             lines.append(f"Annotate settings: tool {an.get('tool', '(default)')}"
                          + (f", label {an['label']['text']!r}" if an.get("label") else "")
                          + (f", {len(an['hidden'])} shapes hidden in the regions list" if an.get("hidden") else ""))
+        if m.get("review"):
+            rv = m["review"]
+            n, d = len(rv["items"]), len(rv["records"])
+            lines.append(f"review queue of {_review_slab(rv['slab'])}: {n} item{'s' * (n != 1)}, {d} decision{'s' * (d != 1)}")
         return lines + self.warnings
 
 
@@ -624,6 +733,10 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
     used, p = {MANIFEST}, Project(manifest=m)
     m["view"]["ui"], dropped = _with_annotate_settings(m["view"]["ui"])   # Annotate's settings (1.1.0): a broken one left out
     p.warnings += [f"a setting was left out ({d})" for d in dropped]
+    bad = review_errors(m["review"]) if "review" in m else []           # the review queue (1.1.0): left out when broken
+    if bad:
+        del m["review"]
+        p.warnings.append(f"the review queue was left out ({'; '.join(bad[:3])}{'; ...' if len(bad) > 3 else ''})")
     for ref in [r.get("code") for r in m["model_runs"]] + [m.get("editor_code")]:
         if not ref or ref["entry"] in p.code:
             continue
@@ -739,14 +852,17 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
           ui: dict | None = None, view: dict | None = None, runs: list[dict] | None = None, code: dict[str, str] | None = None,
           model_runs: list[dict] | None = None, sources: list[dict] | None = None, editor_code: str | None = None,
           created_by: str | None = None, created: str | None = None, app: dict | None = None, title: str | None = None,
-          include_code: bool = True, extra: dict | None = None) -> tuple[dict, list[tuple[str, bytes]]]:
+          include_code: bool = True, extra: dict | None = None, review: dict | None = None) -> tuple[dict, list[tuple[str, bytes]]]:
     """A project as (manifest, ZIP entries).
 
     The view comes either from a viewer state, ``neuroglancer`` (model-run layers as ``virtual/seg`` URLs, as the viewer
     holds it) plus ``ui``, which is split the way the viewer does it (tracing layers dropped, runs and code taken out); or,
     already split, from ``view`` ({ui, neuroglancer} of a manifest), ``runs`` (its model runs) and ``code`` (entry ->
     text), e.g. from a project read earlier. ``model_runs`` are more runs recorded without a layer (provenance only, e.g.
-    the offline Cellpose run that made pseudo-labels: ``{"params": {...}}`` or a bare parameter object)."""
+    the offline Cellpose run that made pseudo-labels: ``{"params": {...}}`` or a bare parameter object). ``review`` is the
+    viewer's review queue with its slab (``allineate.review/1``, :func:`review_errors`)."""
+    if review is not None and review_errors(review):
+        raise ProjectError(review_errors(review))
     if view is not None:
         ng, ui = copy.deepcopy(view.get("neuroglancer", {})), copy.deepcopy(view.get("ui", {}) if ui is None else ui)
         runs, code = copy.deepcopy(runs or []), dict(code or {})
@@ -780,7 +896,8 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
          **({"title": title} if title else {}),
          "view": {"ui": copy.deepcopy(ui or {}), "neuroglancer": ng},
          "sources": copy.deepcopy(sources) if sources is not None else _view_sources(ng),
-         "model_runs": runs, "labels": refs, "editor_code": editor}
+         "model_runs": runs, "labels": refs, "editor_code": editor,
+         **({"review": copy.deepcopy(review)} if review is not None else {})}
     for k, v in (extra or {}).items():
         m.setdefault(k, copy.deepcopy(v))
     errs = validate_manifest(m)
@@ -824,7 +941,7 @@ def write(path: str | os.PathLike | None = None, **kw) -> bytes:
 
 
 _KNOWN = frozenset({"schema", "schema_version", "created", "created_by", "app", "title", "view", "sources", "model_runs",
-                    "labels", "editor_code"})
+                    "labels", "editor_code", "review"})
 
 
 def write_project(path: str | os.PathLike | None, p: Project, **changes) -> bytes:
@@ -834,7 +951,7 @@ def write_project(path: str | os.PathLike | None, p: Project, **changes) -> byte
     m = p.manifest
     kw = {"labels": dict(p.labels), "view": m["view"], "runs": m["model_runs"], "code": p.code, "sources": m["sources"],
           "created_by": m["created_by"], "created": None, "app": m.get("app"), "title": m.get("title"),
-          "editor_code": p.code.get((m.get("editor_code") or {}).get("entry", "")),
+          "editor_code": p.code.get((m.get("editor_code") or {}).get("entry", "")), "review": m.get("review"),
           "extra": {k: v for k, v in m.items() if k not in _KNOWN}}
     kw.update(changes)
     return write(path, **kw)

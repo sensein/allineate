@@ -129,8 +129,8 @@ let pyAt = '';                                                                  
 let seen = null;                                                                 // the slab on screen, or the last one that was
 const sameView = (at) => !!seen && ['sub', 'stain', 'sample', 'session', 'mode', 'imageId'].every((k) => at[k] === seen.at[k]) && (at.mode !== 'strip' || at.strip === seen.at.strip) && String(at.skip || []) === String(seen.skip);
 const decisions = (n) => `${n} review decision${n === 1 ? '' : 's'} (keep with "Export JSON" or "Export CSV" in Review)`;
-/** what is lost when the view goes; next: the slab that comes, null when the slab stays */
-function unsaved(next) {
+/** what is lost when the view goes; next: the slab that comes, null when the slab stays; review: a project file's queue replaces this one */
+function unsaved(next, review = false) {
   const h = hook(), out = [], some = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`; let t = null, notes = [];
   try { t = h && h.trace && h.trace.unsaved(); notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)) : []; } catch (e) { /* starting: nothing drawn yet */ }
   const keep = 'keep with "Export labels" in Annotate, or "Save project"';
@@ -140,7 +140,7 @@ function unsaved(next) {
   if (current && current.corrected) out.push('sections, contrasts or positions that you corrected on this image (keep with "Save project")');
   if (current && current.aligned) out.push('how you aligned the images (keep with "Save project")');
   if (marking()) out.push('the pairs that you marked to align two images (press "Done", then "Save project")');
-  const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
+  const n = (review || (next && !sameView(next))) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
   return out;
 }
 /** what "Save project" would keep of the work on screen and no file holds yet: shapes, Neuroglancer's annotations, corrected facts */

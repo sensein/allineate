@@ -3,7 +3,7 @@
     PYTHONPATH=src python scripts/make_project_fixtures.py
 
 Fixtures (small, committed): a label document (painted sets, erase outlines, traced vector shapes), a viewer state with every kind of layer the project file treats specially,
-a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
+Review's queue with its slab (review.json), a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
 TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
 ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
 Python tests read (tests/test_project.py).
@@ -113,6 +113,18 @@ UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20
                                       "label": {"source": "text", "text": "pial surface"}, "hidden": ["s0freehand1"]}}
 
 
+# Review's queue and decisions with their slab (allineate.review/1, as packages/app/src/modes/review.ts exportReview writes it);
+# saved in project files since format 1.1.0 (issue #253)
+REVIEW = {"schema": "allineate.review/1", "note": "Reviewer names are self-asserted (no signatures yet).",
+          "slab": {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20s55", "mode": "slab", "strips": IDS},
+          "items": [{"id": "v1", "position": [412.5, 300.5, 12.5], "crossSectionScale": 2, "question": "Is the result on this view right?"},
+                    {"id": "v2", "position": [610.5, 455.5, 12.5], "crossSectionScale": 2, "question": "Is the result on this view right?"}],
+          "records": [{"reasons": ["boundary off"], "note": "the pial boundary drifts here", "reviewer": "reviewer-r",
+                       "time": "2026-12-16T11:30:00.000Z", "view": {"position": [415.5, 301.5, 12.5], "crossSectionScale": 2},
+                       "layers": ["YO slab (2 strips, stitched)", "hwseg regions (hierarchical): depth bands / white matter"],
+                       "decision": "reject", "item": "v1"}]}
+
+
 def upgrade_merged_names() -> None:
     """merged-names.json is a copy of hwseg.merge's seeded merge (#63), which has two commits of one content. Rewrite it in
     this hwseg.labels version's form (its schema_version is part of the content hash), with the hashes of that content, so
@@ -136,12 +148,13 @@ def main() -> None:
     ng = viewer_state()
     (OUT / "ng-state.json").write_text(json.dumps(ng, indent=1) + "\n")
     (OUT / "ui.json").write_text(json.dumps(UI, indent=1) + "\n")
+    (OUT / "review.json").write_text(json.dumps(REVIEW, indent=1) + "\n")
     old = L.to_project(doc, view_state=ng, model_runs=[{"model": "cellpose", "version": "3.0.10", "params": {"diameter": 12}}],
                        created_by="annotator-a")
     old["created"] = CREATED
     (OUT / "project-0.1.json").write_text(json.dumps(old, indent=1) + "\n")
     data = P.write(OUT / "python-v1.allineate.zip", neuroglancer=ng, ui=UI, labels={"trace": doc}, editor_code=EDITOR_CODE,
-                   created=CREATED, created_by="annotator-a", app={"name": "make_project_fixtures.py"})
+                   review=REVIEW, created=CREATED, created_by="annotator-a", app={"name": "make_project_fixtures.py"})
     buf = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst:
         for i in src.infolist():

@@ -46,6 +46,7 @@ import {
   progress,
   randomQueue,
   readQueue,
+  readReview,
   reviewCsv,
   sameStrips,
   slabTitle,
@@ -200,6 +201,13 @@ export interface ModesApi {
   lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
+  /**
+   * Review's queue and decisions from a project file (allineate.review/1, issue #253), checked by readReview: put in place of
+   * the queue only when its strips are the ones on screen, without asking (loading the file asked). Returns what happened.
+   */
+  restoreReview(x: unknown): { ok: boolean; message: string };
+  /** the queue to save in a project file (null: none) and, once the file is out, saved() marks its decisions kept */
+  reviewToSave(): { review: Record<string, unknown> | null; saved(): void };
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
   /** the review of labeled structures (#288) */
@@ -883,8 +891,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     };
     chips.append(c);
   }
-  const note = h('textarea', { id: 'hw-note', rows: 3, placeholder: 'note (optional)' });
-  const reviewer = h('input', { type: 'text', id: 'hw-reviewer', placeholder: 'anonymous' });
+  const note = h('textarea', { id: 'hw-note', rows: 3, maxLength: 2000, placeholder: 'note (optional)' });
+  const reviewer = h('input', { type: 'text', id: 'hw-reviewer', maxLength: 200, placeholder: 'anonymous' });
   try {
     reviewer.value = localStorage.getItem('hw-reviewer') ?? '';
   } catch {
@@ -922,7 +930,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       h('button', { type: 'button', id: 'hw-export-json', onclick: () => exportNow('json') }, 'Export JSON'),
       h('button', { type: 'button', onclick: () => exportNow('csv') }, 'Export CSV'),
     ),
-    h('p', { className: 'note' }, 'Decisions are kept in this page only (export them as JSON or CSV); project files do not hold them yet.'),
+    h(
+      'p',
+      { className: 'note' },
+      'Decisions are kept in this page: export them as JSON or CSV, or save them with the queue and its slab in a project file.',
+    ),
   );
 
   // ------------------------------------------------------------ Workbench
@@ -1807,13 +1819,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       qProgress.textContent = 'Could not load the queue: ' + (e instanceof Error ? e.message : String(e));
     }
   }
-  function goItem(i: number) {
+  function goItem(i: number, move = true) {
     syncReview();
     review = { ...review, i: Math.max(0, Math.min(review.items.length - 1, i)) };
     if (session.review) session.review = { ...session.review, i: review.i };
     const it = review.items[review.i];
     const v = viewer();
-    if (it && v) setCamera(v, it.position, it.crossSectionScale);
+    if (it && v && move) setCamera(v, it.position, it.crossSectionScale);
     chipOn.clear();
     for (const ch of chips.children) ch.setAttribute('aria-pressed', 'false');
     const rec = it ? review.records[it.id] : undefined;
@@ -1900,6 +1912,41 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setMode('review');
       if (i !== null) goItem(i);
     });
+  }
+  /** a project file's queue (#253): the view stays as the file has it; another slab's queue is refused, as a queue file's is */
+  function restoreReview(x: unknown): { ok: boolean; message: string } {
+    const c = core();
+    const slab = slabNow();
+    try {
+      if (!c || !slab) throw new Error('no slab is on screen');
+      const r = readReview(x, Object.keys(c.state().dimensions ?? {}).length);
+      if (!sameStrips(r.slab!, slab))
+        throw new Error(
+          slabTitle(r.slab!) === slabTitle(slab)
+            ? `it is for other strips of ${slabTitle(slab)} than the ones on screen`
+            : `it is for ${slabTitle(r.slab!)}: open that slab first`,
+        );
+      review = { ...r, slab };
+      exportedRecords = review.records; // the file holds them
+      session.review = null;
+      reviewReturn = null;
+      backToReview.hidden = true;
+      goItem(review.i, false);
+      const n = progress(review).done;
+      return { ok: true, message: `review queue of ${slabTitle(slab)}: ${review.items.length} items, ${n} decision${n === 1 ? '' : 's'}` };
+    } catch (e) {
+      return { ok: false, message: 'the review queue was not loaded: ' + (e instanceof Error ? e.message : String(e)) };
+    }
+  }
+  function reviewToSave() {
+    syncReview();
+    const now = review;
+    return {
+      review: now.items.length && now.slab ? (JSON.parse(exportReview(now)) as Record<string, unknown>) : null,
+      saved: () => {
+        if (review.records === now.records) exportedRecords = now.records;
+      },
+    };
   }
   function exportNow(kind: 'json' | 'csv') {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -2150,6 +2197,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       setPlane(to);
     },
     dropReview,
+    restoreReview,
+    reviewToSave,
     notice: decoded.notice,
     structures,
   };
