@@ -31,6 +31,11 @@ export async function press(page, sel, text = '') {
     e.click();
   }, [sel, text]);
 }
+/** choose the option of a select that says `text` */
+export async function option(page, sel, text) {
+  await page.waitForFunction(([s, t]) => [...(document.querySelector(s)?.options ?? [])].some((o) => o.textContent === t), [sel, text], { timeout: 30000 });
+  await ctl(page, sel, await page.$eval(sel, (e, t) => [...e.options].find((o) => o.textContent === t).value, text));
+}
 /** choose Freehand in Annotate, which opens with Select; nothing when it is chosen */
 export const freehand = (page) => page.evaluate(() => {
   const b = window.__modes && window.__modes.mode === 'annotate' && document.querySelector('#hw-rail button[data-tool="freehand"]');

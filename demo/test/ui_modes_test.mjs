@@ -115,7 +115,7 @@ await page.mouse.up();
 const stroked = await until(page, () => { const t = window.__shell.hook().trace; return t.info().edits >= 1 || /error|no voxel|outside|limit|too short|skipped/.test(t.status); }, null, 180000);
 const tr0 = await page.evaluate(() => { const t = window.__shell.hook().trace; return { edits: t.info().edits, canUndo: t.canUndo, counts: t.counts('regions'), status: t.status }; });
 check('Annotate: a freehand drag fills a region', stroked && tr0.edits === 1 && tr0.counts[5] > 0, tr0.status);
-check('Annotate: the regions list shows the new shape', await until(page, () => document.querySelectorAll('#regions-list li').length === 1, null, 5000));
+check('Annotate: the regions list shows the new shape', await until(page, () => document.querySelectorAll('#regions-list li[data-id]').length === 1, null, 5000));
 await shot('annotate');
 // back to the view the stroke was drawn on (Annotate may have changed the layout); the rest compares against this one
 await page.click('#hw-modeswitch button[data-mode="explore"]'); await page.waitForTimeout(800);

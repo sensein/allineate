@@ -50,6 +50,7 @@ like the code and the view it contains.
 - for your labels, the **annotator name** you gave (it stands in the menu ▾ beside **Save**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
+- how many shapes have a **name that somebody typed**. It is free text and goes with the file as written, also with **Omit my current name**. The same holds for links and project files, so do not name a shape after a person;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
