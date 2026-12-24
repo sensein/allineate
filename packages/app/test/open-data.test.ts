@@ -6,7 +6,16 @@ import type { VolumeInfo } from '@hwseg/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { knownPixel, readKnown } from '../src/known.js';
-import { describe as describeImage, filesOfSpec, planeText, readSpec, renamedPlanes, specOf, type SpecAsset } from '../src/image-spec.js';
+import {
+  describe as describeImage,
+  filesOfSpec,
+  planeText,
+  readSpec,
+  renamedPlanes,
+  renamedPlanesText,
+  specOf,
+  type SpecAsset,
+} from '../src/image-spec.js';
 import { positive, twoWays } from '../src/numbers.js';
 import { costText } from '../src/open-data.js';
 import { folderOf } from '../src/side-files.js';
@@ -256,8 +265,14 @@ describe('an image in a link or a project', () => {
       ['', ''],
     ]);
     const s = { ...specOf(info), planes: [{ section: 's1', contrast: 'N' }] };
-    expect(renamedPlanes(s, [f[0]!])).toBe(0);
-    expect(renamedPlanes({ ...s, planes: [{ section: 's9', contrast: 'N' }] }, [f[0]!])).toBe(1);
+    expect(renamedPlanes(s, [f[0]!])).toEqual([]);
+    const other = { ...s, planes: [{ section: 's9', contrast: 'N' }] };
+    expect(renamedPlanes(other, [f[0]!])).toEqual([0]);
+    expect(renamedPlanesText(other, [f[0]!], [0], 'link or file')).toBe(
+      'The link or file says "section s9, N" for the file sub-A_sample-s1_stain-N_BF.tif. ' +
+        'That is not what the file name or the list of this site says.',
+    );
+    expect(renamedPlanesText(other, [f[0]!], [0, 0, 0], 'project file')).toMatch(/BF\.tif, and names 2 more images differently\./);
   });
   it('finds a file by its place when the archive gave it another asset id, else by the asset', async () => {
     const { get } = archive();
@@ -271,9 +286,9 @@ describe('an image in a link or a project', () => {
     ]);
   });
   it('keeps the place of a file and what it held, when they are in order', () => {
-    const s = { ...specOf({ ...info, content: '0123456789abcdef' }) };
-    expect(readSpec(JSON.parse(JSON.stringify(s))).content).toBe('0123456789abcdef');
-    expect(readSpec({ ...s, content: 'x' }).content).toBeUndefined();
+    const s = { ...specOf({ ...info, content: '012345......' }) };
+    expect(readSpec(JSON.parse(JSON.stringify(s))).content).toBe('012345......');
+    for (const content of ['x', '01234', '0123456', '012345...', '']) expect(readSpec({ ...s, content }).content).toBeUndefined();
     const at = (o: object) => readSpec({ ...s, files: [{ asset: id('1'), dandiset: '000001', version: 'draft', ...o }] }).files[0];
     expect(at({ path: 'a/b.tif' })).toMatchObject({ path: 'a/b.tif' });
     for (const o of [{ path: '../b' }, { path: '/b' }, { path: 7 }, { path: 'a/b.tif', dandiset: 'x' }])
@@ -465,4 +480,15 @@ it('the facts of a volume of many planes are said once in a link, and hold for e
   const again = describeImage({ ...v, planes: undefined } as unknown as VolumeInfo, s);
   expect(again.planes).toHaveLength(900);
   expect(again.planes![899]!.section).toBe('block');
+});
+
+it('parts and runs of one section in one stain are told apart in the line about a plane', () => {
+  const names = ['s_sample-1_stain-N_chunk-01_BF.png', 's_sample-1_stain-N_chunk-02_BF.png', 's_sample-2_stain-N_BF.png'];
+  const planes = names.map((name, i) => ({ name, section: i < 2 ? '1' : '2', contrast: 'N' }));
+  const v = { size: [3, 9, 9] as [number, number, number], planes, voxel: [null, 1, 1] as [null, number, number], files: [], options: {} };
+  expect([0, 1, 2].map((z) => planeText(v, z))).toEqual([
+    'Plane 1 of 3: section 1, N, chunk-01',
+    'Plane 2 of 3: section 1, N, chunk-02',
+    'Plane 3 of 3: section 2, N',
+  ]);
 });

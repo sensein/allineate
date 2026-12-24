@@ -2,6 +2,7 @@
 // about them. It is untrusted when it is read back: only the asset ids are used, the archive says the rest again, and the id of the
 // image must come out the same. Pure but for the injected `get`.
 import {
+  CONTENT,
   FILE_VOLUME_ID,
   laidAgain,
   type FileRef,
@@ -13,7 +14,7 @@ import {
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
 import { readAlign } from './compare/align.js';
-import type { Placed } from './compare/together.js';
+import { tellApart, type Placed } from './compare/together.js';
 import { assetOf, folderFiles, getJson, type DandiItem, type Get, type Listed } from './dandi.js';
 import { guessFacts, type Facts } from './facts.js';
 import { lengthen } from './short-spec.js';
@@ -171,7 +172,7 @@ export function readSpec(given: unknown): ImageSpec {
     files: own ?? assets,
     ...(beside.length ? { beside } : {}),
     ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),
-    ...(typeof x.content === 'string' && /^[0-9a-f]{16}$/.test(x.content) ? { content: x.content } : {}),
+    ...(typeof x.content === 'string' && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {}),
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === 'volume' || x.shape === 'plane' ? x.shape : 'sections',
@@ -216,20 +217,29 @@ export const filesOfSpec = async (s: { files: readonly SpecAsset[] }, get: Get =
 
 /** a note that says how the pixel size is known */
 const SIZE_NOTE = /^Pixel size: /;
-/** How many planes a spec gives another section or contrast than the name of their file does, or `listed`: what the site's own lists say. */
-export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[], listed: readonly (Facts | undefined)[] = []): number =>
+/** The files to which a spec gives another section or contrast than their name does, or `listed`: what the site's own lists say. */
+export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[], listed: readonly (Facts | undefined)[] = []): number[] =>
   s.planes?.length === files.length
-    ? files.filter((f, i) => {
+    ? files.flatMap((f, i) => {
         const path = f.dandi?.path ?? f.local?.path ?? f.name;
         const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
         const [section, contrast] = [
           listed[i]?.section ?? own.sample ?? guess.section,
           listed[i]?.contrast ?? own.contrast ?? guess.contrast,
         ];
-        const p = s.planes![i]!;
-        return (section !== undefined && p.section !== section) || (contrast !== undefined && p.contrast !== contrast);
-      }).length
-    : 0;
+        const p = s.planes![s.options.reverse ? files.length - 1 - i : i]!;
+        return (section !== undefined && p.section !== section) || (contrast !== undefined && p.contrast !== contrast) ? [i] : [];
+      })
+    : [];
+/** What a link or project file says about such planes, for the person. The name of the file stands in full: it can be one part of a section. */
+export function renamedPlanesText(s: ImageSpec, files: readonly FileRef[], at: readonly number[], from: string): string {
+  if (!at.length) return '';
+  const i = at[0]!;
+  const p = s.planes![s.options.reverse ? files.length - 1 - i : i]!;
+  const said = [p.section && `section ${p.section}`, p.contrast].filter(Boolean).join(', ') || 'no section and no stain';
+  const more = at.length === 1 ? '' : `, and names ${at.length - 1} more image${at.length === 2 ? '' : 's'} differently`;
+  return `The ${from} says "${said}" for the file ${files[i]!.name}${more}. That is not what the file name or the list of this site says.`;
+}
 
 /** The description to show: what the reader found, with what the person or the side files said. */
 export function describe(
@@ -289,12 +299,20 @@ export function planePath(v: Pick<VolumeInfo, 'size' | 'files' | 'options'>, z: 
 export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel' | 'files' | 'options'>, z: number): string {
   const p = v.planes?.[z];
   const twice = p?.name !== undefined && v.planes!.some((q, i) => i !== z && q.name === p.name);
+  // parts and runs of one section in one stain
+  const twins = p?.section ? v.planes!.filter((q) => q.section === p.section && q.contrast === p.contrast) : [];
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : undefined);
   // the planes of a volume are not sections: its name says which sample it is
   const block = v.size[0] > 1 && v.files.length === 1;
   const what = [
     p?.section && !block ? `section ${p.section}` : '',
     p?.contrast ?? '',
+    twins.length > 1 && !twice
+      ? tellApart(
+          p!.name ?? '',
+          twins.map((q) => q.name ?? ''),
+        )
+      : '',
     at !== undefined && v.size[0] > 1 ? `${+(at / 1000).toFixed(3)} mm${p?.from === 'assumed' ? ' (assumed)' : ''}` : '',
     twice ? (planePath(v, z) ?? p.name) : !p?.section && p?.name ? p.name : '',
   ].filter(Boolean);

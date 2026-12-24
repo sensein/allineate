@@ -19,7 +19,16 @@ var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
 var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
   (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
 );
-var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+function contentChange(was, now) {
+  if (was === now && !was?.includes(".")) return "same";
+  const parts = (s = "") => CONTENT.test(s) ? s.match(/.{6}/g) ?? [] : [];
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]]) : [];
+  return both.includes(false) ? "changed" : "unknown";
+}
 function planeLevels(size2, voxel, target = 1024) {
   const [nz, ny, nx] = size2;
   const out = [];
@@ -1074,13 +1083,12 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     ]
   );
   const info = { ...base.opened.info };
-  delete info.content;
   const order = [files[first], ...beside.map((b) => b.file)];
   return {
     opened: {
       info: {
         ...info,
-        ...await contentOf(order, id),
+        content: await contentOf(order, id),
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
@@ -1116,7 +1124,7 @@ async function stackOf(files, all, id) {
   const info = {
     id: await id(identityText(files, {}, zarr)),
     former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
-    ...await contentOf(files, id),
+    content: await contentOf(files, id),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size2[0] === 1 ? "plane" : one ? "volume" : "sections",
@@ -1141,7 +1149,6 @@ async function stackOf(files, all, id) {
     heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
   };
 }
-var contentOf = async (files, id) => files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) };
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -2338,6 +2345,13 @@ function readAlign(x) {
   };
 }
 
+// packages/app/src/compare/together.ts
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
 // packages/app/src/short-spec.ts
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -2491,7 +2505,7 @@ function readSpec(given) {
     files: own ?? assets,
     ...beside.length ? { beside } : {},
     ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
-    ...typeof x.content === "string" && /^[0-9a-f]{16}$/.test(x.content) ? { content: x.content } : {},
+    ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
@@ -2527,16 +2541,24 @@ async function itemsOfSpec(files, get = getJson) {
 }
 var filesOfSpec = async (s, get = getJson) => (await itemsOfSpec(s.files, get)).map((x) => x.file);
 var SIZE_NOTE = /^Pixel size: /;
-var renamedPlanes = (s, files, listed = []) => s.planes?.length === files.length ? files.filter((f, i) => {
+var renamedPlanes = (s, files, listed = []) => s.planes?.length === files.length ? files.flatMap((f, i) => {
   const path = f.dandi?.path ?? f.local?.path ?? f.name;
   const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
   const [section, contrast] = [
     listed[i]?.section ?? own.sample ?? guess.section,
     listed[i]?.contrast ?? own.contrast ?? guess.contrast
   ];
-  const p = s.planes[i];
-  return section !== void 0 && p.section !== section || contrast !== void 0 && p.contrast !== contrast;
-}).length : 0;
+  const p = s.planes[s.options.reverse ? files.length - 1 - i : i];
+  return section !== void 0 && p.section !== section || contrast !== void 0 && p.contrast !== contrast ? [i] : [];
+}) : [];
+function renamedPlanesText(s, files, at, from) {
+  if (!at.length) return "";
+  const i = at[0];
+  const p = s.planes[s.options.reverse ? files.length - 1 - i : i];
+  const said2 = [p.section && `section ${p.section}`, p.contrast].filter(Boolean).join(", ") || "no section and no stain";
+  const more = at.length === 1 ? "" : `, and names ${at.length - 1} more image${at.length === 2 ? "" : "s"} differently`;
+  return `The ${from} says "${said2}" for the file ${files[i].name}${more}. That is not what the file name or the list of this site says.`;
+}
 function describe(read, said2) {
   const planes = Array.from({ length: read.size[0] }, (_, z) => {
     const own = read.planes?.[z];
@@ -2567,11 +2589,16 @@ function planePath(v, z) {
 function planeText(v, z) {
   const p = v.planes?.[z];
   const twice = p?.name !== void 0 && v.planes.some((q, i) => i !== z && q.name === p.name);
+  const twins = p?.section ? v.planes.filter((q) => q.section === p.section && q.contrast === p.contrast) : [];
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : void 0);
   const block = v.size[0] > 1 && v.files.length === 1;
   const what = [
     p?.section && !block ? `section ${p.section}` : "",
     p?.contrast ?? "",
+    twins.length > 1 && !twice ? tellApart(
+      p.name ?? "",
+      twins.map((q) => q.name ?? "")
+    ) : "",
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
     twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
   ].filter(Boolean);
@@ -2678,8 +2705,9 @@ var listedFacts = async (base, images) => images.map(factsIn(await siteEntries(b
 function factsIn(entries) {
   const one = entries.filter((e) => "assets" in e.open && e.open.assets.length === 1);
   const byAsset = new Map(one.map((e) => [e.open.assets[0].asset, e.facts]));
-  const byPath = new Map(one.filter((e) => e.path).map((e) => [e.path, e.facts]));
-  return (i) => byAsset.get(i.id) ?? byPath.get(i.path);
+  const from = (e) => e.open.assets[0].dandiset;
+  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ["", from(e)].map((d) => [`${d}/${e.path}`, e.facts])));
+  return (i) => byAsset.get(i.id) ?? byPath.get(`${i.dandiset ?? ""}/${i.path}`);
 }
 
 // packages/app/src/known.ts
@@ -3034,6 +3062,10 @@ function installCompareBar(o) {
 
 // packages/app/src/open-data.ts
 var changedText = (files, together2 = false) => `${files > 1 ? together2 ? "One of these images" : "An image of this stack" : "This image"} has changed on DANDI since the view was saved. Check that the outlines still fit.`;
+var unknownText = (files, together2 = false) => {
+  const which = files === 1 ? "this image is" : together2 ? "all these images are" : "all images of this stack are";
+  return `This page cannot tell whether ${which} still as when the view was saved: DANDI has, or had, no checksum for ${files > 1 ? "some of them" : "it"}.`;
+};
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
 var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 2e8 };
@@ -3912,10 +3944,13 @@ function installOpenData(o) {
   async function shownFrom(s, all2, local, note = "") {
     const files = s.beside ? all2.slice(0, 1) : all2;
     const im = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(all2, s.options, s.beside && "together"));
-    const old = s.v === 1 && im.info.id !== s.id;
-    if (old) im.info.former = [...im.info.former ?? [], s.id];
-    else if (im.info.id !== s.id) {
+    const old = s.v === 1 && !!im.info.former?.includes(s.id);
+    if (im.info.id !== s.id && !old) {
       im.close();
+      if (s.v === 1)
+        throw new Error(
+          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. Open the image from "Open data" and save the view again'
+        );
       throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
     }
     if (im.heavy && im.cost) {
@@ -3926,21 +3961,17 @@ function installOpenData(o) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
-    let n = renamedPlanes(s, files);
-    if (n && !local)
-      n = renamedPlanes(
-        s,
-        files,
-        await listedFacts(
-          COLLECTIONS,
-          files.map((f) => ({ id: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" }))
-        )
-      );
-    const one = n === 1;
-    const other = n ? `The ${local ? "project" : "link or"} file gives ${n} plane${one ? "" : "s"} another section or contrast than the file name${one ? "" : "s"}.` : "";
+    const from = local ? "project file" : "link or file";
+    let renamed = renamedPlanes(s, files);
+    if (renamed.length && !local) {
+      const asked = files.map((f) => ({ id: f.dandi?.asset ?? "", path: f.dandi?.path ?? "", dandiset: f.dandi?.dandiset || "none" }));
+      renamed = renamedPlanes(s, files, await listedFacts(COLLECTIONS, asked));
+    }
+    const other = renamedPlanesText(s, files, renamed, from);
     const [was, now] = [im.info.voxel[2], info.voxel[2]];
     const sized = was !== null && now !== null && Math.abs(was - now) > 1e-6 * was ? `The ${local ? "project" : "link or"} file gives ${+now.toPrecision(4)} µm per pixel; the image itself says ${+was.toPrecision(4)} µm.` : "";
-    const changed = s.content && im.info.content && s.content !== im.info.content ? changedText(all2.length, !!s.beside) : "";
+    const change = contentChange(s.content, im.info.content);
+    const changed = change === "same" ? "" : change === "changed" ? changedText(all2.length, !!s.beside) : unknownText(all2.length, !!s.beside);
     const text4 = [note, changed, other, sized, im.cost ?? ""].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {

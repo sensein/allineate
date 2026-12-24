@@ -257,8 +257,8 @@ describe('a project with images of a folder', () => {
   });
   it('that give a section another number than its name are counted', () => {
     const planes = [{ section: '1', contrast: 'darkfield' }];
-    expect(renamedPlanes(readSpec({ ...specOf(info), planes }), info.files)).toBe(0);
-    expect(renamedPlanes(readSpec({ ...specOf(info), planes: [{ section: '2', contrast: 'darkfield' }] }), info.files)).toBe(1);
+    expect(renamedPlanes(readSpec({ ...specOf(info), planes }), info.files)).toEqual([]);
+    expect(renamedPlanes(readSpec({ ...specOf(info), planes: [{ section: '2', contrast: 'darkfield' }] }), info.files)).toEqual([0]);
   });
   it('planes from files with one name are told apart by their folders', () => {
     const file = (p: string) => ({ name: 's1.tif', size: 3, digest, local: { folder: 'brain', path: p } });
