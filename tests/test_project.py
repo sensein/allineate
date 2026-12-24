@@ -193,7 +193,7 @@ def test_migrates_the_01_draft():
     assert P.read(json.dumps(d).encode()).labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
 
 
-# ---- Annotate's settings and the regions list's hidden shapes (project format 1.1.0, issue #253)
+# ---- Annotate's settings and the shapes hidden in the list of annotations (project format 1.1.0, issue #253)
 SETTINGS = UI["annotate"]
 
 
@@ -203,18 +203,18 @@ def test_annotate_settings_come_back_from_both_writers(name):
     p = P.read(DATA / name)
     assert p.manifest["schema_version"] == P.SCHEMA_VERSION == "1.1.0" and p.warnings == []
     assert p.view["ui"]["annotate"] == SETTINGS and P.annotate_settings(SETTINGS) == (SETTINGS, [])
-    assert any(line.startswith("Annotate settings: tool polygon, label 'pial surface', 1 shapes hidden") for line in p.summary())
+    assert any(line.startswith("Annotate settings, label 'pial surface', 1 shapes hidden") for line in p.summary())
     q = P.read(P.write_project(None, p))                                # written again by Python: the same
     assert q.view["ui"]["annotate"] == SETTINGS
 
 
 def test_a_broken_setting_is_left_out_with_a_warning():
-    bad = {**SETTINGS, "tool": "brush", "fill": "yes", "simplify": 3, "smooth": True, "cls": 256,
+    bad = {**SETTINGS, "fill": "yes", "simplify": 3, "smooth": True, "cls": 256,
            "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
            "hidden": ["s0freehand1", "not an id!", 7, "s0freehand1"], "later": {"kept": 1}}
     settings, dropped = P.annotate_settings(bad)
     assert settings == {"task": "regions", "stroke": "add", "blind": False, "edit_tol": 2, "ontologies": "uberon", "hidden": ["s0freehand1"]}
-    assert [d.split(":")[0] for d in dropped] == [f"view.ui.annotate.{k}" for k in ("cls", "tool", "fill", "simplify", "smooth", "label", "hidden")]
+    assert [d.split(":")[0] for d in dropped] == [f"view.ui.annotate.{k}" for k in ("cls", "fill", "simplify", "smooth", "label", "hidden")]
     assert P.annotate_settings({"label": None, "hidden": "sA"}) == (
         {"label": None}, [f"view.ui.annotate.hidden: a list of at most {P.LIMITS['annotations_per_doc']} shape ids required"])
     assert P.annotate_settings("regions") == ({}, ["view.ui.annotate: an object required"])
@@ -224,7 +224,7 @@ def test_a_broken_setting_is_left_out_with_a_warning():
         m = json.loads(files["project.json"]); m["view"]["ui"]["annotate"] = bad; files["project.json"] = json.dumps(m).encode()
     p = P.read(rezip(project_bytes(), edit))
     assert p.view["ui"]["annotate"] == {"later": {"kept": 1}, **settings}  # keys that are not settings stay as written
-    assert len(p.warnings) == 7 and p.warnings[0].startswith("a setting was left out (view.ui.annotate.cls: ")
+    assert len(p.warnings) == 6 and p.warnings[0].startswith("a setting was left out (view.ui.annotate.cls: ")
 
 
 def test_a_shape_id_that_ends_in_a_line_break_is_not_one():

@@ -374,12 +374,12 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
 
 
 # Annotate's settings (version 1.1.0, issue #253): ``view.ui.annotate`` keeps the modes UI's label set, class, stroke and
-# blind (1.0.0, also in links) and, in project files, the tracing tool, fill, outline simplification and smoothing, the edit
-# tolerance, the label for new shapes, the ontologies searched and the shapes hidden in the regions list. The same checks as
+# blind (1.0.0, also in links) and, in project files, fill, outline simplification and smoothing, the edit tolerance, the
+# label for new shapes, the ontologies searched and the shapes hidden in the list of annotations. The same checks as
 # readAnnotateSettings in packages/annotate/src/project.ts.
-ANNOTATE_TOOLS = ("freehand", "polygon", "line", "edit")
 ANNOTATE_CHOICES = {"simplify": (0, 0.5, 1, 2), "smooth": (0, 1, 2), "edit_tol": (0.5, 1, 2, 4), "ontologies": ("uberon,cl", "uberon", "cl", "")}
-_SETTING_KEYS = ("task", "cls", "stroke", "blind", "tool", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden")
+_SETTING_KEYS = ("task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden")
+_ONLY_FILES = ("fill", "simplify", "smooth", "edit_tol", "label", "ontologies")   # the settings links do not keep
 _LABEL_KEYS = ("source", "text", "list", "class", "term", "iri", "ontology", "version")
 _SHAPE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")          # fullmatch: "$" would also match before a final line break
 
@@ -409,7 +409,6 @@ def annotate_settings(x: Any) -> tuple[dict, list[str]]:
         "a class id from 0 to 255")
     one("stroke", x.get("stroke") in ("add", "subtract"), x.get("stroke"), "add or subtract")
     one("blind", isinstance(x.get("blind"), bool), x.get("blind"), "true or false")
-    one("tool", x.get("tool") in ANNOTATE_TOOLS, x.get("tool"), f"one of {', '.join(ANNOTATE_TOOLS)}")
     one("fill", isinstance(x.get("fill"), bool), x.get("fill"), "true or false")
     for k, allowed in ANNOTATE_CHOICES.items():
         v = x.get(k)
@@ -515,10 +514,9 @@ class Project:
         if m.get("editor_code"):
             lines.append(f"editor code: {m['editor_code']['entry']} ({m['editor_code']['bytes']} bytes)")
         an = annotate_settings(m["view"]["ui"].get("annotate"))[0]
-        if "tool" in an or an.get("hidden"):
-            lines.append(f"Annotate settings: tool {an.get('tool', '(default)')}"
-                         + (f", label {an['label']['text']!r}" if an.get("label") else "")
-                         + (f", {len(an['hidden'])} shapes hidden in the regions list" if an.get("hidden") else ""))
+        if any(k in an for k in _ONLY_FILES) or an.get("hidden"):
+            lines.append("Annotate settings" + (f", label {an['label']['text']!r}" if an.get("label") else "")
+                         + (f", {len(an['hidden'])} shapes hidden in the list of annotations" if an.get("hidden") else ""))
         return lines + self.warnings
 
 
