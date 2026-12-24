@@ -10,7 +10,7 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, parseSlabId, volumeIdOf, withSlabValues } from './core.js';
+import { cutAxis, Joins, parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
 import { installProject } from './project-ui.js';
@@ -82,6 +82,7 @@ const channels = installChannels({
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
 $('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put its switch (#evenctl) in the top bar
+const joins = new Joins(new URL('./', location.href).href, async () => assets);   // where the strips fit together (#295); the viewer's page reads it itself
 const evenFiles = new EvenFields(new URL('./', location.href).href, async () => assets);
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
   const was = $('stain').value, keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
@@ -197,11 +198,11 @@ async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   //
     const ids = assets.filter((a) => a.sub === at.sub && a.sample === at.sample && a.stain === st && a.session === at.session && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
     if (!ids.length) return null;
     try {
-      const z = new Slab(ids); await z.init(); const L0 = z.levels[0], name = `${st} (${z.ids.length} strips)`;
+      const z = new Slab(ids); await z.init(); const L0 = z.levels[0], name = `${st} (${(at.mode === 'slab' && swOk ? z.listed : z.ids).length} strips)`;
       if (!sameSpacing(L0.sp, sp, SP_TOL)) throw new Error(`voxel size ${L0.sp.join(' x ')} um, the main stain has ${sp.join(' x ')} um`);
       if (at.mode !== 'slab' || !swOk) return { stain: st, layer: { ...ngState(z.ids, { sp, off }, view, null).layers[0], name, visible: false } };   // Neuroglancer places each zarr itself
-      const l = ngStateVirtual(z.ids, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
-      const url = live ? live.volumes.slabUrl(z.ids, slabValues()) : l.source;
+      const l = ngStateVirtual(z.listed, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
+      const url = live ? live.volumes.slabUrl(z.listed, slabValues()) : l.source;
       return { stain: st, layer: { ...l, source: transform ? { url, transform } : url, name, visible: false } };
     } catch (e) { banner.log(`${st} is left out: ${e.message}`, 'error'); return null; }
   }));
@@ -232,20 +233,21 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
     const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
-    const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
+    const virtual = at.mode === 'slab' && swOk, join = virtual ? await joins.of(src).catch(() => null) : null, whole = join ? src.joined(join) : src; if (!latest()) return replaced(bt);   // a table that cannot be read: the viewer's page says so
+    const L0 = (slabValues() === 'joined' ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
-    const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
-    if (ngOverride) Object.assign(state, admitView(ngOverride, what, src, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
+    if (ngOverride) Object.assign(state, admitView(ngOverride, what, whole, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
-    banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
+    current = { at, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
+    banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; }
     updateInfo(); legend(); return current;
   } catch (e) {
@@ -412,11 +414,14 @@ function admitView(ng, what, src, ids, base) {
   return s;
 }
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
-// acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
+// acquisition but not in the layer is looked up once.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
 const looked = new Set();
+/** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
+const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
+const chunkOf = (id) => (assets.find((a) => a.zarr === id) || {}).chunk;
 const names = (n) => `strip${n.length > 1 ? 's' : ''} ${n.join(', ').replace(/, (\d+)$/, ' and $1')}`;
-async function updateLacking(on) {
+async function updateLacking(h, on) {
   const lines = [];
   for (const s of on) {
     const a = assets.find((q) => q.zarr === s.ids[0]); if (!a) continue;
@@ -431,7 +436,8 @@ async function updateLacking(on) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
-    const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
+    const p = await h.places(s.ids).catch(() => null), off = p ? notShown(s, p) : [];
+    const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && !off.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
   }
@@ -449,7 +455,7 @@ function updateInfo() {
   if (current && current.image) {
     const im = current.image, u = (v, i) => (v === null ? 'not known' : `${+v.toPrecision(4)} µm`); rows.push(['Image', im.name], ['Size', `${im.size[2]} x ${im.size[1]} pixels${im.size[0] > 1 ? `, ${im.size[0]} planes` : ''}`], ['Pixel', u(im.voxel[2])]);
     if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); if (isLocal(im)) rows.push(['From', `the folder "${im.files[0].local.folder}" on this computer`]); rows.push(['Format', im.format]); for (const t of im.notes) rows.push(['Note', t]); rows.push(['Models', 'none applies: they were made for the light-sheet slabs of DANDI 000108'], ['Python', 'cannot read this image yet']);
-  } else if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
+  } else if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.shown && current.shown < current.ids.length ? `${current.shown} of ${current.ids.length} shown` : current.ids.length}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
   const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -554,11 +560,11 @@ async function updateEven(h) {
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
   if (fresh && on.length) $('even').checked = on.some((s) => s.even);            // the switch says what the layers show
-  updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
+  updateLacking(h, on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
   if (!on.length) return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []);
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
   evenAgain = false;
-  const at = await Promise.all(on.map((s) => h.places(s.ids).catch((e) => ({ known: false, failed: e.message }))));
+  const at = await Promise.all(on.map((s) => h.places(s.ids).catch((e) => ({ known: false, over: [], back: [], far: [], failed: e.message }))));
   const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, failed: true, reason: e.message.replace(/; try again$/, ''), warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
   const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, slabs = answers.map((s) => ({ ...s, stain: stain(s) })), no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
@@ -568,13 +574,16 @@ async function updateEven(h) {
   if (on.some((s) => s.seams)) lines.push('This link shows the former seam correction, which the page no longer offers. Models and Python read these seam-corrected values too. Switch even illumination on, or on and off, to leave it.');
   else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
   if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
+  const raw = answers.map((s, i) => [s, (s.without || []).filter((id) => s.even && !notShown(s, at[i]).includes(id)).map(chunkOf)]).filter(([, n]) => n.length);
+  if (raw.length) lines.push(`No correction for these strips, their stored values are shown: ${raw.map(([s, n]) => `${stain(s)} ${n.join(', ')}`).join('; ')}.`);
   const even = slabs.filter((s) => s.ok && s.even).map((s) => s.stain), stored = slabs.filter((s) => s.ok && !s.even && !s.seams).map((s) => s.stain);
   placesNow = on.some((s) => s.joined) ? at.map((a) => a.version).find(Boolean) || '' : ''; const loaded = (_, i) => !answers[i].failed, places = placesText(on.filter(loaded), at.filter(loaded), stain, results); if (places) lines.push(places);
   if (stored.length) lines.unshift(`${stored.join(', ')}: stored.`); if (even.length) lines.unshift(`${even.join(', ')}: even.`);
+  { const k = current ? on.findIndex((s) => s.ids.join() === current.ids.join()) : -1; if (k >= 0) { current.shown = on[k].ids.length - notShown(on[k], at[k]).length - (on[k].joined && at[k].known ? on[k].ids.filter((id) => !at[k].over.includes(id) && at[k].copies.some((c) => c[0] === chunkOf(id))).length : 0); updateInfo(); } }
   evenSay(lines.join('\n'), slabs);
 }
 // Two stains of one acquisition are shown where the archive states that they are. Those positions can disagree by millimeters; the
-// page says so and moves nothing (the measured places are in docs/models/runs/stack/slabs.json).
+// page says so where it shows them there, and not where it shows both at corrected places (#295).
 const PLACE_TOL = 200, AXIS_TEXT = { x: 'along x', y: 'along y', z: 'in depth (z)' };   // um
 let placeKey = '';
 async function updatePlaces(h) {
@@ -583,14 +592,15 @@ async function updatePlaces(h) {
   const stains = [];
   for (const s of on) {
     const rows = [...new Set(s.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || [])].map((id) => assets.find((a) => a.zarr === id)).filter(Boolean);
-    if (rows.length && !stains.some((q) => q.rows[0].stain === rows[0].stain)) stains.push({ rows, at: new Map() });
+    const src = JSON.parse(s), v = volumeIdOf(typeof src === 'string' ? src : (src && src.url) || ''), slab = v && v.which === 'slab' && parseSlabId(v.id), p = slab && await h.places(slab.ids).catch(() => null), off = p ? notShown(slab, p) : [];
+    if (rows.length && !stains.some((q) => q.rows[0].stain === rows[0].stain)) stains.push({ rows: rows.filter((r) => !off.includes(r.zarr)), at: new Map(), corrected: !!(slab && slab.joined && p && p.known) });
   }
-  const say = [];
+  if (key !== placeKey) return; const say = [];
   if (stains.length > 1) {
     await Promise.all(stains.flatMap((s) => s.rows.map((r) => statedPlace(r.zarr).then((p) => { if (p) s.at.set(r.chunk, p); }, () => {}))));
     if (key !== placeKey) return;
     const [main, ...rest] = stains, name = (s) => s.rows[0].stain;
-    for (const s of rest) { const g = s.rows[0].session === main.rows[0].session && statedGap(main.at, s.at, PLACE_TOL); if (g && g.over) say.push(`${gapText(name(s), g)} from ${name(main)} ${AXIS_TEXT[g.axis]}`); }
+    for (const s of rest) { if (s.corrected && main.corrected) continue; const g = s.rows[0].session === main.rows[0].session && statedGap(main.at, s.at, PLACE_TOL); if (g && g.over) say.push(`${gapText(name(s), g)} from ${name(main)} ${AXIS_TEXT[g.axis]}`); }
   }
   $('placenote').textContent = say.length ? `The archive states different positions for these stains; they may not line up: ${say.join(', ')}.` : ''; $('placenote').hidden = !say.length;
 }
@@ -598,26 +608,33 @@ async function updatePlaces(h) {
 let placesNow = '';                                                             // version of the corrected places on screen, for links
 function placesText(on, at, stain, results) {
   const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`), um = far(Math.max(0, ...known.flatMap((s) => s.um))), joined = known.filter((s) => s.joined);
-  const list = (of, text) => of.map((s) => `${stain(s)} ${text(s)}`).join('; '), some = (key) => joined.filter((s) => s[key].length);
+  const list = (of, text) => of.map((s) => `${stain(s)} ${text(s)}`).join('; '), some = (key) => joined.filter((s) => s[key].length), misplaced = (s) => [...new Set([...s.back.map(chunkOf), ...s.far])].sort((a, b) => a - b);
   const why = all.map((s) => s.failed).find(Boolean); if (why) say.push(`The table with the places of the strips could not be used (${why}). The strips are shown where the archive states them, so they may not fit together. Reload the page to try again.`);
   const lost = all.filter((s) => s.joined && !s.known && !s.failed && s.strips > 1).map(stain); if (lost.length) say.push(`Not known where the strips fit together, shown where the archive states them: ${lost.join(', ')}.`);
   if (joined.length) {
     const tall = joined.filter((s) => Math.abs(s.height[1] / s.height[0] - 1) > 0.005), rows = joined.filter((s) => s.stretch > 0.01), turned = joined.filter((s) => s.turned).map(stain);
-    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. Tissue lies up to ${um} from where the archive states it, and so do shapes drawn at the stated places.`);
+    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. ${joined.some((s) => misplaced(s).length) ? 'Other tissue' : 'Tissue'} lies up to ${um} from where the archive states it, and so do shapes drawn at the stated places.`);
     if (tall.length) say.push(`The voxel height is corrected as well: ${list(tall, (s) => `${s.height[1].toFixed(2)} µm, the archive states ${s.height[0].toFixed(2)} µm`)}. This is our estimate from the images. In depth the voxels keep the stated size, so these stains fit together in the middle of the slab, and are up to 0.2 mm apart at its faces.`);
     if (rows.length) say.push(`To make them fit, rows are left out or shown twice. Sizes across the strips (y), measured on screen, change by up to: ${list(rows, (s) => `${Math.round(100 * s.stretch)} %`)}.`);
     if (turned.length) say.push(`${turned.join(', ')}: this image is turned by about half a degree against the other stains, so its strips cannot meet exactly. About 40 µm remain at each joint.`);
-    const back = some('back'); if (back.length) say.push(`Strips that the stored slab leaves out, because the archive states them on top of others, are shown where they belong: ${list(back, (s) => s.back.join(', '))}.`);
+    const back = joined.filter((s) => misplaced(s).length); if (back.length) say.push(`The archive states these strips at wrong places; the page shows them where they belong: ${list(back, (s) => misplaced(s).join(', '))}.`);
     const gaps = some('unknown'); if (gaps.length) say.push(`It could not be measured how these strips fit together, so they may not: ${list(gaps, (s) => s.unknown.map((p) => p.join('–')).join(', '))}.`);
     const left = some('left'); if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${list(left, (s) => s.left.join(', '))}.`);
-  } else if (known.length) say.push(`Switched on, the page also shows the strips where they fit together, which moves tissue by up to ${um}. Shapes and results do not move.`);
+  } else if (known.length) {
+    const wrong = known.filter((s) => misplaced(s).length); if (wrong.length) say.push(`The archive states these strips at wrong places, so they are not where they belong, or not shown where they lie on top of others: ${list(wrong, (s) => misplaced(s).join(', '))}. Switched on, the page shows them where they belong.`);
+    say.push(`Switched on, the page also shows the strips where they fit together, which moves ${wrong.length ? 'the other tissue' : 'tissue'} by up to ${um}. Shapes and results do not move.`);
+  }
+  // strips on top of others whose place is not known: imaged twice where another strip has the same number, else we cannot tell
+  const over = (twice) => all.map((s) => [s, s.failed ? [] : s.over.filter((id) => !s.back.includes(id)).filter((id) => s.ids.some((q) => !s.over.includes(q) && chunkOf(q) === chunkOf(id)) === twice).map(chunkOf).filter((c) => twice || !(s.copies || []).some((q) => q[0] === c))]).filter(([, n]) => n.length).map(([s, n]) => `${stain(s)} ${n.join(', ')}`).join('; ');
+  if (over(true)) say.push(`These strips were imaged twice, and the page shows one of the two: ${over(true)}.`);
+  if (over(false)) say.push(`Not shown, because the archive states them on top of other strips, and their place is not known: ${over(false)}.`);
   for (const s of all) for (const of of new Set((s.copies || []).map((c) => c[1]))) { const n = s.copies.filter((c) => c[1] === of).map((c) => c[0]), one = n.length < 2; say.push(`${one ? 'Strip' : 'Strips'} ${n.join(', ')} of ${stain(s)} ${one ? 'is' : 'are'} missing in the archive: the ${one ? 'file is a copy' : 'files are copies'} of ${of}. ${s.joined && s.known ? 'Not shown here.' : `What you see there is ${of}.`}`); }
   const now = joined.length ? `corrected ${joined[0].version}` : 'stated', other = known.length ? results.filter((r) => r !== now) : [];
   if (other.length) say.push(`Some results or shapes on screen were made with the strips at other places (${other.join(', ')}; now ${now}). They stay there, up to ${um} beside the tissue shown now.`);
   if (joined.length && linkPlaces && linkPlaces !== joined[0].version) say.push(`This view was made with version ${linkPlaces} of the corrected places, the page now has version ${joined[0].version}: what it points at can lie a little beside the tissue.`);
   return say.join(' ');
 }
-const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };
+const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids, s.joined) : null; };
 let depthKey = '';
 async function updateDepth(h) {                                                  // how far the plane on screen is from the slab's middle, at the current x and y
   const key = `${evenKey}|${h.core.position().map(Math.round).join()}`; if (key === depthKey) return; depthKey = key;

@@ -35,7 +35,7 @@ With **even illumination** switched on, the page also joins the strips:
 - **The sharper strip.** A cut decides which strip is shown. It lies where the upper strip stops being the sharper one. Within 30 µm of it, the two are mixed.
 - **One brightness.** Both strips are brought to the same mean brightness at the cut. The change fades out over 0.8 mm. This is for the eye only.
 - **Whole voxels are moved.** No value is interpolated. Where the places change along y, a row is left out or shown twice.
-- **Strips stated on top of others** come back where they belong. Without the table, the page leaves them out.
+- **Strips stated on top of others** come back where they belong: 69 strips in 42 images. At the stated places, the page leaves them out and says so. The volume id, a label file and a link name all strips of the slab in both cases, and the grid has the same size, so labels made with one setting load with the other.
 
 Not repaired, and said on the page:
 

@@ -2115,9 +2115,17 @@ var StripJoin = class {
   get height() {
     return [this.sp[1], this.stain.h];
   }
-  /** The largest move of anything on screen against its stated place (um; z, y, x). A strip that was out of order is not counted. */
+  /** The largest move of anything on screen against its stated place (um; z, y, x). Strips in `far` are not counted. */
   get largest() {
+    return this.moves().most;
+  }
+  /** Numbers of the strips that the archive states more than half a strip from their place along y: at another strip's place. */
+  get far() {
+    return this.moves().far;
+  }
+  moves() {
     const most = [0, 0, 0];
+    const far = [];
     for (const i of this.order) {
       const { um, shape } = this.strips[i];
       const k = this.order.indexOf(i);
@@ -2126,11 +2134,14 @@ var StripJoin = class {
         const p = this.pageOf(i, [0, v, 0]);
         if (p[1] < rows[0] || p[1] > rows[1]) continue;
         const d = [0, 1, 2].map((a) => Math.abs(at2(this.org, a) + at2(p, a) * at2(this.sp, a) - at2(um, a) - (a === 1 ? v * this.sp[1] : 0)));
-        if (d[1] > shape[1] * this.sp[1] / 2) break;
+        if (d[1] > shape[1] * this.sp[1] / 2) {
+          far.push(this.strips[i].chunk);
+          break;
+        }
         d.forEach((q, a) => most[a] = Math.max(at2(most, a), q));
       }
     }
-    return most;
+    return { most, far };
   }
   /** The largest change of size along y, as a share: where it is above 0, rows are left out or shown twice. */
   get stretch() {

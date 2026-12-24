@@ -1,7 +1,7 @@
 """Places in a stitched slab of DANDI:000108 whose strips lie at corrected places (issue #295, docs/models/STRIPS.md).
 
 The page shows the strips of a slab either where the archive states them or, with even illumination on, where they fit
-together. A label file says which: ``volume.places`` is "corrected 3.3" (the version of
+together. A label file says which: ``volume.places`` is "corrected 3.4" (the version of
 the places, ``places`` of the table) or "stated" (absent: stated). This module converts
 between the voxels of the slab on the page and the stored voxels of the strips, with the same table (demo/joins.json) and the
 same rules as packages/core/src/join.ts. Only the standard library and NumPy are used::
