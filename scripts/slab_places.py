@@ -5,15 +5,25 @@
 
 Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.json. When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
-state for its strips. So it belongs to the places stated there, not to corrected ones.
+state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
+places, and how far the slab is moved down there.
+`moved_mm` lists the strips that stand elsewhere on the page than where the MRI was fitted. Needs the archive for the stated places.
 """
 
 import datetime
 import json
+import sys
+import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from hwseg.places import StripPlaces  # noqa: E402
+
 FIT = "docs/models/runs/stack/slabs.json"
 OUT = ROOT / "demo" / "slab-places.json"
 MRI = {
@@ -24,6 +34,8 @@ MRI = {
     "origin_um": {"x": -33126.39236450195, "y": -72597.5341796875, "z": -94737.14346438646},
     "range": [14, 48],
 }
+# A strip that the page shows further than this from where the MRI was fitted, um: two voxels of the MRI, so one can see that it does not fit
+MOVED_UM = 240
 # Slabs that seem to be another section than their number says, or lie turned over. From the photos and the MRI; the lab has not confirmed it.
 TURNED = "seems to have been imaged turned over"
 KNOWN = {
@@ -31,6 +43,14 @@ KNOWN = {
     ("179", None): f"LEC and NPY of this slab: each {TURNED}.",
     ("73", "20210815h19m09s40"): "This slab seems to show section 81, not 73.",
     ("150R2", None): "This slab seems to show section 151.",
+}
+
+# Slabs whose place may be wrong by up to one section, from the list in docs/models/STACK.md; slabs.json does not mark these.
+DOUBT = {
+    "59": "may be one section off: the MRI fits better 0.7 mm further back",
+    **{s: "may be one section off: the MRI fits better 0.6 to 0.8 mm further in front" for s in ("68", "69", "97")},
+    **{s: "may be one section off: a second check fits better 0.7 to 0.8 mm further in front" for s in ("73", "92")},
+    "76": "has three strips, 10 to 12, whose place is not known",
 }
 
 
@@ -56,7 +76,43 @@ def place(entry, strip_number):
     best, n = Counter(text).most_common(1)[0]
     if n * 2 <= len(ms):
         return None, []
-    return json.loads(best), sorted(strip_number[z] for z, t in zip(entry["strips"], text, strict=True) if t != best)
+    m = json.loads(best)
+    # a strip whose file states 1 um has a matrix of another scale; the page gives it the size of the others (demo/zarr.js), and it is in place
+    same_scale = [abs(q[0][0] / m[0][0] - 1) < 0.2 for q in ms]
+    return m, sorted(strip_number[z] for z, t, ok in zip(entry["strips"], text, same_scale, strict=True) if t != best and ok)
+
+
+def stated(zarr):
+    """Translation, voxel size and shape that the archive states for level 0 of a strip (z, y, x; um)."""
+    def get(path):
+        with urllib.request.urlopen(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/{path}") as f:
+            return json.load(f)
+
+    t = {k: v for c in get(".zattrs")["multiscales"][0]["datasets"][0]["coordinateTransformations"] for k, v in c.items()}
+    return t["translation"][-3:], t["scale"][-3:], get("0/.zarray")["shape"][-3:]
+
+
+def moved(table, name, stain, down, entry, assets):
+    """Strips that the page shows more than MOVED_UM from where the MRI was fitted: [[number, mm], ...]."""
+    with ThreadPoolExecutor(12) as pool:
+        strips = {assets[z]["chunk"]: s for z, s in zip(entry["strips"], pool.map(stated, entry["strips"]))}
+    page = StripPlaces(table, name, stain, strips)
+    fitted = dict(zip((assets[z]["chunk"] for z in entry["strips"]), entry.get("strip_matrices") or [entry["scanner_um_from_file_um"]] * len(strips)))
+    most = np.array(json.loads(Counter(json.dumps(m) for m in fitted.values()).most_common(1)[0][0]))
+    out = []
+    for n, (at, size, shape) in strips.items():
+        if n not in page.place:
+            continue
+        middle = [v // 2 for v in shape]
+        shown = page.origin + (np.array(page.page_of(n, middle)) + 0.5) * page.sp - [0, down, 0]
+        # where the fit has the middle of this strip, in the space of the matrix that the page uses
+        file = (np.array(at) + (np.array(middle) + 0.5) * size)[::-1]
+        m = np.array(fitted[n])
+        there = np.linalg.solve(most[:, :3], m[:, :3] @ file + m[:, 3] - most[:, 3])[::-1]
+        far = float(np.linalg.norm(shown - there))
+        if far > MOVED_UM:
+            out.append([n, round(far / 1000, 1)])
+    return sorted(out)
 
 
 def main():
@@ -82,12 +138,26 @@ def main():
                 row["stains"][stain] = {
                     "slab_from_mri_um": [[float(f"{v:.8g}") for v in r] for r in inverse(m)],
                     "off_mm": e.get("error_in_plane_mm"),
+                    "voxel_height_um": (e.get("voxel_height_um") or {}).get("stated"),
                     **({"strips_elsewhere": out} if out else {}),
                 }
             if s["shown"] and s["place_as_number"] != int(sample):
                 row["warn"] = f"This slab seems to show section {s['place_as_number']}, not {sample}."
             elif (s.get("note") or "").startswith("may be section"):
                 row["doubt"] = s["note"].split(":")[0]
+            elif s["shown"] and sample in DOUBT:
+                row["doubt"] = DOUBT[sample]
+    # With the corrected places on screen (docs/models/STRIPS.md) all stains stand where one of them is stated, moved down the page a little
+    table = json.loads((ROOT / "demo" / "joins.json").read_text())
+    for key, row in slabs.items():
+        sample, session = key.split()
+        name = f"MITU01/{session}/{sample}"
+        join = table["slabs"].get(name, {})
+        by, down = join.get("from"), join.get("down", 0)
+        if "slab_from_mri_um" not in row["stains"].get(by, {}):
+            continue
+        off = moved(table, name, by, down, fit["slabs"][sample]["stains"][by], assets)
+        row["page"] = {"by": by, **({"down_um": down} if down else {}), **({"moved_mm": off} if off else {})}
     for (sample, session), text in KNOWN.items():
         for q in sorted(sessions[sample]) if session is None else [session]:
             slabs.setdefault(f"{sample} {q}", {"stains": {}})["warn"] = text

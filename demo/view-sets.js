@@ -203,35 +203,65 @@ function sourceTransform(slabFromFile, axes, origin, grid) {
     matrix
   };
 }
-var list2 = (n) => n.length > 1 ? `Strips ${n.slice(0, -1).join(", ")} and ${n.at(-1)} lie` : `Strip ${n[0]} lies`;
+var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
+var list2 = (n) => n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`;
+function misfit(moved) {
+  const mm = moved.map((q) => q[1]);
+  const [least, most] = [Math.min(...mm), Math.max(...mm)];
+  const size = least === most ? `${most}` : `${least} to ${most}`;
+  const many = moved.length > 1;
+  return `The MRI does not fit strip${many ? "s" : ""} ${names(moved.map((q) => q[0]))}, whose stated places are wrong: off by ${size} mm.`;
+}
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
-  const own = slab.stains[at.stain];
-  const by = own?.slab_from_mri_um ? at.stain : Object.keys(slab.stains).find((s) => slab.stains[s].slab_from_mri_um);
+  const { stains, page, warn, doubt } = slab;
+  const own = stains[at.stain];
+  const fixed = at.corrected ? page : void 0;
+  const misplaced = Object.keys(stains).filter((s) => /wrong places/.test(stains[s].no ?? ""));
+  if (own?.no && !fixed && misplaced.includes(at.stain))
+    return {
+      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and the MRI fits." : "")
+    };
+  if (at.corrected && !page)
+    return {
+      no: warn ? `${warn} Its place in the MRI is not known.` : "The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files."
+    };
+  const by = fixed?.by ?? (own?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s].slab_from_mri_um));
   if (!by) {
-    const why = own?.no ?? Object.values(slab.stains)[0]?.no ?? "its place is not known";
-    return { no: slab.warn ? `${slab.warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+    const why = own?.no ?? Object.values(stains)[0]?.no ?? "its place is not known";
+    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out } = slab.stains[by];
+  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out, voxel_height_um: high } = stains[by];
+  if (!at.corrected && high && Math.abs(at.sp[1] / high - 1) > 0.05)
+    return {
+      no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
+    };
+  const down = fixed?.down_um ?? 0;
+  const moved = fixed?.moved_mm ?? [];
+  const affine = m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r);
+  const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     "MRI, cut in this plane.",
     `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
-    ...slab.doubt ? [`This slab ${slab.doubt}.`] : [],
-    ...out?.length ? [`${list2(out)} elsewhere.`] : []
+    ...warn ? [`${warn} The lab has not confirmed this.`] : [],
+    ...doubt ? [`This slab ${doubt}.`] : [],
+    ...out?.length && !fixed ? [`${list2(out)} elsewhere.`] : [],
+    ...moved.length ? [misfit(moved)] : [],
+    ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
   return {
     role: "mri",
     layer: {
       type: "image",
-      source: { url: p.mri.url, transform: sourceTransform(m, p.mri.axes, p.mri.origin_um, at) },
+      source: { url: p.mri.url, transform: sourceTransform(affine, p.mri.axes, p.mri.origin_um, at) },
       shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(", ")}])
 void main() { emitGrayscale(normalized()); }`,
       opacity: 1,
       blend: "default"
     },
     text,
-    ...slab.warn ? { ask: `${slab.warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
+    ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
 
