@@ -29,7 +29,7 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
   compare: { label: 'Compare', hint: 'Two linked views side by side', layout: 'compare', ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: 'Review',
-    hint: 'Step through a queue of views and decide',
+    hint: 'Judge labeled structures, or a queue of views',
     layout: 'xy',
     ui: { showTopBar: false, showLayerPanel: false },
   },
