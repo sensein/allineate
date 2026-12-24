@@ -388,7 +388,15 @@ function createRouter(env2, options = {}) {
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
-  async function routeOnce(req, signal) {
+  async function goneTogether(page, asker) {
+    for (let t = 0; t <= 3e3; t += 100) {
+      if (await env2.get(page)) return false;
+      if (!await env2.get(asker)) return true;
+      await env2.sleep(100);
+    }
+    return false;
+  }
+  async function routeOnce(req, signal, asker) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
       const found = await findOwner(req, signal);
@@ -411,6 +419,7 @@ function createRouter(env2, options = {}) {
       } catch (e) {
         if (signal?.aborted) return givenUp();
         owners.delete(key);
+        if (asker && await goneTogether(owner.id, asker)) return givenUp();
         const r2 = errorReply(
           504,
           `virtual volume ${req.which}/${req.path}: the page did not answer (${String(e?.message ?? e)})`
@@ -435,7 +444,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
-  async function route(req, signal) {
+  async function route(req, signal, asker) {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -445,7 +454,7 @@ function createRouter(env2, options = {}) {
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
     try {
-      return await routeOnce({ ...req, token }, signal);
+      return await routeOnce({ ...req, token }, signal, asker);
     } finally {
       pending--;
     }
@@ -516,7 +525,7 @@ sw.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(
-    router.route(req, e.request.signal).then(toResponse).catch(
+    router.route(req, e.request.signal, e.clientId).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
         headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }

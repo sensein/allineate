@@ -315,6 +315,26 @@ describe('errors are responses, never bytes', () => {
     await r.route(chunk(TB, 'X'));
     expect(claims).toBe(2);
   });
+  it('a page replaced while its own chunks wait: given up, not a failure; another page that still waits gets the 504', async () => {
+    const ask = async (asker: string) => {
+      const A = page('A', (m) => (m.kind === 'hw-claim' ? mineReply(CLAIM.holds) : new Error('the page was closed')), undefined, TA);
+      const pages = [A, page('its worker thread', () => null), page('B', () => null, undefined, TB)];
+      const handle = A.handle;
+      A.handle = (m) => (m.kind === 'virtual' && pages.shift(), handle(m)); // closed while it is asked
+      const e = env(pages);
+      const sleep = e.sleep.bind(e);
+      e.sleep = async (ms) => {
+        await sleep(ms);
+        if (e.t() >= 200 && pages.length > 1) pages.shift(); // its worker thread ends a moment later
+      };
+      return routerOf(e).route(chunk(TA, 'X'), undefined, asker);
+    };
+    expect((await ask('its worker thread')).status).toBe(499);
+    expect((await ask('B')).status).toBe(504);
+    // a page that is still open but too slow has failed, whoever asked
+    const C = page('C', (m) => (m.kind === 'hw-claim' ? mineReply(CLAIM.holds) : new Error('no answer in 290 s')), undefined, TC);
+    expect((await routerOf(env([C])).route(chunk(TC, 'X'), undefined, 'gone')).status).toBe(504);
+  });
   it('a request that is given up makes room at once: no failure of the page, and it is not counted any more', async () => {
     const B = page('B', (m) => (m.kind === 'hw-claim' ? mineReply(CLAIM.holds) : { never: true }), undefined, TB);
     const e = env([B]);
