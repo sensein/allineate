@@ -50,7 +50,7 @@
           "type": "object",
           "properties": {
             "annotate": {
-              "description": "Annotate's settings (1.1.0; docs/project/SCHEMA.md, \"Annotate's settings\"): task, cls, stroke and blind, as links carry them, and in a project file also tool, fill, simplify, smooth, edit_tol, ontologies, label and hidden (the shape ids the regions list hid). Readers check each one and leave out, with a warning, one that does not fit.",
+              "description": "Annotate's settings (1.1.0; docs/project/SCHEMA.md, \"Annotate's settings\"): task, cls, stroke and blind, as links carry them, and in a project file also fill, simplify, smooth, edit_tol, ontologies, label and hidden (the shape ids the list of annotations hid). Readers check each one and leave out, with a warning, one that does not fit.",
               "type": "object"
             }
           }

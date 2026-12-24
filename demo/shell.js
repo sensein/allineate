@@ -989,12 +989,13 @@ $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.l
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
-// Annotate's settings in a project file (issue #253): the label set, class and stroke as the tracing controls hold them, the
-// tool, fill, simplification, smoothing, edit tolerance, the label for new shapes, the ontologies searched, and the shapes hidden
-// in the regions list. Loading checks them (project.js, readAnnotateSettings) and applies what this page accepts.
+// Annotate's settings in a project file (issue #253): the label set, class and stroke as the tracing controls hold them, fill,
+// simplification, smoothing, edit tolerance, the label for new shapes, the ontologies searched, and the shapes hidden in the list of
+// annotations (not the tool: Annotate always opens with Select). Loading checks them (project.js, readAnnotateSettings) and applies
+// what this page accepts.
 function annotateSettings() {
   const t = traceApi(), hidden = t && t.regions ? t.regions().filter((r) => r.hidden).map((r) => r.id) : [];
-  return { task: $('trace-task').value, cls: +$('trace-cls').value, stroke: $('trace-mode').value, tool: $('trace-tool').value, fill: $('trace-fill').checked,
+  return { task: $('trace-task').value, cls: +$('trace-cls').value, stroke: $('trace-mode').value, fill: $('trace-fill').checked,
     simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, edit_tol: +$('trace-edit-tol').value, label: picked ? { ...picked } : null,
     ontologies: $('trace-label-ont').value, hidden };
 }
@@ -1008,9 +1009,8 @@ function applyAnnotateSettings(raw) {
   for (const [id, k] of [['trace-cls', 'cls'], ['trace-mode', 'stroke'], ['trace-simplify', 'simplify'], ['trace-smooth', 'smooth'], ['trace-edit-tol', 'edit_tol'], ['trace-label-ont', 'ontologies']]) pick(id, an[k]);
   if (an.fill !== undefined) $('trace-fill').checked = an.fill;
   if (an.label !== undefined) { picked = an.label ? { ...an.label } : null; if (picked) delete picked.class; }   // its class is the selected one
-  if (pick('trace-tool', an.tool)) $('trace-tool').dispatchEvent(new Event('change'));   // the shell's handler and Annotate's rail follow
   if (window.__modes && window.__modes.restoreAnnotate) window.__modes.restoreAnnotate(raw);
-  $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace();
+  showLabel(); syncTrace();
 }
 
 // ---- the list of annotations (issue #149): one short row per shape with its color, label, plane and stain, whether it is saved, a box to

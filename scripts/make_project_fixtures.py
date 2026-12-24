@@ -107,8 +107,8 @@ def viewer_state() -> dict:
 UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20s55", "mode": "slab", "strip": IDS[0], "seams": False,
       "alpha": "55", "model": "hier_regions", "exp": False, "depth": "9", "diam": "10", "auto": False,
       # the UI modes' part of a link (packages/app/src/modes/state.ts encodeModes): the mode and Annotate's choices; since project
-      # format 1.1.0 (issue #253) Annotate's tracing settings and the shapes hidden in the regions list too
-      "app": "annotate", "annotate": {"task": "regions", "cls": 5, "stroke": "add", "blind": False, "tool": "polygon", "fill": True,
+      # format 1.1.0 (issue #253) Annotate's tracing settings and the shapes hidden in the list of annotations too
+      "app": "annotate", "annotate": {"task": "regions", "cls": 5, "stroke": "add", "blind": False, "fill": True,
                                       "simplify": 1, "smooth": 0, "edit_tol": 2, "ontologies": "uberon",
                                       "label": {"source": "text", "text": "pial surface"}, "hidden": ["s0freehand1"]}}
 

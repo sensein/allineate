@@ -1,18 +1,19 @@
-// Annotate's settings and the regions list's hidden shapes in the project file (issue #253), end to end in the modes UI. Tab A
-// draws two polygons in Annotate, hides one in the regions list, and changes every Annotate setting the page keeps: the label
-// set, class and stroke (palette, Add / Subtract), the tool (rail), fill, outline simplification and smoothing, the edit
-// tolerance, a free-text label for new shapes, the ontologies searched and blind. It saves the project; the file is read in
-// Node with the page's reader (demo/project.js). A fresh browser profile (B) loads it with "Load project": every setting comes
-// back in the controls, in the tracing module and in the modes UI (rail, palette, blind), and the hidden shape is hidden again
-// (the regions list, the tracing module); B's own save holds the same settings. A third profile (C) loads the same file
+// Annotate's settings and the shapes hidden in the list of annotations in the project file (issue #253), end to end in the modes UI. Tab A
+// draws two polygons in Annotate, hides one in the list of annotations, and changes every Annotate setting the page keeps: the label
+// set, class and stroke (palette, Add / Subtract), fill, outline simplification and smoothing, the edit tolerance, a free-text
+// label for new shapes, the ontologies searched and blind. It saves the project; the file is read in Node with the page's
+// reader (demo/project.js). A fresh browser profile (B) loads it with "Load project": every setting comes back in the controls,
+// in the tracing module and in the modes UI (palette, blind), Annotate opens with Select as always (the tool is not kept), and
+// the hidden shape is hidden again
+// (the list of annotations, the tracing module); B's own save holds the same settings. A third profile (C) loads the same file
 // rewritten as format 1.0.0, without these settings: it loads, with the label set, class, stroke and blind it had, and the
 // other settings keep their defaults. Review's queue (#253 after #252): A decides two items of a queue of its slab with a note;
 // the file keeps the queue, its slab (names and strip ids) and the decisions, and B gets them back as saved. B then decides
 // one more item and loads the file again: the page asks once (the load's own question lists the decision), never with the
 // page's unsaved-work dialog, and the file's queue replaces B's. A file whose queue is for another slab loads without it, and
 // the page names that slab. A fourth profile (D) opens a shared link that carries every setting: a link keeps only the
-// label set, class, stroke and blind, so the page applies those and leaves the tool, fill, outline, edit tolerance, ontologies,
-// label and hidden shapes at their defaults (they come from project files only). All of it under the site's Content Security Policy.
+// label set, class, stroke and blind, so the page applies those and leaves fill, outline, edit tolerance, ontologies, label and
+// hidden shapes at their defaults (they come from project files only). All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -71,7 +72,7 @@ const shown = (p) => p.evaluate(() => {
       simplify: v('trace-simplify'), smooth: v('trace-smooth'), edit_tol: v('trace-edit-tol'), ontologies: v('trace-label-ont'), blind: document.getElementById('hw-blind').checked },
     trace: { task: o.task, cls: o.cls, mode: o.mode, tool: o.tool, fill: o.fill, simplify: o.simplify, smooth: o.smooth, label: o.label },
     modes: { ...window.__modes.session.annotate },
-    rail: [...document.querySelectorAll('#hw-rail button[aria-pressed="true"]')].map((b) => b.dataset.tool),
+    rail: [...document.querySelectorAll('#hw-rail button[aria-pressed="true"]')].map((b) => b.dataset.tool).filter(Boolean),
     palette: [...document.querySelectorAll('#hw-palette .hw-cls[aria-selected="true"]')].map((b) => +b.dataset.cls),
     labelLine: document.getElementById('trace-label-current').textContent,
   };
@@ -100,6 +101,7 @@ async function save(t, name) {
 // ---------------------------------------------------------------- A: draw, hide one shape, change every setting, save
 const A = await fresh('A');
 if (!(await hookReady(A.page))) { check('A: the viewer starts', false); await finish(); }
+await ctl(A.page, '#trace-annotator', 'author-a');                              // with a name, saving does not stop to ask for one
 const fA = A.page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 await fA.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
@@ -132,19 +134,17 @@ const qA = await rev(A.page), curA = await A.page.evaluate(() => window.__shell.
 check('A: two items of a Review queue of this slab decided', decidedA && qA.items.length === 20 && Object.keys(qA.records).length === 2 && qA.unsaved === 2
   && isDeepStrictEqual([...qA.slab.strips].sort(), [...curA].sort()), JSON.stringify({ n: qA.items.length, records: Object.values(qA.records).map((r) => r.decision), slab: qA.slab }));
 await mode(A.page, 'annotate');
-// the settings, as a person changes them: palette, Add / Subtract, rail, the controls; a free-text label from the picker
+// the settings, as a person changes them: palette, Add / Subtract, the controls; a free-text label from the picker
 await ctl(A.page, '#trace-task', 'layers');
 await press(A.page, '#hw-palette .hw-cls[data-cls="9"]'); await press(A.page, '#hw-sub');
 await ctl(A.page, '#trace-fill', false); await ctl(A.page, '#trace-simplify', '1'); await ctl(A.page, '#trace-smooth', '2'); await ctl(A.page, '#trace-edit-tol', '4');
 await ctl(A.page, '#trace-label-ont', '');                                       // offline: the free text needs no ontology service
 await press(A.page, '#trace-label-q'); await ctl(A.page, '#trace-label-q', 'zq test region seven');
-await A.page.waitForSelector('#trace-label-results button[data-kind="text"]', { timeout: 10000 });
-await press(A.page, '#trace-label-results button[data-kind="text"]');
+await press(A.page, '#trace-label-results button[data-kind="text"]');   // the picker may be folded away: press waits for the button, not for it to show
 await ctl(A.page, '#trace-label-ont', 'cl');
-await press(A.page, '#hw-rail button[data-tool="line"]');
 await ctl(A.page, '#hw-blind', true);
-await until(A.page, () => window.__shell.hook().trace.options().tool === 'line' && window.__shell.hook().trace.options().cls === 9, null, 5000);
-const want = { task: 'layers', cls: 9, stroke: 'subtract', blind: true, tool: 'line', fill: false, simplify: 1, smooth: 2, edit_tol: 4,
+await until(A.page, () => window.__shell.hook().trace.options().cls === 9, null, 5000);
+const want = { task: 'layers', cls: 9, stroke: 'subtract', blind: true, fill: false, simplify: 1, smooth: 2, edit_tol: 4,
   label: { source: 'text', text: 'zq test region seven' }, ontologies: 'cl', hidden: [S2.id] };
 const shownA = await shown(A.page);
 console.log('INFO  A shows ' + JSON.stringify(shownA));
@@ -164,7 +164,7 @@ check('A: no page errors', !A.errs.length, A.errs.slice(0, 3).join(' | '));
 const B = await fresh('B');
 if (!(await hookReady(B.page))) { check('B: the viewer starts', false); await finish(); }
 const before = await shown(B.page);
-check('B: a fresh profile starts with the default settings', before.controls.tool === 'freehand' && before.controls.task === 'regions' && !before.controls.blind,
+check('B: a fresh profile starts with the default settings', before.controls.task === 'regions' && !before.controls.blind,
   JSON.stringify(before.controls));
 const lb = await loadFile(B, saveA.file);
 check('B: "Load project" loads the file', lb.ok, lb.msg);
@@ -173,18 +173,18 @@ const qB = await rev(B.page);
 check('B: the review queue comes back on its slab, with its decisions, at the first open item, saved',
   isDeepStrictEqual(qB.items, qA.items) && isDeepStrictEqual(qB.records, qA.records) && qB.i === qA.i && qB.unsaved === 0 && qB.line.startsWith(`Queue of ${qA.slab.sub} ${qA.slab.stain} sample ${qA.slab.sample}`)
   && /review queue of .*20 items, 2 decisions/.test(lb.msg), JSON.stringify({ i: qB.i, unsaved: qB.unsaved, line: qB.line, msg: lb.msg.slice(-160) }));
-await until(B.page, () => window.__shell.hook().trace.options().tool === 'line' && window.__shell.hook().trace.regions().length === 2, null, 30000);
+await until(B.page, () => window.__shell.hook().trace.options().task === 'layers' && window.__shell.hook().trace.regions().length === 2, null, 30000);
 const sB = await shown(B.page);
-check('B: the controls hold the saved settings', isDeepStrictEqual(sB.controls, { task: 'layers', cls: '9', stroke: 'subtract', tool: 'line', fill: false, simplify: '1',
+check('B: the controls hold the saved settings, with Select on (a file does not turn a drawing tool on)', isDeepStrictEqual(sB.controls, { task: 'layers', cls: '9', stroke: 'subtract', tool: 'edit', fill: false, simplify: '1',
   smooth: '2', edit_tol: '4', ontologies: 'cl', blind: true }), JSON.stringify(sB.controls));
-check('B: the tracing module draws with them (tool, label set, class, stroke, fill, outline, label)', isDeepStrictEqual(sB.trace, { task: 'layers', cls: 9, mode: 'subtract',
-  tool: 'line', fill: false, simplify: 1, smooth: 2, label: { source: 'text', text: 'zq test region seven', class: 9 } }), JSON.stringify(sB.trace));
+check('B: the tracing module draws with them (label set, class, stroke, fill, outline, label)', isDeepStrictEqual(sB.trace, { task: 'layers', cls: 9, mode: 'subtract',
+  tool: 'edit', fill: false, simplify: 1, smooth: 2, label: { source: 'text', text: 'zq test region seven', class: 9 } }), JSON.stringify(sB.trace));
 check('B: the modes UI follows: Annotate\'s state, the rail, the palette, blind', isDeepStrictEqual(sB.modes, { task: 'layers', cls: 9, stroke: 'subtract', blind: true })
-  && isDeepStrictEqual(sB.rail, ['line']) && isDeepStrictEqual(sB.palette, [9]) && /zq test region seven/.test(sB.labelLine), JSON.stringify({ ...sB.modes, rail: sB.rail, palette: sB.palette, label: sB.labelLine }));
+  && isDeepStrictEqual(sB.rail, ['edit']) && isDeepStrictEqual(sB.palette, [9]) && /zq test region seven/.test(sB.labelLine), JSON.stringify({ ...sB.modes, rail: sB.rail, palette: sB.palette, label: sB.labelLine }));
 st = await T(B.page);
 await until(B.page, (id) => document.querySelector(`#regions-list li[data-id="${id}"]`)?.dataset.hidden === '1', S2.id, 10000);
 const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => [l.dataset.id, l.dataset.hidden, l.querySelector('.region-shown').checked]));
-check('B: the shape hidden in A is hidden again (regions list and tracing module), the other one shown',
+check('B: the shape hidden in A is hidden again (list of annotations and tracing module), the other one shown',
   isDeepStrictEqual(st.regions.map((r) => [r.id, r.hidden]).sort(), [[S1.id, false], [S2.id, true]].sort())
   && isDeepStrictEqual(rowsB.sort(), [[S1.id, '0', true], [S2.id, '1', false]].sort()), JSON.stringify(rowsB));
 const saveB = await save(B, 'settings-again.allineate.zip');
@@ -238,22 +238,22 @@ check('C: a 1.0.0 file loads', lc.ok, lc.msg);
 await until(C.page, () => window.__shell.hook().trace.regions().length === 2, null, 30000);
 const sC = await shown(C.page), stC = await T(C.page);
 check('C: its label set, class, stroke and blind come back; the other settings keep their defaults; no shape is hidden',
-  sC.controls.task === 'tissue' && sC.controls.cls === '4' && sC.controls.stroke === 'add' && !sC.controls.blind && sC.controls.tool === 'freehand' && sC.controls.fill
+  sC.controls.task === 'tissue' && sC.controls.cls === '4' && sC.controls.stroke === 'add' && !sC.controls.blind && sC.controls.tool === 'edit' && sC.controls.fill === before.controls.fill
   && sC.controls.simplify === '0.5' && sC.trace.label === null && stC.regions.length === 2 && stC.regions.every((r) => !r.hidden), JSON.stringify({ ...sC.controls, label: sC.trace.label }));
 check('C: a file without a review queue leaves Review empty', (await rev(C.page)).items.length === 0);
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
 
 // ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four
-const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'line', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
+const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'polygon', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
   label: { source: 'text', text: 'zq crafted label' }, hidden: [S1.id] };
 const D = await fresh('D', '#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...P0.manifest.view.ui, app: 'annotate', annotate: crafted } })));
 if (!(await hookReady(D.page))) { check('D: the viewer starts from the link', false); await finish(); }
 await until(D.page, () => window.__modes.session.annotate.task === 'layers' && document.getElementById('trace-task').value === 'layers', null, 30000);
 await sleep(1500);
-const sD = await shown(D.page), { task: _t, cls: _c, stroke: _s, blind: _b, ...restD } = sD.controls, { task: _t0, cls: _c0, stroke: _s0, blind: _b0, ...rest0 } = before.controls;
+const sD = await shown(D.page), { task: _t, cls: _c, stroke: _s, blind: _b, tool: _o, ...restD } = sD.controls, { task: _t0, cls: _c0, stroke: _s0, blind: _b0, tool: _o0, ...rest0 } = before.controls;
 check('D: the link\'s label set, class and stroke apply (a link carries them)', sD.controls.task === 'layers' && sD.controls.cls === '9' && sD.controls.stroke === 'subtract'
   && isDeepStrictEqual(sD.modes, { task: 'layers', cls: 9, stroke: 'subtract', blind: false }), JSON.stringify({ ...sD.controls, modes: sD.modes }));
 check('D: the tool, fill, outline, edit tolerance, ontologies and label it also carries do not (project files only)', isDeepStrictEqual(restD, rest0)
-  && sD.trace.label === null && sD.trace.tool === 'freehand' && sD.trace.fill === true && !/zq crafted label/.test(sD.labelLine), JSON.stringify({ restD, rest0, label: sD.trace.label, line: sD.labelLine }));
+  && sD.trace.label === null && sD.controls.tool === 'edit' && sD.trace.tool === 'edit' && sD.trace.fill === before.controls.fill && !/zq crafted label/.test(sD.labelLine), JSON.stringify({ restD, rest0, label: sD.trace.label, line: sD.labelLine }));
 check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await finish();

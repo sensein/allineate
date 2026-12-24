@@ -534,8 +534,6 @@ function chunkBytes(a: ArrayJson, key: string): number {
 
 // ---------------------------------------------------------------------------------------------------- Annotate's settings
 
-/** Tools of Annotate's rail and the tracing module (demo/index.html #trace-tool; #145, #147). */
-export const ANNOTATE_TOOLS: readonly string[] = ['freehand', 'polygon', 'line', 'edit'];
 /** The choices of Annotate's menus (demo/index.html): outline simplification and the edit tolerance in label voxels, smoothing passes, ontologies searched. */
 export const ANNOTATE_CHOICES = {
   simplify: [0, 0.5, 1, 2],
@@ -547,9 +545,8 @@ const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /**
  * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in
- * shared links). 1.1.0 (issue #253, project files only): the tracing tool, whether closed shapes fill, outline
- * simplification and smoothing, the edit tolerance, the label for new shapes (an ontology term or free text; null: the
- * class's own label), the ontologies searched, and the shapes hidden in the regions list (ids in the label document the
+ * shared links). 1.1.0 (issue #253, project files only): whether closed shapes fill, outline simplification and smoothing, the edit tolerance, the label for new shapes (an ontology term or free text; null: the
+ * class's own label), the ontologies searched, and the shapes hidden in the list of annotations (ids in the label document the
  * page shows).
  */
 export interface AnnotateSettings {
@@ -557,7 +554,6 @@ export interface AnnotateSettings {
   cls?: number;
   stroke?: 'add' | 'subtract';
   blind?: boolean;
-  tool?: string;
   fill?: boolean;
   simplify?: number;
   smooth?: number;
@@ -566,7 +562,9 @@ export interface AnnotateSettings {
   ontologies?: string;
   hidden?: string[];
 }
-const SETTING_KEYS = ['task', 'cls', 'stroke', 'blind', 'tool', 'fill', 'simplify', 'smooth', 'edit_tol', 'label', 'ontologies', 'hidden'];
+const SETTING_KEYS = ['task', 'cls', 'stroke', 'blind', 'fill', 'simplify', 'smooth', 'edit_tol', 'label', 'ontologies', 'hidden'];
+/** the settings only a project file keeps (links keep the first four) */
+const ONLY_FILES = ['fill', 'simplify', 'smooth', 'edit_tol', 'label', 'ontologies'] as const;
 
 /**
  * Annotate's settings from a project file or a link (`ui.annotate`), each one checked: a value this page does not accept is
@@ -590,7 +588,6 @@ export function readAnnotateSettings(x: unknown): { settings: AnnotateSettings; 
   one('cls', Number.isInteger(x.cls) && (x.cls as number) >= 0 && (x.cls as number) <= 255, x.cls, 'a class id from 0 to 255');
   one('stroke', x.stroke === 'add' || x.stroke === 'subtract', x.stroke, 'add or subtract');
   one('blind', typeof x.blind === 'boolean', x.blind, 'true or false');
-  one('tool', ANNOTATE_TOOLS.includes(x.tool as string), x.tool, `one of ${ANNOTATE_TOOLS.join(', ')}`);
   one('fill', typeof x.fill === 'boolean', x.fill, 'true or false');
   choice('simplify');
   choice('smooth');
@@ -1399,10 +1396,10 @@ export function describeProject(p: Project): string[] {
   if (m.editor_code) lines.push(`Python editor code (${m.editor_code.bytes} bytes): never run on load`);
   const an = readAnnotateSettings(m.view.ui.annotate).settings;
   const hid = an.hidden?.length ?? 0;
-  if (an.tool !== undefined || hid)
+  if (ONLY_FILES.some((k) => an[k] !== undefined) || hid)
     lines.push(
-      `Annotate settings${an.tool ? ` (tool ${an.tool}${an.label ? `, label "${shownText(an.label.text)}"` : ''})` : ''}` +
-        (hid ? `, ${hid} shape${hid > 1 ? 's' : ''} hidden in the regions list` : ''),
+      `Annotate settings${an.label ? ` (label "${shownText(an.label.text)}")` : ''}` +
+        (hid ? `, ${hid} shape${hid > 1 ? 's' : ''} hidden in the list of annotations` : ''),
     );
   const rv = m.review;
   if (rv) {
