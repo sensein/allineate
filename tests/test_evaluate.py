@@ -498,13 +498,13 @@ def test_tuning_set_must_not_share_donors_or_views_with_the_evaluated_items(tmp_
               "--truth", str(d), "--tune-truth", str(d), "--out", str(tmp_path / "rep")])
 
 
-def test_macro_pr_auc_ci_is_marked_as_binned():
+def test_macro_pr_auc_estimate_in_the_ci_is_the_one_of_the_report():
     from hwseg.evaluate import accuracy as A
     vs = acc_views(6)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
-    c = A.accuracy(soft_tissue(), items, n_boot=20, outer_k=3, inner_k=2, min_positives=5)["splits"]["gold"]["ci"]["metrics"]
-    m = c["macro_pr_auc"]
-    assert m["est"] is not None and m["binned_est"] == pytest.approx(m["est"], abs=0.02) and "bin" in m["note"]
+    s = A.accuracy(soft_tissue(), items, n_boot=20, outer_k=3, inner_k=2, min_positives=5)["splits"]["gold"]
+    m = s["ci"]["metrics"]["macro_pr_auc"]
+    assert m["est"] is not None and m["est"] == s["report"]["macro_pr_auc"] and "binned_est" not in m and "note" not in m
 
 
 def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
@@ -520,9 +520,9 @@ def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
     got = A.cm_metrics(TM.confusion(y, p.argmax(1), 4))
     for k in ("balanced_accuracy", "macro_f1", "mcc"):
         assert got[k] == pytest.approx(ref[k], abs=1e-12), k
-    hp, hn = A.score_histograms(y, p)
+    h = A.score_histograms([(y[:2000], p[:2000]), (y[2000:], p[2000:])]).sum(0)      # two views
     for c in range(3):
-        assert A.ap_from_histograms(hp[c], hn[c]) == pytest.approx(ref["per_class"]["abc"[c]]["pr_auc"], abs=0.01)
+        assert A.ap_from_histograms(*h[c]) == pytest.approx(ref["per_class"]["abc"[c]]["pr_auc"], abs=1e-12)
 
 
 # ------------------------------------------------------------------------------------------------ adapters
