@@ -191,9 +191,10 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own, center] = ["space", "own", "center"].map((h) => of(h).length);
+  const [shared, own, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -1033,6 +1034,10 @@ async function readOmeZarr(ref, get) {
     }
   };
 }
+var systemOf = (q) => {
+  const own = q.places.find((p) => p.matrix === q.own);
+  return own ? { system: own } : {};
+};
 async function openOmeZarrs(files, get, id = sha256, how) {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -1086,6 +1091,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         voxel: q.voxel,
         notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
         ...q.apart ? { apart: true } : {},
+        ...systemOf(q),
         file: files[i],
         zarr: q.part
       }
@@ -1104,7 +1110,8 @@ async function openOmeZarrs(files, get, id = sha256, how) {
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
           ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
         ],
-        beside
+        beside,
+        ...systemOf(all[first])
       }
     },
     levels: base.levels,

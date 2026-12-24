@@ -60,6 +60,140 @@ function imageLevels(v) {
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
 
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
+var mul = (a, b) => a.map((r) => b[0].map((_, j) => r.reduce((s, v, k) => s + v * b[k][j], 0)));
+var turnedOver = (a) => a[0].map((_, j) => a.map((r) => r[j]));
+var det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+var cross = (p, q) => [
+  p[1] * q[2] - p[2] * q[1],
+  p[2] * q[0] - p[0] * q[2],
+  p[0] * q[1] - p[1] * q[0]
+];
+function eigen(given) {
+  const n = given.length;
+  let a = given.map((r) => [...r]);
+  let v = a.map((_, i) => a.map((_2, j) => +(i === j)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    const all = Math.hypot(...a.flat());
+    if (Math.hypot(...a.flatMap((r, i) => r.filter((_, j) => i !== j))) <= 1e-15 * all) break;
+    for (let p = 0; p < n; p++)
+      for (let q = p + 1; q < n; q++) {
+        if (a[p][q] === 0) continue;
+        const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const g = a.map((_, i) => a.map((_2, j) => +(i === j)));
+        g[p][p] = g[q][q] = c;
+        g[p][q] = -t * c;
+        g[q][p] = t * c;
+        a = mul(mul(g, a), turnedOver(g));
+        v = mul(g, v);
+      }
+  }
+  const order = a.map((_, i) => i).sort((i, j) => a[j][j] - a[i][i]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => v[i]) };
+}
+function turnOf(p, q) {
+  const s = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((t, r, k) => t + r[i] * q[k][j], 0)));
+  const [xx, xy, xz, yx, yy, yz, zx, zy, zz] = s.flat();
+  const [w, x, y, z] = eigen([
+    [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+    [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+    [zx - xz, xy + yx, yy - xx - zz, yz + zy],
+    [xy - yx, zx + xz, yz + zy, zz - xx - yy]
+  ]).vectors[0];
+  return [
+    [w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]
+  ];
+}
+var FLAT = 1e-4;
+var fitByHand = (h2, b, a) => fit(h2, b, a, true);
+function fit(h2, b, a, lookMirrored) {
+  const flat = b.size[0] === 1;
+  const n = h2.points.length;
+  const min = needed(h2.kind, flat);
+  if (n < min)
+    return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
+  const um = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
+  const sizeOf = (v, other) => um ? [v.voxel[0] ?? other, v.voxel[1], v.voxel[2]] : [1, 1, 1];
+  const ua = sizeOf(a, Math.max(a.voxel[1] ?? 1, a.voxel[2] ?? 1));
+  const ub = sizeOf(b, Math.max(...ua));
+  const from = h2.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h2.mirror && k === 2 ? -1 : 1)));
+  const to = h2.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
+  const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
+  const [mp, mq] = [mean(from), mean(to)];
+  const [p, q] = [from.map((r) => r.map((v, k) => v - mp[k])), to.map((r) => r.map((v, k) => v - mq[k]))];
+  const spread = (l) => eigen([0, 1, 2].map((i) => [0, 1, 2].map((j) => l.reduce((s, r) => s + r[i] * r[j], 0))));
+  const [sp, sq] = [spread(p), spread(q)];
+  for (const [s, whose] of [
+    [sp, "this image"],
+    [sq, "the first image"]
+  ]) {
+    if (!(s.values[0] > 0)) return `All places in ${whose} are the same. Mark places that are far apart.`;
+    if (s.values[1] < FLAT * s.values[0]) return `The places in ${whose} lie on one line. Mark one beside it.`;
+    if (h2.kind === "affine" && !flat && s.values[2] < FLAT * s.values[0])
+      return `The places in ${whose} lie in one plane. Mark one above or below it, or fit without shear.`;
+  }
+  let m;
+  if (h2.kind === "affine") {
+    const pp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r) => s + r[i] * r[j], 0)));
+    const qp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r, k) => s + q[k][i] * r[j], 0)));
+    if (flat) pp[0][0] = 1;
+    const { values, vectors } = eigen(pp);
+    m = mul(
+      qp,
+      [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
+    );
+    if (flat) {
+      const [y, x] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y, x);
+      const len = Math.hypot(...up);
+      m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
+    }
+  } else {
+    m = turnOf(p, q);
+    if (h2.kind === "similar") {
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x, v, j) => x + v * r[j], 0), 0), 0);
+      const by = s / p.reduce((t, r) => t + r.reduce((x, v) => x + v * v, 0), 0);
+      if (!(by > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by));
+    }
+  }
+  const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
+  const off = p.map((r, k) => Math.hypot(...at(r).map((v, i) => v - q[k][i])));
+  const moved = at(mp);
+  const matrix = m.map((r, i) => [
+    ...r.map((v, j) => v * ub[j] * (h2.mirror && j === 2 ? -1 : 1) / ua[i]),
+    (mq[i] - moved[i]) / ua[i]
+  ]);
+  if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
+  const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
+  let mirrored = !flat && det3(m) < 0;
+  if (lookMirrored && h2.kind !== "affine" && n > 3 && sp.values[2] >= FLAT * sp.values[0]) {
+    const { mirror, ...rest } = h2;
+    const other = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
+    mirrored = typeof other !== "string" && other.rms < rms / 2;
+  }
+  const stretch = [0, 1, 2].map((j) => Math.hypot(...m.map((r) => r[j])));
+  return { matrix, off, um, rms, spare: n - min, stretch, mirrored };
+}
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place2 = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place2(q[0]) && place2(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
 // packages/core/src/together.ts
 var SAME = [
   [1, 0, 0, 0],
@@ -69,8 +203,8 @@ var SAME = [
 var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
 function inverse(m) {
   const [a, b, c] = m;
-  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross2(b, c), cross2(c, a), cross2(a, b)];
   const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
   if (!Number.isFinite(det) || det === 0) return null;
   const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
@@ -170,7 +304,26 @@ function layTogether(all, first) {
   });
   return { first: a, laid };
 }
-var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var laidOf = ({ matrix, how, space, about }) => ({
+  matrix,
+  how,
+  ...space !== void 0 ? { space } : {},
+  ...about ? { about } : {}
+});
+function layByHand(b, hand, v) {
+  const { hand: _, stated, about: __, space: ___, ...rest } = b;
+  const file = stated ?? laidOf(b);
+  if (!hand) return { ...rest, ...file };
+  const f = fitByHand(hand, b, v);
+  return typeof f === "string" ? f : { ...rest, matrix: f.matrix, how: "hand", hand, stated: file };
+}
+var again = (b, v) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b;
+var laidAgain = (v) => v.beside?.map((b) => {
+  if (!b.hand || !b.stated) return again(b, v);
+  const file = { ...b, stated: again(b.stated, v) };
+  const now = layByHand(file, b.hand, v);
+  return typeof now === "string" ? layByHand(file, null, v) : now;
+});
 var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
 var count = (n) => n === 1 ? "One image" : `${n} images`;
 var be = (n) => n === 1 ? "is" : "are";
@@ -178,9 +331,10 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own, center] = ["space", "own", "center"].map((h2) => of(h2).length);
+  const [shared, own, center, hand] = ["space", "own", "center", "hand"].map((h2) => of(h2).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -1025,6 +1179,10 @@ async function readOmeZarr(ref, get) {
     }
   };
 }
+var systemOf = (q) => {
+  const own = q.places.find((p) => p.matrix === q.own);
+  return own ? { system: own } : {};
+};
 async function openOmeZarrs(files, get, id = sha256, how) {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -1078,6 +1236,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         voxel: q.voxel,
         notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
         ...q.apart ? { apart: true } : {},
+        ...systemOf(q),
         file: files[i],
         zarr: q.part
       }
@@ -1096,7 +1255,8 @@ async function openOmeZarrs(files, get, id = sha256, how) {
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
           ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
         ],
-        beside
+        beside,
+        ...systemOf(all[first])
       }
     },
     levels: base.levels,
@@ -2438,6 +2598,7 @@ function specOf(v) {
     id: v.id,
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
     ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
+    ...v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
@@ -2484,6 +2645,8 @@ function readSpec(given) {
   if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets.length !== 1))
     return bad("the images beside it");
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
+  const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
   const p = isObj2(x.options) ? x.options : {};
   const count2 = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -2510,6 +2673,7 @@ function readSpec(given) {
     id: x.id,
     files: own ?? assets,
     ...beside.length ? { beside } : {},
+    ...hand.some(Boolean) ? { hand } : {},
     ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -2577,7 +2741,12 @@ function describe(read, said2) {
   });
   const known = planes.some((p) => Object.keys(p).length);
   const voxel = said2.voxel ?? read.voxel;
-  const beside = laidAgain({ ...read, voxel });
+  const hand = (b, i) => {
+    const h2 = said2.hand?.[i];
+    const laid = h2 ? layByHand(b, h2, { size: read.size, voxel }) : b;
+    return typeof laid === "string" ? b : laid;
+  };
+  const beside = laidAgain({ ...read, voxel })?.map(hand);
   return {
     ...read,
     voxel,
@@ -2756,16 +2925,19 @@ function besideLayers(v) {
   const whose = (f) => subject(f?.dandi?.path ?? f?.name ?? "");
   const mine = whose(v.files[0]);
   const other = (b) => b.how === "space" && !!mine && !!whose(b.file) && whose(b.file) !== mine;
-  const of = (x, zarr, aligned, layer, unchecked = false) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
+  const of = (x, zarr, aligned, layer, unchecked = false, hand = false) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
     id: x.apart ? `${zarr}:${i}` : zarr,
     name: x.apart ? `${x.name}, ${c.name}` : x.name,
     layer: layer(i),
     aligned,
-    ...unchecked ? { unchecked } : {}
+    ...unchecked ? { unchecked } : {},
+    ...hand ? { hand } : {}
   }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? "", true, apartName),
-    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === "space", (c) => besideName(i, c), other(b)))
+    ...(v.beside ?? []).flatMap(
+      (b, i) => of(b, b.zarr.zarr, b.how === "space" || b.how === "hand", (c) => besideName(i, c), other(b), b.how === "hand")
+    )
   ];
 }
 function shortNames(names) {
@@ -3433,9 +3605,9 @@ function installOpenData(o) {
   }
   const readFolder = async (folder, handle_, given) => {
     const before = given ?? (handle_ ? await keptAs(handle_) : void 0);
-    const again = await isSame(folder, handle_);
-    if (!again && !await mayReplace()) return;
-    const held = again ? { said: said2, unkept, listKey } : null;
+    const again2 = await isSame(folder, handle_);
+    if (!again2 && !await mayReplace()) return;
+    const held = again2 ? { said: said2, unkept, listKey } : null;
     const mine = begin();
     const c = new FolderCollection(folder, tools);
     collection = c;
@@ -3979,7 +4151,12 @@ function installOpenData(o) {
     }
     handle?.close();
     handle = im;
-    const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
+    const info = describe(im.info, {
+      voxel: s.voxel,
+      shape: s.shape,
+      ...s.planes ? { planes: s.planes } : {},
+      ...s.hand ? { hand: s.hand } : {}
+    });
     const from = local ? "project file" : "link or file";
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
@@ -4030,8 +4207,8 @@ function installOpenData(o) {
           tell(goneText(e, folder.name) ?? `${e.message}. Choose another folder, or close this.`, true);
         }
       };
-      const again = h("span", {});
-      void showKept(again, then, name);
+      const again2 = h("span", {});
+      void showKept(again2, then, name);
       listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
       about.replaceChildren(
         h("h3", {}, `Where is the folder "${name}"?`),
@@ -4043,7 +4220,7 @@ function installOpenData(o) {
         h(
           "div",
           { className: "od-row" },
-          again,
+          again2,
           h(
             "button",
             { type: "button", id: "od-pick-again", className: "od-primary", onclick: () => void pickFolder(then) },
