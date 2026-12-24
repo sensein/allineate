@@ -19,7 +19,8 @@ import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type
 export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.0.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
-const LABELS_MAJOR = 1;
+/** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
+export const LABELS_VERSION = '1.4.0';
 export const PROJECT_MANIFEST = 'project.json';
 /** Suffix of downloaded project files: a plain ZIP, so any unzip tool can open it. */
 export const PROJECT_SUFFIX = '.allineate.zip';
@@ -406,7 +407,13 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   const e: string[] = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
-  if (!v || v[0] !== LABELS_MAJOR) e.push(`${where}.schema_version: a ${LABELS_MAJOR}.x version required`);
+  const known = parseVersion(LABELS_VERSION)!;
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: a ${known[0]}.x version required`);
+  else if (v[1] > known[1])
+    // what a newer version adds could change what is labeled (a hole, say): never guessed at
+    return [
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ${LABELS_VERSION}: load the page again to get the newest one`,
+    ];
   if (typeof d.doc_id !== 'string' || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;
   const shape =
@@ -423,6 +430,11 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
         const pts = g[k];
         if (Array.isArray(pts) && pts.length > L.outlinePoints)
           e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+      if (Array.isArray(g.rings_um)) {
+        const n = [g.vertices_um, ...(g.rings_um as unknown[])].reduce((s: number, r) => s + (Array.isArray(r) ? r.length : 0), 0);
+        if (Math.max(n, g.rings_um.length) > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.rings_um: ${n} points in ${g.rings_um.length + 1} rings (limit ${L.outlinePoints})`);
       }
     });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];

@@ -41,10 +41,12 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 # The annotation-merge conventions (issue #25; docs/labels/SCHEMA.md, "Conventions added in 1.3.0") apply to documents
 # marked MERGE_RULES or later. An older document keeps its meaning: see _from_1_2 and LabelDocument.from_dict.
 MERGE_RULES = (1, 3, 0)
+# A polygon may have more rings (geometry.rings_um) from this version on.
+RING_RULES = (1, 4, 0)
 LEGACY_1_2 = "legacy_1_2"  # where reading a document older than 1.3.0 moves what 1.3.0 would read differently
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
@@ -79,7 +81,7 @@ LIMITS = {
     "label_bytes": 2 ** 31,         # decoded bytes of all stored chunks, from the declared shapes
     "provenance": 65535,            # provenance records (their ids are uint16 voxel values)
     "annotations": 200000,
-    "outline_points": 10000,        # points of one polygon or polyline (MAX_VERTICES of the page's tracing)
+    "outline_points": 10000,        # points of one polygon, all its rings together, or polyline (MAX_VERTICES of the page's tracing)
 }
 _DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
 
@@ -150,6 +152,11 @@ def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
             pts = g.get(key) if isinstance(g, dict) else None
             if isinstance(pts, list) and len(pts) > lim["outline_points"]:
                 e.append(f"annotations[{i}].geometry.{key}: {len(pts)} points (limit {lim['outline_points']})")
+        rings = g.get("rings_um") if isinstance(g, dict) else None
+        if isinstance(rings, list):
+            n = sum(len(r) for r in [g.get("vertices_um"), *rings] if isinstance(r, list))
+            if max(n, len(rings)) > lim["outline_points"]:
+                e.append(f"annotations[{i}].geometry.rings_um: {n} points in {len(rings) + 1} rings (limit {lim['outline_points']})")
     return e
 
 
@@ -548,14 +555,14 @@ class Annotation:
 
     type = point (``position_um``), polyline (``points_um``, optional ``radius_um``; vessel centrelines),
     polygon (``plane`` = {"axis": "z"|"y"|"x", "position_um": v}, ``vertices_um`` 2-D in the other two axes, in order),
+    since 1.4.0 with ``rings_um``, more rings for holes and further pieces (:func:`polygon_rings`),
     box (``min_um``, ``max_um``). ``label_set`` + ``instance`` optionally link it to a voxel instance.
 
     Since 1.1.0 (vector shapes, issue #145): a polyline may be bound to a plane (``plane``, as a polygon's; every point lies on
     it); ``label`` is a label record (``source``: list | ontology | text, ``text``, and ``list`` / ``class`` / ``term`` ...),
     ``author`` and ``created`` say who drew the annotation and when. Since 1.2.0 (issue #148) a label's ``term`` is a CURIE,
     its ``iri`` an absolute http(s) IRI, and an ontology label names its term, IRI and ``ontology`` (``version``: the
-    release). Keys this version does not know are kept in ``extra`` and written back, so a newer minor version's fields
-    survive a round trip.
+    release). Keys this version does not know are kept in ``extra`` and written back.
     """
 
     id: str
@@ -610,7 +617,7 @@ class LabelDocument:
         self.provenance: dict[int, Provenance] = {}
         self.version: dict | None = None
         self.history: list[dict] = []
-        self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
+        self.extra: dict = {}  # unknown keys, preserved on round trip
 
     # -- provenance
     def add_provenance(self, source: str, *, date: str | None = None, **kw) -> int:
@@ -720,7 +727,7 @@ class LabelDocument:
             raise SchemaError(f"annotation id {aid} exists")
         a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
                        dict(properties or {}), copy.deepcopy(label), author, created)
-        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um)
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um, RING_RULES)
         if errs:
             raise SchemaError(errs)
         self.annotations[aid] = a
@@ -806,7 +813,7 @@ class LabelDocument:
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
-        for k in set(d) - _KNOWN_KEYS:  # keys added by a newer minor version: keep them
+        for k in set(d) - _KNOWN_KEYS:  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
         if v < MERGE_RULES:
             _legacy_set_names(doc)
@@ -1012,6 +1019,13 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
         vs = g.get("vertices_um")
         if not (isinstance(vs, list) and len(vs) >= 3 and all(_is_num_list(v, 2) for v in vs)):
             e.append(f"{where}.geometry.vertices_um: >= 3 2-D vertices required")
+        if "rings_um" in g:
+            rs = g["rings_um"]
+            if rules < RING_RULES:
+                e.append(f"{where}.geometry.rings_um: needs schema_version 1.4.0 or later")
+            elif not (isinstance(rs, list) and rs and all(
+                    isinstance(r, list) and len(r) >= 3 and all(_is_num_list(v, 2) for v in r) for r in rs)):
+                e.append(f"{where}.geometry.rings_um: a list of rings, each of >= 3 2-D vertices, required")
     elif t == "box":
         lo, hi = g.get("min_um"), g.get("max_um")
         if not (_is_num_list(lo, 3) and _is_num_list(hi, 3) and all(a_ < b_ for a_, b_ in zip(lo, hi))):
@@ -1106,7 +1120,8 @@ def validate(d: Any) -> list[str]:
     """Structural validation of a label document dict (the JSON form). Returns a list of errors (empty = valid).
 
     Hand-written (no jsonschema dependency); the rules are the ones in docs/labels/SCHEMA.md.
-    Major-version mismatches are errors; a newer minor/patch version is accepted (unknown keys go to ``extra``)."""
+    A document of another major version, or of a newer minor version, is refused: what it adds could change what is labeled
+    (a hole, say), so it is not guessed at. A newer patch version is accepted. Unknown keys go to ``extra``."""
     if not isinstance(d, dict):
         return ["document must be an object"]
     e: list[str] = limit_errors(d)
@@ -1119,6 +1134,9 @@ def validate(d: Any) -> list[str]:
         e.append("schema_version: MAJOR.MINOR.PATCH required")
     elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
         e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
+    elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
+        return [f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
+                f"{SCHEMA_VERSION}: update hwseg"]
     strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
     rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
@@ -1475,6 +1493,12 @@ def polygon_mask(vertices: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return inside
 
 
+def polygon_rings(geometry: dict) -> list[np.ndarray]:
+    """The rings of a polygon annotation (rows of um in the two other axes): ``vertices_um``, then those of ``rings_um``.
+    A place is inside when an odd number of rings go around it, so a ring in another one is a hole, and one beside it a piece."""
+    return [np.asarray(r, float) for r in [geometry["vertices_um"], *geometry.get("rings_um", [])]]
+
+
 def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
     """Voxel mask (and its bounding region) of a polygon or box annotation on the volume grid."""
     vs = np.asarray(vol.voxel_size_um, float)
@@ -1494,12 +1518,15 @@ def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, R
         if not 0 <= idx < shape[ax]:
             return None, None
         others = [i for i in range(3) if i != ax]
-        v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
+        rings = [(r - org[others]) / vs[others] for r in polygon_rings(a.geometry)]
+        v = np.concatenate(rings)
         lo = np.clip(np.floor(v.min(0)).astype(int), 0, shape[others])
         hi = np.clip(np.ceil(v.max(0)).astype(int) + 1, 0, shape[others])
         if np.any(hi <= lo):
             return None, None
-        m2 = polygon_mask(v - lo, tuple(int(x) for x in hi - lo))
+        m2 = np.zeros(tuple(int(x) for x in hi - lo), bool)
+        for r in rings:
+            m2 ^= polygon_mask(r - lo, m2.shape)
         region = [None, None, None]
         region[ax] = slice(idx, idx + 1)
         for o, l, h in zip(others, lo, hi):

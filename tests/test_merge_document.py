@@ -599,3 +599,21 @@ def test_pixels_and_micrometres_are_not_mixed():
     assert "pixel_axes" not in c.to_dict()
     with pytest.raises(M.MergeError, match="pixel size"):
         M.common_grid([a, c])
+
+
+def test_the_merge_reads_holes_and_pieces():
+    # a coverage region with a hole, and a piece beside it: the hole is not covered, the piece is; a crop keeps a shape for its piece
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]],
+         "rings_um": [[[3, 3], [3, 6], [6, 6], [6, 3]], [[14, 14], [14, 18], [18, 18], [18, 14]]]}
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True})]
+    at = np.array([[0, 1.5, 1.5], [0, 4.5, 4.5], [0, 16.5, 16.5], [0, 12.5, 12.5]])
+    assert M._in_region_um(at, a, vol).tolist() == [True, False, True, False]
+    m, region = L.annotation_mask(a, vol)
+    full = np.zeros(vol.shape, bool)
+    full[region] = m
+    assert [bool(full[0, int(y), int(x)]) for _, y, x in at] == [True, False, True, False]
+    view = L.VolumeRef((1, 6, 6), (1.0, 1.0, 1.0), origin_um=(0.0, 13.0, 13.0))
+    assert len(M.crop_to_view(doc, view).annotations) == 1

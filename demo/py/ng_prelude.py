@@ -540,6 +540,9 @@ class trace:
                  "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
                  "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
                  "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+            if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
+                o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
+                              for r in a.geometry["rings_um"]]
             if a.properties.get("params"):
                 o["params"] = a.properties["params"]
             c = a.properties.get("color")

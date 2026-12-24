@@ -323,7 +323,7 @@ def test_reexport_of_a_1_2_document_keeps_its_consensus_as_truth(ng):
     out = json.loads(ng.trace.document_js(json.dumps(vol), json.dumps([{**{k: v for k, v in new.items() if k != "data"}, "offset": 0,
                                                                           "length": int(new["data"].size)}]), new["data"].tobytes(), "tracer", "ignored",
                                           json.dumps(before)))
-    assert out["schema_version"] == L.SCHEMA_VERSION == "1.3.0" and L.validate(out) == []
+    assert out["schema_version"] == L.SCHEMA_VERSION and L.validate(out) == []
     assert out["provenance"][pc - 1]["params"] == {"status": "accepted", "legacy_1_2": {}}
     ev = L.evaluation_labels(L.LabelDocument.from_dict(out), "regions", strict=True)
     assert int((ev[6] == L.class_id("white_matter")).sum()) == 100 and int((ev[4] == L.class_id("cortex")).sum()) == 100
@@ -350,7 +350,7 @@ def test_shapes_export_and_load_identically(ng):
              shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
     doc = ng.trace.document(VOLUME, edits, annotator="tester")
     d = json.loads(L.canonical_json(doc.to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION == "1.3.0" and L.validate(d) == []
+    assert d["schema_version"] == L.SCHEMA_VERSION and L.validate(d) == []
     back = L.LabelDocument.from_dict(d)
     a = {x.id: x for x in back.annotations.values()}
     assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
@@ -538,6 +538,17 @@ def test_label_records_1_2_rules_and_1_1_documents(ng):
     assert {o["id"]: o["label"]["source"] for o in outlines} == {good["id"]: "list", "ok": "ontology"}
     # the same document marked 1.2.0 is held to the new rules
     assert any("label.iri" in x for x in L.validate({**old, "schema_version": "1.2.0"}))
+
+
+def test_the_page_reads_holes_and_pieces(ng):
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    vs, org = np.asarray(doc.volume.voxel_size_um), np.asarray(doc.volume.origin_um)
+    um = lambda ring: (np.asarray(ring, float) * vs[1:] + org[1:]).tolist()                       # noqa: E731
+    rings = [[[1, 1], [1, 9], [9, 9], [9, 1]], [[3, 3], [3, 5], [5, 5], [5, 3]], [[1, 12], [1, 14], [4, 14]]]
+    doc.add_annotation("polygon", "cortex", p, {"plane": {"axis": "z", "position_um": float(org[0])}, "vertices_um": um(rings[0]), "rings_um": [um(r) for r in rings[1:]]}, ann_id="r")
+    _, _, outlines = ng.trace.load(doc.to_dict())
+    assert np.allclose(outlines[0]["vertices"], rings[0], atol=1e-3) and all(np.allclose(a, b, atol=1e-3) for a, b in zip(outlines[0]["rings"], rings[1:], strict=True))
 
 
 def test_outline_colors_round_trip(ng):

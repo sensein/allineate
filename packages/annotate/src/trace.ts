@@ -945,8 +945,9 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
     if (plane && plane.axis !== undefined && typeof plane.position_um === 'number') {
       const [pa, pb] = inPlaneAxes(plane.axis);
       plane.position_um *= k[AXIS_INDEX[plane.axis]]!;
-      if (Array.isArray(g.vertices_um))
-        g.vertices_um = (g.vertices_um as [number, number][]).map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      const ring = (r: [number, number][]) => r.map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      if (Array.isArray(g.vertices_um)) g.vertices_um = ring(g.vertices_um as [number, number][]);
+      if (Array.isArray(g.rings_um)) g.rings_um = (g.rings_um as [number, number][][]).map(ring);
     }
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
