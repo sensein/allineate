@@ -808,8 +808,8 @@ const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the 
 $('trace-task').onchange = () => { fillTraceCls(); showLabel(); syncTrace(); };
 for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace(); };
 // shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
-const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (tool "edit", click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
-$('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a vertex of the selected shape first'); return { op: 'delete', i: s.vertex }; });
+const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (Select, then click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
+$('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a point of the selected shape first'); return { op: 'delete', i: s.vertex }; });
 $('trace-del-shape').onclick = () => traceEdit({ op: 'remove' });
 $('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
 $('trace-relabel').onclick = () => traceEdit(() => ({ op: 'label', label: currentLabel() }));
@@ -819,6 +819,17 @@ $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
 $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
+// The first save or export of shapes without a name asks for one: a shape by "anonymous" is worth less later. It may stay empty. False: do not save.
+let nameAsked = false;
+async function askName(t) {
+  if (nameAsked || traceOpts().annotator !== 'anonymous' || !t || !t.unsigned || !t.unsigned()) return true;
+  const d = $('who'); if (d.open) return false; d.returnValue = ''; $('who-name').value = ''; d.showModal(); $('who-name').focus();
+  await new Promise((r) => { d.onclose = r; }); if (d.returnValue !== 'save') return false;
+  nameAsked = true; const name = $('who-name').value.trim();
+  if (name) { $('trace-annotator').value = name; $('trace-annotator').onchange(); t.sign(name); }
+  return true;
+}
+$('who-cancel').onclick = () => $('who').close('');
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
@@ -826,8 +837,9 @@ $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all 
 // history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
-  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   await shapesDone(hook(), (m) => banner.log('trace: ' + m), 'file');
+  if (!(await askName(t))) { banner.log('trace: export canceled'); return; }
+  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   let text = await t.exportJson(), omitted = text;
   const named = who !== 'anonymous';
@@ -980,25 +992,27 @@ function renderRegions(force = false) {
   list.replaceChildren(...rows.map((r) => regionRow(r)));
   if (held) { const li = [...list.children].find((x) => x.dataset.id === held[0]), el = li && li.querySelector('.' + held[1]); if (el) el.focus({ preventScroll: true }); }
   $('regions-find').hidden = all.length < 6 && !q && !here;
-  $('regions-count').textContent = !all.length ? 'None yet. Choose a label below, then draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
+  $('regions-count').textContent = !all.length ? 'None yet. Choose a label above, then draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
   $('regions-n').textContent = all.length ? String(all.length) : '';
   const id = now ? now.id : ''; if (id !== chosenRow) { chosenRow = id; const li = list.querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }
 }
 $('regions-filter').oninput = () => renderRegions(true);
 $('regions-plane').onchange = () => renderRegions(true);
-const listNow = () => { if ($('regionspanel').open) renderRegions(); };
+// the marked row stays on screen when the list gets lower (Edit, a smaller window)
+new ResizeObserver(() => { const li = $('regions-list').querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }).observe($('regions-list'));
+const listNow = () => { if ($('regionspanel').dataset.live === '1') renderRegions(); };
 setInterval(listNow, 500);
 // buttons for a shape that is placed point by point with a finger or a pen: there is no Enter, Backspace or Esc
 function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft-finish').disabled = !i.ready; }
 for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'], ['draft-cancel', 'Escape']]) $(id).onclick = () => { const t = traceApi(); if (t) { t.draftPress(key); draftBar(t); } };
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && window.__modes.mode === 'annotate'; t.listen(() => { hear(t); listNow(); draftBar(t); }); }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && window.__modes.mode === 'annotate'; t.listen(() => { hear(t); listNow(); draftBar(t); const at = $('hw-shape'); if (at) at.hidden = !t.selection(); }); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
     $('trace-del-vertex').disabled = !sh || s.vertex === null;
-    $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, plane ${sh.axis} ${at.plane}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
+    $('trace-selection').textContent = sh ? `${sh.label.text}, ${sh.axis} ${at.plane}: ${sh.vertices.length} points${s.vertex === null ? '' : `, point ${s.vertex + 1} chosen`}` : 'Click a shape in the image or in the list.'; }
 }, 500);
 
 watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
@@ -1128,7 +1142,7 @@ function openedSlab() {
 }
 window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && 'path' in spec.files[0] ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
