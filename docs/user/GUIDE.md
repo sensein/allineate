@@ -216,6 +216,7 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
   the page says which are left out.
 - **MRI and photo**: the MRI of the same brain, cut in the plane of the slab, the photo of the cut face, and the stains. For most slabs of
   MITU01. The button says **MRI** or **Photo** when a slab has only one of them.
+  An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
 be: for the MRI about 1 mm on most slabs, up to 5 mm on some; for the photo about half a millimeter where the fit is good. So use them to

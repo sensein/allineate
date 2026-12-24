@@ -171,6 +171,7 @@ try {
   await page.context().close();
 
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 3); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | photo | YO,NN,LEC'); await other.context().close();
+  const short = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&views=mri`); await on(short, 3); check('and so does a short address', await loaded(short) && await names(short) === 'MRI | photo | YO,NN,LEC'); await short.context().close();
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(OUT, 'slab_mri_fail.png') }).catch(() => {}); }
 check('no page errors', !errs.length, errs.slice(0, 3).join(' / ')); check('no policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

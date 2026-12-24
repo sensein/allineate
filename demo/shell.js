@@ -1185,7 +1185,8 @@ function named(saved) {
   if (off.length) { nameNote = `The link or file names ${u.sub ?? at.sub} ${u.stain ?? at.stain} sample ${u.sample ?? at.sample}${strip(named_)}${off.includes('session') ? ` (${u.session})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
-const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views); const wasCompare = ui.app === 'compare' || q.get('app') === 'compare'; if (wasCompare && shared && shared.ng) delete shared.ng.layout;   // two views of the mode that is gone
+const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
+const wasCompare = ui.app === 'compare' || q.get('app') === 'compare'; if (wasCompare && shared && shared.ng) delete shared.ng.layout;   // two views of the mode that is gone
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on for a new visit (#273). An address that names a view opens as stored unless it says otherwise: a link
 // with ui.even, or ?even=1 next to ?sample= or ?channels=.
