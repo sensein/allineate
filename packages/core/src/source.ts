@@ -101,8 +101,8 @@ export interface VolumeInfo {
   files: FileRef[];
   options: ReadOptions;
   /**
-   * an OME-Zarr: 16 hex digits that change with any of its files, also when only its description changed. The id does not. So saved work
-   * still opens, and the page can say that the file is another one than it was
+   * OME-Zarr: for each file 6 hex digits of its checksum, or 6 dots while the archive has none. They change with any part of the file, also
+   * when only its description changed. The id does not. So saved work still opens, and the page can say that a file is another one than it was
    */
   content?: string;
   /** ids that this image had in earlier states of the site (formerTexts) */
@@ -171,8 +171,19 @@ export const formerTexts = (files: readonly FileRef[], options: ReadOptions, zar
   [files.map((f) => [f.size, f.digest]), ...(zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : [])].map((l) =>
     JSON.stringify(['allineate.image/1', l, orderOf(options)]),
   );
-/** What `content` is the start of the hash of. */
-export const contentText = (files: readonly FileRef[]): string => JSON.stringify(files.map((f) => f.digest));
+const UNKNOWN = '......';
+/** `content` of OME-Zarrs; `hash`: a text to `f` and hex digits, as for the id */
+export const contentOf = async (files: readonly FileRef[], hash: (text: string) => Promise<string>): Promise<string> =>
+  (await Promise.all(files.map(async (f) => (f.digest.startsWith('dandi-zarr:') ? (await hash(f.digest)).slice(1, 7) : UNKNOWN)))).join('');
+export const CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+/** Whether the files of an image changed between two states, file by file; `unknown`: none is seen to have changed, and one has no checksum. */
+export function contentChange(was: string | undefined, now: string | undefined): 'same' | 'changed' | 'unknown' {
+  if (was === now && !was?.includes('.')) return 'same';
+  const parts = (s = '') => (CONTENT.test(s) ? (s.match(/.{6}/g) ?? []) : []);
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => (x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]])) : [];
+  return both.includes(false) ? 'changed' : 'unknown';
+}
 
 /** Levels made by averaging 2 x 2 pixels in the plane until the plane is at most `target` pixels wide and high; planes are never mixed. */
 export function planeLevels(

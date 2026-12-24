@@ -1,7 +1,7 @@
 // "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
 // images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
-import { zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
+import { contentChange, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
 import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
 import { DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
@@ -27,6 +27,7 @@ import {
   planePath,
   readSpec,
   renamedPlanes,
+  renamedPlanesText,
   type ImageSpec,
   type SpecAsset,
 } from './image-spec.js';
@@ -67,6 +68,10 @@ export interface OpenDataOptions {
 /** an OME-Zarr that was changed in the archive since a link or project file was made: its pixels stand where they were, but may be others */
 const changedText = (files: number): string =>
   `${files > 1 ? 'An image of this stack' : 'This image'} has changed on DANDI since the view was saved. Check that the outlines still fit.`;
+
+const unknownText = (files: number): string =>
+  `This page cannot tell whether ${files > 1 ? 'all images of this stack are' : 'this image is'} still as when the view was saved: ` +
+  `DANDI has, or had, no checksum for ${files > 1 ? 'some of them' : 'it'}.`;
 
 const mb = (n: number) =>
   n >= 1e9
@@ -1050,11 +1055,15 @@ export function installOpenData(o: OpenDataOptions) {
 
   async function shownFrom(s: ImageSpec, files: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
     const im: Opened = await (local ? reader.open([...local], { ...s.options, known: files }) : openFiles(files, s.options));
-    // before the ids were lasting, nobody can tell here whether the files are those: they are named, so they open
-    const old = s.v === 1 && im.info.id !== s.id;
-    if (old) im.info.former = [...(im.info.former ?? []), s.id];
-    else if (im.info.id !== s.id) {
+    // an id from before ids were lasting: one that this image had
+    const old = s.v === 1 && !!im.info.former?.includes(s.id);
+    if (im.info.id !== s.id && !old) {
       im.close();
+      if (s.v === 1)
+        throw new Error(
+          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. ' +
+            'Open the image from "Open data" and save the view again',
+        );
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }
     if (im.heavy && im.cost) {
@@ -1065,27 +1074,21 @@ export function installOpenData(o: OpenDataOptions) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
-    let n = renamedPlanes(s, files);
-    if (n && !local)
-      n = renamedPlanes(
-        s,
-        files,
-        await listedFacts(
-          COLLECTIONS,
-          files.map((f) => ({ id: f.dandi?.asset ?? '', path: f.dandi?.path ?? '' })),
-        ),
-      );
-    const one = n === 1;
-    const other = n
-      ? `The ${local ? 'project' : 'link or'} file gives ${n} plane${one ? '' : 's'} another section or contrast than the file name${one ? '' : 's'}.`
-      : '';
+    const from = local ? 'project file' : 'link or file';
+    let renamed = renamedPlanes(s, files);
+    if (renamed.length && !local) {
+      const asked = files.map((f) => ({ id: f.dandi?.asset ?? '', path: f.dandi?.path ?? '', dandiset: f.dandi?.dandiset || 'none' }));
+      renamed = renamedPlanes(s, files, await listedFacts(COLLECTIONS, asked));
+    }
+    const other = renamedPlanesText(s, files, renamed, from);
     // a corrected pixel size is part of a link; when the file states another one, the person hears of both
     const [was, now] = [im.info.voxel[2], info.voxel[2]];
     const sized =
       was !== null && now !== null && Math.abs(was - now) > 1e-6 * was
         ? `The ${local ? 'project' : 'link or'} file gives ${+now.toPrecision(4)} \u00b5m per pixel; the image itself says ${+was.toPrecision(4)} \u00b5m.`
         : '';
-    const changed = s.content && im.info.content && s.content !== im.info.content ? changedText(s.files.length) : '';
+    const change = contentChange(s.content, im.info.content);
+    const changed = change === 'same' ? '' : change === 'changed' ? changedText(s.files.length) : unknownText(s.files.length);
     const text = [note, changed, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {

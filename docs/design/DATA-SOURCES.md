@@ -93,10 +93,10 @@ virtual volume of the whole-file images, would decode every chunk twice and need
 - **Identity.** The id is made from the Zarr id and the axes and sizes of the levels, so it stays when somebody corrects the description of
   the image (#320). A TIFF, PNG or JPEG of the archive counts by the archive's id of its content. DANDI computes size and checksum of a
   Zarr in a background task after the upload; its files can be read all the time. So neither the id nor whether an image opens depends on
-  them. A link, a project file and a label file hold a short form of the checksum, when there is one. When it differs later, the page opens
-  the image and says that it has changed. A link or project file names the dandiset, the path and the asset: the page takes what stands at
+  them. A link, a project file and a label file hold a short form of the checksum of each file, when there is one. When it differs later, the page opens
+  the image and says that it has changed; without one it says that it cannot tell. A link or project file names the dandiset, the path and the asset: the page takes what stands at
   the path, else the asset, because an upload can give a file another asset id. The layer source in it is never used: the page writes its
-  own. Links, project files and labels made when ids still came from the checksum open too; this will be removed before a release.
+  own. Links, project files and labels made when ids still came from the checksum open too, when the page can compute their id again; this will be removed before a release.
 - **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
   comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
   layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.

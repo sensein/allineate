@@ -86,6 +86,9 @@ describe('what a list says about an image of the archive', () => {
     const nissl = { section: '12', contrast: 'Nissl', position: 4800, from: 'measured' };
     expect([facts({ id: A, path: 'x' }), facts({ id: B, path: 'sub-M1/a.ome.zarr' })]).toEqual([nissl, nissl]);
     expect([facts({ id: B, path: 'x' }), facts({ id: B, path: 'stack' })]).toEqual([undefined, undefined]);
+    // another dandiset can have a file at the same path
+    const at = (dandiset: string) => facts({ id: B, path: 'sub-M1/a.ome.zarr', dandiset });
+    expect([at('001278'), at('000999'), at('none')]).toEqual([nissl, undefined, undefined]);
   });
 });
 
