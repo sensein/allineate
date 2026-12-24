@@ -16,7 +16,8 @@
 //     "thumb": "001278/12.jpg",                                      a small picture next to the file; optional
 //     "note": "one or two sentences to show with the image, when a person must know them; optional",
 //     "open": { "assets": [ { "asset": "<asset id>", "dandiset": "001278", "version": "draft" } ] } }
-// Several assets are the planes of one stack, in order; a volume stands alone. When this app cannot open the image yet:
+// An image is looked up by its path, then by its asset id, which the archive can change. Several assets are the planes of one stack, in
+// order, each with a "path" of its own; a volume stands alone. When this app cannot open the image yet:
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
 //
 // demo/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
@@ -24,7 +25,7 @@
 // The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
 import { bidsProperties } from './bids.js';
 import type { Facts } from './facts.js';
-import type { SpecAsset } from './image-spec.js';
+import { placeIn, type SpecAsset } from './image-spec.js';
 
 export interface Dataset {
   id: string;
@@ -91,12 +92,15 @@ export function parseIndex(json: unknown): Dataset[] {
   });
 }
 
-function parseOpen(x: unknown, dataset: string, version: string): EntryOpen | null {
+function parseOpen(x: unknown, dataset: string, version: string, path: string): EntryOpen | null {
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets = o.assets.map(obj).map((a): SpecAsset | null => {
       const [asset, d, v] = [text(a.asset, 40), text(a.dandiset, 40) || dataset, text(a.version, 40) || version];
-      return UUID.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+      const at = placeIn(a.path ?? ((o.assets as unknown[]).length === 1 ? path : undefined));
+      return UUID.test(asset) && DANDISET.test(d) && VERSION.test(v)
+        ? { asset, dandiset: d, version: v, ...(at ? { path: at } : {}) }
+        : null;
     });
     return assets.length && assets.every((a) => a) ? { assets: assets as SpecAsset[] } : null;
   }
@@ -120,7 +124,7 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
     const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1000), text(e.name, 120)];
     const [section, contrast] = [text(f.section, 80), text(f.contrast, 80)];
     const sample = text(p.sample, 80) || section || name || path.slice(path.lastIndexOf('/') + 1);
-    const open = parseOpen(e.open, dataset, version);
+    const open = parseOpen(e.open, dataset, version, path);
     if (!id || seen.has(id) || !subject || !sample || !open) return [];
     seen.add(id);
     const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
@@ -144,25 +148,45 @@ export function parseEntries(json: unknown, dataset: string): { entries: Entry[]
   return { entries, dropped: rows.length - entries.length };
 }
 
-/** What the lists of the site say about these assets, one by one; undefined for those they do not have. `base`: the folder of index.json. */
-export async function listedFacts(base: string, assets: readonly string[]): Promise<(Facts | undefined)[]> {
+/** The entries that the site has for a dataset, or for all (`''`); none when a file is missing or cannot be read. `base`: the folder of index.json. */
+export async function siteEntries(base: string, dataset = ''): Promise<Entry[]> {
   const get = async (file: string): Promise<unknown> => {
     const r = await fetch(new URL(file, base).href);
     return r.ok ? r.json() : null;
   };
-  const found = new Map<string, Facts>();
   try {
     const all = await Promise.all(
       parseIndex(await get('index.json'))
-        .filter((d) => d.entries)
+        .filter((d) => d.entries && (!dataset || d.id === dataset))
         .map(async (d) => parseEntries(await get(d.entries), d.id).entries)
         .map((p) => p.catch(() => [])),
     );
-    for (const e of all.flat()) if ('assets' in e.open && e.open.assets.length === 1) found.set(e.open.assets[0]!.asset, e.facts);
+    return all.flat();
   } catch {
-    /* no lists: nothing is said */
+    return [];
   }
-  return assets.map((a) => found.get(a));
+}
+/** What the lists of the site say about these images, one by one; undefined for those they do not have. */
+export const listedFacts = async (
+  base: string,
+  images: readonly { id: string; path: string; dandiset: string }[],
+): Promise<(Facts | undefined)[]> => images.map(factsIn(await siteEntries(base)));
+/** Whether an entry is the image that is open: file by file the same asset or the same path. */
+export const isOpen = (e: Entry | undefined, files: readonly { asset: string; path: string }[]): boolean =>
+  !!e &&
+  'assets' in e.open &&
+  e.open.assets.length === files.length &&
+  e.open.assets.every((a, i) => a.asset === files[i]!.asset || (!!a.path && a.path === files[i]!.path));
+/**
+ * What a dataset's list says about an image of the archive: by its asset, else by its path in the same dandiset (a file that was uploaded again
+ * has another asset). Without `dandiset` the entries are those of the image's own.
+ */
+export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string; dandiset?: string }) => Facts | undefined {
+  const one = entries.filter((e) => 'assets' in e.open && e.open.assets.length === 1);
+  const byAsset = new Map(one.map((e) => [(e.open as { assets: SpecAsset[] }).assets[0]!.asset, e.facts]));
+  const from = (e: Entry) => (e.open as { assets: SpecAsset[] }).assets[0]!.dandiset;
+  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ['', from(e)].map((d) => [`${d}/${e.path}`, e.facts] as const)));
+  return (i) => byAsset.get(i.id) ?? byPath.get(`${i.dandiset ?? ''}/${i.path}`);
 }
 
 /**
@@ -174,7 +198,8 @@ export function differsFromName(e: Entry, same: Record<string, readonly string[]
   const stain = /_(?:stain|ce)-/.test(e.path) ? String(own.contrast) : '';
   const said = e.facts.contrast ?? '';
   const out: string[] = [];
-  if (stain && said && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
+  // a tracer in bright and dark field: the list may tell the images apart by how they were taken, which the file name ends with
+  if (stain && said && said !== own.suffix && stain.toLowerCase() !== said.toLowerCase() && !same[stain]?.includes(said))
     out.push(`contrast ${said}, file ${stain}`);
   const number = (x: unknown) => /^\D*0*(\d+)$/.exec(String(x ?? ''))?.[1];
   const [a, b] = [number(e.facts.section), number(own.sample)];

@@ -21,7 +21,7 @@
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
   inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt, rescaleLabels } from './trace.js';
-import { levelFactor, xPerPixel } from './core.js';
+import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
@@ -673,7 +673,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict() {
     const at = [...new Set(store.edits.flatMap((e) => (!e.loaded && e.shape && e.shape.params && e.shape.params.places) || []))];   // where the strips of the slab lay (#295)
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}), ...(at.length ? { places: at.length > 1 ? 'mixed' : at[0] } : {}) };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...(g.z.file && g.z.file.content ? { content: g.z.file.content } : {}), ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}), ...(at.length ? { places: at.length > 1 ? 'mixed' : at[0] } : {}) };
   }
   /** how the file says that its planes are turned: all places are those of the turned image, as it is shown (docs/labels/SCHEMA.md) */
   const turned = (g) => { const o = ((g.z.file && g.z.file.planes) || []).map((p) => p.orientation || 1); return o.some((v) => v !== 1) ? { orientation: o } : {}; };
@@ -716,7 +716,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // a slab was named by some of its strips before, and its grid was smaller (#295)
     const named = vol.asset ? vol.asset.split('+') : [], inIt = (a, b) => a.every((id) => b.includes(id)), OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
     if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);
-    if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
+    const img = (await openSource(src)).z.file;
+    if (vol.asset && vol.asset !== src.ids.join('+') && !(img && img.former && img.former.includes(vol.asset))) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
     if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
     if (!grid || !store.edits.length) { const was = grid; grid = await makeGrid(vol.level, src); if (was && was.level !== grid.level) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } }   // undo steps of another grid do not fit
@@ -739,8 +740,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     store.addBase(...edits); saved = { ...saved, edits: new Set([...saved.edits, ...edits]) }; refreshLayers();
-    note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}`);
-    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
+    const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
+    note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}`, ...(changed ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines${elsewhere(vol)}.`] : []));
+    return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length, changed: change === 'changed' };
   }
 
   // ---- outlines drawn with Neuroglancer's polyline tool in the "trace outlines" layer

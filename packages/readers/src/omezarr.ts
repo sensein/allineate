@@ -3,6 +3,8 @@
 // pinned commit (src/datasource/zarr/ome.ts): a file it would refuse is refused here in words. Everything in the files is untrusted:
 // numbers are checked, names are cut. `get` is injected, so tests need no network.
 import {
+  contentOf,
+  formerTexts,
   identityText,
   zarrIdOf,
   type DataType,
@@ -91,6 +93,24 @@ function transform(x: unknown, n: number, bad: (why: string) => never, inner = f
     default:
       return bad(`it uses the transform "${text(t.type, 40) || 'without a type'}"`);
   }
+}
+/** whether nothing is laid flat: a transform that cannot be turned back puts pixels on top of each other */
+function invertible(m: Matrix): boolean {
+  const n = m.length;
+  // columns of one length, so that a small scale is not taken for none
+  const long = Array.from({ length: n }, (_, j) => Math.hypot(...m.map((r) => r[j]!)));
+  if (!long.every((s) => Number.isFinite(s) && s > 0) || m.some((r) => !Number.isFinite(r[n]!))) return false;
+  const a = m.map((r) => long.map((s, j) => r[j]! / s));
+  for (let k = 0; k < n; k++) {
+    const p = a.slice(k).reduce((best, r, i) => (Math.abs(r[k]!) > Math.abs(a[best]![k]!) ? k + i : best), k);
+    [a[k], a[p]] = [a[p]!, a[k]!];
+    if (Math.abs(a[k]![k]!) < 1e-6) return false;
+    for (let i = k + 1; i < n; i++) {
+      const f = a[i]![k]! / a[k]![k]!;
+      a[i] = a[i]!.map((v, j) => v - f * a[k]![j]!);
+    }
+  }
+  return true;
 }
 const transforms = (x: unknown, n: number, bad: (why: string) => never, inner = false): Matrix =>
   list(x).reduce<Matrix>((m, t) => after(transform(t, n, bad, inner), m), eye(n));
@@ -339,10 +359,11 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
         return bad('the path of a level is not clear');
       const a = (await get(`${url}${path}/${v === 3 ? 'zarr.json' : '.zarray'}`)) ?? bad(`its level ${path} is missing`);
       const own = transforms(d.coordinateTransformations, n, bad);
-      return { ...readArray(a, v, name), m: measured ? own : after(last, own), out: after(last, own) };
+      return { ...readArray(a, v, name), m: measured ? own : after(last, own), own, out: after(last, own) };
     }),
   );
   const top = arrays[0]!;
+  if (arrays.some((a) => !invertible(a.own) || !invertible(a.out))) return bad('a transform of it cannot be turned back');
   if (arrays.some((a) => a.shape.length !== n)) return bad(`its levels do not have the ${n} dimensions that it describes`);
   if (arrays.some((a) => a.dtype !== top.dtype)) return bad('its levels do not have the same type of values');
 
@@ -355,8 +376,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     });
   // a volume is shown along the axes of the space it is put into; a slide always as it is stored: turned by 90 degrees it would look mirrored
   const flat = !stated.some((a, i) => a.kind === 'z' && top.shape[nearest(top.out).indexOf(i)]! > 1);
-  const own = flat && measured;
-  const along = nearest(own ? top.m : top.out);
+  const along = nearest(flat ? top.own : top.out);
   if (new Set(along).size !== n) return bad('its axes are turned so that none of them can be told apart');
   const size0 = Array.from({ length: n }, (_, j) => Math.hypot(...col(top.m, j)));
   if (size0.some((s) => !(s > 0))) return bad('the size of its pixels is not clear');
@@ -367,12 +387,23 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   const placed = nearest(top.out);
   if (!isStraight(top.out) || placed.some((i, j) => top.out[i]![j]! < 0))
     notes.push(
-      own || (measured && placed.every((i, j) => i === j && top.out[i]![j]! > 0))
+      ownJson && (flat || (measured && placed.every((i, j) => i === j && top.out[i]![j]! > 0)))
         ? 'The file also states where the image lies in another space. It is shown in its own pixels.'
         : 'The file also states how the image is turned in space. It is shown along its own rows and columns.',
     );
   const from = nearest(top.m);
-  const axes = along.map((i, j) => ({ ...(own ? inOwn : stated)[i]!, um: ruler[from[j]!]!.um }));
+  if (measured) {
+    // the two spaces can give a pixel another size, such as after shrinkage: said when it is more than a little
+    const there = nearest(top.out).map((i, j) => Math.hypot(...col(top.out, j)) * (stated[i]!.um ?? NaN));
+    const here = from.map((i, j) => size0[j]! * (inOwn[i]!.um ?? NaN));
+    const most = here.map((s, j) => Math.abs(there[j]! / s - 1)).reduce((k, v_, j, l) => (v_ > (l[k] || 0) ? j : k), 0);
+    if (Math.abs(there[most]! / here[most]! - 1) > 0.05)
+      notes.push(
+        `A pixel is ${+here[most]!.toPrecision(4)} \u00b5m wide by the image's own system, and ${+there[most]!.toPrecision(4)} \u00b5m in the other space ` +
+          'that the file names. The first is used.',
+      );
+  }
+  const axes = along.map((i, j) => ({ ...(flat ? inOwn : stated)[i]!, um: ruler[from[j]!]!.um }));
 
   // each level on the pixels of the finest one: place = factor * (i + 0.5) + off, in its pixels
   const levels = arrays.map((a) => {
@@ -385,14 +416,16 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     });
     return { shape: a.shape, factor, t: col(a.m, n) };
   });
-  // how far a coarser level stands from its place, in its own pixels. Many writers leave its offset of half a pixel out
+  // how far a coarser level stands from its place, in its own pixels. A mean of pixels has its center between them, and many writers leave
+  // that offset out. A wavelet, or every second pixel, has its first center where the finest level has it: the file can say so as "type"
+  const first = /wavelet|nearest|subsampl|decimat|stride/i.test(text(ms.type));
   const off = straight
     ? Math.max(
         ...levels.flatMap((L) =>
           axes.map((a, j) =>
             a.kind === 'c' || a.kind === 'rest'
               ? 0
-              : Math.abs((L.t[j]! - levels[0]!.t[j]!) / size0[j]! - (L.factor[j]! - 1) / 2) / L.factor[j]!,
+              : Math.abs((L.t[j]! - levels[0]!.t[j]!) / size0[j]! - (first ? 0 : (L.factor[j]! - 1) / 2)) / L.factor[j]!,
           ),
         ),
       )
@@ -408,11 +441,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   if (out.some((L) => L.shape.some((s, a) => Math.abs(s * L.factor[a]! - out[0]!.shape[a]!) > 2.5 * L.factor[a]!)))
     notes.push('The sizes of the coarser levels do not fit their stated scale: the image can shift when you zoom.');
   else if (off > 0.6) notes.push('The file puts its coarser levels beside the finest one: check outlines at full zoom.');
-  else if (off > 0.2)
-    notes.push(
-      'The coarser levels of the file lie half a pixel beside the finest one. An outline drawn while you are zoomed out can be off by up to a ' +
-        'pixel of that zoom: check it at full zoom.',
-    );
+  else if (off > 0.2) notes.push('The coarser levels of the file can lie half a pixel beside the finest one. Check outlines at full zoom.');
   const voxel = zyx.map((d) => (d < 0 || axes[d]!.um === null ? null : +(size0[d]! * axes[d]!.um!).toPrecision(12))) as VolumeInfo['voxel'];
   if (voxel.some((u) => u !== null && !(u >= 1e-6 && u <= 1e6))) return bad('the size of its pixels is not possible');
 
@@ -538,8 +567,11 @@ export async function openOmeZarrs(
     };
   });
   const formats = [...new Set(all.map((q) => q.format))];
+  const zarr = all.map((q) => q.part);
   const info: VolumeInfo = {
-    id: await id(identityText(files, {})),
+    id: await id(identityText(files, {}, zarr)),
+    former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
+    content: await contentOf(files, id),
     name: one ? files[0]!.name : `${files[0]!.name} and ${files.length - 1} more`,
     format: formats.join(', '),
     shape: size[0] === 1 ? 'plane' : one ? 'volume' : 'sections',
@@ -553,7 +585,7 @@ export async function openOmeZarrs(
     options: {},
     notes: [...new Set([...all.flatMap((q) => q.notes), ...(uneven ? [UNEVEN] : [])])],
     ...(size[0] === 1 || !one ? { planes } : {}),
-    zarr: all.map((q) => q.part),
+    zarr,
     ...(all.some((q) => q.apart) ? { apart: true } : {}),
   };
   return {

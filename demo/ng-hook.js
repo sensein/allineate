@@ -13,6 +13,7 @@ import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
+  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
   createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
@@ -236,6 +237,9 @@ if ('serviceWorker' in navigator) {
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer);
+// the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
+const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
+for (const g of grounds) { const own = g.defaultValue, now = g.value, plain = [0, 1, 2].every((i) => now[i] === own[i]); g.defaultValue = new Float32Array(3); if (plain) g.reset(); }
 // volumes of the state that do not carry this page's token (ng-token.js did not run, or could not read the hash): point them here
 if (coreSourceUrls(core.layers()).some((u) => { const v = volumeIdOf(u); return v && v.token !== TOKEN; }))
   core.setLayers((cur) => JSON.parse(withPageToken(JSON.stringify(cur), SITE, TOKEN)));
@@ -251,6 +255,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
+{ const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.85); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
@@ -857,6 +862,37 @@ window.__hwNg.imageState = () => {
   const drawn = l && l.layer ? [...l.layer.renderLayers] : [], parts = drawn.map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
   return plane && plane.lasting ? { error: plane.why } : parts.some((q) => q.numVisibleChunksAvailable) ? 'shown' : bad ? { error: String(bad) } : !on || (drawn.length && !parts.length) ? 'none' : 'loading';
 };
+/** the color around the image; `hex`: another one */
+window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
+// ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
+const LOOK_PIXELS = 512 * 512;
+/** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false } = {}) => {
+  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
+  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
+  const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
+  const turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? Math.hypot(panel.width, panel.height) : a) / 2 * perPx, rows = info.voxel[1] && info.voxel[2] ? info.voxel[2] / info.voxel[1] : 1;
+  const box = (k, half, most) => { const c = p[n.indexOf(k)], r = whole ? [0, most] : [Math.max(0, c - half), Math.min(most, c + half)]; return r[1] > r[0] ? r : null; };
+  const x = box('x', side(panel.width), nx), y = box('y', side(panel.height) * rows, ny); if (!x || !y) return null;
+  let got; const z = Math.max(0, Math.min(info.size[0] - 1, plane)), stack = isColorStack(info);
+  if (info.zarr) got = await pixelsIn(zarrLayer()?.live, info.zarr.map((k) => k.axes), stack ? z : 0, 3, { x, y, z: stack ? 0 : z });
+  else {
+    const h = await fileVolumes.handle(id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
+    const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0]));
+    if (area(L) <= 0) return null; const data = await h.read(l, [...at(L), zl, zl + 1]); got = { data, n: area(L) };
+  }
+  return colorLook(got.data, got.n, /16/.test(info.dtype) ? 65535 : 255, gray);
+};
+// each slide of a stack shows the settings of its contrast. The slides of an OME-Zarr stack are drawn one by one, so also side by side; those of
+// other files are one volume with one set of controls, which follows the plane of the view
+function setContrasts() {
+  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart || !isColorStack(info)) return;
+  if (info.zarr) { const l = zarrLayer(); if (l) contrastPerPart(l.live, partVolumes(l.live), (part) => colorSetOf(info, part)); return; }
+  const l = core.layers().find((k) => k.type === 'image' && isColorShader(k.shader)), set = colorSetOf(info, planeZ());
+  if (l && ((l.shaderControls || {}).set || 0) !== set) core.patchLayer(l.name, { shaderControls: { ...l.shaderControls, set } });
+}
+const contrastsNow = () => { try { setContrasts(); } catch (e) { /* the layers are being rebuilt: the next look */ } };
+viewer.navigationState.position.changed.add(contrastsNow); viewer.layerManager.layersChanged.add(contrastsNow); setInterval(contrastsNow, 300);
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
