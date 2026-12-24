@@ -2061,6 +2061,7 @@ function installSetViews(o) {
     const v = set.views[i];
     if (v.show.some(isNear)) return false;
     if (!v.over || !isResultLayer(l) && !isTraceLayer(l)) return true;
+    if (isTraceLayer(l) && !quick) return true;
     return v.over.includes(isTraceLayer(l) ? LABELS : resultOver(l.name));
   }
   const hides = (list) => set ? list.filter((l) => l.type !== "image" && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
@@ -2393,6 +2394,7 @@ function installSetViews(o) {
     return b;
   }
   const overText = (over2) => over2.length ? `with ${over2.map((o2) => o2 === LABELS ? "labels" : o2.slice(7).replace(/^(allineate|hwseg) /, "")).join(", ")}` : "image only";
+  const overOf = (v) => v.over && !quick && !v.over.includes(LABELS) && core.layers().some(isTraceLayer) ? [LABELS, ...v.over] : v.over;
   const colorOf = (stain) => colors.find((c) => c.stain === stain)?.color ?? "#ffffff";
   function menu(at, i) {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
@@ -2432,7 +2434,8 @@ function installSetViews(o) {
         set.changed = true;
         changed();
       };
-      for (const [k, text] of over2)
+      for (const [k, text] of over2) {
+        if (k === LABELS && !quick) continue;
         rows.push({
           text: `Over it: ${text}`,
           on: false,
@@ -2443,6 +2446,7 @@ function installSetViews(o) {
             set: (on) => put(on ? [...drawn(), k] : drawn().filter((q) => q !== k))
           }
         });
+      }
     }
     openMenu(at, "This view shows", rows, "A name shows only that image. Boxes combine stains in color.");
   }
@@ -2453,7 +2457,8 @@ function installSetViews(o) {
     const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone2, color: "" }];
     const n = set.views.length;
     const one = seen().length === 1;
-    const over2 = v.over && overText(v.over);
+    const drawn = overOf(v);
+    const over2 = drawn && overText(drawn);
     const key = JSON.stringify([i, letters, over2, n, one, enlarged, tight()]);
     if (key === h2.key) return;
     h2.key = key;
@@ -2647,11 +2652,13 @@ function installSetViews(o) {
     },
     /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
     chrome(free) {
+      const other_ = quick !== free;
       quick = free;
       if (!set) return;
       if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
       chrome(true);
       if (!free) setLinked(true);
+      if (other_ && set.views.some((v) => v.over)) changed();
     },
     onChange(cb) {
       told = cb;
@@ -2660,6 +2667,18 @@ function installSetViews(o) {
     /** one more picture that views can show */
     bring(b) {
       beside = [...beside.filter((q) => q.role !== b.role), b];
+    },
+    /** other views in place of these, when a result or a label came: the page looks where it did. False: not now, someone draws */
+    refit(next) {
+      if (!set || o.drawing()) return false;
+      keepPlaces();
+      going = null;
+      enlarged = null;
+      const here = linked() ? void 0 : whereIs(0);
+      set = structuredClone(next);
+      if (here) for (const v of set.views) v.own = { ...here };
+      changed();
+      return true;
     },
     stop,
     show,

@@ -19,8 +19,8 @@ import {
 
 export { mriFor } from './slab-mri.js';
 export { slabBeside } from './slab-near.js';
-export { isResultLayer, isTraceLayer } from '../modes/state.js';
-export { fitTo, isNear, readViewSet } from './view-set.js';
+export { COMPARE_GONE, isResultLayer, isTraceLayer } from '../modes/state.js';
+export { fitTo, isNear, readViewSet, resultsAgain } from './view-set.js';
 
 export interface SetBarOptions {
   bar: HTMLElement;

@@ -195,6 +195,7 @@ export function installSetViews(o: SetViewsOptions) {
     const v = set!.views[i]!;
     if (v.show.some(isNear)) return false;
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
+    if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
     return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));
   }
   const hides = (list: readonly LayerSpec[]) =>
@@ -568,6 +569,9 @@ export function installSetViews(o: SetViewsOptions) {
     over.length
       ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^(allineate|hwseg) /, ''))).join(', ')}`
       : 'image only';
+  /** what view `v` draws over its image, as its name says it */
+  const overOf = (v: { over?: string[] }) =>
+    v.over && !quick && !v.over.includes(LABELS) && (core.layers() as LayerLike[]).some(isLabel) ? [LABELS, ...v.over] : v.over;
   const colorOf = (stain: string) => colors.find((c) => c.stain === stain)?.color ?? '#ffffff';
   /** what a view can show; a box adds a stain in color */
   function menu(at: HTMLElement, i: number): void {
@@ -611,7 +615,8 @@ export function installSetViews(o: SetViewsOptions) {
         set!.changed = true;
         changed();
       };
-      for (const [k, text] of over)
+      for (const [k, text] of over) {
+        if (k === LABELS && !quick) continue; // always there in Annotate
         rows.push({
           text: `Over it: ${text}`,
           on: false,
@@ -622,6 +627,7 @@ export function installSetViews(o: SetViewsOptions) {
             set: (on) => put(on ? [...drawn(), k] : drawn().filter((q) => q !== k)),
           },
         });
+      }
     }
     openMenu(at, 'This view shows', rows, 'A name shows only that image. Boxes combine stains in color.');
   }
@@ -632,7 +638,8 @@ export function installSetViews(o: SetViewsOptions) {
     const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone, color: '' }];
     const n = set!.views.length;
     const one = seen().length === 1;
-    const over = v.over && overText(v.over);
+    const drawn = overOf(v);
+    const over = drawn && overText(drawn);
     const key = JSON.stringify([i, letters, over, n, one, enlarged, tight()]);
     if (key === h.key) return;
     h.key = key;
@@ -843,11 +850,13 @@ export function installSetViews(o: SetViewsOptions) {
     },
     /** the mode has set the parts of the viewer that are shown; `free`: Explore, where no tool draws */
     chrome(free: boolean) {
+      const other_ = quick !== free;
       quick = free;
       if (!set) return;
       if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
       chrome(true);
       if (!free) setLinked(true);
+      if (other_ && set.views.some((v) => v.over)) changed(); // labels are in every view of Annotate
     },
     onChange(cb: () => void) {
       told = cb;
@@ -856,6 +865,18 @@ export function installSetViews(o: SetViewsOptions) {
     /** one more picture that views can show */
     bring(b: Beside): void {
       beside = [...beside.filter((q) => q.role !== b.role), b];
+    },
+    /** other views in place of these, when a result or a label came: the page looks where it did. False: not now, someone draws */
+    refit(next: ViewSet): boolean {
+      if (!set || o.drawing()) return false;
+      keepPlaces();
+      going = null;
+      enlarged = null;
+      const here = linked() ? undefined : whereIs(0);
+      set = structuredClone(next);
+      if (here) for (const v of set.views) v.own = { ...here };
+      changed();
+      return true;
     },
     stop,
     show,

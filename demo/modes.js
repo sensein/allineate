@@ -706,6 +706,7 @@ function parseEntries(json, dataset) {
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "review", "workbench"];
+var COMPARE_GONE = "Compare is gone. Samples and Results, above the image, show images side by side.";
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -760,6 +761,7 @@ function decodeModes(ui, search) {
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
+    else if (raw === "compare") notice = COMPARE_GONE;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   const an = obj2(u.annotate);
@@ -3520,6 +3522,7 @@ async function installModes(o) {
 }
 export {
   ARRANGE_KEY,
+  COMPARE_GONE,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,

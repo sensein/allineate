@@ -141,11 +141,23 @@ function defaultSets(has, first) {
     ...results.length ? [{ ...set("results", []), views: over.map((o) => ({ show: [stainRole(one)], over: o })) }] : []
   ];
 }
+var roles = (s) => s.views.map((v) => [v.show.join("+"), ...v.over ?? []].join("|")).join();
+function resultsAgain(now, has, first) {
+  if (now.set !== "results" || now.changed) return null;
+  const next = defaultSets(has, first).find((s) => s.set === "results");
+  if (!next || roles(next) === roles(now)) return null;
+  const key = (v) => v?.over?.join();
+  const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
+  return { ...next, active: Math.max(0, active), ...now.layout ? { layout: now.layout } : {} };
+}
 var list = (words, last) => words.length > 1 ? `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}` : words.join();
 function fitTo(chosen, has, first) {
   const offered = defaultSets(has, first);
   const own = offered.find((s) => s.set === chosen.set);
   const asked = [...new Set(chosen.views.flatMap((v) => v.show))];
+  const reason = asked.map((r) => has.missing?.[r]).find(Boolean);
+  if (!own && chosen.set === "samples" && chosen.changed && reason && !asked.some((r) => has.near?.includes(r)))
+    return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why2, what] = {
       mri: [has.missing?.mri ?? "The place of this slab in the MRI is not known.", "it"],
@@ -157,7 +169,6 @@ function fitTo(chosen, has, first) {
     return { set: null, note: `${why2} ${SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.` };
   }
   const layout = chosen.layout ? { layout: chosen.layout } : {};
-  const roles = (s) => s.views.map((v) => [v.show.join("+"), ...v.over ?? []].join("|")).join();
   const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
   if (fresh && !chosen.changed && chosen.set === "stains") {
     const out = has.stains.slice(MAX_VIEWS - 1);
@@ -188,14 +199,14 @@ function readViewSet(x) {
   const id = Object.keys(SET_NAMES).find((k) => k === o.set);
   const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v) => {
     const { show, own, over } = obj2(v);
-    const roles = (Array.isArray(show) ? show : []).filter((r) => typeof r === "string" && ROLE.test(r));
-    const other = roles.find((r) => !stainIn(r) && r !== ALL);
+    const roles2 = (Array.isArray(show) ? show : []).filter((r) => typeof r === "string" && ROLE.test(r));
+    const other = roles2.find((r) => !stainIn(r) && r !== ALL);
     const p = readPlace(own);
     const drawn = Array.isArray(over) ? over.filter((s) => typeof s === "string" && /^(labels|result:.{1,200})$/.test(s)) : null;
-    if (!roles.length) return [];
+    if (!roles2.length) return [];
     return [
       {
-        show: other ? [other] : [...new Set(roles)].slice(0, 8),
+        show: other ? [other] : [...new Set(roles2)].slice(0, 8),
         ...drawn ? { over: [...new Set(drawn)].slice(0, 16) } : {},
         ...p ? { own: p } : {}
       }
@@ -327,6 +338,7 @@ function slabBeside(p, here, there, role, layer, url) {
 }
 
 // packages/app/src/modes/state.ts
+var COMPARE_GONE = "Compare is gone. Samples and Results, above the image, show images side by side.";
 var TOOLS = [
   { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
   { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
@@ -484,6 +496,7 @@ function installSetBar(o) {
   return { refresh, onKey, say };
 }
 export {
+  COMPARE_GONE,
   fitTo,
   installSetBar,
   isNear,
@@ -491,5 +504,6 @@ export {
   isTraceLayer,
   mriFor,
   readViewSet,
+  resultsAgain,
   slabBeside
 };
