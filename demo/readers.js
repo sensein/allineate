@@ -74,6 +74,25 @@ function imageLevels(v) {
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
 
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/together.ts
 var SAME = [
   [1, 0, 0, 0],
@@ -1061,10 +1080,11 @@ var systemOf = (q) => {
 };
 var XYZ = ["x", "y", "z"];
 function sceneMatrix(q, p, name) {
+  if (!p) throw new ReadError(`the scene does not say where ${name} lies`);
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
-    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+    throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
   const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
   if (!p.matrix && q.own) return q.own;
   return ["z", "y", "x"].map((to) => {
@@ -1073,21 +1093,32 @@ function sceneMatrix(q, p, name) {
     return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
   });
 }
-async function openOmeZarrs(files, get, id = sha256, how) {
-  if (files.length > ZARR_LIMITS.slides)
-    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
-  const all = new Array(files.length);
+async function openOmeZarrs(given, get, id = sha256, how) {
+  if (given.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${given.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const scene = typeof how === "object" ? how : null;
+  const read = new Array(given.length).fill(null);
+  const why = [];
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, files.length) }, async () => {
-      while (next < files.length) {
+    Array.from({ length: Math.min(6, given.length) }, async () => {
+      while (next < given.length) {
         const i = next++;
-        all[i] = await readOmeZarr({ name: files[i].name, url: files[i].url ?? "" }, get);
+        const f = given[i];
+        try {
+          const q = await readOmeZarr({ name: f.name, url: f.url ?? "" }, get);
+          read[i] = scene ? { q, at: sceneMatrix(q, scene.scene.get(q.part.zarr), f.name) } : { q };
+        } catch (e) {
+          if (!scene?.leave) throw e;
+          why[i] = e.message.replace(`${f.name}: `, "");
+        }
       }
     })
   );
+  why.forEach((t, i) => scene?.leave?.(given[i], t));
+  const [files, all] = [given.filter((_, i) => read[i]), read.flatMap((r) => r ? [r.q] : [])];
+  if (scene && all.length < 2) throw new ReadError("the scene has fewer than two images that this page can show");
   if (all.length === 1) return stackOf(files, all, id);
-  const scene = typeof how === "object" ? how : null;
   const a = all[0];
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
@@ -1100,11 +1131,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
   }));
   const layable = scene ? placedBy(
     stated,
-    all.map((q, i) => {
-      const p = scene.scene.get(q.part.zarr);
-      if (!p) throw new ReadError(`the scene does not say where ${files[i].name} lies`);
-      return sceneMatrix(q, p, files[i].name);
-    })
+    read.flatMap((r) => r?.at ? [r.at] : [])
   ) : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
@@ -1219,23 +1246,6 @@ async function stackOf(files, all, id) {
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function textUpTo(r, most) {
-  const from = r.body?.getReader();
-  if (!from) return "";
-  const words = new TextDecoder();
-  let [out, n] = ["", 0];
-  for (; ; ) {
-    const { done, value } = await from.read();
-    if (done) return out + words.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {
-      });
-      return null;
-    }
-    out += words.decode(value, { stream: true });
-  }
 }
 var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (url) => {
   if (!zarrIdOf(url.slice(0, url.lastIndexOf("/") + 1))) throw new ReadError("only OME-Zarrs of the DANDI archive are read");

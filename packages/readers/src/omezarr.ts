@@ -11,6 +11,7 @@ import {
   layTogether,
   placedBy,
   share,
+  textUpTo,
   zarrIdOf,
   type Affine,
   type BesideImage,
@@ -587,11 +588,12 @@ export interface ScenePlace {
 }
 const XYZ = ['x', 'y', 'z'] as const;
 /** from the voxels of an image (z, y, x) to um in the scene; throws with the reason */
-function sceneMatrix(q: One, p: ScenePlace, name: string): Affine {
+function sceneMatrix(q: One, p: ScenePlace | undefined, name: string): Affine {
+  if (!p) throw new ReadError(`the scene does not say where ${name} lies`);
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
-    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+    throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
   const um = (a: 'x' | 'y' | 'z') => q.voxel[2 - XYZ.indexOf(a)]!;
   // without a place of its own it stands where its file says
   if (!p.matrix && q.own) return q.own;
@@ -605,28 +607,40 @@ function sceneMatrix(q: One, p: ScenePlace, name: string): Affine {
 /**
  * The image of one OME-Zarr, or of several: slides that have nothing in common become one stack, in the order of `files`; others are open
  * together, each a layer (packages/core/src/together.ts). `how`: a link or project says that they are layers, and that the first file is the
- * first image. `scene`: a scene file says where each lies, by the id of the Zarr.
+ * first image. `scene`: a scene file says where each lies, by the id of the Zarr. With `leave`, an image that cannot be shown there is left
+ * out, and `leave` is told why; without it nothing is opened then.
  */
 export async function openOmeZarrs(
-  files: readonly FileRef[],
+  given: readonly FileRef[],
   get: GetJson,
   id: (text: string) => Promise<string> = sha256,
-  how?: 'together' | { scene: ReadonlyMap<string, ScenePlace>; first?: number },
+  how?: 'together' | { scene: ReadonlyMap<string, ScenePlace>; first?: number; leave?: (file: FileRef, why: string) => void },
 ): Promise<OpenedZarr> {
-  if (files.length > ZARR_LIMITS.slides)
-    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
-  const all = new Array<One>(files.length);
+  if (given.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${given.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const scene = typeof how === 'object' ? how : null;
+  const read = new Array<{ q: One; at?: Affine } | null>(given.length).fill(null);
+  const why: string[] = [];
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, files.length) }, async () => {
-      while (next < files.length) {
+    Array.from({ length: Math.min(6, given.length) }, async () => {
+      while (next < given.length) {
         const i = next++;
-        all[i] = await readOmeZarr({ name: files[i]!.name, url: files[i]!.url ?? '' }, get);
+        const f = given[i]!;
+        try {
+          const q = await readOmeZarr({ name: f.name, url: f.url ?? '' }, get);
+          read[i] = scene ? { q, at: sceneMatrix(q, scene.scene.get(q.part.zarr), f.name) } : { q };
+        } catch (e) {
+          if (!scene?.leave) throw e;
+          why[i] = (e as Error).message.replace(`${f.name}: `, '');
+        }
       }
     }),
   );
+  why.forEach((t, i) => scene?.leave?.(given[i]!, t));
+  const [files, all] = [given.filter((_, i) => read[i]), read.flatMap((r) => (r ? [r.q] : []))];
+  if (scene && all.length < 2) throw new ReadError('the scene has fewer than two images that this page can show');
   if (all.length === 1) return stackOf(files, all, id);
-  const scene = typeof how === 'object' ? how : null;
   const a = all[0]!;
   // a name that two or more files give to their own pixels, such as "physical", means another space in each of them. That a further file
   // says how it gets to one of that name does not tell which
@@ -642,11 +656,7 @@ export async function openOmeZarrs(
   const layable = scene
     ? placedBy(
         stated,
-        all.map((q, i) => {
-          const p = scene.scene.get(q.part.zarr);
-          if (!p) throw new ReadError(`the scene does not say where ${files[i]!.name} lies`);
-          return sceneMatrix(q, p, files[i]!.name);
-        }),
+        read.flatMap((r) => (r?.at ? [r.at] : [])),
       )
     : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
@@ -773,23 +783,6 @@ async function sha256(s: string): Promise<string> {
   return 'f' + Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** the text of an answer, or null when it is longer than `most` bytes: it is not read to its end then */
-async function textUpTo(r: Response, most: number): Promise<string | null> {
-  const from = r.body?.getReader();
-  if (!from) return '';
-  const words = new TextDecoder();
-  let [out, n] = ['', 0];
-  for (;;) {
-    const { done, value } = await from.read();
-    if (done) return out + words.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {});
-      return null;
-    }
-    out += words.decode(value, { stream: true });
-  }
-}
 /** JSON of the archive's storage; null when it is not there. Only the archive is asked. */
 export const archiveJson =
   (ask: typeof fetch = (...a) => fetch(...a), wait: readonly number[] = [300, 1200]): GetJson =>

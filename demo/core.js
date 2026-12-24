@@ -1332,6 +1332,25 @@ function zarrIdsOf(source) {
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
 
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
 var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
@@ -3981,6 +4000,7 @@ export {
   sourceUrlsHave,
   splitSegId,
   spreadChunks,
+  textUpTo,
   upsertLayer,
   valueWindow,
   valueWindows,
