@@ -212,9 +212,10 @@ async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   //
 }
 
 // The plane a slab opens on: inside the tissue, and the same for all stains of the acquisition, when their correction
-// files say where that is (issue #273), else the middle of the grid. The files are small (about 30 KB); a slow answer is not waited for.
-async function openingPlane(src) {
-  const L = src.levels[0], mid = L.shape[0] / 2; if (!src.ids) return mid;
+// files say where that is (issue #273), else the middle of most strips: the archive states some strips far from the others in depth. The files are small (about 30 KB); a slow answer is not waited for.
+async function openingPlane(src, join) {
+  const L = src.levels[0]; if (!src.ids) return L.shape[0] / 2;
+  const at = join ? join.order.map((i, k) => join.shift(i, 0, Math.round(k ? join.seams[k - 1].cut : 0))[0]) : L.offs.map((o) => o[0]), mid = at.sort((a, b) => a - b)[at.length >> 1] + src.members[0].levels[0].shape[0] / 2;
   const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), me = assets.find((a) => a.zarr === src.ids[0]) || {}, others = new Map();
   for (const a of assets) if (a.sub === me.sub && a.session === me.session && a.sample === me.sample && a.stain !== me.stain && !others.has(a.stain)) others.set(a.stain, a.zarr);
   const find = evenFiles.openingDepth(strips, [...others.values()]).catch(() => null);
@@ -238,9 +239,9 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
       await new Slab(rows.map((a) => a.zarr)).init().catch(() => {}); if (!latest()) return replaced(bt); const r = resized.get(at.strip);
       if (r) nameNote = [note, `The file of this strip states a voxel size of ${sizeText(r.said)}, but all other strips of the slab state ${sizeText(r.used)}. Sizes and the scale bar are wrong here. The whole slab shows it at the right size.`].filter(Boolean).join(' ');
     }
-    const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
     const virtual = at.mode === 'slab' && swOk, join = virtual ? await joins.of(src).catch(() => null) : null, whole = join ? src.joined(join) : src; if (!latest()) return replaced(bt);   // a table that cannot be read: the viewer's page says so
     const L0 = (slabValues() === 'joined' ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
+    const z0 = ngOverride ? L0.shape[0] / 2 : await openingPlane(src, slabValues() === 'joined' ? join : null); if (!latest()) return replaced(bt);
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
