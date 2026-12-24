@@ -109,13 +109,17 @@ function openMenu(at, title, rows, foot = "") {
 
 // packages/app/src/compare/view-set.ts
 var SET_NAMES = { flip: "Flip", stains: "Stains", mri: "MRI", samples: "Samples", results: "Results" };
+function setName(id, has) {
+  const photo = has?.others?.includes("photo");
+  return id === "mri" && photo ? has.others.includes("mri") ? "MRI and photo" : "Photo" : SET_NAMES[id];
+}
 var LABELS = "labels";
 var resultOver = (layer) => `result:${layer}`;
 var isNear = (role) => role === "next" || role === "before" || role.startsWith("slab:");
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
-var NAMES = { mri: "MRI", next: "the next sample", before: "the sample before" };
+var NAMES = { mri: "MRI", photo: "photo", next: "the next sample", before: "the sample before" };
 var nameOf = (r) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split("/").join(" ") : r);
 function viewText(show) {
   return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
@@ -160,13 +164,16 @@ function fitTo(chosen, has, first) {
     return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why2, what] = {
-      mri: [has.missing?.mri ?? "The place of this slab in the MRI is not known.", "it"],
+      mri: [has.missing?.mri ?? has.missing?.photo ?? "The place of this slab in the MRI is not known.", "one of them"],
       samples: [has.missing?.next ?? "There is no other sample in the list.", "one beside it"],
       results: ["There is no model result on this image.", "one"],
       flip: ["This slab has one stain here, so one view is shown.", "more"],
       stains: ["This slab has one stain here, so one view is shown.", "more"]
     }[chosen.set];
-    return { set: null, note: `${why2} ${SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.` };
+    return {
+      set: null,
+      note: `${why2} ${chosen.set === "mri" ? "The set" : SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.`
+    };
   }
   const layout = chosen.layout ? { layout: chosen.layout } : {};
   const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
@@ -176,7 +183,7 @@ function fitTo(chosen, has, first) {
     return { set: fresh, note };
   }
   if (fresh && !chosen.changed && chosen.set !== "flip")
-    return { set: fresh, note: chosen.set === "samples" ? has.missing?.next ?? "" : "" };
+    return { set: fresh, note: { samples: has.missing?.next, mri: has.missing?.mri ?? has.missing?.photo }[chosen.set] ?? "" };
   const there = (r) => r === ALL || has.stains.includes(stainIn(r) ?? "") || !!has.others?.includes(r) || !!has.near?.includes(r);
   const missing = asked.filter((r) => !there(r));
   if (!missing.length) return { set: chosen, note: "" };
@@ -193,7 +200,7 @@ function fitTo(chosen, has, first) {
   };
 }
 var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-var ROLE = /^(stain:[\w-]{1,24}|stains|mri|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
+var ROLE = /^(stain:[\w-]{1,24}|stains|mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
 function readViewSet(x) {
   const o = obj2(x);
   const id = Object.keys(SET_NAMES).find((k) => k === o.set);
@@ -241,7 +248,7 @@ function sourceTransform(slabFromFile, axes, origin, grid) {
   };
 }
 var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
-var list2 = (n) => n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`;
+var strips = (n) => n.length > 1 ? `Strips ${names(n)} lie elsewhere.` : `Strip ${n[0]} lies elsewhere.`;
 function misplacedBy(moved) {
   const mm = moved.map((q) => q[1]);
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
@@ -298,7 +305,7 @@ function mriFor(p, at) {
     `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
     ...doubt ? [`This slab ${doubt}.`] : [],
-    ...away.length ? [`${list2(away)} elsewhere.`] : [],
+    ...away.length ? [strips(away)] : [],
     ...moved.length ? [misplacedBy(moved)] : [],
     ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
@@ -315,6 +322,58 @@ void main() { emitGrayscale(normalized()); }`,
     text,
     trust: TRUST,
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
+  };
+}
+
+// packages/app/src/compare/slab-photo.ts
+var FITS = { good: "good", doubtful: "doubtful", fail: "failed" };
+function photoFor(p, at, depth, open) {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab) return { no: "There is no photo of this slab." };
+  const { stains: all, page, like } = slab;
+  const own = all[at.stain];
+  if (!at.corrected && isMisplaced(own?.no))
+    return {
+      no: `The photo cannot be shown for this image: ${own.no}.${page ? " With even illumination on, they stand at their corrected places." : ""}`
+    };
+  if (at.corrected && !page)
+    return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0]?.no ?? "its place is not known"}.` };
+  const by = at.corrected ? page.by : own?.slab_from_px_um ? at.stain : Object.keys(all).find((s) => all[s].slab_from_px_um);
+  if (!by) return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0].no}.` };
+  const { photo, slab_from_px_um: m, fit, off_mm: off, strips_elsewhere: out } = at.corrected ? page : all[by];
+  const same = photo === at.sample;
+  const place = `${off} mm off, found by software${by === at.stain ? "" : ` for ${by}`}, not checked`;
+  const [top, whole] = [at.off[0] - at.sp[0] / 2, depth * at.sp[0]];
+  const { asset, size } = p.photos[photo];
+  return {
+    role: "photo",
+    text: [
+      `Photo of ${same ? "the cut face" : `section ${photo}, not confirmed to be this one`}: one plane, it does not follow the depth.`,
+      `Fit: ${FITS[fit]}, about ${place}.`,
+      ...like ? [`The photo of section ${like} is more like this slab.`] : [],
+      ...out?.length ? [strips(out)] : []
+    ].join(" "),
+    ...same ? fit === "fail" ? { ask: `The photo does not fit this slab well: about ${place}.` } : {} : {
+      ask: `The photo of section ${photo} fits this slab better than that of ${at.sample}, so the slab may show another section than its number says. The lab has not confirmed this.`
+    },
+    async load() {
+      const o = await open(asset);
+      const [, rows, columns] = o.size;
+      if (columns !== size[0] || rows !== size[1]) throw new Error("its size is not the one it was fitted with");
+      const [a, b] = m;
+      const affine = [
+        [a[0], a[1], 0, a[2]],
+        [b[0], b[1], 0, b[2]],
+        [0, 0, whole, top]
+      ];
+      return {
+        type: "image",
+        source: { url: o.url, transform: sourceTransform(affine, o.rgb ? "xyzc" : "xyz", { x: 0, y: 0, z: 0 }, at) },
+        shader: o.rgb ? "void main() { emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)))); }" : "void main() { emitGrayscale(toNormalized(getDataValue())); }",
+        opacity: 1,
+        blend: "default"
+      };
+    }
   };
 }
 
@@ -425,7 +484,7 @@ var TIPS = {
   "": "One view, with the channels as they are set",
   flip: "One view: step through the stains with F",
   stains: "Each stain in a view, and all of them combined",
-  mri: "The MRI of the same brain, cut in the plane of the slab, beside the stains",
+  mri: "The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains",
   samples: "This sample and the next one of the list",
   results: "What each model found, and your labels, side by side over the same image"
 };
@@ -479,7 +538,7 @@ function installSetBar(o) {
     if (key === drawn) return;
     drawn = key;
     const ids = offered.length ? ["", ...offered.map((s) => s.set)] : [];
-    const name = (id) => id ? SET_NAMES[id] : CHANNELS;
+    const name = (id) => id ? setName(id, has) : CHANNELS;
     const sets = wide ? h(
       "span",
       { className: "vs-seg", role: "group", "aria-label": "Views" },
@@ -541,6 +600,7 @@ export {
   isResultLayer,
   isTraceLayer,
   mriFor,
+  photoFor,
   readViewSet,
   resultsAgain,
   slabBeside

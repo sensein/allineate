@@ -170,8 +170,9 @@ try {
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 4; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
-  check('F steps through the stains and the MRI and round', new Set(seen).size === 4 && seen[0] === seen[4], seen.join(' > ')); await page.context().close();
+  const good = (w) => right(w) || names(w) === 'photo';   // the archive is a stand-in here, which has no photo: slab_mri_test looks at it
+  for (let i = 0; i < 5; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !good(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(good(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
+  check('F steps through the stains, the MRI and the photo, and round', new Set(seen).size === 5 && seen[0] === seen[5], seen.join(' > ')); await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
