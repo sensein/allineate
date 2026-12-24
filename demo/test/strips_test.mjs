@@ -3,6 +3,7 @@
 // Needs the network (DANDI). Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { writeProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -60,6 +61,32 @@ const load = (x) => p.evaluate(async (s) => { const h = window.__shell.hook().tr
 let r = await load(file); check('it loads with the switch off, and the page says that it was made at other places', r.outlines === 1 && /made with the strips at corrected [\d.]+ places, the screen shows stated ones/.test(r.said), JSON.stringify(r));
 await setEven(p, true); await settled(p, true); r = await load(file); check('... and with it on, without that note', r.outlines === 1 && r.said === '', JSON.stringify(r));
 
+// files of an earlier version: named by the strips that were kept then, on a smaller grid. The page says so; another volume stays another volume
+const OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
+const kept = await p.evaluate(async (all) => { const z = await window.__shell.hook().places(all); return all.filter((id) => !z.over.includes(id)); }, vol.asset.split('+'));
+const older = (change) => { const x = JSON.parse(file); change(x.volume); return JSON.stringify(x); }, smaller = (x) => { const [nz, ny, nx] = vol.shape; return x.split(JSON.stringify(vol.shape)).join(JSON.stringify([nz, ny - 9, nx])); };   // the shape stands at several places in the file
+const oldFile = smaller(older((v) => { v.asset = kept.join('+'); delete v.places; }));
+r = await load(oldFile); check('a label file that names only the strips kept before is refused, with the reason', kept.length === 4 && r.error === OLDER, JSON.stringify([kept.length, r]));
+r = await load(older((v) => { v.asset = v.asset.split('+').reverse().join('+'); })); check('... also with the same strips in another order', r.error === OLDER, JSON.stringify(r));
+r = await load(smaller(older(() => {}))); check('... and with the same strips on a grid of another size', r.error === OLDER, JSON.stringify(r));
+r = await load(older((v) => { v.asset = v.asset.split('+').map((id) => id.replace(/^.{8}/, '00000000')).join('+'); })); check('labels of another volume are called that', /belong to another volume/.test(r.error), JSON.stringify(r));
+r = await load(older((v) => { v.asset = kept[0]; })); check('... also those of one strip', /belong to another volume/.test(r.error), JSON.stringify(r));
+
+// an old project file, and an old link: the view names 4 strips and opens with all 11
+const oldView = JSON.parse((await p.evaluate(() => JSON.stringify(window.__shell.hook().viewState()))).split(vol.asset).join(kept.join('+')));
+const ui0 = { mode: 'slab', sub: 'MITU01', stain: 'NN', sample: '110', session: '20210910h16m27s07', even: true };
+const shown = (q) => q.evaluate(() => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('+').length) : []; });
+const upWith = async (q, n) => { for (let i = 0; i < 240; i++) { if ((await shown(q).catch(() => [])).includes(n)) break; await q.waitForTimeout(500); } return shown(q); };
+{
+  const assets = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8'));
+  const { bytes } = await writeProject({ ng: oldView, ui: ui0, labels: [{ name: 'trace', text: oldFile }], assets, dandiset: '000108', app: { name: 'allineate', url: BASE } });
+  const q = await open({ ...ui0, sample: '88', session: '20211112h12m13s25' }); q.on('dialog', (d) => d.accept());
+  const said = await q.evaluate(async (b) => { await window.__project.load(new File([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], 'old.allineate.zip')); return window.__project.last; }, Buffer.from(bytes).toString('base64'));
+  const n = await upWith(q, 11); check('an old project file: the view opens with all strips, and the page says why its labels do not', String(n) === '11' && said.msg.includes(OLDER), JSON.stringify([n, said])); await q.close();
+  const l = await browser.newPage({ viewport: { width: 1200, height: 800 } }); await l.goto(`${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui: ui0, ng: oldView })));
+  const m = await upWith(l, 11), side = await strips(l, '^11$'), dl = await drawn(l, NN, 'NN'); check('an old link opens with all 11 strips', String(m) === '11' && side === '11' && Object.values(dl).every((v) => v > 0.5), JSON.stringify([m, side, dl])); await l.close();
+}
+
 // a model run on the slab with corrected places, in strip 5, which only they show
 const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 40; return [...v.position.value]; }, table[NN]);
 await p.setViewportSize({ width: 821, height: 220 }); await p.click('#hw-modeswitch button[data-mode="workbench"]'); await p.waitForTimeout(3000);
@@ -77,6 +104,11 @@ p = await open({ sub: 'MITU01', stain: 'NN', sample: '88', even: true }); d = aw
 check('88 NN: every strip is drawn', Object.keys(d).length > 8 && Object.values(d).every((v) => v > 0.5), JSON.stringify(d)); await p.waitForTimeout(8000); await p.screenshot({ path: path.join(SHOTS, 'strips_88_on.png') });
 const both = await p.evaluate(async () => { const c = await window.__shell.openSample({ sub: 'MITU01', sample: '88', stain: 'NN', session: '20211112h12m13s25', channels: ['YO'] }), slabs = () => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('~')[0].split('+').length) : []; }; for (let i = 0; i < 300 && slabs().length < 2; i++) await new Promise((q) => setTimeout(q, 200)); return { slabs: slabs(), c: !!c }; });
 check('... also of a stain added to it', both.slabs.length === 2 && both.slabs.every((n) => n === both.slabs[0]), JSON.stringify(both)); await p.close();
+
+// 64 NN: every strip is stated at a wrong place, so there is no other tissue to speak of
+p = await open({ sub: 'MITU01', stain: 'NN', sample: '64', session: '20220113h16m46s11', even: true }); t = await text(p, 'evennote', 'shows them where they belong');
+check('64 NN: the note does not speak of other tissue that moves by 0 µm', /shows them where they belong/.test(t) && !/ 0 µm|ther tissue/.test(t), t); await setEven(p, false); await settled(p, false); t = await text(p, 'evennote', 'Switched on, the page also');
+check('... nor with the switch off', /where they fit together\. Shapes and results do not move/.test(t) && !/ 0 µm|ther tissue/.test(t), t); await p.close();
 
 // 112 YO: the file of strip 1 says 1 um, and strip 7 is stated 224 mm from the others in depth; the slab opens on the tissue
 p = await open({ sub: 'MITU01', stain: 'YO', sample: '112', even: true }); d = await drawn(p, 'MITU01/20210911h19m39s42/112', 'YO');

@@ -13,6 +13,10 @@ places, so they lie on each other. 69 strips in 42 images that the archive state
 links record the version of the places; the note under the switch says when they were made with other ones. Shapes drawn before this
 do not move. See [STRIPS.md](models/STRIPS.md).
 
+**Label files and project files of an earlier version cannot be opened on most slabs.** The grid of a slab is larger now, and a slab is
+named by all its strips. The page says so, and does not change the file. Of an older project file, the view still opens. Links still
+open, with all strips of the slab.
+
 ### Virtual volumes are served by the tab that opened them (page tokens, issue #73)
 
 Every virtual volume URL (the stitched slab, model segmentations, painted labels) now names the Neuroglancer tab that
