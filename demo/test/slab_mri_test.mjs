@@ -21,9 +21,10 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
 const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/slabs.json'))).slabs;
 const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
-// what the archive says of the three photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
+// what the archive says of the photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
 const ARCHIVE = {
   99: ['058c8244-47ec-4739-98c6-ad8149c5bb06', 'c35c99fe-24eb-4b38-ba6d-fa9abf39f5ff', 'ses-20211008h20m03s57', 2956817, '5cb9fcd4df33bd7bd1d8ef4bf47fef0d-1'],
+  69: ['9f8678d1-6de9-4caa-9c8b-1d4cf04035cb', '78b4707f-2523-446c-a1ef-4f74577ab8c5', 'ses-20211214h18m26s20', 2715398, '2ba2ebe04ebc0dad33df260ecdc5e8f6-1'],
   60: ['78409d93-ccc1-4b3e-9fb5-7024c5907f03', '2af61eac-850d-4f4a-a412-929c4713dfc8', 'ses-20220104h20m30s15', 2770269, '9fc64d0a3b3cff020b463acd8491e4f2-1'],
   151: ['a1f97dee-4b44-4975-82df-2dffb6c7134c', '7cf5a9ea-205e-48b4-bdd4-545a5c61c510', 'ses-20210718h20m15s50', 3171035, '4d72211e1a0fb431a0e4d45d2087b833-1'],
 };
@@ -89,7 +90,8 @@ async function points(page, sample, stain, places = [...Array(40).keys()], wait 
 }
 
 /** colors under the mouse at 40 places of the photo's view, against those of the upright photo as the browser reads it; `beside`: the same, 60 pixels off */
-async function colors(page, sample, stain, corrected) {
+async function colors(page, sample, stain, corrected) { const c = await colorsNow(page, sample, stain, corrected); if (same(c)) return c; await page.waitForTimeout(5000); return colorsNow(page, sample, stain, corrected); }   // on a slow machine a coarser level can still stand there
+async function colorsNow(page, sample, stain, corrected) {
   await page.waitForFunction(() => { const v = window.__shell.hook().core.viewer, p = [...v.display.panels].find((q) => q.sliceView && q.sliceView.layerManager.managedLayers.some((l) => l.name === 'view: photo, no stain' && l.visible && l.layer && l.layer.renderLayers.length)); return !!p && p.sliceView.isReady(); }, null, { timeout: 90000 }); await page.waitForTimeout(800);
   const got = await ng(page).evaluate(async () => {
     const v = window.__hwNg.core.viewer, l = v.layerManager.managedLayers.find((m) => m.name === 'view: photo, no stain'), out = [], e = [...v.display.panels].find((p) => p.sliceView && p.sliceView.layerManager.managedLayers.some((m) => m === l)).element, b = e.getBoundingClientRect();
