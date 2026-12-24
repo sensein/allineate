@@ -3,6 +3,7 @@
 // image must come out the same. Pure but for the injected `get`.
 import {
   FILE_VOLUME_ID,
+  laidAgain,
   type FileRef,
   type Orientation,
   type PlaneInfo,
@@ -15,9 +16,11 @@ import { readAlign } from './compare/align.js';
 import type { Placed } from './compare/together.js';
 import { assetOf, folderFiles, getJson, type DandiItem, type Get, type Listed } from './dandi.js';
 import { guessFacts, type Facts } from './facts.js';
+import { lengthen } from './short-spec.js';
 import { folderOf } from './side-files.js';
 
 export interface SpecAsset {
+  /** '' in a link that names many files by their paths alone (short-spec.ts) */
   asset: string;
   dandiset: string;
   version: string;
@@ -34,6 +37,8 @@ export interface ImageSpec {
   id: string;
   /** files of the archive, or of a folder on the computer (then a project file only: a link never holds them) */
   files: SpecAsset[] | SpecLocal[];
+  /** images that are open beside the first one, each a layer; `files` holds one then */
+  beside?: SpecAsset[];
   /** the name of that folder */
   folder?: string;
   /** what the files of an OME-Zarr held (VolumeInfo.content) */
@@ -45,7 +50,14 @@ export interface ImageSpec {
   planes?: Pick<PlaneInfo, 'section' | 'contrast' | 'position' | 'from' | 'error' | 'pixel' | 'align'>[];
 }
 export const SPEC_FILES = 5000;
+const SPEC_BESIDE = 23;
 
+const assetIn = (f: FileRef): SpecAsset => ({
+  asset: f.dandi?.asset ?? '',
+  dandiset: f.dandi?.dandiset ?? '',
+  version: f.dandi?.version ?? '',
+  ...(f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}),
+});
 export function specOf(v: VolumeInfo): ImageSpec {
   const all = v.planes?.map(({ section, contrast, position, from, error, pixel, align }) => ({
     section,
@@ -64,14 +76,8 @@ export function specOf(v: VolumeInfo): ImageSpec {
     id: v.id,
     ...(v.files[0]?.local
       ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder }
-      : {
-          files: v.files.map((f) => ({
-            asset: f.dandi?.asset ?? '',
-            dandiset: f.dandi?.dandiset ?? '',
-            version: f.dandi?.version ?? '',
-            ...(f.dandi?.dandiset && f.dandi.path ? { path: f.dandi.path } : {}),
-          })),
-        }),
+      : { files: v.files.map(assetIn) }),
+    ...(v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {}),
     ...(v.content ? { content: v.content } : {}),
     options: v.options,
     voxel: v.voxel,
@@ -107,23 +113,34 @@ function readLocal(f: unknown): SpecLocal | null {
     : null;
 }
 /** A spec from a link or a file, checked; throws with the reason. */
-export function readSpec(x: unknown): ImageSpec {
+export function readSpec(given: unknown): ImageSpec {
   const bad = (why: string): never => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(x) || x.v !== 1) return bad('version');
+  if (!isObj(given) || given.v !== 1) return bad('version');
+  const x = lengthen(given);
+  // files that are named by their paths have no asset id
+  const byPath = new Set<unknown>(
+    [given.files, given.beside].flatMap((l, i) => (isObj(l) ? (([x.files, x.beside][i] as unknown[] | null) ?? []) : [])),
+  );
   if (typeof x.id !== 'string' || !FILE_VOLUME_ID.test(x.id)) return bad('id');
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad('files');
   const local = isObj(x.files[0]) && !('asset' in x.files[0]);
   const own = local ? x.files.map((f: unknown) => readLocal(f) ?? bad('a file')) : null;
-  const assets = (own ? [] : x.files).map((f: unknown): SpecAsset => {
+  const readAsset = (f: unknown): SpecAsset => {
     const o = isObj(f) ? f : {};
-    if (typeof o.asset !== 'string' || !UUID.test(o.asset)) return bad('an asset id');
+    const named = byPath.has(f);
+    if (typeof o.asset !== 'string' || (!named && !UUID.test(o.asset))) return bad('an asset id');
     const dandiset = typeof o.dandiset === 'string' && /^\d{6}$/.test(o.dandiset) ? o.dandiset : '';
     const version = typeof o.version === 'string' && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : '';
     const path = dandiset && version ? placeIn(o.path) : undefined;
+    if (named && !path) return bad('a path');
     return { asset: o.asset, dandiset, version, ...(path ? { path } : {}) };
-  });
+  };
+  const assets = (own ? [] : x.files).map(readAsset);
+  if (x.beside !== undefined && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets.length !== 1))
+    return bad('the images beside it');
+  const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
   const p = isObj(x.options) ? x.options : {};
   const count = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e5 ? (v as number) : 0);
   const options: ReadOptions = {
@@ -151,6 +168,7 @@ export function readSpec(x: unknown): ImageSpec {
     v: 1,
     id: x.id,
     files: own ?? assets,
+    ...(beside.length ? { beside } : {}),
     ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),
     ...(typeof x.content === 'string' && /^[0-9a-f]{16}$/.test(x.content) ? { content: x.content } : {}),
     options,
@@ -171,8 +189,9 @@ export async function itemsOfSpec(files: readonly SpecAsset[], get: Get = getJso
     if (!f.dandiset || !f.version) return Promise.resolve([]);
     const key = `${f.dandiset}/${f.version}/${folderOf(path)}`;
     let p = folders.get(key);
-    if (!p) folders.set(key, (p = folderFiles(f.dandiset, f.version, folderOf(path), get).catch(() => [])));
-    return p;
+    if (!p) folders.set(key, (p = folderFiles(f.dandiset, f.version, folderOf(path), get)));
+    // a file that is named by its path alone is lost without this list
+    return f.asset ? p.catch(() => []) : p;
   };
   let k = 0;
   await Promise.all(
@@ -181,6 +200,7 @@ export async function itemsOfSpec(files: readonly SpecAsset[], get: Get = getJso
         const i = k++;
         const f = files[i]!;
         const now = f.path ? (await beside(f, f.path)).find((x) => x.path === f.path) : undefined;
+        if (!now && !f.asset) throw new Error(`DANDI:${f.dandiset} no longer has the file ${f.path!}`);
         const { item, digest } = await assetOf(now?.asset ?? f.asset, get);
         const held = !!now || (await beside(f, item.path)).some((x) => x.asset === item.id);
         const dandi = { asset: item.id, dandiset: held ? f.dandiset : '', version: held ? f.version : '', path: item.path };
@@ -232,9 +252,12 @@ export function describe(
     return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as PlaneInfo;
   });
   const known = planes.some((p) => Object.keys(p).length);
+  const voxel = said.voxel ?? read.voxel;
+  const beside = laidAgain({ ...read, voxel });
   return {
     ...read,
-    voxel: said.voxel ?? read.voxel,
+    voxel,
+    ...(beside ? { beside } : {}),
     // where a pixel size came from is not said of another one
     notes:
       said.voxel && (said.voxel[1] !== read.voxel[1] || said.voxel[2] !== read.voxel[2])
