@@ -106,7 +106,8 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   that both files name (0.6: a further coordinate system; the name of a file's own system counts only when another file has a transform
   into it). Else it comes from the places in the files' own spaces, when they state some and the images meet there. Else middle lies on
   middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
-  page says which space it used. Slides of one kind that do not all name one space become a stack.
+  page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
+  projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not

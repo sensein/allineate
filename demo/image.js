@@ -890,6 +890,7 @@ function specOf(v) {
     id: v.id,
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
     ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
+    ...v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,
