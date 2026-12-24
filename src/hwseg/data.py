@@ -3,6 +3,7 @@ only the chunks intersecting a requested crop are fetched (HTTP range/GET per ch
 An optional on-disk chunk cache is hard-capped (default 512 MB, LRU eviction)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -40,22 +41,53 @@ class Level:
     tr: tuple = (0.0, 0.0, 0.0)  # OME translation (um) of the volume origin
 
 
+def _read_file(path: str) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _write_file(path: str, data: bytes) -> None:
+    with open(f"{path}.{os.getpid()}", "wb") as f:       # then renamed, so another process never reads half a file
+        f.write(data)
+    os.replace(f.name, path)
+
+
+def _kept_on_disk(url: str, folder: str):
+    """The zarr store at ``url``, read-only, which keeps every file it reads in ``folder``, named by a hash of its address."""
+    from zarr.storage import FsspecStore, WrapperStore
+
+    class Kept(WrapperStore):
+        async def get(self, key, prototype, byte_range=None):
+            if byte_range is not None:
+                return await super().get(key, prototype, byte_range)
+            path = os.path.join(folder, hashlib.sha256(f"{url}/{key}".encode()).hexdigest())
+            kept = _read_file(path)
+            if kept is not None:
+                return prototype.buffer.from_bytes(kept)
+            data = await super().get(key, prototype)
+            if data is not None:
+                _write_file(path, data.to_bytes())
+            return data
+
+    return Kept(FsspecStore.from_url(url, read_only=True))
+
+
 class StreamedZarr:
     def __init__(self, url: str, cache_dir: str | None = None, cache_mb: int = 512):
-        import fsspec
         import zarr
 
-        remote = url.startswith(("http://", "https://"))
-        fs = fsspec.filesystem("http" if remote else "file")
-        if cache_dir and remote:
+        self.url = store = url
+        if cache_dir and url.startswith(("http://", "https://")):
             os.makedirs(cache_dir, exist_ok=True)
-            fs = fsspec.filesystem("filecache", target_protocol="http", cache_storage=cache_dir,
-                                   same_names=True, expiry_time=0)
             self._cache_dir, self._cache_mb = cache_dir, cache_mb
-        self.url = url
-        self.grp = zarr.open_group(fs.get_mapper(url), mode="r")
+            store = _kept_on_disk(url, cache_dir)
+        self.grp = zarr.open_group(store, mode="r")
         ms = self.grp.attrs["multiscales"][0]
         self.levels = []
+        self.arrays = [self.grp[ds["path"]] for ds in ms["datasets"]]
         for li, ds in enumerate(ms["datasets"]):
             cts = ds.get("coordinateTransformations") or []
             # some assets carry no per-dataset transforms: fall back to unit spacing doubling per level
@@ -66,7 +98,7 @@ class StreamedZarr:
                               "(spacing and origin of this asset are NOT physical)", stacklevel=2)
                 sc = [1.0, 1.0] + [2.0 ** li] * 3
             tr = next((t["translation"] for t in cts if t["type"] == "translation"), [0, 0, 0, 0, 0])
-            self.levels.append(Level(ds["path"], tuple(self.grp[ds["path"]].shape), tuple(sc[-3:]), tuple(tr[-3:])))
+            self.levels.append(Level(ds["path"], tuple(self.arrays[li].shape), tuple(sc[-3:]), tuple(tr[-3:])))
 
     def level_for_spacing(self, target_um: float) -> int:
         """Coarsest level whose finest axis spacing <= target (or finest available)."""
@@ -77,10 +109,15 @@ class StreamedZarr:
         return best
 
     def crop(self, level: int, z0z1, y0y1, x0x1) -> np.ndarray:
-        arr = self.grp[self.levels[level].path]
-        v = arr[0, 0, z0z1[0]:z0z1[1], y0y1[0]:y0y1[1], x0x1[0]:x0x1[1]]
+        v = self.arrays[level][0, 0, z0z1[0]:z0z1[1], y0y1[0]:y0y1[1], x0x1[0]:x0x1[1]]
         self._evict()
         return np.asarray(v)
+
+    def has_chunk(self, level: int, index) -> bool:
+        """Is the chunk at ``index`` (z, y, x) of a level in the store? One that is not reads as zeros."""
+        import fsspec
+        fs, path = fsspec.url_to_fs(self.url.rstrip("/"))
+        return fs.exists("/".join((path, self.levels[level].path, self.arrays[level].metadata.encode_chunk_key((0, 0, *index)))))
 
     def _evict(self):
         d = getattr(self, "_cache_dir", None)

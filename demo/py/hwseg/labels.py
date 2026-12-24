@@ -32,6 +32,7 @@ import json
 import math
 import os
 import re
+import shutil
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -1350,6 +1351,19 @@ def _diff_ids(a: dict, b: dict) -> dict:
 # --------------------------------------------------------------------------------------------- directory store
 
 
+def _empty_array(path: str, arr: SparseLabelArray) -> str:
+    """Make ``path`` a zarr v2 array without chunks, and return ``path``. ``.zarray`` is written here, not by zarr, so it
+    is the same, byte for byte, whichever version of zarr writes the chunks: what zarr 2.18 wrote."""
+    shutil.rmtree(path, ignore_errors=True)
+    os.makedirs(path)
+    meta = {"zarr_format": 2, "shape": list(arr.shape), "chunks": list(arr.chunks), "dtype": arr.dtype.str, "order": "C",
+            "fill_value": 0, "filters": None, "dimension_separator": ".",
+            "compressor": {"id": "blosc", "cname": "lz4", "clevel": 5, "shuffle": 1, "blocksize": 0}}
+    with open(os.path.join(path, ".zarray"), "w") as f:
+        json.dump(meta, f, indent=4, sort_keys=True)
+    return path
+
+
 def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
     """Write ``doc`` as a directory: labels.json (manifest + chunk hashes), annotations.json, zarr v2 arrays.
 
@@ -1366,9 +1380,7 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         entry = {"task": ls.task, "kind": ls.kind, "arrays": {}}
         arrays = {"labels": ls.labels} | ({"prov": ls.prov} if ls.kind == "semantic" else {})
         for an, arr in arrays.items():
-            apath = os.path.join(path, "arrays", name, an)
-            z = zarr.open_array(apath, mode="w", shape=arr.shape, chunks=arr.chunks, dtype=arr.dtype,
-                                fill_value=0, write_empty_chunks=False, dimension_separator=".")
+            z = zarr.open_array(_empty_array(os.path.join(path, "arrays", name, an), arr), mode="r+")
             for key, ch in arr.data.items():
                 z[arr.chunk_slices(key)] = ch
             entry["arrays"][an] = {"path": f"arrays/{name}/{an}", "dtype": arr.dtype.name, "shape": list(arr.shape),
@@ -1380,8 +1392,6 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         manifest["label_sets"][name] = entry
     # drop arrays of label sets that no longer exist
     for stale in set(os.listdir(os.path.join(path, "arrays"))) - set(doc.label_sets):
-        import shutil
-
         shutil.rmtree(os.path.join(path, "arrays", stale))
     with open(os.path.join(path, "labels.json"), "w") as f:
         f.write(canonical_json(manifest))
@@ -1408,7 +1418,7 @@ def read_store(path: str | os.PathLike) -> LabelDocument:
             z = zarr.open_array(os.path.join(path, meta["path"]), mode="r")
             if list(z.shape) != meta["shape"] or list(z.chunks) != meta["chunks"] or z.dtype.name != meta["dtype"]:
                 raise SchemaError(f"{meta['path']}: zarr metadata disagrees with labels.json")
-            stored = {k for k in z.store.keys() if re.match(r"^\d+(\.\d+)*$", k)}
+            stored = {k for k in os.listdir(os.path.join(path, meta["path"])) if re.match(r"^\d+(\.\d+)*$", k)}
             if stored != set(meta["chunk_sha256"]):
                 raise SchemaError(f"{meta['path']}: chunk files {sorted(stored ^ set(meta['chunk_sha256']))[:5]} "
                                   "disagree with labels.json")
