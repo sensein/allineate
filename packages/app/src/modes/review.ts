@@ -22,7 +22,7 @@ export interface ReviewRecord {
   reviewer: string;
   time: string;
   /** the view when the decision was made (the reviewer may have panned) */
-  view: { position: number[]; crossSectionScale?: number };
+  view: { position: number[]; crossSectionScale?: number; /** the image shown: even, stored, seams or mixed (#273) */ image?: string };
   /** the visible layers when the decision was made */
   layers: string[];
 }
@@ -32,7 +32,7 @@ export interface ReviewSlab {
   stain: string;
   sample: string;
   session: string;
-  /** 'slab', or 'strip' for one strip */
+  /** 'slab', 'strip' for one strip, or 'image' for an image of another dandiset (`sub` is then its name, `strips` its id) */
   mode: string;
   strips: string[];
 }
@@ -53,7 +53,8 @@ export const emptyReview = (): ReviewState => ({ items: [], records: {}, i: 0, s
 
 /** the same strips, in any order: positions of one are positions of the other */
 export const sameStrips = (a: ReviewSlab, b: ReviewSlab): boolean => [...a.strips].sort().join() === [...b.strips].sort().join();
-export const slabTitle = (s: ReviewSlab): string => `${s.sub} ${s.stain} sample ${s.sample}${s.mode === 'strip' ? ', one strip' : ''}`;
+export const slabTitle = (s: ReviewSlab): string =>
+  s.mode === 'image' ? s.sub : `${s.sub} ${s.stain} sample ${s.sample}${s.mode === 'strip' ? ', one strip' : ''}`;
 
 /** A small seeded generator (mulberry32): the same seed gives the same queue. */
 export function rng(seed: number): () => number {
@@ -95,7 +96,7 @@ export function randomQueue(q: QueueSpec): ReviewItem[] {
 }
 
 const MAX_STRIPS = 200;
-const ZARR_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const ZARR_ID = /^(?:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|f[0-9a-f]{64})$/;
 /** the `slab` of a queue file (untrusted); null when the file has none */
 function readSlab(x: unknown): ReviewSlab | null {
   if (x === undefined || x === null) return null;
@@ -114,7 +115,7 @@ function readSlab(x: unknown): ReviewSlab | null {
     stain: name('stain'),
     sample: name('sample'),
     session: name('session'),
-    mode: o.mode === 'strip' ? 'strip' : 'slab',
+    mode: o.mode === 'strip' || o.mode === 'image' ? o.mode : 'slab',
     strips: strips as string[],
   };
 }
@@ -204,7 +205,7 @@ const csvCell = (v: unknown): string => {
 };
 export function reviewCsv(s: ReviewState): string {
   const head = ['item', 'decision', 'reasons', 'note', 'reviewer', 'time', 'position', 'crossSectionScale'];
-  head.push('subject', 'stain', 'sample', 'session', 'strips', 'queue_without_slab');
+  head.push('subject', 'stain', 'sample', 'session', 'strips', 'queue_without_slab', 'image');
   const b = s.slab;
   const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(' '), s.unnamed ? 'yes' : ''];
   const rows = s.items
@@ -220,6 +221,7 @@ export function reviewCsv(s: ReviewState): string {
       r.view.position.join(' '),
       r.view.crossSectionScale ?? '',
       ...slab,
+      r.view.image ?? '',
     ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 }

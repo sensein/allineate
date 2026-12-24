@@ -8,7 +8,7 @@
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
-import { RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
+import { replyText, RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: Request;
@@ -34,12 +34,30 @@ const own = (url: string) => scopedPath(url, sw.registration.scope);
 const env: RouterEnv = {
   windows: async () => (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => own(c.url) !== null),
   get: (id) => sw.clients.get(id),
-  ask: (client, msg, timeoutMs) =>
+  ask: (client, msg, timeoutMs, signal) =>
     new Promise((resolve, reject) => {
       const ch = new MessageChannel();
-      const t = setTimeout(() => reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
-      ch.port1.onmessage = (ev) => {
+      const end = () => {
         clearTimeout(t);
+        clearInterval(alive);
+        signal?.removeEventListener('abort', cancel);
+      };
+      const fail = (why: string) => {
+        end();
+        reject(new Error(why));
+      };
+      const cancel = () => {
+        ch.port1.postMessage({ kind: 'hw-cancel' });
+        fail('nobody waits for it any more');
+      };
+      const t = setTimeout(() => fail(`no answer in ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+      // a page that was closed or reloaded never answers: its requests must not count as pending until the time is up
+      const alive = setInterval(() => {
+        void sw.clients.get(client.id).then((c) => c || fail('the page was closed'));
+      }, 3000);
+      signal?.addEventListener('abort', cancel, { once: true });
+      ch.port1.onmessage = (ev) => {
+        end();
         resolve(ev.data);
       };
       client.postMessage(msg, [ch.port2]);
@@ -49,7 +67,17 @@ const env: RouterEnv = {
 };
 const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
 
-const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
+/** why a request was refused, also in a header: a reader that never asks for the body can still tell the reasons apart */
+const reason = (r: VolumeReply): Record<string, string> =>
+  r.status < 400
+    ? {}
+    : {
+        'x-reason': replyText(r)
+          .replace(/[^ -~]/g, '?')
+          .slice(0, 200),
+      };
+const toResponse = (r: VolumeReply) =>
+  new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...reason(r), ...RESPONSE_HEADERS } });
 
 sw.addEventListener('install', () => {
   void sw.skipWaiting();
@@ -75,7 +103,7 @@ sw.addEventListener('fetch', (e) => {
   }
   e.respondWith(
     router
-      .route(req)
+      .route(req, e.request.signal) // Neuroglancer gives up the chunks a view left behind
       .then(toResponse)
       .catch(
         (err: unknown) =>

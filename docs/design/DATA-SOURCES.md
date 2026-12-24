@@ -1,0 +1,199 @@
+# Data sources: open any image, not only the built-in ones
+
+Design for issue #269 (22 December 2026). It says how the app opens other images: first those of any public dandiset, then a
+folder on the person's computer. Other sites come later. No new code names a dataset. The present datasets keep their bytes,
+links and project files.
+
+## One description of a volume
+
+Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwseg/core`):
+
+| Field | Meaning |
+|---|---|
+| `id` | what labels, runs and approvals are tied to: strip ids for the present slabs, `f` + 64 hex digits for opened files |
+| `files`, `options` | what to open again: each file with name, size, digest and where it is listed; the order and series |
+| `kind` | `volume`, `sections` (planes that are not aligned) or `plane` |
+| `dtype`, `channels`, `range` | `uint8`, `uint16`, `int16`, `float32`, ...; names and colors; RGB is one image with three samples |
+| `levels[]` | shape, spacing and **factor per axis** (z, y, x); planes of a stack are never averaged with each other |
+| `voxel` | spacing in µm, or null per axis when it is not known |
+| `planes[]` | per plane: section, contrast, position along the cut, how that is known and how sure, the orientation the file states, its own size in pixels, its own pixel size when the images differ (the stack then counts pixels), and how it is aligned with others (#280). Neighbors in a stack may be one section in two contrasts, or two nearby sections |
+
+A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
+
+## Where the app assumes strips or 16 bit today
+
+| Place | Assumption |
+|---|---|
+| `demo/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
+| `volumes.ts` `slabInfo`, `parseSlabId`, `countsFromLog`; `host.ts` `slabProvider` | strip ids joined by `+`, `uint16`, one channel |
+| `volumes.ts`, `host.ts`, `sanitize.ts`, `project.ts` | `slab` or `seg` written into each URL pattern |
+| `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
+| `ng-state.ts`, `channels.ts` | shaders for 16-bit counts; channels are stains of one acquisition |
+| `trace.ts`, `trace-ui.js`, `plan.ts`, `geometry.ts`, `ng-hook.js` | level `l` is `2 ** l` times coarser on **all** axes |
+| `trace-ui.js` `volumeDict`; `hwseg.labels` | sizes in µm always known; `dandiset: '000108'` |
+| `shell.js` (`assets`, pickers, `named`), `project.ts` `sources`, `explore.ts`, review | subject, stain, sample, session name the image |
+| `csp.ts` | the pages may read image data from one host |
+
+## Readers
+
+Bundled into `demo/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
+minified, measured on 22 December 2026. None uses `eval`, so the policy of the pages stays as it is.
+
+| Input | Library | Size (gzip) | License | Notes |
+|---|---|---|---|---|
+| TIFF, OME-TIFF | geotiff 3.0.5 | 556 KB (204) | MIT | tiles and strips, LZW, Deflate, Zstandard, JPEG; reads a `File` in parts; WebAssembly for Zstandard and LERC, already allowed |
+| PNG, and Deflate in TIFF | fflate 0.8.4, own PNG reader | 9 KB (4) | MIT | keeps 16 bit; the browser's decoder gives 8; unpacks no more than the pixels need |
+| JPEG | jpeg-js 0.4.4 | 21 KB (9) | BSD-3 | the same values in every browser, which a canvas does not promise; slower |
+| NIfTI | nifti-reader-js 0.8.1 | 33 KB (9) | MIT | later |
+| OME-Zarr 0.4 to 0.6, Zarr v2 and v3, shards | none | 0 | | Neuroglancer reads the values; `omezarr.ts` reads only the metadata. A reader for models (such as zarrita 0.7.7, 46 KB) can come later |
+
+Size caps apply before decoding: files, planes, pixels per plane, decoded bytes, and memory for the cache. Compressed data are
+unpacked up to the size of the image and no further. A worker that no longer answers is ended after 60 seconds, with a message.
+
+## A list of images
+
+A dandiset and a folder give the same thing, a `Collection`: a title, the properties its items may have, the items in parts,
+a thumbnail on request, and `resolve(items)`, which names the files in the chosen order with what is known about each plane
+and the pixel size. Properties have fixed names (`subject`, `sample`, `section`, `contrast`, `position`, `pixel`, ...), from BIDS
+names and side files where they exist. Explore (#272) sorts and groups by them and knows nothing about where they come from.
+
+## From an image to the view
+
+1. The person picks one image, or several in an order. The page reads the headers and makes the description. The panel asks
+   for the pixel size first when it is missing, then the distance between planes.
+2. The Neuroglancer page opens the same files again in a worker and serves a new kind of virtual volume,
+   `virtual/<token>/vol/<id>`. Service worker, token and claims are those of today; nothing is uploaded.
+3. The volume is served **as a small OME-Zarr**, not as `precomputed`. Tried in our Neuroglancer build: with `precomputed` an
+   image without a pixel size does not show, because that format always has a unit. As OME-Zarr it shows in pixels, RGB works,
+   and so do signed 16 bit and levels that are coarser in the plane only. Label layers of such an image get the same form.
+4. Coarser levels are averages of 2 x 2 pixels in the plane, made after the plane is decoded once.
+
+**Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
+labels name the axes that count pixels in `volume.pixel_axes` ([SCHEMA.md](../labels/SCHEMA.md#volume-reference)); a merge
+refuses a mix of pixels and micrometers. A size comes from the file, else from its side files (its own and those it inherits from, as BIDS says), else from
+`demo/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+physical units are worked out again with the new size.
+
+**Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.
+
+**Sizes.** The archive answers range requests, so of a TIFF only the needed parts are read. PNG and JPEG files are loaded
+whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page says which limit was met.
+
+## OME-Zarr (#242)
+
+**Neuroglancer reads OME-Zarr itself.** Nothing is decoded by our code or served through the service worker, so shards, codecs
+(JPEG XL too), levels and the memory limit are Neuroglancer's, and only the parts on the screen are loaded. The other way, through the
+virtual volume of the whole-file images, would decode every chunk twice and need our own codecs.
+
+- **Metadata.** `packages/readers/src/omezarr.ts` reads axes, sizes, levels and transforms of 0.4 (Zarr v2), 0.5 and 0.6 (v3). It
+  follows Neuroglancer's reading of the same file. What Neuroglancer would refuse is refused here, in words.
+- **The image's own pixels.** `packages/core/src/zarrimage.ts` writes the source of the layer with a transform that takes the stated place
+  away: the view counts voxels of level 0, and voxel *i* covers *i* to *i + 1*, as for every opened image. Outlines, label grids and fills
+  therefore need no change. Labels use the levels of the file, whose factors need not be whole numbers.
+- **Identity.** The id is made from the Zarr id and the axes and sizes of the levels, so it stays when somebody corrects the description of
+  the image (#320). A TIFF, PNG or JPEG of the archive counts by the archive's id of its content. DANDI computes size and checksum of a
+  Zarr in a background task after the upload; its files can be read all the time. So neither the id nor whether an image opens depends on
+  them. A link, a project file and a label file hold a short form of the checksum of each file, when there is one. When it differs later, the page opens
+  the image and says that it has changed; without one it says that it cannot tell. A link or project file names the dandiset, the path and the asset: the page takes what stands at
+  the path, else the asset, because an upload can give a file another asset id. The layer source in it is never used: the page writes its
+  own. Links, project files and labels made when ids still came from the checksum open too, when the page can compute their id again; this will be removed before a release.
+- **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
+  comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
+  layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.
+- **Images together** (`packages/core/src/together.ts`). One image is the first: a volume before a slide, then the largest, then the finest,
+  then one that is not turned. The view, the labels, tracing and the id are those of this image, so its labels fit it alone too. Each
+  other one (`VolumeInfo.beside`) is a layer of its own with a matrix from its voxels to those of the first. The matrix comes from a space
+  that both files name (0.6: a further coordinate system; the name of a file's own system counts only when another file has a transform
+  into it). Else it comes from the places in the files' own spaces, when they state some and the images meet there. Else middle lies on
+  middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
+  page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
+  projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
+- **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
+  request tells why data cannot be read.
+- **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not
+  read these images yet.
+
+## A folder on the computer
+
+| | Chrome, Edge | Firefox, Safari |
+|---|---|---|
+| Pick a folder | `showDirectoryPicker` | folder input (`webkitdirectory`) |
+| Next visit | the browser can keep the permission if the person agrees | pick it again |
+
+- Only names are read at first, in parts. After 20,000 files the page stops and offers to go on. Small pictures are made when the
+  list shows an item, headers are read when images are opened.
+- BIDS names and side files are used when they are there. An OME-Zarr folder is one item.
+- A project names each image by its path inside the folder, size and digest. It asks for the folder again and checks the files.
+  The digest is the SHA-256 of the file, above 32 MB of its size and 32 samples of 1 MB, so that a stack of a hundred large sections
+  is checked in seconds. A change between the samples of a large file is not seen.
+- The browser keeps no permission by itself. When the person ticks "Remember this folder", the page keeps the directory handle in
+  IndexedDB with what was said about the images. On the next visit the browser asks again, and Chrome offers "Allow on every visit".
+
+**Sections and contrasts.** The list has a table of section, contrast and position per image. They come from BIDS names, from words
+that microscopes use (`DF`, `Nissl`, `section 12`), from a pattern such as `*_{section}_{contrast}`, from the number of the section
+times a distance (then called assumed), or typed. The list can stand in their order, and a stack takes the order of the list. On the
+image on screen they can be corrected too, without a change of the order. Gray and color planes of the same bit depth can stand in
+one stack: gray becomes three equal samples.
+
+## Comparing images (#280)
+
+Stains and sections side by side are planes of one stack, in one Neuroglancer viewer: `packages/app/src/compare`.
+
+- `together.ts`: which images belong to one section of one subject, which are neighbors, and the next stain. It knows no views, so a list can use it.
+- `align.ts`: the pose of each image in a common plane (mirror, turn, optional stretch, where its middle lies, in µm), the fit to
+  points, and sets of images that are aligned with each other. An image without a pose lies with its middle on the middle of the others.
+- `match.ts`: the pairs of points a person places. `rough.ts`: a first fit from the outline of the tissue alone.
+- `arrangement.ts`: which image is in which view and where it looks. In links and project files: `ui.views`, and
+  `ui.image.planes[].align` and `.pixel`.
+- `views.ts` runs in the Neuroglancer page, `bar.ts` in the page around it. `packages/core/src/panels.ts` has the parts that touch
+  Neuroglancer.
+
+**The view is turned, not the image.** Each view is a layer group with its own plane, position, zoom and orientation. A mirrored image is
+seen from behind (half a turn about the vertical axis). So image, label grid, fills and shapes stay in the pixels of the image, and an
+alignment can change at any time. Source transforms per layer would also show the images, but every label layer, outline and pointer
+position would need the same transform.
+
+**Loading ahead** uses a slice view without a panel at the place where the next stain would be shown. Its requests have prefetch
+priority, so they come after what is on screen. As many stains are loaded ahead as fit into the reader's memory limit at the present zoom.
+
+## Safety
+
+- **Hosts.** Images come from the DANDI archive or the computer. The policy of the pages does not change.
+- **Links and project files (#88).** `sanitizeState` gets a source class `file`. It accepts `vol/<id>` only for an image that this
+  page has opened itself. A link to an image in a dandiset names the dandiset, version and assets; the page looks them up in
+  the archive and checks that they give the same `id`.
+- **A copied link cannot carry an image from the computer**, and says so. Folder and file names go into the project file only,
+  and the share dialog lists them (#90).
+- **Python approval (#87)** is tied to the image `id`, so code approved for one image is asked about again for another.
+
+## Order of pull requests
+
+1. **Description and readers:** the description, TIFF, PNG and JPEG readers, the kind `vol`, the `Collection` interface, factor per
+   axis in tracing. No visible change; slabs compared byte for byte with `main`.
+2. **Any image of any public dandiset** (first visible slice): paste a number, an asset or a link, or pick from the files; the panel;
+   view, annotate in the plane, save and open again. OME-Zarr v2 and v3 (#242) included. Models, Python and even illumination
+   are off for these images and say why.
+3. **A folder on the computer**, with the same list and panel.
+4. NIfTI and float.
+5. Dataset features as add-ons; models say what they were made for.
+
+## Decided
+
+- Several files open as `sections`, in natural name order ("2" before "10"), and the order can be changed. Planes of different
+  sizes stand at the upper left of one canvas.
+- New shapes on other images start with a free-text label; the cortex classes stay for those who pick them.
+- Time series and more than one OME-TIFF series: the first is shown, with a choice in the panel.
+- Other archives and servers: not now (decision of the project lead, 22 December 2026).
+
+## Public examples (CC-BY-4.0)
+
+| Dandiset | What |
+|---|---|
+| 001278 | HiP-CT of human brain, OME-Zarr 0.5 (an example in the dialog) |
+| 000108 | MRI of a human brain, OME-Zarr 0.6, 32-bit float (an example in the dialog) |
+| 001246 | one block of cortex in three contrasts, OCT, OME-Zarr 0.4 (an example in the dialog) |
+| 001875 | color images of nerves, OME-Zarr 0.4 with channels apart, no pixel size |
+| 000108 | 110 photos of slabs, JPEG, most turned by the camera |
+| 001345, 001353 | fluorescence sections of mouse brain, TIFF, with `PixelSize` and `SliceThickness` |
+| 001630 | bright-field nerve sections, TIFF |
+| 001442 | electron microscopy, PNG |

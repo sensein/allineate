@@ -3,7 +3,7 @@ D=S.record['sections']
 def one(a):
     s,st,ses=a
     try:
-        L=EV.load(B+'data/evalcache2','sub-MITU01',s,st,session=ses); fld=IL.estimate(EV.strips_of(L),L[0]['scale']); L4=EV.load(B+'data/evalcache_l4','sub-MITU01',s,st,level=4,session=ses)
+        L=EV.load(B+'data/evalcache3','sub-MITU01',s,st,session=ses); fld=IL.estimate(EV.strips_of(L),L[0]['scale']); L4=EV.load(B+'data/evalcache_l4c','sub-MITU01',s,st,level=4,session=ses)
     except (SystemExit,ValueError) as e: return dict(k=a,err=str(e)[:120])
     sp=np.array(L4[0]['scale']); mos=IL.stitch([fld.apply(i,q['vol'],sp) for i,q in enumerate(L4)],[q['tr'] for q in L4],sp); ls,lm=S.slab[s],S.mri[s]; w=4032*D[s]['mm_per_px'][0]; h=3024*D[s]['mm_per_px'][1]; X,Y=grid(min(w,125),min(h,85)); u=ls.forward(np.stack([X,Y],-1)); same=ses==D[s]['slab']['session']
     f=np.linspace(.15,.85,8); T=fld.record['thickness_um']/1000; ij=[u[...,1]*1000/sp[1]-.5,u[...,0]*1000/sp[2]-.5]; q=np.array([ndi.map_coordinates(IL.sheet(mos,fld,sp,float(x)),ij,order=1) for x in f]); tis=ndi.map_coordinates(fld.tissue.astype(float),[u[...,1]*1000/(sp[1]*2)-.5,u[...,0]*1000/(sp[2]*2)-.5],order=1)>.5

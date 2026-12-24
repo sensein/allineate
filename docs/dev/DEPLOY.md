@@ -29,7 +29,7 @@ the `gh-pages` branch is no longer served and can be deleted.
   tar and fails the job unless it holds every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the
   WebAssembly they load, each with its pinned size and SHA-256, and the license notice next to them), so `e2e` and
   `deploy` never start on an artifact without them. A second runtime version is one more entry in `ORT_PAIRS`.
-- **`e2e_shards`** (`contents: read`): five parallel jobs, `End-to-end shard <k>/5`. Each downloads that artifact,
+- **`e2e_shards`** (`contents: read`): eight parallel jobs, `End-to-end shard <k>/8`. Each downloads that artifact,
   prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
   **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
   shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
@@ -58,7 +58,7 @@ The artifact is kept for 90 days (`retention-days`), because the PR preview work
 
 ## Skipping a tree that already passed (rebase right before merging)
 
-Issue #182. A full CI run takes about 8 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
+Issue #182. A full CI run takes 15 to 20 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
 to run everything again. Runs on `main` are never cancelled and run one at a time, so back-to-back merges queued behind
 each other. Now the first job, **`tree`** (`contents: read`, `actions: read`), records the tree of the commit the run
 checked out (`git rev-parse HEAD^{tree}`):
@@ -67,7 +67,7 @@ checked out (`git rev-parse HEAD^{tree}`):
 - on a push to `main`, `scripts/ci_vouch.py` looks the marker up. It vouches for the tree only if the run that uploaded it
   is a `pull_request` run of `ci.yml` from a branch of this repository (never a fork), it completed with `success`, the
   pull request head has the same tree, and `Python tests`, `JavaScript checks`, the aggregate `End-to-end` check and all
-  five shards passed in its latest attempt.
+  e2e shards passed in its latest attempt (as many as `E2E_SHARDS` in `ci.yml` says, eight today).
 
 If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
 pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken

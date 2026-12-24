@@ -8,6 +8,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { freehand } from './controls.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8443), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -48,7 +49,7 @@ const sides = async (want) => { const g = await groups(want); if (!g) return nul
   return JSON.stringify(s.a) === JSON.stringify(a) && JSON.stringify(s.b) === JSON.stringify(g[1]) ? [a, g[1]] : null; };
 const preset = async (id) => { await page.click(`#hw-presets button[data-preset="${id}"]`); await page.waitForTimeout(800); };
 
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(`http://localhost:${PORT}/?app=explore`);
 if (!(await ready())) { check('the page and the viewer start', false); await done(); }
 
 // 1. a first visit: what Compare is for, presets, and the empty state
@@ -70,6 +71,9 @@ const diag = await page.evaluate(() => { const s = window.__shell, h = s.hook();
 check('opening MITU01 sample 90 with its channels enables "two stains" and hides the empty state', opened && await until(() => { const b = document.querySelector('#hw-presets button[data-preset="two-stains"]'); return !!b && !b.disabled && /YO vs NN/.test(b.textContent); }, null, 10000)
   && !(await visible('#hw-cmp-empty')), JSON.stringify(diag));
 if (!opened) await done();
+await until(() => document.querySelector('#hw-presets button[data-preset="two-stains"]').getAttribute('aria-pressed') === 'true', null, 10000);
+{ const o = await sides((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer])), ticked = await page.$$eval('#hw-pick-a input:checked, #hw-pick-b input:checked', (l) => l.map((e) => e.closest('label').textContent));
+  check('Compare opens on two different stains, both on screen, and only they are ticked', o && o[0].join() === ch[0].layer && o[1].join() === ch[1].layer && await layerVisible(ch[1].layer) && ticked.join() === [ch[0].layer, ch[1].layer].join(), JSON.stringify([o, ticked])); }
 await preset('two-stains');
 let g = await sides((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer]));
 check('one click on "two stains" fills both sides (A: YO, B: NN, both shown)', g && JSON.stringify(g[0]) === JSON.stringify([ch[0].layer]) && JSON.stringify(g[1]) === JSON.stringify([ch[1].layer]) && await layerVisible(ch[1].layer)
@@ -81,7 +85,7 @@ await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.wait
 check('leaving Compare hides again the channel the preset showed (NN), as it was', !(await layerVisible(ch[1].layer)) && await layerVisible(ch[0].layer));
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const cx = fb.x + fb.width * 0.45, cy = fb.y + fb.height * 0.5, sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
-await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
+await freehand(page); await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
 for (const q of sq.slice(1)) await page.mouse.move(q[0], q[1], { steps: 6 });
 await page.mouse.up();
 const traced = await until(() => window.__shell.hook().core.layers().some((l) => l.name.startsWith('trace: ')), null, 180000);

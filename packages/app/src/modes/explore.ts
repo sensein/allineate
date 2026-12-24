@@ -1,7 +1,8 @@
 // Explore mode (issue #150): a browser for DANDI 000108. The list (subjects, samples, stains, key metadata, a thumbnail
 // each) is listed live from the DANDI API (paged and bounded, no credentials or referrer, checked in catalog.ts, kept for
-// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's sidecar and its
-// zarr metadata are fetched from DANDI's S3 bucket when its card scrolls into view, and kept for the browser session
+// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's zarr
+// metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
+// both are kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
 // coarsest pyramid level, its middle plane, rendered here.
 // Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
@@ -22,11 +23,21 @@ import {
   formatVoxel,
   NO_REGION,
   openStain,
+  BUILT_IN,
+  canOpen,
+  datasetOrder,
   parseCatalog,
+  PHOTO,
+  parsePositions,
   samplesOf,
+  slabsOfEntries,
   sessionDate,
   sidecarRows,
   STAIN_NOTES,
+  stainOrder,
+  stainsOf,
+  subjectOrder,
+  tissueOf,
   LISTING_MAX_PAGES,
   liveCatalog,
   listingUrl,
@@ -34,10 +45,19 @@ import {
   type Catalog,
   type CatalogSlab,
   type ListedAsset,
+  type Positions,
   type Filters,
   type Sample,
 } from './catalog.js';
 import { h } from './dom.js';
+import { rowsOf, type Row } from './places.js';
+import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
+import { tellApart } from '../compare/together.js';
+import { isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
+import type { Facts } from '../facts.js';
+import type { SpecAsset } from '../image-spec.js';
+import type { ListWidth } from './pane.js';
+import { EXPLORE_GROUPS, EXPLORE_ORDERS, type ExploreList } from './state.js';
 
 export interface Channel {
   stain: string;
@@ -46,7 +66,13 @@ export interface Channel {
 export interface OpenedSample {
   channels?: Channel[];
   /** what is on screen, set together with its layers */
-  at?: { sub: string; stain: string; sample: string; session: string };
+  at?: {
+    sub: string;
+    stain: string;
+    sample: string;
+    session: string;
+    /** of an opened image: its files in the archive */ files?: { asset: string; path: string }[];
+  };
 }
 export interface ExploreShell {
   openSample?(o: {
@@ -59,15 +85,24 @@ export interface ExploreShell {
     /** called when the slab on screen is about to go; not called when the person stays with it (unsaved work) */
     opening?: () => void;
   }): Promise<OpenedSample | null>;
+  /** an image of another dataset (entries.ts), by its assets */
+  openEntry?(o: { assets: readonly SpecAsset[]; facts: readonly Facts[]; opening?: () => void; same?: boolean }): Promise<void>;
 }
 export interface ExploreDeps {
   shell: ExploreShell;
+  /** how the list starts, and what it is told when the person changes it (it is part of a link) */
+  arrangement: ExploreList;
+  onArrange(a: ExploreList): void;
   /** show or hide image layers by name (the viewer's eye toggle) */
   setLayersVisible(names: string[], on: boolean): void;
   /** the layers in the view now, with their visibility */
   layers(): { name: string; visible?: boolean }[];
   /** the channels of what the shell opened last (also a link's view) */
   currentChannels(): Channel[];
+  /** a view set shows the images: the ticks of the channels wait (#306) */
+  viewSetOn(): boolean;
+  /** the image on screen is being opened or loads what is in view */
+  loading(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
@@ -82,8 +117,10 @@ export type ExploreState = 'browse' | 'view';
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
-  /** where the viewing layout holds the channel manager (#18), below the channel boxes; the page moves it in */
+  /** where the viewing layout holds the channel manager (#18); the page moves it in */
   chanSlot: HTMLElement;
+  /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
+  ticks: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -91,10 +128,18 @@ export interface ExploreApi {
   readonly opened: Sample | null;
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
+  /** the first image of the list opens and the list stays; false when none did */
+  openFirst(): Promise<boolean>;
+  /** open the next (1) or the previous (-1) sample of the list */
+  go(by: number): void;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
+  /** the width of the panel (#272): with thumbnails only, the list stays beside the opened sample */
+  setWidth(w: ListWidth): void;
   /** whether Explore is the page's mode now: its list loads, and its thumbnails are made, only while it is shown */
   setActive(on: boolean): void;
+  /** an image, or a whole dataset, came from elsewhere (a link, Open data, a folder: null): the list is that of its dataset */
+  follow(dataset: string | null): void;
 }
 
 const CACHE = 'hw-explore-v1:';
@@ -164,43 +209,87 @@ async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]
 type AssetRow = { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number };
 let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
-// Thumbnails: at most THUMB_CONCURRENCY at a time, each started when the page is idle and only while the list is on screen
-// (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+// Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
+// list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+// They also wait while the image on screen loads (#329): the archive gives a browser six connections, and the image needs them.
 const THUMB_CONCURRENCY = 2;
+/** how long they wait at most: an image that never comes to an end must not leave the list without pictures */
+const THUMB_WAIT_MS = 60000;
+/** set by buildExplore: whether the image on screen is still loading */
+let imageLoading: () => boolean = () => false;
+let waitsSince = 0;
+let look: ReturnType<typeof setTimeout> | undefined;
+function imageFirst(): boolean {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 let running = 0;
-const waiting: (() => void)[] = [];
+const queue: { key: string; run: () => Promise<void> }[] = [];
+const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
 let listShown = false;
-const shownAgain: (() => void)[] = [];
 function setListShown(on: boolean): void {
   listShown = on;
-  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r(); // each one checks again for a free slot
+  pump();
 }
 const idle = (): Promise<void> =>
   new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 2000 }) : setTimeout(r, 50)));
-async function limited<T>(f: () => Promise<T>): Promise<T> {
-  for (;;) {
-    while (!listShown) await new Promise<void>((r) => shownAgain.push(r));
-    if (running >= THUMB_CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
-    else {
-      await idle();
-      if (listShown && running < THUMB_CONCURRENCY) break;
-    }
+function inSight(key: string): boolean {
+  const li = cardOf.get(key);
+  const r = li?.getBoundingClientRect();
+  const l = li?.parentElement?.getBoundingClientRect();
+  if (!r || !l || !r.width) return false;
+  return (
+    r.bottom > Math.max(0, l.top) &&
+    r.top < Math.min(window.innerHeight, l.bottom) &&
+    r.right > Math.max(0, l.left) &&
+    r.left < Math.min(window.innerWidth, l.right)
+  );
+}
+function pump(): void {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
   }
-  running++;
-  try {
-    return await f();
-  } finally {
-    running--;
-    waiting.shift()?.();
+  // a slot takes its job once the page is idle: what is in sight may have changed by then
+  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+    running++;
+    void idle()
+      .then(() => {
+        if (!listShown || !queue.length || imageFirst()) return undefined;
+        return queue
+          .splice(
+            Math.max(
+              0,
+              queue.findIndex((q) => inSight(q.key)),
+            ),
+            1,
+          )[0]!
+          .run();
+      })
+      .finally(() => {
+        running--;
+        pump();
+      });
   }
 }
-function thumbnail(slab: CatalogSlab): Promise<Thumb | null> {
+const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    queue.push({ key, run: () => f().then(resolve, reject) });
+    pump();
+  });
+function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
+  cardOf.set(key, card);
   const hit = kept.get<Thumb>('thumb:' + key);
   if (hit && typeof hit.url === 'string' && hit.url.startsWith('data:image/')) return Promise.resolve(hit);
   let p = thumbs.get(key);
   if (!p) {
-    p = limited(async () => {
+    p = limited(key, async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? [])
         .filter(
@@ -211,7 +300,7 @@ function thumbnail(slab: CatalogSlab): Promise<Thumb | null> {
         .map((a) => a.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true); // the finest and the coarsest level are enough
       const L = src.levels[src.top]!;
       const [nz, ny, nx] = L.shape as [number, number, number];
       if (ny * nx > 4e6) return null; // the coarsest level is still large: no thumbnail rather than a big download
@@ -257,30 +346,111 @@ const select = (id: string, label: string, onchange: () => void) => {
   return { s, wrap: h('label', { className: 'hw-ex-filter' }, h('span', {}, label), s) };
 };
 
+const GROUP_TEXT: Record<(typeof EXPLORE_GROUPS)[number], string> = {
+  dataset: 'dataset',
+  subject: 'subject',
+  contrast: 'stain',
+  region: 'region',
+  month: 'month of imaging',
+};
+const ORDER_TEXT: Record<(typeof EXPLORE_ORDERS)[number], string> = {
+  position: 'along the brain',
+  section: 'sample number',
+  date: 'date of imaging',
+};
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const gapText = (g: Gap): string =>
+  g.by === 'position'
+    ? `Gap: about ${g.missing} section${g.missing === 1 ? '' : 's'} missing`
+    : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
+
 export function buildExplore(d: ExploreDeps): ExploreApi {
+  imageLoading = d.loading;
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
   let state: ExploreState = 'browse';
-  const filters: Filters = {};
+  const { dataset, subject, contrast, region, text } = d.arrangement.filter;
+  const filters: Filters = Object.fromEntries(
+    Object.entries({ dataset, sub: subject, stain: contrast, region, text }).filter(([, v]) => v !== undefined),
+  );
+  let arrangement: ExploreList = d.arrangement;
+  /** the built-in dataset, and those of demo/collections/index.json with their entries */
+  let datasets: Dataset[] = [BUILT_IN];
+  let own: Sample[] = [];
+  let others: CatalogSlab[] = [];
+  let othersThere = false;
+  let slabs: CatalogSlab[] = [];
+  let pictures: CatalogSlab[] = [];
+  /** one list: the slabs with the photos of the same samples, then the other datasets */
+  function joinLists() {
+    const here_ = new Set(own.map((x) => x.key));
+    // a photo alone, before its slabs are listed, is no sample
+    samples = [...samplesOf([...slabs, ...pictures]).filter((x) => here_.has(x.key)), ...samplesOf(others)];
+  }
+  const nameOfSet = (id: string) => datasets.find((x) => x.id === id)?.name ?? id;
+  function keepList() {
+    const f = { dataset: filters.dataset, subject: filters.sub, contrast: filters.stain, region: filters.region, text: filters.text };
+    arrangement = { ...arrangement, filter: Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) };
+    d.onArrange(arrangement);
+  }
+  let positions: Positions = {};
+  const collectionsUrl = new URL('collections/', d.catalogUrl).href;
 
   // ------------------------------------------------------------ the list
   const intro = h('p', { className: 'note', id: 'hw-ex-intro' }, 'Loading the catalog of DANDI 000108…');
+  const title = h('h3', { id: 'hw-ex-heading' });
+  // in one line, and in full after a click: people cite from here
+  const about = h('button', {
+    type: 'button',
+    id: 'hw-ex-dataset',
+    'aria-expanded': 'false',
+    title: 'Show all of it',
+    onclick: () => about.setAttribute('aria-expanded', String(about.getAttribute('aria-expanded') !== 'true')),
+  });
+  const fSet = select('hw-ex-set', 'Dataset', () => setFilter('dataset', fSet.s.value));
   const fSub = select('hw-ex-sub', 'Subject', () => setFilter('sub', fSub.s.value));
   const fStain = select('hw-ex-stain', 'Stain', () => setFilter('stain', fStain.s.value));
   const fRegion = select('hw-ex-region', 'Region', () => setFilter('region', fRegion.s.value));
   const fText = h('input', {
     type: 'search',
     id: 'hw-ex-text',
-    placeholder: 'sample id',
+    placeholder: 'Find a sample',
+    'aria-label': 'Find a sample by its number or subject',
     autocomplete: 'off',
     spellcheck: false,
     maxLength: 64,
     oninput: () => setFilter('text', fText.value),
   });
+  fText.value = filters.text ?? '';
+  const option = ([value, text]: readonly [string, string]) => h('option', { value }, text);
+  const orderNote = h('p', { className: 'note', id: 'hw-ex-order-note' });
+  const group1 = select('hw-ex-group', 'Group by', () => rearrange());
+  const group2 = select('hw-ex-group2', 'Then by', () => rearrange());
+  const order = select('hw-ex-order', 'Order', () => rearrange());
+  order.s.append(...EXPLORE_ORDERS.map((k) => option([k, ORDER_TEXT[k]])));
+  function rearrange() {
+    arrangement = { ...arrangement, group: [group1.s.value, group1.s.value && group2.s.value].filter(Boolean), order: order.s.value };
+    fillArrange();
+    d.onArrange(arrangement);
+    renderList();
+  }
+  function fillArrange() {
+    const [a = '', b = ''] = arrangement.group;
+    const keys = (not: string) => EXPLORE_GROUPS.filter((k) => k !== not).map((k) => option([k, GROUP_TEXT[k]]));
+    group1.s.replaceChildren(option(['', 'nothing']), ...keys(''));
+    group2.s.replaceChildren(option(['', 'nothing']), ...keys(a));
+    group1.s.value = a;
+    group2.s.value = b;
+    group2.s.disabled = !a;
+    order.s.value = arrangement.order;
+  }
+  fillArrange();
+  const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k as keyof typeof GROUP_TEXT] ?? k).join(', then ');
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
   const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters() }, 'Clear filters');
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
+  const none = h('p', { className: 'note', id: 'hw-ex-none', hidden: true }, 'No sample matches the filters. › shows them.'); // with thumbnails only
   const allControls = h(
     'button',
     {
@@ -291,20 +461,33 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     },
     'Show all controls',
   );
+  // the choices behind one button; what is chosen stays in words beside the count
+  const chosenText = h('span', { id: 'hw-ex-active' });
+  const filterButton = h(
+    'button',
+    { type: 'button', id: 'hw-ex-filter', 'aria-expanded': 'false', 'aria-controls': 'hw-ex-filters', onclick: () => openFilters() },
+    'Filter',
+  );
+  const filterPanel = h(
+    'div',
+    { id: 'hw-ex-filters', hidden: true },
+    h('div', { className: 'hw-ex-filters' }, fSet.wrap, fSub.wrap, fStain.wrap, fRegion.wrap, group1.wrap, group2.wrap, order.wrap),
+    orderNote,
+  );
+  function openFilters() {
+    filterPanel.hidden = !filterPanel.hidden;
+    filterButton.setAttribute('aria-expanded', String(!filterPanel.hidden));
+  }
   const browse = h(
     'div',
     { className: 'hw-panel', id: 'hw-explore', dataset: { for: 'explore', area: 'left', explore: 'browse' } },
-    h('h3', {}, 'DANDI 000108: light-sheet human brain'),
+    title,
+    about,
     intro,
-    h(
-      'div',
-      { className: 'hw-ex-filters' },
-      fSub.wrap,
-      fStain.wrap,
-      fRegion.wrap,
-      h('label', { className: 'hw-ex-filter' }, h('span', {}, 'Search'), fText),
-    ),
-    h('div', { className: 'hw-ex-bar' }, count, clear, allControls),
+    h('div', { className: 'hw-ex-top' }, fText, filterButton),
+    filterPanel,
+    h('div', { className: 'hw-ex-bar' }, count, chosenText, clear, allControls),
+    none,
     list,
   );
 
@@ -312,25 +495,33 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
-  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
+  const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
+  const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
+  const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
     'div',
     { className: 'hw-panel', id: 'hw-explore-view', dataset: { for: 'explore', area: 'left', explore: 'view' } },
     back,
-    vTitle,
-    h('h4', {}, 'Channels'),
     h(
-      'p',
-      { className: 'note' },
-      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
+      'div',
+      { className: 'hw-row' },
+      h(
+        'button',
+        { type: 'button', id: 'hw-ex-prev', title: 'The previous sample of the list (key K)', onclick: () => go(-1) },
+        '‹ Previous',
+      ),
+      h('button', { type: 'button', id: 'hw-ex-next', title: 'The next sample of the list (key J)', onclick: () => go(1) }, 'Next ›'),
     ),
-    chans,
+    vTitle,
+    vImages,
+    vNote,
     chanSlot,
     h('h4', {}, 'Sample'),
     vMeta,
-    h('h4', {}, 'From the sidecar'),
+    sideHead,
     vSide,
     h(
       'div',
@@ -342,6 +533,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   );
 
   let active = false;
+  let width: ListWidth = 'list';
   function show(s: ExploreState) {
     state = s;
     document.body.dataset.hwExplore = s;
@@ -349,26 +541,48 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (s === 'view') renderChannels();
     update();
   }
+  function setWidth(w: ListWidth) {
+    width = w;
+    update();
+    mark(true);
+  }
   function setActive(on: boolean) {
     active = on;
     update();
   }
   /** the list is on screen: load the catalog (once) and let the thumbnails run; otherwise they wait */
   function update() {
-    const on = active && state === 'browse';
+    const on = active && (width === 'thumbs' || (width === 'list' && state === 'browse'));
     setListShown(on);
     if (on) load();
+  }
+  /** the slabs of the built-in dataset are listed only when the list is to show them */
+  const builtInWanted = () => !filters.dataset || filters.dataset === BUILT_IN.id;
+  function follow(dataset: string | null) {
+    for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
+    if (dataset) filters.dataset = dataset;
+    fText.value = '';
+    fillFilters();
+    keepList();
+    if (loading) renderList();
+    update();
   }
 
   function setFilter(k: keyof Filters, v: string) {
     if (v) filters[k] = v;
     else delete filters[k];
+    if (k === 'dataset') fillFilters(); // the subjects, stains and regions of that dataset
+    keepList();
     renderList();
+    update();
   }
   function clearFilters() {
     for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
-    fSub.s.value = fStain.s.value = fRegion.s.value = fText.value = '';
+    fText.value = '';
+    fillFilters();
+    keepList();
     renderList();
+    update();
   }
 
   const io =
@@ -387,36 +601,78 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         )
       : null;
 
-  function card(s: Sample): HTMLLIElement {
-    const primary = openStain(s, filters.stain);
-    const img = h('div', { className: 'hw-ex-thumb', title: `${primary.stain}: the coarsest level, middle plane` });
-    const stains = h(
-      'div',
-      { className: 'hw-ex-stains' },
-      ...s.stains.map((x) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'hw-ex-stain',
-            title: `Open with ${x.stain}${STAIN_NOTES[x.stain] ? ' (' + STAIN_NOTES[x.stain] + ')' : ''} as the main channel`,
-            dataset: { stain: x.stain },
-            'aria-pressed': String(x === primary),
-            onclick: () => void openNow(s, x),
+  const nameOf = (s: Sample) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
+  /** a link for what this page cannot open yet */
+  const notesOf = (s: Sample) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(' ');
+  const elsewhere = (e: Entry | undefined, content: string) =>
+    e && 'neuroglancer' in e.open
+      ? h('a', { href: e.open.neuroglancer, target: '_blank', rel: 'noopener noreferrer', title: e.open.why }, content)
+      : null;
+  /** the stain, and what tells the image from another one of the sample in the same stain: a part or a run */
+  const named = (s: Sample, x: CatalogSlab): string => {
+    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split('/').pop() ?? '');
+    return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split('/').pop()!, twins)}`.trim() : x.stain;
+  };
+  /** a button for each image of the sample */
+  const chips = (s: Sample, primary: CatalogSlab): HTMLElement[] =>
+    s.stains
+      .filter((x) => x.stain)
+      .map(
+        (x) =>
+          elsewhere(x.entry, `${x.stain} ↗`) ??
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'hw-ex-stain',
+              title:
+                x.stain === PHOTO
+                  ? 'Open the photo of the section'
+                  : `Open with ${x.stain}${STAIN_NOTES[x.stain] ? ' (' + STAIN_NOTES[x.stain] + ')' : ''} as the main channel`,
+              dataset: { stain: x.stain },
+              'aria-pressed': String(x === primary),
+              onclick: () => void openNow(s, x),
+            },
+            named(s, x),
+          ),
+      );
+  function card({ s, primary, gap }: Shown): HTMLLIElement {
+    const entry = primary.entry;
+    const out = elsewhere(entry, 'loading…');
+    if (out) {
+      out.className = 'hw-ex-thumb';
+      out.setAttribute('aria-label', `${nameOf(s)} ${primary.stain}: opens in Neuroglancer`);
+    }
+    const img: HTMLElement =
+      out ??
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'hw-ex-thumb',
+          title: entry
+            ? `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ''}`
+            : `Open ${s.sub} sample ${s.sample} (${primary.stain}). The picture is the coarsest level, middle plane.`,
+          'aria-label': entry ? `Open ${nameOf(s)} ${primary.stain}`.trim() : `Open ${s.sub} sample ${s.sample}, ${primary.stain}`,
+          onclick: (e: MouseEvent) => {
+            if (e.detail) (e.currentTarget as HTMLElement).blur(); // after a mouse click the keys belong to the viewer
+            void openNow(s, primary);
           },
-          x.stain,
-        ),
-      ),
-    );
+        },
+        'loading…',
+      );
+    const stains = h('div', { className: 'hw-ex-stains' }, ...chips(s, primary));
     const meta = h(
       'p',
       { className: 'hw-ex-meta' },
       [
-        `${s.stains.length} stain${s.stains.length > 1 ? 's' : ''}`,
-        `${s.strips} strips`,
+        datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
+        stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? 's' : ''}`,
+        stainsOf(s).length < s.stains.length && 'photo',
+        !entry && `${s.strips} strips`,
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
-        `region: ${s.region ?? NO_REGION}`,
+        (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
         s.date && `acquired ${s.date}`,
       ]
         .filter(Boolean)
@@ -424,45 +680,96 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     );
     const side = h('p', { className: 'hw-ex-side note' });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const warn = broken
-      ? h(
-          'p',
-          { className: 'note hw-ex-warn' },
-          `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`,
-        )
-      : null;
-    const li = h(
-      'li',
-      { className: 'hw-ex-card', dataset: { sub: s.sub, sample: s.sample } },
-      img,
-      h(
-        'div',
-        { className: 'hw-ex-body' },
-        h('b', { className: 'hw-ex-name' }, `${s.sub} · sample ${s.sample}`),
-        stains,
-        meta,
-        side,
-        warn,
-        h(
-          'button',
-          { type: 'button', className: 'hw-ex-open primary', onclick: () => void openNow(s, primary) },
-          `Open (${primary.stain})`,
-        ),
-      ),
-    ) as HTMLLIElement & { hwLoad?: () => void };
-    li.hwLoad = () => {
+    const lost = `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const more = h(
+      'div',
+      { className: 'hw-ex-more', hidden: true },
+      meta,
+      side,
+      broken ? h('p', { className: 'note hw-ex-warn' }, lost) : null,
+      notesOf(s) ? h('p', { className: 'note hw-ex-warn' }, notesOf(s)) : null,
+      canOpen(primary)
+        ? null
+        : h(
+            'p',
+            { className: 'hw-ex-out' },
+            elsewhere(entry, 'Opens in Neuroglancer ↗'),
+            entry && 'neuroglancer' in entry.open && entry.open.why ? ` ${entry.open.why}` : '',
+          ),
+    );
+    /** a few fields of the sidecar, read when one asks for the details */
+    const sayFile = () =>
       void sidecar(primary.sidecar).then((j) => {
         const rows = sidecarRows(j).filter(([k]) => ['Fixation', 'Embedding', 'Microscope', 'Pathology'].includes(k));
         side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(' · ');
         li.dataset.sidecar = j ? 'yes' : 'no';
       });
-      void thumbnail(primary).then((t) => {
+    const details = h(
+      'button',
+      {
+        type: 'button',
+        className: 'hw-ex-details',
+        title: 'Details',
+        'aria-label': `Details of ${nameOf(s)}`,
+        'aria-expanded': 'false',
+        onclick: () => {
+          more.hidden = !more.hidden;
+          details.setAttribute('aria-expanded', String(!more.hidden));
+          if (!more.hidden && !entry) sayFile();
+        },
+      },
+      '▾',
+    );
+    const li = h(
+      'li',
+      { className: 'hw-ex-card', dataset: { key: s.key, set: s.dataset, sub: s.sub, sample: s.sample, stain: primary.stain } },
+      gap && h('div', { className: 'hw-ex-gap note' }, gapText(gap)),
+      img,
+      h('div', { className: 'hw-ex-cap', 'aria-hidden': 'true' }, entry?.name || `${s.sub} · ${s.sample}`),
+      h(
+        'div',
+        { className: 'hw-ex-body' },
+        h(
+          'div',
+          { className: 'hw-ex-line' },
+          canOpen(primary)
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hw-ex-name hw-ex-open',
+                  title: primary.stain ? `Open with ${primary.stain}` : 'Open',
+                  onclick: () => void openNow(s, primary),
+                },
+                nameOf(s),
+              )
+            : h('b', { className: 'hw-ex-name' }, nameOf(s)),
+          broken ? h('span', { className: 'hw-ex-mark', title: lost }, 'incomplete') : null,
+          notesOf(s) ? h('span', { className: 'hw-ex-mark', title: notesOf(s) }, 'note') : null,
+        ),
+        stains,
+      ),
+      details,
+      more,
+    ) as HTMLLIElement & { hwLoad?: () => void };
+    li.hwLoad = () => {
+      if (entry) {
+        const nothing = () => {
+          img.textContent = 'no preview';
+          li.dataset.thumb = 'none';
+        };
+        if (!entry.thumb) return nothing();
+        li.dataset.thumb = 'yes';
+        img.replaceChildren(h('img', { src: new URL(entry.thumb, collectionsUrl).href, alt: '', onerror: nothing }));
+        return;
+      }
+      void thumbnail(primary, li).then((t) => {
         if (!t) {
           img.textContent = 'no preview';
           li.dataset.thumb = 'none';
           return;
         }
-        img.replaceChildren(h('img', { src: t.url, alt: `${s.sub} sample ${s.sample}, ${primary.stain}` }));
+        img.replaceChildren(h('img', { src: t.url, alt: '' }));
         li.dataset.thumb = 'yes';
         meta.append(` · grid ${t.shape.map((n) => n.toLocaleString('en-US')).join(' x ')} voxels`);
       });
@@ -472,12 +779,310 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     return li;
   }
 
+  /** which places along the brain are measured, from the data at hand */
+  function sayOrder() {
+    const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
+    const placed = (s: Sample): Facts['from'] =>
+      s.stains[0]?.entry
+        ? s.stains.find((x) => x.entry?.facts.position !== undefined)?.entry?.facts.from
+        : positions[s.sub]?.[s.sample]?.[1];
+    const subs = new Map<string, Sample[]>();
+    for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...(subs.get(`${s.dataset}/${s.sub}`) ?? []), s]);
+    const all = [...subs.values()];
+    const measured = all.filter((l) => l.some((s) => placed(s) === 'measured'));
+    const stated = all.filter((l) => !measured.includes(l) && l.some((s) => placed(s) === 'stated'));
+    const counted = (n: number) => `${NUMBERS[n] ?? n} sample${n === 1 ? '' : 's'}`;
+    const names = (l: Sample[][]) => (l.length > 4 ? `${l.length} subjects` : l.map((x) => x[0]!.sub).join(', '));
+    const but = [...measured, ...stated]
+      .map((l) => [l[0]!.sub, l.filter((s) => !placed(s)).length] as const)
+      .filter(([, n]) => n)
+      .map(([x, n]) => `${counted(n)} of ${x}`)
+      .join(' and ');
+    const rest = [measured.length + stated.length < all.length ? 'other subjects' : '', but].filter(Boolean);
+    const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? (s.stains[0].entry.facts.section ?? '') : s.sample));
+    const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : (rest[0] ?? '');
+    // placed only by the samples beside them
+    const beside = measured
+      .map((l) => [l[0]!.sub, l.filter((s) => placed(s) === 'assumed').length] as const)
+      .filter(([, n]) => n)
+      .map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? 'is' : 'are'} placed by the samples beside ${n === 1 ? 'it' : 'them'}.`)
+      .join(' ');
+    const known = [
+      measured.length ? `Measured for ${names(measured)}.` : '',
+      beside && `${beside[0]!.toUpperCase()}${beside.slice(1)}`,
+      stated.length ? `As the data state it for ${names(stated)}.` : '',
+      tail && `${tail[0]!.toUpperCase()}${tail.slice(1)} stand by their number.`,
+    ];
+    orderNote.hidden = arrangement.order !== 'position' || !of.length;
+    orderNote.textContent =
+      measured.length || stated.length
+        ? known.filter(Boolean).join(' ')
+        : `The place along the brain is not known: samples stand by their ${numbered ? 'number' : 'name'}.`;
+  }
+  /** the dataset that the list is filtered to: its name, license and citation */
+  function sayDataset() {
+    const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : '')));
+    const unlisted = othersThere && !one ? filters.dataset : undefined;
+    title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : 'Samples of all datasets';
+    const cite = one?.citations.length ? `Cite: ${one.citations.join(' And: ')}` : '';
+    about.textContent = one
+      ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(' ')
+      : unlisted
+        ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.'
+        : '';
+    about.hidden = !about.textContent;
+    intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
+  }
   function renderList() {
+    sayDataset();
+    sayOrder();
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
+    const { dataset: set, sub, stain: st, region: reg } = filters;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`]
+      .filter(Boolean)
+      .join(' · ');
+    chosenText.title = chosenText.textContent;
     clear.disabled = !Object.keys(filters).length;
+    none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
-    list.replaceChildren(...shown.map(card));
+    cards = [];
+    list.replaceChildren(...rows());
+    marked = '';
+    mark();
+  }
+  interface Place {
+    key: string;
+    stain: string;
+  }
+  /** the sample on screen; null while one opens, an empty key for an image that the list does not have */
+  function here(): Place | null {
+    const at = d.onScreen();
+    if (!at) return null;
+    const { files } = at;
+    if (!files) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : '', stain: at.stain };
+    for (const x of samples) {
+      const slab = x.stains.find((q) => isOpen(q.entry, files));
+      if (slab) return { key: x.key, stain: slab.stain };
+    }
+    return { key: '', stain: '' };
+  }
+  // the sample on screen is marked in the list; `reveal`: also scrolled to (when it changed, or the panel did)
+  let marked = '';
+  function mark(reveal = false) {
+    const at = here();
+    const key = at ? `${at.key}/${at.stain}` : '';
+    const byStain = arrangement.group.includes('contrast');
+    if (key === marked && !reveal) return;
+    const changed = key !== marked;
+    marked = key;
+    for (const li of list.children as HTMLCollectionOf<HTMLElement>) {
+      const on = !!at && li.dataset.key === at.key && (!byStain || li.dataset.stain === at.stain);
+      if (on) li.setAttribute('aria-current', 'true');
+      else li.removeAttribute('aria-current');
+      if (on && width === 'thumbs' && (reveal || changed)) li.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  // ------------------------------------------------------------ groups, order, gaps (arrange.ts)
+  interface Shown {
+    s: Sample;
+    /** the stain its picture shows, and it opens with */
+    primary: CatalogSlab;
+    gap?: Gap | undefined;
+  }
+  /** the cards of the list from top to bottom */
+  let cards: Shown[] = [];
+  const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
+  function rows(): Node[] {
+    const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
+    // a gap is one in the tissue, not in what the filters leave: it shows where the section before it stands before it
+    const along = (l: readonly Row[]) => {
+      const sections = sectionsOf(l, COMPARE);
+      return {
+        gaps: arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>(),
+        before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key])),
+      };
+    };
+    const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
+    // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
+    const byStain = arrangement.group.includes('contrast');
+    const all = byStain
+      ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
+      : filters.stain === PHOTO
+        ? photos
+        : ofSlabs;
+    const keep = new Set(shown);
+    const items = all.filter((x) => keep.has(x.s) && (!byStain || !filters.stain || x.slab.stain === filters.stain));
+    const leaf = (g: Group<Row>, stain?: string): Node[] => {
+      const seen = new Set<Sample>();
+      const { gaps, before } = (stain ?? filters.stain) === PHOTO ? photosAlong : slabsAlong;
+      let last = '';
+      return g.items.flatMap((x) => {
+        if (seen.has(x.s)) return [];
+        seen.add(x.s);
+        const key = sectionKey(x);
+        const c: Shown = {
+          s: x.s,
+          primary: stain ? x.slab : openStain(x.s, filters.stain),
+          gap: last && before.get(key) === last ? gaps.get(key) : undefined,
+        };
+        last = key;
+        cards.push(c);
+        return [card(c)];
+      });
+    };
+    const walk = (g: Group<Row>, depth: number, stain?: string): Node[] => {
+      const st = g.key === 'contrast' ? g.value : stain;
+      const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
+      if (!g.key) return inner;
+      const n = new Set(g.items.map((x) => x.s)).size;
+      const twice = g.key === 'subject' && new Set(samples.filter((x) => x.sub === g.value).map((x) => x.dataset)).size > 1;
+      const name = twice
+        ? `${g.value} (${nameOfSet(g.items[0]!.s.dataset)})`
+        : g.key === 'dataset' && g.value !== undefined
+          ? nameOfSet(g.value)
+          : g.value === undefined
+            ? NO_REGION
+            : g.key === 'contrast' && STAIN_NOTES[g.value]
+              ? `${g.value} (${STAIN_NOTES[g.value]})`
+              : g.value;
+      return [
+        h(
+          'li',
+          { className: 'hw-ex-group', dataset: { depth: String(depth) } },
+          h('b', {}, name),
+          h('span', { className: 'note' }, ` ${n} sample${n === 1 ? '' : 's'}`),
+        ),
+        ...inner,
+      ];
+    };
+    return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
+  }
+  // ------------------------------------------------------------ next and previous
+  // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
+  // move on at once and open only where they end. The stain stays the one the person chose, also past samples without it.
+  const LIST_LIMIT_MS = 10000; // for each file of the other datasets: a server that does not answer holds up nothing
+  const PRESSES = 250; // ms from the last press until the sample opens
+  let asked: Place | null = null;
+  let chosen = '';
+  let failedAt = ''; // what stayed on screen when a step could not open its image: the next step goes on from there
+  let serial = 0;
+  let stepping = 0; // the step that has not opened yet, or 0
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let early = 0; // presses before the list is there
+  const said = h('div', { id: 'hw-ex-said', role: 'status', hidden: true });
+  document.body.append(said);
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
+  /** `stays`: until the next message */
+  function tell(text: string, stays = false) {
+    clearTimeout(saidTimer);
+    said.textContent = text;
+    said.hidden = !text;
+    if (text && !stays) saidTimer = setTimeout(() => (said.hidden = true), 6000);
+  }
+  function go(by: number) {
+    if ((builtInWanted() && !own.length) || !othersThere) {
+      // a page opened from a link has no list yet
+      if (!early) {
+        tell('Loading the list of samples…');
+        void (builtInWanted() ? listed : others_).then(() => {
+          const n = early;
+          early = 0;
+          tell('');
+          if (n) go(n);
+        });
+      }
+      early += by;
+      load();
+      return;
+    }
+    const now = here();
+    if (now && !stepping && !(failedAt && failedAt === now.key)) {
+      if (asked && (now.key !== asked.key || now.stain !== asked.stain)) chosen = ''; // opened in another way
+      asked = now;
+    }
+    const from = asked;
+    if (!from?.key) return tell('The image on screen is not one of the samples of the list.');
+    chosen ||= from.stain;
+    const byStain = arrangement.group.includes('contrast');
+    const is = (c: Shown) => c.s.key === from.key && (!byStain || c.primary.stain === from.stain);
+    // what only Neuroglancer opens is passed over
+    const to = stepIn(
+      cards.filter((c) => canOpen(c.primary) || is(c)),
+      is,
+      by,
+    );
+    const was = samples.find((x) => x.key === from.key);
+    if (!to)
+      return tell(
+        `${was ? nameOf(was) : 'The sample on screen'} is not in the list${Object.keys(filters).length ? ': the filters leave it out' : ''}.`,
+      );
+    if (is(to)) return tell(`This is the ${by > 0 ? 'last' : 'first'} sample of the list.`);
+    const primary = byStain ? to.primary : openStain(to.s, chosen);
+    const newSet = was && to.s.dataset !== was.dataset ? `Now dataset ${nameOfSet(to.s.dataset)}. ` : '';
+    const newSub = !newSet && was && to.s.sub !== was.sub ? `Now subject ${to.s.sub}. ` : '';
+    const other = newSet || newSub;
+    const lacks =
+      !byStain && chosen && primary.stain !== chosen
+        ? `Sample ${to.s.sample} has no ${chosen}: ${primary.stain || 'its image'} is shown.`
+        : '';
+    tell((other + lacks).trim());
+    asked = { key: to.s.key, stain: primary.stain };
+    const mine = (stepping = ++serial);
+    clearTimeout(timer);
+    timer = setTimeout(
+      () =>
+        void openNow(to.s, primary, false).finally(() => {
+          if (stepping === mine) stepping = 0;
+        }),
+      PRESSES,
+    );
+  }
+
+  /** the values to choose from: those of the chosen dataset. A value that the list does not have stays, says so, and can be taken off. */
+  function fillFilters() {
+    const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
+    const put = (sel: HTMLSelectElement, k: keyof Filters, all: string, values: string[], note: (v: string) => string = () => '') => {
+      const v = filters[k];
+      const gone = v && !values.includes(v) ? [v] : [];
+      fill(sel, all, [...gone, ...values], (x) => (gone.includes(x) ? (othersThere ? ' (not in this list)' : ' (loading…)') : note(x)));
+      sel.value = v ?? '';
+    };
+    const sets = datasets.map((x) => x.id);
+    put(fSet.s, 'dataset', 'all datasets', sets, (v) => `: ${nameOfSet(v)}`);
+    fSet.wrap.hidden = sets.length < 2 && !filters.dataset;
+    put(fSub.s, 'sub', 'all subjects', o.subs);
+    put(fStain.s, 'stain', 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
+    put(fRegion.s, 'region', 'all regions', o.regions);
+  }
+  const get = async (file: string): Promise<unknown> => {
+    const res = await fetch(new URL(file, collectionsUrl).href, { signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
+  /** the datasets of demo/collections/index.json; one that cannot be read is left out, and the page says so */
+  async function loadCollections(): Promise<void> {
+    const index = parseIndex(await get('index.json').catch(() => null));
+    const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);
+    const got = await Promise.all(
+      more.map((x) =>
+        get(x.entries)
+          .then((j) => parseEntries(j, x.id))
+          .catch((e: unknown) => {
+            tell(`The list of ${x.name} could not be read (${e instanceof Error ? e.message : String(e)}).`);
+            return null;
+          }),
+      ),
+    );
+    const line = index.find((x) => x.id === BUILT_IN.id);
+    datasets = [line?.citations.length ? { ...BUILT_IN, license: line.license || BUILT_IN.license, citations: line.citations } : BUILT_IN];
+    datasets.push(...more.filter((_, i) => got[i]));
+    others = slabsOfEntries(got.flatMap((g) => g?.entries ?? []));
+    othersThere = true;
+    joinLists();
+    fillFilters();
+    renderList();
   }
 
   function fill(sel: HTMLSelectElement, all: string, values: string[], note: (v: string) => string = () => '') {
@@ -486,21 +1091,44 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ open
   let openings = 0;
-  async function openNow(s: Sample, primary: CatalogSlab) {
+  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes */
+  async function openNow(s: Sample, primary: CatalogSlab, choice = true, leavesList = true) {
+    if (choice) {
+      clearTimeout(timer);
+      stepping = 0;
+      tell('');
+    }
     if (!d.shell.openSample) return d.log('this page cannot open a sample by name (an older shell)', 'error');
-    const chans = channelsWith(s, primary).map((x) => x.stain);
+    const e = primary.entry;
+    if (e && (!('assets' in e.open) || !d.shell.openEntry)) return d.log('this page cannot open this image yet', 'error');
+    const chans = e ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
+    // an image of the same subject in the same dataset: the place stays, when both have the same voxels
+    const at = here();
+    const now = samples.find((x) => x.key === at?.key);
+    const same = !!e && now?.sub === s.sub && now.stains[0]?.entry?.dataset === e.dataset;
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
+      failedAt = '';
+      if (e && leavesList) tell('');
       opened = s;
+      asked = { key: s.key, stain: primary.stain };
+      if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
       renderOpened(primary, []);
-      show('view');
+      if (leavesList) show('view');
     };
     try {
+      if (e && 'assets' in e.open) {
+        if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
+        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
+        if (n && n === openings) renderOpened(primary, []);
+        else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
+        return;
+      }
       const cur = await d.shell.openSample({
         sub: s.sub,
-        sample: s.sample,
+        sample: primary.sample,
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans,
@@ -508,30 +1136,58 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         opening,
       });
       if (n === openings) renderOpened(primary, cur?.channels ?? []);
-    } catch (e) {
-      d.log(`Could not open ${s.sub} sample ${s.sample}: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    } catch (err) {
+      const why = `Could not open ${nameOf(s)}: ${err instanceof Error ? err.message : String(err)}`;
+      d.log(why, 'error');
+      if (e) {
+        failedAt = here()?.key ?? '';
+        tell(why);
+      }
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+  }
+  /** the page starts on the list of one of the other datasets: its first image opens beside it. False when none was opened */
+  async function openFirst(): Promise<boolean> {
+    load();
+    await others_;
+    if (openings) return true; // the person was faster
+    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+    if (!first) return false;
+    await openNow(first.s, first.primary, false, false);
+    return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels: Channel[] = [];
   function renderOpened(primary: CatalogSlab, ch: Channel[]) {
     const s = opened;
     if (!s) return;
     channels = ch;
-    vTitle.textContent = `${s.sub} · sample ${s.sample}`;
+    vTitle.textContent = nameOf(s);
+    vImages.replaceChildren(...(s.stains.length > 1 ? chips(s, primary) : []));
+    vNote.textContent = notesOf(s);
+    vNote.hidden = !vNote.textContent;
     const rows: [string, string][] = [
+      ['Dataset', datasets.length > 1 ? nameOfSet(s.dataset) : ''],
       ['Subject', s.sub],
       ['Sample', s.sample],
-      ['Main stain', primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : '')],
-      ['All stains', s.stains.map((x) => x.stain).join(', ')],
-      ['Acquired', primary.sessions.map(sessionDate).filter(Boolean).join(', ')],
-      ['Strips', String(primary.strips)],
+      ['Main stain', primary.stain === PHOTO ? '' : primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : '')],
+      [
+        'All stains',
+        stainsOf(s)
+          .map((x) => x.stain)
+          .join(', '),
+      ],
+      ['Acquired', primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(', ')],
+      ['Strips', primary.entry ? '' : String(primary.strips)],
       ['Voxel', formatVoxel(primary.voxel)],
       ['Size (this stain)', formatBytes(primary.bytes)],
-      ['Region', primary.region ?? NO_REGION],
+      ['Region', primary.region ?? (primary.entry ? '' : NO_REGION)],
+      ['File', primary.entry?.path ?? ''],
     ];
     vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+    sideHead.hidden = vSide.hidden = !!primary.entry;
+    chans.hidden = !!primary.entry; // one image, one layer
+    if (primary.entry) return renderChannels();
     vSide.replaceChildren(h('dd', { className: 'note' }, 'Loading…'));
     void sidecar(primary.sidecar).then((j) => {
       if (opened !== s) return;
@@ -547,56 +1203,62 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = 'The view you opened';
-    chanSig = JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
+    const waits = d.viewSetOn();
+    chanSig = JSON.stringify([waits, list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
     chans.replaceChildren(
       ...list.map((c) => {
         const cb = h('input', {
           type: 'checkbox',
           checked: vis.get(c.layer) ?? false,
+          disabled: waits,
           dataset: { stain: c.stain },
           onchange: () => d.setLayersVisible([c.layer], cb.checked),
         });
-        return h('label', { className: 'check', title: c.layer }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ''));
+        const title = waits ? 'The row above the image says what the views show. Pick "Channels" there to use these.' : c.layer;
+        return h('label', { className: 'check', title }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ''));
       }),
     );
     if (!list.length) chans.append(h('p', { className: 'note' }, 'Opening…'));
   }
   function tick() {
+    mark();
     if (state !== 'view') return;
     // another slab was chosen elsewhere (the pickers, a project file): what is written here is not about it any more
-    const at = d.onScreen();
-    if (opened && at && (at.sub !== opened.sub || at.sample !== opened.sample)) {
+    const at = here();
+    if (opened && at && at.key !== opened.key) {
       opened = null;
       channels = [];
       vMeta.replaceChildren();
       vSide.replaceChildren();
+      vImages.replaceChildren();
+      vNote.hidden = true;
+      chans.hidden = false;
       renderChannels();
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify([d.viewSetOn(), list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]) !== chanSig) renderChannels();
   }
 
   // ------------------------------------------------------------ load
   let settle!: () => void;
+  let list_!: () => void;
+  let othersDone!: () => void;
+  // samples are there: the built-in ones (the snapshot, or the live listing), and those of the other datasets
+  const others_ = new Promise<void>((r) => (othersDone = r));
+  const listed = Promise.all([new Promise<void>((r) => (list_ = r)), others_]);
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
+  let builtIn = false;
   function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
-    samples = samplesOf(cat.slabs);
-    const o = filterOptions(samples);
-    // a filter picked on the snapshot stays when the live list has that value too
-    const sels = { sub: fSub.s, stain: fStain.s, region: fRegion.s } as const;
-    const keep = { sub: fSub.s.value, stain: fStain.s.value, region: fRegion.s.value };
-    fill(fSub.s, 'all subjects', o.subs);
-    fill(fStain.s, 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
-    fill(fRegion.s, 'all regions', o.regions);
-    for (const k of ['sub', 'stain', 'region'] as const) {
-      sels[k].value = keep[k];
-      if (!sels[k].value) delete filters[k];
-    }
+    slabs = cat.slabs;
+    own = samplesOf(slabs);
+    joinLists();
+    const o = filterOptions(own);
+    fillFilters();
     intro.textContent =
-      `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
+      `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
       `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
       (cat.live
         ? `Listed live from the DANDI API (${cat.built || 'today'})` +
@@ -604,17 +1266,36 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         : why === ''
           ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
           : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
+    // where the list is from stands with the filters; that DANDI did not answer stays in sight
+    if (why) about.after(intro);
+    else filterPanel.append(intro);
     renderList();
+    list_();
   }
   function load() {
-    if (loading) return;
-    loading = true;
+    if (!loading) {
+      loading = true;
+      void loadCollections().finally(() => {
+        othersDone();
+        if (!builtInWanted()) settle();
+      });
+    }
+    if (builtIn || !builtInWanted()) return;
+    builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson] = await Promise.all([
+        const [catJson, assetJson, placeJson, photos] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
           fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
+          fetch(new URL('positions.json', d.catalogUrl).href)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null), // the order is then that of the numbers
+          get(BUILT_IN.entries)
+            .then((j) => parseEntries(j, BUILT_IN.id).entries)
+            .catch(() => []), // the slabs stand without them
         ]);
+        pictures = slabsOfEntries(photos);
+        positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
         const snapshot = parseCatalog(catJson);
         const keptLive = kept.get<unknown>('catalog:live');
@@ -657,6 +1338,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     browse,
     view,
     chanSlot,
+    ticks: chans,
     get state() {
       return state;
     },
@@ -668,7 +1350,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       return opened;
     },
     ready,
+    openFirst,
+    go,
     tick,
+    setWidth,
     setActive,
+    follow,
   };
 }

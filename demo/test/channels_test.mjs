@@ -56,6 +56,12 @@ const newCtx = () => browser.newContext({ viewport: { width: 1440, height: 900 }
 /** the Neuroglancer layers as JSON, from the viewer core */
 const layers = (t) => t.frame().evaluate(() => window.__hwNg.core.layers());
 const images = async (t) => (await layers(t)).filter((l) => l.type === 'image');
+/** every shown image layer has all the chunks that the view needs: asked for is not yet there, they wait in line for the archive */
+const drawn = (t) => t.frame().evaluate(() => window.viewer.layerManager.managedLayers.every((m) => {
+  if (!m.layer || !m.visible || m.layer.constructor.type !== 'image') return true;
+  const parts = [...m.layer.renderLayers].map((r) => r.layerChunkProgressInfo).filter((q) => q && q.numVisibleChunksNeeded);
+  return parts.length > 0 && parts.every((q) => q.numVisibleChunksAvailable >= q.numVisibleChunksNeeded);
+}));
 /** wait until the frame's virtual slab volumes stopped getting requests (or `ms` passed); returns their stats */
 async function settle(t, ms = 120000, quiet = 4000) {
   const t0 = Date.now(); let last = '', since = Date.now();
@@ -64,7 +70,7 @@ async function settle(t, ms = 120000, quiet = 4000) {
       .map(([k, v]) => [k, v.requests, v.errors, v.lastError || '']));
     const key = JSON.stringify(s);
     if (key !== last) { last = key; since = Date.now(); }
-    if ((s.length && Date.now() - since > quiet) || Date.now() - t0 > ms) return s;
+    if ((s.length && Date.now() - since > quiet && (await drawn(t))) || Date.now() - t0 > ms) return s;
     await sleep(500);
   }
 }
@@ -451,7 +457,7 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   // the NN slab as the shell opens it (strip order, levels, where each strip starts in y), and whether even illumination is on
   const g = await P.page.evaluate(async (ids) => {
     const { Slab } = await import('./zarr.js'); const z = new Slab(ids); await z.init();
-    return { ids: z.ids, values: document.getElementById('even').checked ? 'even' : false,
+    return { ids: z.listed, values: document.getElementById('even').checked ? 'joined' : false,
       levels: z.levels.map((L, l) => ({ shape: L.shape, sp: L.sp, start2: L.offs[1][1], end1: L.offs[0][1] + z.members[0].levels[l].shape[1],
         start3: L.offs[2] ? L.offs[2][1] : L.shape[1] })) };
   }, nnRows);
@@ -582,8 +588,10 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const ready = (n) => M.page.waitForFunction((n) => { const h = window.__shell.hook();
     return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === n; }, n, { timeout: 180000 });
   const ex = await where();
-  check('Explore: the channel manager is beside the view, below the stain boxes, and open',
+  check('Explore: the channel manager is beside the view, with the stain boxes, and open',
     ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
+  const seen = await M.page.$$eval('#hw-ex-channels input, #ch-stains input', (els) => els.filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
+  check('a sample from a link has one row of stain boxes, and YO is on', seen.length > 1 && seen.every((e) => e[0] === 'ch-stains') && seen.filter((e) => e[1] === 'YO' && e[2]).length === 1, JSON.stringify(seen));
   // the sample opened as Explore's "Open" does: the other stains as hidden layers (issue #150)
   const openSample = () => M.page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['YO', 'NN'] }));
   await openSample(); await ready(2); await sleep(2000);
@@ -612,12 +620,13 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
     im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
   const an = await mode('annotate');
-  check('Annotate: the panel is in the right panel, folded', an.for === 'annotate' && !an.open && an.shown, JSON.stringify(an));
-  await M.page.click('#chanpanel > summary'); await sleep(300);
+  check('Annotate: the panel waits under Stains in the bar', an.for === 'annotate' && an.open && !an.shown, JSON.stringify(an));
+  await M.page.click('#hw-stains'); await sleep(300); const up = await where();
+  check('Annotate: Stains opens it', up.shown && up.open, JSON.stringify(up));
   const wb = await mode('workbench');
   check('Workbench: the panel is with the other controls, folded', wb.for === 'workbench' && !wb.open && wb.shown, JSON.stringify(wb));
   const an2 = await mode('annotate'), ex2 = await mode('explore');
-  check('each mode keeps the panel as it was left there (opened in Annotate, open in Explore)',
+  check('back in Annotate and Explore the panel is open (in Annotate under Stains)',
     an2.for === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
   const cmp = await mode('compare');
   check('Compare: no channel manager on screen (its presets and pickers work on the layers)', !cmp.shown, JSON.stringify(cmp));

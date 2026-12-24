@@ -95,10 +95,10 @@ The frames, units and directions are described in `src/hwseg/section_transform.p
 
 ## Not done yet
 
+Done since: all sections were fitted together, and slabs without a photo were placed, see [STACK.md](STACK.md). The numbers on this page are for the sections fitted one at a time.
+
 - Slab to photo and the diffeomorphic step for the other samples.
-- A joint fit of all sections that smooths their planes and places.
 - Points read by an anatomist.
-- Samples without a photo (58, 64, 67, 88) could be placed from their number.
 - Samples 155 to 157 are held out and were not looked at.
 
 Scripts: [scripts/align](../../scripts/align/README.md).

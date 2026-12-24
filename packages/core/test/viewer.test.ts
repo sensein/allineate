@@ -1,11 +1,14 @@
 // The viewer adapter against a fake Neuroglancer viewer that reproduces the parts that matter: the two-pass layer-list
 // restore (create + add every layer, then initialize them) and the hover state that reads every layer's selection state
 // whenever the mouse is active (LayerSelectedValues.update in neuroglancer/src/layer/index.ts).
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cloneState,
   createViewerCore,
   ensureSelectionStates,
+  guardStateRestore,
   ngStateVirtual,
   permuteSpace,
   restampSegSources,
@@ -694,5 +697,120 @@ describe('layer list: keeps a reordered global coordinate space', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('guardStateRestore and the hash gate (issue #69)', () => {
+  const fakeState = () => {
+    const calls: unknown[] = [];
+    return { calls, state: { restoreState: (x: unknown) => void calls.push(x), reset: () => void calls.push('reset') } };
+  };
+  it('routes every whole-state restore through the check; the returned restore is unchecked', () => {
+    const v = fakeState();
+    const raw = guardStateRestore(v, (x) => ((x as { bad?: boolean }).bad ? null : { ...(x as object), checked: true }));
+    v.state.restoreState({ a: 1 });
+    v.state.restoreState({ bad: true });
+    raw.restore({ b: 2 });
+    raw.reset();
+    expect(v.calls).toEqual([{ a: 1, checked: true }, { b: 2 }, 'reset']);
+  });
+  it('without a check nothing is routed', () => {
+    const v = fakeState();
+    const before = v.state.restoreState;
+    guardStateRestore(v).restore({ c: 3 });
+    expect(v.state.restoreState).toBe(before);
+    expect(v.calls).toEqual([{ c: 3 }]);
+  });
+  it('ng-early.js keeps hash changes from Neuroglancer, whose listener comes later, and hands them to the hook', () => {
+    type Gate = { hash: string | null; onHash: ((h: string) => void) | null };
+    const win = new EventTarget() as EventTarget & { location: { hash: string }; __hwHashGate?: Gate };
+    win.location = { hash: '' };
+    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
+    vm.runInNewContext(src, { window: win }); // a plain script that reads only `window`
+    const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
+    win.addEventListener('hashchange', ng);
+    const gate = win.__hwHashGate!;
+    win.location.hash = '#!{"layers":[]}';
+    win.dispatchEvent(new Event('hashchange'));
+    expect(ng).not.toHaveBeenCalled();
+    expect(gate.hash).toBe('#!{"layers":[]}'); // waits for the hook
+    const seen: string[] = [];
+    gate.onHash = (h) => void seen.push(h);
+    win.location.hash = '#!+{"position":[1,2,3]}';
+    win.dispatchEvent(new Event('hashchange'));
+    expect(seen).toEqual(['#!+{"position":[1,2,3]}']);
+    expect(ng).not.toHaveBeenCalled();
+  });
+});
+
+describe('layers for the views (issue #306)', () => {
+  const image = (name: string, extra: Partial<LayerSpec> = {}): LayerSpec => ({
+    type: 'image',
+    name,
+    source: `precomputed://${name}`,
+    opacity: 1,
+    shaderControls: { lo: 4 },
+    ...extra,
+  });
+  const cells = (name: string): LayerSpec => ({ type: 'segmentation', name, source: `precomputed://${name}` });
+  const start = () => {
+    const layers = [image('YO'), image('NN', { visible: false }), cells('cells')];
+    const f = fakeViewer({ dimensions: {}, position: [0, 0, 0], layers } as unknown as ViewState);
+    f.viewer.layerSpecification.restoreState(cloneState(layers));
+    const core = createViewerCore(f.viewer as never);
+    const before = core.layers();
+    core.viewLayers = {
+      make: (list) => list.filter((l) => l.type === 'image').map((l) => ({ ...l, name: `view: ${l.name}`, visible: true })),
+      groups: (all) => [all.map((l) => l.name)],
+    };
+    core.refreshViews();
+    const inViewer = () => (f.viewer.state.toJSON().layers as LayerSpec[]).map((l) => [l.name, l.visible !== false]);
+    return { ...f, core, before, inViewer };
+  };
+
+  it('stand in for the images, and nobody else sees them', () => {
+    const { core, before, inViewer } = start();
+    expect(inViewer()).toEqual([
+      ['YO', false],
+      ['NN', false],
+      ['view: YO', true],
+      ['view: NN', true],
+      ['cells', true],
+    ]);
+    expect(core.layers()).toEqual(before);
+  });
+  it('are made again with the list, and go with the views', () => {
+    const { core, before, inViewer } = start();
+    core.addLayer(cells('more'));
+    expect(inViewer().map(([n]) => n)).toEqual(['YO', 'NN', 'view: YO', 'view: NN', 'cells', 'more']);
+    core.removeLayer('more');
+    core.viewLayers = null;
+    core.refreshViews();
+    expect(inViewer()).toEqual([
+      ['YO', true],
+      ['NN', false],
+      ['cells', true],
+    ]);
+    expect(core.layers()).toEqual(before);
+  });
+  it('follow a change of the image without a new layer list, and keep what the person wants to see for later', () => {
+    const { core, viewer, inViewer } = start();
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    core.patchLayer('YO', { shaderControls: { lo: 6 } });
+    core.refreshViews();
+    const copy = (viewer.state.toJSON().layers as LayerSpec[]).find((l) => l.name === 'view: YO');
+    expect(copy?.shaderControls).toEqual({ lo: 6 });
+    core.patchLayer('NN', { visible: true });
+    core.patchLayer('YO', { visible: false });
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
+    const originals = () =>
+      inViewer()
+        .slice(0, 2)
+        .map(([, v]) => v);
+    expect(originals()).toEqual([false, false]);
+    expect(core.layers().map((l) => l.visible !== false)).toEqual([false, true, true]);
+    core.viewLayers = null;
+    core.refreshViews();
+    expect(originals()).toEqual([false, true]);
   });
 });

@@ -15,8 +15,8 @@
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
 // - a link's regenerations do not hold up a run from the view, and stop with their layer (issue #110): with a link of three
 //   model layers regenerating, Detect starts once the tile in flight ends; removing a layer cancels its regeneration, and
-//   regenSeg cancels the ones of the old sources (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's
-//   layers, default 384).
+//   regenSeg cancels the ones of the old sources; Detect pressed while a regeneration still prepares starts at once, before it
+//   has prepared (issue #255) (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's layers, default 384).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
@@ -361,7 +361,8 @@ if (PARTS.includes('replay') && COVER.some((c) => c.model === 'hier_vessels')) {
 // ---- 3c. a link's regenerations do not hold up a run from the view, and stop with their layer (PARTS=linkqueue, issue #110).
 // A link with three layers of the slow model, four tiles each (2 x 2 cores of LINK_CORE on disjoint boxes), opens in a fresh
 // profile. Detect pressed while the first regenerates starts once the tile in flight ends: the regeneration pauses there and
-// goes on after it, ahead of the other two. Removing its layer cancels it; regenSeg cancels the jobs of the old sources.
+// goes on after it, ahead of the other two. Removing its layer cancels it; regenSeg cancels the jobs of the old sources. Detect
+// pressed while one of the new sources' regenerations prepares starts at once (issue #255).
 if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // on by default
   const LINK_CORE = +(process.env.LINK_CORE || 384);
   const small = await browser.newContext({ viewport: REPLAY_VIEW });
@@ -447,6 +448,22 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
         removed.reason === 'its layer was removed', JSON.stringify(removed));
       // regenSeg gives the two other layers new sources: the jobs of the old sources are cancelled (before, they ran to their end)
       const old = await G(() => window.__hwNg.linkJobs.ids().map((x) => window.__hwNg.linkJobs.jobOf(x)));
+      // Detect is pressed as soon as the first regeneration of a new source reports its prepare step (from the scheduler's
+      // events, once the runner has handed the prepare to the backend): it should start at once, the regeneration paused
+      // before it has prepared (issue #255; before, it started only once that prepare had ended)
+      await G(({ old, model }) => {
+        const s = window.__hwNg.runtime.scheduler, prev = s.options.onEvent, w = (window.__prep = {});
+        s.options.onEvent = (e) => {
+          if (prev) prev(e);
+          const j = e.job, ph = j.progress && j.progress.phase;
+          if (!w.link && e.type === 'progress' && j.lane === 'link' && !old.includes(j.id) && ph === 'prepare') {
+            w.link = j.id; queueMicrotask(() => { w.pressed = true; window.__hwNg.runModel(model); });
+          } else if (w.pressed && !w.view && e.type === 'started' && j.lane === 'view') {
+            const L = [...s.running, ...s.queued, ...s.history].find((x) => x.id === w.link);
+            w.view = j.id; w.at = L ? { state: L.state, phase: L.progress && L.progress.phase } : null;
+          }
+        };
+      }, { old, model: SLOW.model });
       const n = await G(() => window.__hwNg.regenSeg());
       const ended = await f.waitForFunction((old) => { const s = window.__hwNg.runtime.scheduler;
         return old.every((id) => s.history.some((j) => j.id === id)); }, old, { timeout: 60000, polling: 100 }).then(() => true, () => false);
@@ -458,6 +475,10 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
       check(`... regenSeg (${n} layers) cancels the regenerations of the old sources, and none of them keeps running`,
         n === 2 && old.length === 2 && ended && r.old.length === 2 && r.old.every(([, st, why]) => st === 'cancelled' && why === 'its layer was regenerated') &&
         r.now.every((id) => !old.includes(id)) && !r.running.some((id) => old.includes(id)), JSON.stringify({ old, ...r }));
+      const prep = await f.waitForFunction(() => window.__prep.view && window.__prep, null, { timeout: 120000, polling: 50 })
+        .then((h) => h.jsonValue(), async () => G(() => window.__prep));
+      check('link queue: Detect pressed while a regeneration prepares starts at once, the regeneration paused before it has prepared',
+        !!prep && !!prep.at && prep.at.state === 'paused' && prep.at.phase === 'prepare', JSON.stringify({ prep, state: await state1() }));
     }
     check('link queue: no page errors', errs.length === 0, errs.slice(0, 3).join(' ; '));
     await c2.close();

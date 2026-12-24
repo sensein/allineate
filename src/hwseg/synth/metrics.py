@@ -1,8 +1,8 @@
 """Instance detection metrics on known truth (issue #157).
 
 ``match`` pairs true and predicted instances one-to-one separately at each IoU threshold t, as StarDist does: among
-pairs with IoU >= t, the matching with the most pairs (ties broken by total IoU, Hungarian assignment); its pairs are
-the true positives at t. Per threshold: TP, FP,
+pairs with IoU >= t, the matching with the most pairs (ties broken by total IoU); its pairs are the true positives at t.
+The matcher is ``hwseg.evaluate.instances.match_iou``, the one the accuracy reports use. Per threshold: TP, FP,
 FN, precision, recall, F1 and the mean IoU of the matched pairs; plus the true and predicted counts. Detection has
 no true negatives, so F1 / precision / recall are the imbalance-aware summaries here; voxel foreground scores use
 ``hwseg.evaluate.protocol.binary_from_counts`` (prevalence, Dice, balanced accuracy, MCC, PR-AUC with its floor).
@@ -14,6 +14,8 @@ volumes have a true instance; the counts stay."""
 from __future__ import annotations
 
 import numpy as np
+
+from ..evaluate import instances
 
 THRESHOLDS = (0.1, 0.3, 0.5, 0.7)
 
@@ -31,37 +33,6 @@ def iou_matrix(gt, pred):
         gi, pi = key // (npr + 1) - 1, key % (npr + 1) - 1
         m[gi, pi] = inter / (ag[gi] + ap[pi] - inter)
     return m, ag, ap
-
-
-def _compact(lab):
-    from .generator import relabel
-    return relabel(lab)
-
-
-def _match_at(m, t):
-    """IoUs of a one-to-one matching restricted to pairs with IoU >= ``t`` that has the most pairs, then the largest
-    total IoU (StarDist's per-threshold matching). Solved per connected component of the bipartite graph of eligible
-    pairs, so the cost stays small for thousands of instances; for t > 0.5 every eligible pair is its own component
-    (an object can overlap only one other by more than half)."""
-    from scipy.optimize import linear_sum_assignment
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-    gi, pj = np.nonzero(m >= t)
-    if not gi.size:
-        return np.zeros(0, np.float32)
-    ng, npr = m.shape
-    adj = coo_matrix((np.ones(gi.size), (gi, ng + pj)), shape=(ng + npr, ng + npr))
-    _, comp = connected_components(adj, directed=False)
-    out = []
-    for c in np.unique(comp[gi]):
-        rows = np.unique(gi[comp[gi] == c])
-        cols = np.unique(pj[comp[ng + pj] == c])
-        sub = m[np.ix_(rows, cols)]
-        score = np.where(sub >= t, 1.0 + sub, 0.0)          # cardinality first, IoU breaks ties
-        r, k = linear_sum_assignment(-score)
-        v = sub[r, k]
-        out.append(v[v >= t])
-    return np.concatenate(out).astype(np.float32)
 
 
 def drop_ignored(pred, ignore, frac=0.5):
@@ -82,31 +53,27 @@ def drop_ignored(pred, ignore, frac=0.5):
 
 def match(gt, pred, thresholds=THRESHOLDS, mask=None, ignore=None) -> dict:
     """Instance matching of ``pred`` against ``gt`` (label volumes of one shape), one matching per IoU threshold
-    (``_match_at``). ``mask``: score only these voxels (both volumes are cut to it first, e.g. the observed voxels
-    of a case). ``ignore``: a don't-care region; predictions mostly inside it are dropped first (``drop_ignored``)."""
+    (``evaluate.instances.match_iou``). ``mask``: score only these voxels (both volumes are cut to it first, e.g. the
+    observed voxels of a case). ``ignore``: a don't-care region; predictions mostly inside it are dropped first
+    (``drop_ignored``)."""
     gt, pred = np.asarray(gt), np.asarray(pred)
     if mask is not None:
         gt, pred = np.where(mask, gt, 0), np.where(mask, pred, 0)
     if ignore is not None:
         pred = drop_ignored(pred, ignore if mask is None else np.asarray(ignore) & np.asarray(mask, bool))
-    gt, pred = _compact(gt), _compact(pred)
-    m, _, _ = iou_matrix(gt, pred)
-    ng, npr = m.shape
-    out = dict(n_true=ng, n_pred=npr, thresholds={})
+    ov = instances.overlaps(gt, pred)
+    out = dict(n_true=len(ov["t_ids"]), n_pred=len(ov["p_ids"]), thresholds={})
     for t in thresholds:
-        ious = _match_at(m, t) if ng and npr else np.zeros(0, np.float32)
-        tp = int(ious.size)
-        fp, fn = npr - tp, ng - tp
+        m = instances.match_iou(None, None, t, ov=ov)
+        tp, fp, fn = m["tp"], m["fp"], m["fn"]
         out["thresholds"][f"{t:g}"] = dict(tp=tp, fp=fp, fn=fn, **_prf(tp, fp, fn),
-                                           mean_matched_iou=float(ious.mean()) if tp else None)
+                                           mean_matched_iou=m["iou_sum"] / tp if tp else None)
     return out
 
 
 def _prf(tp, fp, fn):
-    p = tp / (tp + fp) if tp + fp else None
-    r = tp / (tp + fn) if tp + fn else None
-    f = 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None
-    return dict(precision=p, recall=r, f1=f)
+    s = instances.detection_scores(tp, fp, fn)
+    return {k: s[k] for k in ("precision", "recall", "f1")}
 
 
 def aggregate(results, groups=None, n_boot=1000, seed=0, min_positives=None) -> dict:

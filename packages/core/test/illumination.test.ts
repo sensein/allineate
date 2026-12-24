@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Slab, Zarr } from '@legacy/zarr.js';
 import { countsFromLog, slabVolumeId, parseSlabId, withSlabValues } from '../src/index.js';
-import { EvenField, EvenFields, type PackedFields } from '../src/illumination.js';
+import { EvenField, EvenFields, commonPlane, evenState, imageRecord, type PackedFields, type ShownImage } from '../src/illumination.js';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8')) as unknown;
 interface Case {
@@ -126,6 +126,18 @@ describe('when a field is applied', () => {
     expect(g[1]).toBeLessThan(L.shape[0]! * L.sp[0]!);
     expect(f.facesAt(strips(s), 1e9, 0)).toBeNull();
   });
+  it('opens on a plane inside the tissue', async () => {
+    const s = strips(await slabOf(d));
+    const f = new EvenField(d);
+    const L = (await slabOf(d)).levels[0]!;
+    const all = [];
+    for (let i = 1; i < 16; i++)
+      for (let j = 1; j < 16; j++) all.push(f.facesAt(s, (L.shape[1]! * L.sp[1]! * i) / 16, (L.shape[2]! * L.sp[2]! * j) / 16));
+    const z = commonPlane([f.spans(s[0]!.id)])!.z - Math.min(...s.map((q) => q.levels[0]!.tr[0]!));
+    const inside = all.filter((g) => g && z > g[0] && z < g[1]).length;
+    expect(inside / all.filter(Boolean).length).toBeGreaterThan(0.8);
+    expect(f.spans('other')).toEqual([]);
+  });
   it('refuses strips it does not know, other places and other voxel sizes, with the reason', async () => {
     const f = new EvenField(d);
     const s = strips(await slabOf(d));
@@ -175,13 +187,48 @@ describe('when a field is applied', () => {
 });
 
 describe('the volume id of an even slab', () => {
-  it('~e, next to the former ~s; switching keeps the rest of the URL', () => {
-    expect(parseSlabId(slabVolumeId(['ab', 'cd'], 'even'))).toEqual({ ids: ['ab', 'cd'], seams: false, even: true });
+  it('~j, next to the former ~s; switching keeps the rest of the URL', () => {
+    expect(parseSlabId(slabVolumeId(['ab', 'cd'], 'joined'))).toEqual({ ids: ['ab', 'cd'], seams: false, even: true, joined: true });
     const u = `precomputed://https://h/virtual/${'0'.repeat(32)}/slab/ab+cd`;
-    expect(withSlabValues(u, 'even')).toBe(u + '~e');
-    expect(withSlabValues(u + '~s', 'even')).toBe(u + '~e');
-    expect(withSlabValues(u + '~e', false)).toBe(u);
-    expect(withSlabValues('zarr://https://h/x', 'even')).toBe('zarr://https://h/x');
+    expect(withSlabValues(u, 'joined')).toBe(u + '~j');
+    expect(withSlabValues(u + '~s', 'joined')).toBe(u + '~j');
+    expect(withSlabValues(u + '~j', false)).toBe(u);
+    expect(withSlabValues('zarr://https://h/x', 'joined')).toBe('zarr://https://h/x');
+  });
+});
+
+describe('what is on screen (#273)', () => {
+  const s = (stain: string, o: Partial<ShownImage> = {}): ShownImage => ({ stain, even: true, seams: false, ok: true, ...o });
+  it('names the state per stain', () => {
+    const none = s('LEC', { ok: false });
+    expect(evenState([s('YO'), s('NN')])).toEqual({ state: 'even', text: 'even' });
+    expect(evenState([s('YO'), none])).toEqual({ state: 'some', text: 'even: YO' });
+    expect(evenState([s('YO', { even: false }), none])).toEqual({ state: 'stored', text: 'stored' });
+    expect(evenState([none])).toEqual({ state: 'none', text: 'no correction' });
+    expect(evenState([s('YO', { ok: false, retry: true })]).state).toBe('wait');
+    expect(evenState([s('YO', { ok: false, failed: true })])).toEqual({ state: 'wait', text: 'not loaded' });
+    expect(evenState([]).state).toBe('none');
+  });
+  it('records what a label was drawn on', () => {
+    expect(imageRecord([s('YO')])).toBe('even');
+    expect(imageRecord([s('YO', { ok: false })])).toBe('stored'); // the switch is on, but this slab has no correction
+    expect(imageRecord([s('YO'), s('LEC', { ok: false })])).toBe('mixed');
+    expect(imageRecord([s('YO', { even: false, seams: true })])).toBe('seams');
+    expect(imageRecord([s('YO', { ok: false, retry: true })])).toBeNull();
+    expect(imageRecord([s('YO', { even: false, ok: false, failed: true })])).toBeNull(); // no picture at all
+    expect(imageRecord([])).toBeNull();
+  });
+});
+
+describe('a strip without image data', () => {
+  it('is accepted when the file lists it as empty, and keeps its zeros', () => {
+    const d = doc('MITU01_20220321h14m52s06_23_NN.json');
+    const strips = d.layers[0]!.strips.map((q) => ({ id: q.zarr, levels: [{ sp: q.voxel_um, tr: q.origin_um, shape: [1, 1, 1] }] }));
+    const all = [...strips, { ...strips[0]!, id: d.empty![0]!.zarr }];
+    const f = new EvenField(d);
+    expect(f.mismatch(all)).toBeNull();
+    expect([...f.corrected(d.empty![0]!.zarr, [1, 1, 1], [0, 1, 0, 1, 0, 2], new Uint16Array(2))]).toEqual([0, 0]);
+    expect(new EvenField({ ...d, empty: [] }).mismatch(all)).toMatch(/leaves out/);
   });
 });
 
@@ -195,5 +242,45 @@ describe('the site files', () => {
       new EvenField(read(`../../../demo/illumination/${k.replaceAll('/', '_')}.json`) as PackedFields);
     }
     expect(fs.readdirSync(dir).length).toBe(files.length + 1);
+  });
+});
+
+describe('one opening plane for the stains of an acquisition', () => {
+  const flat = (a: number, b: number, n = 10): [number, number][] => Array.from({ length: n }, () => [a, b]);
+  it('lies in the tissue of all of them', () => {
+    const p = commonPlane([flat(0, 1000), flat(800, 2000)])!;
+    expect([p.z > 800 && p.z < 1000, p.share]).toEqual([true, 1]);
+    const bent = commonPlane([[...flat(0, 1000, 8), ...flat(3000, 4000, 2)]])!;
+    expect([bent.z > 0 && bent.z < 1000, bent.share]).toEqual([true, 0.8]);
+  });
+  it('is none when they have no tissue at the same place', () => {
+    expect(commonPlane([flat(0, 1000), flat(40000, 41000)])).toBeNull();
+    expect(commonPlane([])).toBeNull();
+  });
+  it('is the same whichever stain is opened (MITU01 128), and each has its own where the stated places are far apart (MITU01 8)', async () => {
+    const assets = read('../../../demo/assets.json') as { zarr: string; sub: string; session: string; sample: string; stain: string }[];
+    vi.stubGlobal('fetch', async (u: URL) => Response.json(read('../../../demo/illumination/' + String(u).split('/illumination/')[1])));
+    const fields = new EvenFields('http://h/', async () => assets);
+    const depth = async (name: string, stains: string[]) => {
+      const docs = stains.map((s) => doc(`${name}_${s}.json`));
+      const first = docs.map((x) => x.layers[0]!.strips[0]!.zarr);
+      return Promise.all(
+        docs.map(async (x, i) => {
+          const s = x.layers[0]!.strips.map((q) => ({ id: q.zarr, levels: [{ sp: q.voxel_um, tr: q.origin_um, shape: [1, 1, 1] }] }));
+          const z0 = Math.min(...s.map((q) => q.levels[0]!.tr[0]!));
+          return (
+            (await fields.openingDepth(
+              s,
+              first.filter((_, k) => k !== i),
+            ))! + z0
+          );
+        }),
+      );
+    };
+    const [a, b, c] = await depth('MITU01_20210721h22m29s00_128', ['YO', 'NN', 'LEC']);
+    expect(Math.max(a!, b!, c!) - Math.min(a!, b!, c!)).toBeLessThan(1);
+    const [nn, yo] = await depth('MITU01_20220326h07m16s28_8', ['NN', 'YO']);
+    expect(Math.abs(nn! - yo!)).toBeGreaterThan(10000);
+    vi.unstubAllGlobals();
   });
 });

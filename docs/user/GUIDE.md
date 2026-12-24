@@ -1,0 +1,586 @@
+# User guide
+
+allineate is a browser app for the light-sheet microscopy of the human brain in
+[DANDI:000108](https://dandiarchive.org/dandiset/000108). You find a sample, view its stains as channels in Neuroglancer,
+draw and label regions on a plane, save your work as a project file, and export the labels. Image data stream from the
+DANDI archive chunk by chunk. Nothing is uploaded, and no data or results are stored on a server.
+
+This guide describes the app as it is on `main` in December 2026. Features that are planned but not built are listed at
+the end. The screenshots were taken from `main` on 2026-12-22, in headless Chromium with software WebGPU, in a 1440 x 900
+window.
+
+## Contents
+
+1. [Open the app](#1-open-the-app)
+2. [Find and open a sample (Explore)](#2-find-and-open-a-sample-explore)
+3. [View it well: channels and navigation](#3-view-it-well-channels-and-navigation)
+4. [Draw and label regions (Annotate)](#4-draw-and-label-regions-annotate)
+5. [Save and reload a project](#5-save-and-reload-a-project)
+6. [Export the labels](#6-export-the-labels)
+7. [Compare two views](#7-compare-two-views)
+8. [Review](#8-review)
+9. [Models and Python (Workbench)](#9-models-and-python-workbench)
+10. [Share a link](#10-share-a-link)
+11. [Credits (About)](#11-credits-about)
+12. [Not built yet](#12-not-built-yet)
+13. [When something goes wrong](#13-when-something-goes-wrong)
+
+## 1. Open the app
+
+Open <https://sensein.github.io/allineate/> in a recent desktop browser.
+
+The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view,
+with its other images in the list beside it. **Details** has size, license and how to cite it. Under "Open something else" you can
+open images of a dandiset, a folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
+skips it.
+
+- **Service workers must be allowed.** The app stitches the strips of a slab into one volume through a service worker.
+  Some private-browsing modes block service workers.
+- **WebGPU** (recent Chrome or Edge) is needed for most models. ONNX models run on the CPU without it, more slowly.
+  Viewing, drawing and Python do not need it.
+- **Network access** to the DANDI API and the DANDI archive on Amazon S3 (the data), and to the EBI Ontology Lookup
+  Service (label search, optional).
+
+The top bar is the same in every mode:
+
+- the **mode switch**: Explore, Annotate, Compare, Review and Workbench. Switching modes keeps the view, the layers and
+  your drawings;
+- the **data line** (for example `MITU01 · YO · sample 98 · whole slab`), which goes back to the list of samples;
+- the **status** of the page. Click the arrow next to it to see the running tasks and the log;
+- **About**, **Copy link** and **Project**.
+
+To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.md#run-the-page-locally).
+
+## 2. Find and open a sample (Explore)
+
+The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
+API does not answer, the app uses a stored copy of the list and says so.
+
+![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
+
+1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
+   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear filters** shows everything again.
+2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
+   stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
+   sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
+3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
+   have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
+   the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
+4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.
+
+The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
+the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
+list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
+and the page says so. The browser remembers the groups and the order.
+A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
+**Opens in Neuroglancer**.
+
+**Photos of the slabs.** For 107 slabs of MITU01 the button **photo** opens the photo of the section on a ruled mat, next to the
+buttons of the stains. Draw on it as on any other image. It is shown upright, as the camera noted. For 103 photos the scale is known from
+the ruled mat under the slab; the others count pixels. For six numbers (57, 81, 150, 151, 165, 166) the slab and the photo show
+different sections, and the page says so.
+
+**Make the panel narrower.** The handle between the left panel and the image has two arrows. **‹** goes from the full panel to
+thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
+on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
+
+**Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
+strip, and a box for a pasted DANDI or Neuroglancer link) still work.
+
+### Open other images
+
+**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
+
+1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
+2. Pick one image, or [several to open them together](#images-together), and press **Open**.
+3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
+   without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
+
+**OME-Zarr is the best format for large images.** The page loads only what is on the screen, at the zoom you look at. A TIFF, PNG or
+JPEG file is loaded as a whole: from 20 MB on, the page says how large it is before it loads it, and it does not open files above
+500 MB.
+
+- **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
+  **all**: the three planes and 3-D.
+- **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
+- The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
+- **Color images** open as stored. Black and white point, contrast, one color as gray and more are in the
+  [Channels panel](CHANNELS.md#color-images). An image that is very dark offers **Brighten it**.
+- OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
+  is shown. When a file cannot be opened, the page says why.
+
+The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
+the pixel size to give or correct it. Shapes stay where they are in the image.
+
+#### Images together
+
+Pick several OME-Zarrs and press **Open**: volumes, slides, or both. The list **Images** at the upper left of the view has a line for
+each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
+
+- **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
+  size. A small scan then lies at its place in a large one, and a bright-field image on the dark-field image of the same section. The
+  page does not check that they fit. Switch one off and on to see it.
+- **When they name no common space**, the images open all the same. They are put in the middle, at the right size, and marked
+  "not aligned". When the files state places in spaces of their own, these are used, and the list says so.
+- **"not checked"** stands at images of different subjects or templates that name one space. Nothing here checks that they fit. An
+  image that you delete in the viewer says "removed from the view".
+- **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
+  another image covers it.
+- **Different sections** without a common space become a stack instead: one section after the other.
+- **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
+- Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
+
+##### Align them by hand
+
+**Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
+volume, and for two slides or slabs.
+
+1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
+   and drag moves. The slider and buttons above a view choose the plane and another cut. On a touch screen two fingers move and zoom a
+   view, and a tap marks a place.
+2. Click a place that you find in both images, then the same place in the other image. No image moves when you click.
+3. Mark three pairs or more, far apart. The bar says how far they are off, for each pair too. Click a pair to see it in both views. Drag a
+   point to correct it.
+4. **See the fit** shows the same place in both views. **Done** keeps the alignment. "Save project" or a link keeps it for later: the page
+   asks before you leave marked pairs or an alignment that is not saved.
+
+**Turn and move** keeps shape and size. **Also change the size** stretches all directions alike. **Stretch each way** is a full affine, and
+needs four pairs that are not in one plane. **Mirrored** is for an image that shows the other side.
+
+The list then says "aligned by hand". The alignment stays in links and project files. **Save as a file** gives it as OME-Zarr 0.6 metadata: an
+affine from the coordinate system of one image to that of the other. **Back to the file's place** removes it. Nothing is written to DANDI.
+
+You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
+images yet. A page address that ends in `?data=001278` lists the images of
+that dandiset ([Links to a dandiset](SHARING.md#links-to-a-dandiset-or-one-of-its-images)).
+
+For some dandisets the site knows the sections, their stains and their order, such as `?data=001762`: brain sections of a macaque.
+Their list has only these images; **Show the other images too** adds the rest, such as maps made from them. A position marked
+"assumed" was not measured.
+
+### Open images on your computer
+
+**Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.
+
+1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
+   upload. That only lets the page read the files.
+2. For a stack of sections, open **Sections and contrasts**. Type the section, contrast and position of an image, or read them
+   from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
+   shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
+   sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
+3. Choose the order (section, position or contrast), pick the images, and press **Open**.
+
+The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
+the same. Files of other formats, such as CZI, are counted but not shown.
+
+Chrome and Edge can keep the folder for your next visit: tick **Remember this folder**. It is off at first. Other pages on
+sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data. This
+changes when the app has a site of its own ([#68](https://github.com/sensein/allineate/issues/68)). Other browsers ask for the
+folder again on each visit.
+
+What you type in the list stays while the page is open, also when you choose the same folder again. To keep it longer, remember
+the folder, or open the images and save a project. The page asks before it drops what is not saved.
+
+To correct a section or contrast later, click the pixel size under the image. The list takes the correction too. The order of the
+planes stays.
+
+**Copy link** does not work for these images, because a link cannot carry them. **Save project** does: the file holds your
+labels and the names of the images and their folder, not the images. When you load it, the page asks for the folder and checks
+that the files are the same. Files that you renamed or moved inside the folder are found by their content, and the page says
+which. If the content of a file changed, the project does not open.
+
+## 3. View it well: channels and navigation
+
+![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
+
+**Channels.** Tick a stain under **Channels** to add it to the view. Each channel is its own image layer with its own
+color, window (`lo`, `hi`), gamma and opacity. **S** shows one channel alone (solo) and **M** hides it (mute). The
+presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of every channel at once, and **auto** sets a
+channel's window from the image on screen. The first channel is the main stain: models and Python read it.
+[CHANNELS.md](CHANNELS.md) describes the panel in full.
+
+**Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
+depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
+you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
+patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
+Python read the stored values. The switch also joins the strips where they fit together and shows the sharper one where two overlap,
+because the archive often states their places wrongly. All stains of a slab move together, so they stay on each other. The note says how far tissue moves
+and what could not be measured; [STRIPS.md](../models/STRIPS.md) has the details. Shapes do not move: the note says when some were
+drawn with the strips at other places. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
+the slab here** moves to the plane in the middle of the tissue at the current place.
+A slab with a correction opens on a plane inside the tissue, the same one for all stains of its acquisition.
+
+**Navigation.** The viewer is Neuroglancer, so its usual controls apply in a cross-section panel:
+
+| To | Do this |
+|---|---|
+| pan | drag with the left mouse button (in Annotate with the **Select** tool, or with Space held); the arrow keys move one voxel |
+| zoom | Ctrl + mouse wheel |
+| move one plane in depth | mouse wheel, or `,` and `.` |
+| move ten planes | Shift + mouse wheel |
+| switch between one panel and four (x-y, x-z, y-z, 3-D) | Space, with the mouse over a panel |
+| see every key and mouse binding | `h` |
+| Explore: full panel, thumbnails only, closed | `t` |
+
+### Stains of a slab side by side
+
+The row above a slab chooses what stands on the screen, in Explore and in Annotate:
+
+- **Channels**: one view, as you set it under **Channels**.
+- **Flip**: one stain at a time. `F` goes to the next stain at the same place and zoom, `Shift+F` goes back.
+- **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
+  the page says which are left out.
+
+- **MRI**: the MRI of the same brain, cut in the plane of the slab, beside the stains. For most slabs of MITU01.
+
+The place of the MRI is approximate: software fitted it, and nobody has checked it. Each view says how far off it may be: about 1 mm on
+most slabs, up to 5 mm on some. So use it to find a region, not to measure. Some slabs seem to show another section than their number says.
+The page says that first, and shows the MRI when you ask for it. Where the place is not known, there is no MRI: its button is pale, and a click says why.
+
+The MRI was placed automatically. The number that each view gives for its own slab is the one that counts: a few are far off, such as LEC of
+104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and
+some places are off by more than 4 mm. The menu of the MRI view says so too.
+
+Shapes are drawn and changed in the views of stains only. In the MRI, dragging with **Select** moves the image, also on a point of a shape.
+
+For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI follows
+them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
+
+The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
+place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
+four at most. The page then says **changed**, and **Back to Stains** undoes it.
+
+The page chooses the grid that shows the images largest, and **Layout** changes it. On a small screen there is one view, and `F` goes to the
+next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
+shows the place of the cursor in the others. **Layout** can let each move by itself. Every view has its own scale bar.
+
+The choice stays when you open the next slab and when you go to Annotate. Links and project files keep it. A shape
+that you draw in one view shows in all of them. You can draw in the views of stains only, not in the MRI. Models, exports and labels do not depend on the views.
+
+### Compare stains and sections
+
+Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Annotate
+and in Compare. You can draw in every view.
+
+![Four views of made-up sections: three stains of one section and a neighboring section, aligned by hand. A shape drawn on the Nissl
+image is an outline in the others.](img/compare-images.jpg)
+
+- **Next stain** (`F`) shows the next image of the same section at the same place and zoom. `Shift+F` goes back. The other stains
+  are loaded ahead. When one is not ready, the image before stays until it is, for up to half a minute.
+- **Views** `1` to `4` puts images side by side. Choose the image of a view in its header: any stain, any section. The header says
+  what is known: same section, neighboring section, another section, another subject, or not known. The same number of two subjects
+  is not one section. Without a subject in the name, a number read from names in two folders is not taken for one section either: type
+  the section under **Sections and contrasts** when it is. The view with the blue frame is the active one.
+  The bar, `F`, the wheel and Page Up and Page Down work on it.
+- The views are **linked**: they move and zoom together, by size in micrometers. A blue mark shows the place of the cursor in the
+  other views. **Let go** moves a view alone, and **Link again** brings it back.
+- **Images with different pixel sizes** can stand in one stack when their files give the size. Leave the pixel size empty when the page
+  asks. Each view then has its own scale bar. Lengths in label files count pixels. When you
+  type one size for all later, the alignment is removed, because it was made for the sizes before.
+- While you draw a shape, no view shows another image. Finish the shape (Enter) or cancel it (Esc) first.
+- A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
+  section when you flip. **Outlines of other images** turns this off.
+
+**Align two images.** Without an alignment, images lie center on center, and the line above the view says "not aligned". Press
+**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
+
+- **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
+  and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.
+- Click a place in one image, then the same place in the other. The page says what comes next. The point lands where you press, also
+  when the finger drifts. Two or three pairs are enough, far apart. Three pairs also tell whether an image is mirrored.
+- Drag a point to correct it. Click it and press Delete to remove it with its partner. **Undo** takes back the last step.
+- **Use these points** turns the image and links both again. The page says how well the points fit. The size stays as it is unless you
+  tick **Also change the size**.
+- **Rough fit** lays the outline of the tissue on that of the other image. It is a start, so that both look alike before you match
+  points. The view then says "roughly aligned by outline". It needs images that show the whole section.
+- **Drag and turn:** drag the image, type the turn in degrees, or use the buttons. **Mirror** flips it left to right.
+- **Done** keeps the alignment. **Cancel** brings back the one from before. Points that you did not use are asked about first.
+
+An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
+then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only
+follow a shift, a turn, a mirror and one size: torn or stretched sections fit in one place at a time.
+
+## 4. Draw and label regions (Annotate)
+
+Click **Annotate** in the top bar (or on the sample's panel). The tools are in one bar over the image: **Select** moves the image and
+changes a shape, **Freehand**, **Polygon** and **Line** draw, and **Stains** and **Results** are for looking. Annotate opens with **Select**, so nothing is drawn until you choose a drawing tool. The labels and the list of your annotations are on the right,
+or under the image in a tall window.
+
+![Annotate: the tools in one bar over the image, three freehand regions on one x-y plane, and the labels and the list of annotations on the right.](img/annotate.jpg)
+
+**Draw a shape.** Each shape is bound to the plane you draw it on.
+
+| Tool | How |
+|---|---|
+| **Select** | Drag to move the image. Click a shape to select it, then drag its points (see below). |
+| **Freehand** | Drag around a region. Releasing the button closes it. |
+| **Polygon** | Click the corners. Enter or a double-click finishes, Backspace removes the last corner, Esc cancels. |
+| **Line** | An open line: drag, or click the points and press Enter. |
+
+- A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
+  shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
+- The controls for the planes are at the right end of the bar, or under the image in a narrow window. The menu chooses the plane
+  to draw on: `xy`, `xz` or `yz`. The buttons move one plane (‹ ›) or ten planes (« »), and the slider jumps.
+- **Keys:** `V` select, `D` freehand, `P` polygon, `L` line. Esc goes back to Select. **?** in the bar, or the key `?`, lists them all.
+- **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
+  corners of a polygon. The points stay on the tissue.
+- **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
+  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Select, one finger moves the image, and a tap selects a shape.
+  Change the plane with the slider. A pen draws; while it is in use the hand does not, and for a minute after it a finger moves the image.
+
+**Choose the label first.** A shape gets the label that is current when you draw it.
+
+- **Set** chooses what you label: *regions* (the default), *tissue* or *layers*.
+- **Class** is the class of the label set, with a number key for each (for regions: `1` cortex, `2` white matter,
+  `3` background, `4` unknown, `5` ignore). The class sets the color of the fill.
+- **Find a label, or type your own** is a search box. It offers your recent labels, the class list, and terms from the ontologies chosen under
+  it (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
+  Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
+  example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
+  to the class name, and **Relabel** in the list gives the current label to the chosen shape.
+- In the bar, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
+  or erases it. Untick **Fill** to draw outlines only. **Undo** and **Redo** step through
+  your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
+  they undo your typing. In the middle of a polygon or a clicked line, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
+- **Your name or initials** are stored with each shape and in the files you save. The page asks for them once, at the first save. You can
+  leave them empty, and change them under **Project**. They are kept for this browser tab only, and they are not checked.
+
+While you draw, the view keeps its panels, and a point on the button in the corner of the view is a point of your shape. To see
+several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
+takes a few seconds, because Python is loaded for it.
+
+**Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
+one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
+The buttons for the shape stand under the list. **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes
+points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
+
+**The list of annotations** is in the right panel, under the labels, and always on screen. Each shape has one row: its color, its label, the plane and the
+stain it was drawn on, an orange dot while it is not saved, an eye to show or hide it, and × to delete it (on a touch screen, in the chosen row).
+
+<img src="img/regions.png" width="420" alt="The list of annotations: three shapes, each with its color, label, plane and stain. The chosen
+one also shows its kind and author, and the buttons Relabel and Rename.">
+
+- Click a row to go to its shape. The shape gets a blue outline. With **Select**, the click also selects it.
+- A shape that you draw, or choose in the image with **Select**, marks its row.
+- The chosen row also shows the kind, the term and the author, with **Relabel** (gives it the current label) and **Rename** (free text).
+- Click the color to change it. Hiding is for this view only: exports and links keep every shape.
+- With six shapes or more, you can search by label, or list only the shapes on the plane in view.
+
+The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
+their class until you give them another one.
+
+**Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
+out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
+when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
+are too thick, undo them all and zoom in, or save your work and use **Clear**. The list shows the planes that a thick shape fills,
+such as `z 1129 (1120 to 1151)`. After you load a file, a shape is
+called by the middle of the planes that it fills, and its row shows them.
+
+**Results** in the bar names every model result in the view, with a box to show or hide it (`M` hides and shows them), and **Label blind** hides model results, Python layers
+and other labels while you label a gold set. **Stains** has the colors and the brightness of the
+image. **More** holds the outline smoothing and simplification for new shapes,
+**Fill polylines** (for polylines drawn with Neuroglancer's own tool) and **Clear**. Esc or a press elsewhere closes what you opened from the bar.
+
+**In a small window,** such as a phone, there is no room to draw. Annotate then shows a short message. A larger window, or a turned
+device, brings it back with your shapes and with a shape you had begun. Explore works at every size.
+
+## 5. Save and reload a project
+
+A project file holds the whole session: the view, the channels, the model runs behind any result layers, every shape with
+its label and color, the painted labels, and who saved it when.
+
+A shape is in the list as soon as you draw it, and is then filled. The first one takes some seconds, because Python is loaded for it.
+A project file, exported labels and a copied link wait until the last shape is filled, and the page says so.
+
+1. Click **Project** in the top bar. (**Save** beside it saves at once with the options last chosen, and shows how many
+   changes are not saved. So does Ctrl+S, or Cmd+S on a Mac.)
+2. Choose what goes in: the Python code of result layers (on by default), the code in the Python editor (off), and names
+   (on). Then click **Save project**. The browser downloads `allineate-project-<date>-<time>.allineate.zip`, and the panel
+   lists what the file holds.
+
+   <img src="img/project.png" width="380" alt="The project panel after saving: the options, Save project, Load project,
+   and the summary of the saved file (the view, painted labels and three shapes, names).">
+
+3. To reload it, open **Project** and use **Load project**, or drop the file on the page. The app asks before it replaces
+   the current view, and lists any work there that is not saved. The view comes back, result layers are computed again,
+   and the shapes come back with their labels.
+
+**Unsaved work.** Shapes and painted labels count as saved once they are in a project file or a label export.
+Annotations drawn with Neuroglancer's own tools count once they are in a project file, and review decisions once they are
+exported. Before anything drops unsaved work (opening another sample or stain, **Fit whole slab**, a new review queue),
+the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
+work. Closing or reloading the tab makes the browser ask too.
+
+Shapes loaded from a project or a label file cannot be edited yet: their rows in the regions list say "from a file".
+[PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
+project file in Python.
+
+## 6. Export the labels
+
+**Export labels (JSON)** (under **Project**, with **Label file, for other programs**) first lists what the file records, with an option
+to omit your current name. Then it downloads `labels-trace-<date>-<time>.json` in the
+[label schema](../labels/SCHEMA.md). It holds:
+
+- every shape as a vector annotation on its plane, with vertices in micrometers, its kind, its label (text, and for a term
+  the CURIE, IRI and ontology release), its class, author and time;
+- the painted labels of each label set;
+- a provenance record and a reference to the volume.
+
+**Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
+the same format.
+
+## 7. Compare two views
+
+**Compare** shows two sets of layers of one sample side by side, A on the left and B on the right, linked by position, zoom and plane
+orientation.
+
+![Compare with the preset "Two stains of the same slab": YO on the left, NN on the right.](img/compare.jpg)
+
+For a stack of images from **Open data**, Compare shows two images instead. See
+[Compare stains and sections](#compare-stains-and-sections).
+
+- A **preset** fills both sides at once: *Model output vs your labels*, *Two stains of the same slab* or *Two models*.
+  A preset you cannot use yet is grayed out and says what it needs (for example a model result, or your labels).
+  *Two annotators' labels* waits for merging (#25).
+- Or tick the layers of each side by hand under **A** and **B**.
+- Untick **position**, **zoom** or **plane orientation** to unlink them. **Swap A and B** swaps the sides.
+- **Run both** and **Disagreement** are not built yet.
+
+## 8. Review
+
+### Judge labeled structures
+
+Somebody named and outlined structures in images, and asks you: is the name right, and is the outline right? You get a link or a
+file. Open the link, or open the file under **Review**, **Open a review set**. You can also drop it on the page. To see how it
+works, press **Try the example**: four structures in the hippocampus, two of them wrong on purpose.
+
+![A structure in the full image, the list on the left, and the two questions on the right.](img/review-structures.jpg)
+
+1. Read the first screen, type your name, and press **Start**. With a link to a review the page shows the review alone; **allineate** at the top left shows the rest.
+2. **Look.** The page goes to the structure. Drag to move, turn the wheel to go through the planes, and hold Ctrl while you turn it
+   to zoom, down to single cells. Under the image are the stains (`F` for the next one, `Shift+F` for the one before), **Whole image** (`Z`), **Structure**
+   (`B`, back to it) and the other cuts. When a structure is outlined on several planes, Page Up and Page Down go through them. `Space` hides the outlines. Hold the pointer on an outline to see its name. The answers open when the picture is sharp enough to judge the structure. After half a minute with a
+   coarse picture they open too, and the page says so. Without a picture you can only try again or skip. The words at the edges say which way is which in the brain,
+   and the line at the top how far the slab lies behind the front. These directions, and the note that a picture is a mirror image, come from our own fit
+   to the MRI; an anatomist has not confirmed them yet. On a tablet, two fingers move and zoom, one finger goes through the planes.
+3. **Answer.** `R` says that name and outline are right and goes on. Or answer each question: `Y`, `W` (something else), `N`
+   (not there) or `T` (can't tell) for the name, and `G` (good), `O` (off) or `L` (can't tell) for the outline. `U` says that you can't
+   tell both, and goes on. For a group, such as the cells of a small area, `M` and `H` say "some of them".
+4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A name that you typed and did not pick from the list counts as you typed it.
+   A comment is
+   always possible; `Esc` leaves it, and the keys count again.
+5. `Enter` goes to the next structure without an answer. The list on the left goes to any of them.
+6. At the end press **Save my answers**, and send the file to the person who asked you. The page sends nothing.
+
+An outline is right when it follows the border on this plane, give or take the width of the line. Straight ends at the edge of the drawn
+area do not count.
+
+Your answers stay in this browser, also when the set is open in two windows: each shows what you answer in the other. `Ctrl+S` saves the file at any time. You can close the page and go on later, on the same computer. To go on elsewhere, save the file
+there and use **More**, **Load answers from a file**. For each structure the later judgment and the later comment count; a judgment that was replaced stays in the file.
+The page asks before it mixes in the answers of another person. After both answers for a structure you can open **The maker's notes**. When you
+then change your answer, the file keeps the first one too.
+
+The files are described in [REVIEW-SET.md](../review/REVIEW-SET.md).
+
+### Decide on a queue of views
+
+**Review** also steps through a queue of views and records a decision for each.
+
+![Review: a queue of 20 random views on the left, the view in the middle, the decision panel on the right.](img/review.jpg)
+
+1. Make a queue: **New queue: 20 random views** (on the open plane), **Add this view**, or **Load a queue (JSON)**.
+2. For each item, decide **Accept** (`A`), **Reject** (`R`) or **Unsure** (`U`). Add reasons (missed regions, false
+   positives, boundary off, artifact, wrong scale) and a note if you like. `J` and `K` move to the next and previous items.
+3. **Back to the item's view** undoes your panning. **Fix in Annotate** opens the item in Annotate, and **Back to Review**
+   returns to it.
+4. **Export JSON** or **Export CSV** saves the decisions, with the slab and its strips. They are kept in the page only:
+   project files do not hold them yet. Fill in **Reviewer** with your name; it is not checked.
+
+A queue belongs to its slab. Opening another slab ends it (the page asks first if the decisions are not exported), and
+going back to the same slab keeps it. A queue file that does not say which slab it is for opens on the current slab, with
+a note to check that it is the right one.
+
+## 9. Models and Python (Workbench)
+
+**Workbench** has every control on the left (data, channels, models, display) and Python in a pane beside the viewer.
+Drag the divider to resize the pane, or click its handle to fold it away.
+
+![Workbench: all controls on the left, the viewer, and the Python pane with the Otsu tissue demo run on the view.](img/workbench.jpg)
+
+**Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
+**show experimental models** to list the experimental ones. They may cover only part of the view, change with brightness
+or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
+and adds the result as a segmentation layer. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+results and its card. No result has been checked against human labels yet.
+
+**Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
+code, then click **Run Python on this view**. **Self-test** checks that Python works in your browser. The first run loads
+Python and takes longer. Your code is kept in this browser.
+
+```python
+v = await ng.read(depth=5)          # the image under the view: v.data is log(intensity + 1), a numpy array (z, y, x)
+print(v)                            # shape, pyramid level, voxel size in um
+mask = (v.data > 6.0).astype("uint32")
+await ng.segmentation(mask, view=v, name="bright")   # adds the layer "py: bright"
+```
+
+Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The demos
+and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab lists the layers in the view, and the
+**Figures** tab is not built yet.
+
+## 10. Share a link
+
+**Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
+and your shapes. Whoever opens it gets the same view in the same mode.
+
+- When the view has Python layers, the page first says what the link would carry and offers a copy without them.
+  [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
+- Result layers are computed again in their browser from the parameters stored in the link. The page asks before it computes
+  more than three of them or downloads model weights.
+- The link is checked before it loads. Parts that are not allowed are left out, and data from another site or a custom shader
+  loads only if you agree.
+- **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
+  in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
+  [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
+- A link that names a model that has since become experimental or retired still opens, and says so.
+
+A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
+
+## 11. Credits (About)
+
+**About** in the top bar lists the credits: the data, the software in the page, the models in the app, the software for
+training and evaluation, the publications, the ontologies, the design references, how AI was used, how the work was
+checked, the people and contributors, and the licenses.
+
+<img src="img/about.png" width="480" alt="The About panel.">
+
+To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
+
+## 12. Not built yet
+
+| Feature | Issue |
+|---|---|
+| A voxel brush, an eraser, a fill tool and points (the shape tools exist) | [#21](https://github.com/sensein/allineate/issues/21) |
+| Editing shapes loaded from a project or a label file | [#254](https://github.com/sensein/allineate/issues/254) |
+| Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
+| Correcting and adding outlines in a review, label images, HiP-CT and MRI in a review | [#288](https://github.com/sensein/allineate/issues/288) |
+| Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
+| Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
+| Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
+| Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
+| OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
+| Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
+
+## 13. When something goes wrong
+
+- **Read the status first.** Click the arrow next to it for the running tasks and the log.
+- **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
+- **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
+  browsing.
+- **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
+  panel. The status line says why a shape was refused.
+- **Python does not start:** run **Self-test** in Workbench.
+- **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
+  **Copy link**, your browser and its version, and the log from the status.

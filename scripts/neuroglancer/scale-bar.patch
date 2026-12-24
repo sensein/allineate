@@ -1,0 +1,16 @@
+The scale bar on a light background. scripts/build_neuroglancer.sh applies this patch to the Neuroglancer commit it pins
+and stops if it does not apply. The text of the scale bar is white on a box that is 30 % black. The page lets a person
+choose a white background, and bright-field slides are light: there white on that box has a contrast of about 2 to 1. With
+65 % it is about 7 to 1. On a dark background nothing can be seen of the difference.
+diff --git a/src/widget/scale_bar.ts b/src/widget/scale_bar.ts
+--- a/src/widget/scale_bar.ts
++++ b/src/widget/scale_bar.ts
+@@ -204,7 +204,7 @@
+   canvas.height = totalHeight;
+   ctx.font = font;
+   ctx.textAlign = "center";
+-  ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
++  ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+   ctx.fillRect(0, 0, totalWidth, totalHeight);
+   ctx.fillStyle = "white";
+   ctx.fillText(

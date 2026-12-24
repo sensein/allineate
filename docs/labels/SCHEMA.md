@@ -1,8 +1,9 @@
-# Label schema (v1.2.0)
+# Label schema (v1.3.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
-1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20.
-Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`.
+1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
+#25), 2026-12-22.
+Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -129,6 +130,12 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
+`properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
+`stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
+where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)): `corrected` and the version of the places (`corrected 3.4`),
+`stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
+at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
+
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
 may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
@@ -187,13 +194,33 @@ may be used.
 (pyramid level), `dandiset`, `asset` (DANDI path or id), and optionally `snapshot_id` (a view id in the snapshot bank,
 issue #8). Arrays in one document all share this shape.
 
+`pixel_axes` (optional, a list of `z`, `y`, `x`): the axes whose voxel size is not known, for an image from "Open data"
+(issue #269). On these axes one unit is one pixel of the image, so every `_um` value counts pixels, not micrometers. Absent:
+all values are micrometers. A program that uses lengths or areas must look at it.
+
+`orientation` (optional, a list with one number for each z plane): the EXIF orientation that the file of the plane states, for an image
+from "Open data" that a camera marked as turned (issue #272). All places and arrays are of the **turned** image, upright as the page
+shows it. The pixels of the file are not: with 6 or 8, its rows are the columns of the turned image. To use labels with the file, turn
+the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that does. Absent: every plane is as stored.
+
+- When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
+  pixels. The same happens when such a file is loaded on the image with another pixel size.
+- `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
+- `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
+  project file lists the asset and path of each file under `sources`.
+- An OME-Zarr keeps its id when its files are changed in the archive, as long as its Zarr id, axes and sizes stay (issue #320). `content`
+  (optional) then says what its files held when the labels were made: 6 hexadecimal digits for each file, or `......` for a file whose
+  checksum the archive did not have. When it differs, the page loads the labels and says that the image has changed; without a checksum
+  it says that it cannot tell. Files saved before have 16 digits in all; for these the page cannot tell either. `hwseg.merge` keeps it only when all inputs have the same one.
+- Readers older than this field drop it. Programs outside the page should check it before they use such a file.
+
 ## Files
 
 ### JSON form (in memory, and inside the project file)
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.2.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.3.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -287,7 +314,92 @@ says it was made by ...", and nothing verifies it.
   stays valid. When a 1.1 (or 1.0) document is read, a label that breaks the 1.2.0 rules is moved, unchanged, to the
   annotation's `legacy_1_1` key (the annotation then has no label, and readers derive one from its class), so the
   document rewritten as 1.2.0 is still valid and loses nothing.
+- 1.3.0 (issue #25) adds the annotation-merge conventions below. They add no field and change no validation, but they
+  change what some values mean: only a consensus record whose `params.status` is `"accepted"` is truth, a set name with
+  `__` is a merge author or candidate set, and a `background` box or polygon with `properties.complete = true` is a
+  coverage region. They apply to documents marked 1.3.0 or later (`MERGE_RULES` in `hwseg.labels`). A 1.0, 1.1 or 1.2
+  document keeps its meaning: every consensus record in it is truth, `__` in a set name means nothing, and
+  `properties.complete` is free-form. When one is read, so that the document rewritten as 1.3.0 still means the same:
+  - each consensus record gets `params.status = "accepted"`, and `params.legacy_1_2` holds the status it had, unchanged
+    (`{}` when it had none; this also marks the status as set on reading, not given by a reviewer in a merge);
+  - the set names with `__` are listed in the document's `extra.legacy_1_2.set_names`, and stay plain sets;
+  - a `complete` that would make a coverage region is moved, unchanged, to the annotation's `legacy_1_2.properties`.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
 - Validation is hand-written (`validate` for structure, `validate_deep` for decoded arrays); no jsonschema dependency.
+
+## Conventions added in 1.3.0 (annotation merge, issue #25)
+
+Status: proposed with the annotation-merge design ([ANNOTATION-MERGE.md](../design/ANNOTATION-MERGE.md), sections 4.1
+and 8.2), not yet adopted by the annotation lead (the design's question 5 asks whether to keep the coverage convention
+or prefer a dedicated annotation type later). These conventions add no field and change no validation (the set-name
+length limit above applies to every document), so every 1.x reader reads a 1.3.0 document. They apply to documents
+marked 1.3.0 or later; older documents keep their meaning (see Compatibility). `hwseg.labels` writes `schema_version`
+1.3.0, and `hwseg.merge` reads and writes the conventions.
+
+### Coverage regions
+
+A `box` or `polygon` annotation of class `background` with `properties.complete = true` means "every object of this
+task inside this region is annotated". It records where an annotator looked, which points and polylines cannot show by
+themselves. When two annotators are compared, an object that one drew and the other did not counts as a miss only
+inside both annotators' coverage; elsewhere it is single-annotator, not a disagreement.
+
+- The task is the task of the annotation's `label_set`, or else `properties.task` (a task name). A coverage region
+  without a task counts for no task.
+- `properties.mode = "subtract"` (an erase outline) is never a coverage region.
+- The labeled voxels of a task's label sets are coverage too, `background`, `unknown` and `ignore` included (instance
+  sets store those as instances). Labels from weak sources (`pseudo`, `program`) are not.
+
+```json
+{"id": "a000042", "type": "box", "class": "background", "prov": 3,
+ "geometry": {"min_um": [0, 100, 100], "max_um": [40, 300, 300]},
+ "properties": {"complete": true, "task": "cells"}}
+```
+
+### Label set names in merged documents
+
+A merged document holds one view and names its label sets `<task>__<role>`, with a double underscore. Task names
+contain no double underscore, so the first `__` splits the name. The set's `task` field equals the part before it.
+
+| label set | content |
+|---|---|
+| `<task>__<author>` | one annotator's labels on the merge grid; `<author>` is their pseudonymous user id (letters, digits, `_`, `-`; at most `64 - len(task) - 2` characters, 55 for `regions`, so the whole name fits the set-name limit) |
+| `<task>__candidate` | the consensus computed by the merge rules, not reviewed |
+| `<task>` | the result a reviewer accepted |
+
+`candidate` is never an author id, and `hwseg.merge` refuses an author id whose `<task>__<author>` name would be longer
+than 64 characters before it builds anything. Provenance: author sets keep the author's `human` records (`annotator` =
+the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
+`"accepted"`, with the rule and its parameters.
+
+### Names in merged documents
+
+Names live in one removable place, never in free text (issue #129). An author's `human` records carry
+`params.identity = {"display_name": <self-asserted display name>, "annotator": <the input record's own annotator, when
+it differs from the user id>}`; the record's `notes` and other `params` stay as the input had them. Signing records
+(`params.key`, `sig`, `log`, `head`) are copied too. A save without names (the project file, #22) deletes
+`params.identity`, makes every `annotator` and version or history `author` `"anonymous"`, and lists what it keeps:
+free text (notes, version messages), the pseudonymous user ids in set names, and the signing records. It does so for a
+document of any version: removing a name is never wrong, and a set name with `__` in an older document is listed too,
+since it may hold a name. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets never
+do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
+
+How `hwseg.labels` enforces this:
+
+- `evaluation_labels(..., strict=True)`, the gold-set gate that `hwseg.evaluate.accuracy.truth_from_documents` uses,
+  refuses a label set whose name contains `__` (`is_merge_set_name`; not the names an older document already had) and
+  any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. In a 1.3.0
+  document a consensus record without `params.status` counts as not accepted; in an older one every consensus record
+  is truth, as it was (Compatibility). Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as
+  weak-source voxels do.
+- `training_targets` gives a consensus record that is not accepted `PseudoLabelPolicy.unaccepted_consensus_weight`
+  (default 0) instead of the consensus weight, so a candidate never trains as truth.
+- Human records are truth as before, in a plain set outside a merge too; their author sets are refused by name.
+
+`hwseg.merge.accept` adds the accepted set atomically: a refused acceptance leaves the document unchanged. An
+acceptance by one of the authors (`params.self_review = true`, allowed outside gold mode) is truth for local review and
+training. The gold set needs more: `hwseg.merge.gold_problems` / `gold_labels` require a manifest entry with the
+document's content hash, only accepted records behind the set, one reviewer listed in the manifest who is not an author
+and did not self-review, and a signed `review.accept` op whose hash the acceptance records cite (design section 9.7, step
+M6). Signature verification (step M5) is not implemented yet, so no merged document passes that gate today.
