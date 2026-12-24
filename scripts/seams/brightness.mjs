@@ -22,7 +22,8 @@ for (const [k, [key, seams]] of [...images].entries()) {
   const strips = new Map(), open = async (id) => { if (!strips.has(id)) { const z = new Zarr(id); await z.init(); strips.set(id, z); } return strips.get(id); };
   for (const r of seams) {
     const ids = [r.za, r.zb], z = await Promise.all(ids.map(open)), blocks = [];
-    const even = field && ids.every((id) => field.empty.has(id) || (field.where.get(id) && !field.where.get(id).layer.d.error));
+    // a strip that the correction does not know is shown as stored beside corrected ones
+    const known = ids.map((id) => !!field && field.knows(id)), even = known.includes(true);
     for (const b of r.blocks.slice(0, 6)) {
       // the middle of a measured block (its corner is in voxels of level 3), at the row of the cut
       const box = (d) => { 
@@ -30,7 +31,7 @@ for (const [k, [key, seams]] of [...images].entries()) {
         return [c0 - 24, c0 + 24, c1 - 5, c1 + 5, c2 - 48, c2 + 48]; };
       const at = [box([0, 0, 0]), box(r.d)]; if (at.some((q, i) => q.some((v, a) => v < 0 || v > z[i].levels[LEVEL].shape[a >> 1]))) continue;
       const raw = await Promise.all(z.map((m, i) => m.counts(LEVEL, ...at[i])));
-      const light = (v, i) => stats(Float32Array.from(field.corrected(ids[i], z[i].levels[LEVEL].sp, at[i], v)));
+      const light = (v, i) => stats(Float32Array.from(!known[i] ? v : field.corrected(ids[i], z[i].levels[LEVEL].sp, at[i], v)));
       blocks.push({ s: raw.map((v) => stats(Float32Array.from(v))), e: even ? raw.map(light) : null });
     }
     out.write(JSON.stringify({ za: r.za, zb: r.zb, blocks }) + '\n');

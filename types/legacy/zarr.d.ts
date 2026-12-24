@@ -92,11 +92,15 @@ export class Slab implements VolumeLike {
   ids: string[];
   /** the ids left out because the archive does not hold them completely (after init) */
   lacks: string[];
+  /** the ids for a volume id: `ids` and `dropped`, in the order given (after init) */
+  listed: string[];
   /** ids and strips left out because the archive states them on top of others; joined() shows them again where they belong (after init) */
   dropped?: string[];
   spare?: Zarr[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
+  /** makes the grid large enough for the strips at corrected places too */
+  widen(join: StripPlaces): Slab;
   /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even().
    *  `own`: every voxel as stored in one strip, not mixed and without the change of brightness (models and Python) */
   joined(join: StripPlaces, own?: boolean): Slab;

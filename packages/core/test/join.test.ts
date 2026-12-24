@@ -215,12 +215,18 @@ describe('strips that can not be joined', () => {
     const s = await slabOf(imaged('NN'), [0, 1, 0.2]); // strip 3 is stated on strip 1
     expect([s.ids, s.dropped]).toEqual([[id(0), id(1)], [id(2)]]);
     expect(s.levels[0]!.shape[1]).toBe(STEP + 512);
+    expect(s.listed).toEqual([id(0), id(1), id(2)]); // what a volume id names: without strip 3 it could not come back
     const j = joinOf(s, table(), assetsOf('NN'))!;
     const v = s.joined(j, true);
     expect([v.ids, v.levels[0]!.shape[1]]).toEqual([[id(0), id(1), id(2)], ROWS]); // on the page the strips keep their stated steps
     const p = j.voxelAt([30, 1300, 100]);
     expect(p.chunk).toBe(3);
     expect((await v.counts(0, 30, 31, 1300, 1301, 100, 101))[0]).toBe(tissue(j.trueOf(p.strip, p.voxel)!));
+    // one grid for the stated and the corrected places: labels made on one of them load on the other
+    expect(s.widen(j).levels[0]!.shape).toEqual(v.levels[0]!.shape);
+    expect((await s.counts(0, 30, 31, 1300, 1301, 100, 101))[0]).toBe(0);
+    expect(j.far).toEqual([3]); // stated at the place of another strip: named, and not counted as a small move
+    expect(j.largest[1]).toBeLessThan(STEP * 4);
     // without a place for it, it stays out
     const none = joinOf(
       s,

@@ -212,8 +212,9 @@ export class Slab {
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
+    this.listed = this.ids;   // also the strips left out below: a volume id names these, so that joined() can bring back the ones whose place is known
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
-    // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
+    // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped. For 42 images the archive states other parts of the slab there; joined() shows those where they belong.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
     const keep = [], dropped = [];
     this.members.forEach((m, i) => {
@@ -236,15 +237,16 @@ export class Slab {
   // The same slab with even illumination (issue #236): `field` is an EvenField (illumination.js) that knows every strip. It shares
   // this slab's strips and their chunk cache. Values differ as Python's hwseg.illumination.apply says; no data stays no data.
   even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
+  // The grid also has room for the strips at corrected places. The page calls this for the stated places too, so that labels, runs and links have one grid for both.
+  widen(join) { const end = join.end; this.levels = this.levels.map((L, l) => ({ ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) })); return this; }
   // The same slab with its strips joined (issue #295): `join` is a StripJoin (packages/core/src/join.ts) made for it. Strips lie at corrected places, and
   // where two overlap the sharper one is shown, with one brightness at the cut. Alone or with even(); it shares the strips and their chunk cache.
   // `own`: every voxel is the stored value of one strip, not mixed and without the change of brightness (for models and Python).
   // Its grid starts where the stated one does, and ends later where the last strips lie further on than stated.
   joined(join, own = false) {
-    const z = Object.create(this), end = join.end, member = new Map([...this.members.entries()].map(([i, m]) => [this.ids[i], m]).concat((this.dropped || []).map((id, i) => [id, this.spare[i]])));
+    const z = Object.create(this), member = new Map([...this.members.entries()].map(([i, m]) => [this.ids[i], m]).concat((this.dropped || []).map((id, i) => [id, this.spare[i]])));
     z.join = join; z.joinOwn = own; z.seamOn = false; z.ids = join.strips.map((s) => s.id); z.members = z.ids.map((id) => member.get(id));   // also a strip left out above, when its place is known
-    z.levels = this.levels.map((L, l) => ({ ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) }));
-    return z;
+    return z.widen(join);
   }
   // Counts of a box of the joined slab, not rounded, 0 = no data. Each strip is read once, for the rows it is shown in, and its voxels
   // are moved whole; two strips are mixed only in the few rows around a cut. Where the strip on screen has no data, the other fills in.

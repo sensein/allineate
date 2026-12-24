@@ -61,12 +61,12 @@ var EvenField = class {
       const p = w.layer.d.strips[w.i];
       for (const [l, L] of s.levels.entries())
         if (L.sp.some((v, a) => Math.abs(v / (at(p.voxel_um, a) * 2 ** l) - 1) > 1e-3))
-          return `the archive states a wrong voxel size for strip ${p.chunk}, and the app shows it as stated`;
+          return `the archive states a wrong voxel size for strip ${p.chunk}`;
       const tr = s.levels[0].tr;
       ref ??= { page: tr, field: p.origin_um };
       const r = ref;
       if (tr.some((v, a) => Math.abs(v - at(r.page, a) - (at(p.origin_um, a) - at(r.field, a))) > 1))
-        return `the archive states a wrong place for some strips (${w.layer.d.positions}), and the app shows them as stated`;
+        return `the archive states a wrong place for some strips (${w.layer.d.positions})`;
     }
     return null;
   }
