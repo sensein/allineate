@@ -736,8 +736,11 @@ class LabelDocument:
     def rasterize_annotation(self, ann_id: str, set_name: str, prov: int | None = None) -> int:
         """Burn a polygon or box annotation into a label set (MicroDraw polygons -> label rasters).
         Returns the number of voxels written. Points and polylines are not rasterised here.
+        Nor is an outline that is not filled (``properties["fill"] = false``).
         An erase outline (``properties["mode"] == "subtract"``) erases its voxels (sets 0) instead of painting its class."""
         a = self.annotations[ann_id]
+        if a.properties.get("fill") is False:  # an outline without a fill marks no voxels
+            return 0
         mask, region = annotation_mask(a, self.volume)
         if mask is None or not mask.any():
             return 0
