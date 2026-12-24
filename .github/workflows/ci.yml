@@ -297,6 +297,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/even_test.mjs
+      - name: Slabs whose strips the archive states on top of others (all are drawn where they belong; labels and a model run on such a slab; about three minutes)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/strips_test.mjs
       - name: Slabs with strips missing in the archive (the others are shown, the page names them; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
