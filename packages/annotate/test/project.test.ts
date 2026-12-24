@@ -591,7 +591,7 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
   const SETTINGS = UI.annotate as Record<string, unknown>;
   it('the shared fixture holds every setting, and the TypeScript writer and reader keep them as they are', async () => {
     expect(Object.keys(SETTINGS).sort()).toEqual(
-      ['blind', 'cls', 'edit_tol', 'fill', 'hidden', 'label', 'ontologies', 'simplify', 'smooth', 'stroke', 'task', 'tool'].sort(),
+      ['blind', 'cls', 'edit_tol', 'fill', 'hidden', 'label', 'ontologies', 'simplify', 'smooth', 'stroke', 'task'].sort(),
     );
     expect(readAnnotateSettings(SETTINGS)).toEqual({ settings: SETTINGS, dropped: [] });
     const { bytes, manifest } = await writeProject(input());
@@ -599,9 +599,7 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
     const p = await readProject(bytes);
     expect(p.warnings).toEqual([]);
     expect(p.manifest.view.ui.annotate).toEqual(SETTINGS);
-    expect(describeProject(p).join('\n')).toContain(
-      'Annotate settings (tool polygon, label "pial surface"), 1 shape hidden in the regions list',
-    );
+    expect(describeProject(p).join('\n')).toContain('Annotate settings (label "pial surface"), 1 shape hidden in the list of annotations');
   });
 
   it('reads the settings the Python writer wrote, the same', async () => {
@@ -615,7 +613,6 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
   it('checks each setting: a broken one is left out with a warning, the rest load', async () => {
     const bad = {
       ...SETTINGS,
-      tool: 'brush',
       fill: 'yes',
       simplify: 3,
       smooth: true,
@@ -634,7 +631,7 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
       hidden: ['s0freehand1'],
     });
     expect(r.dropped.map((d) => d.split(':')[0])).toEqual(
-      ['cls', 'tool', 'fill', 'simplify', 'smooth', 'label', 'hidden'].map((k) => `view.ui.annotate.${k}`),
+      ['cls', 'fill', 'simplify', 'smooth', 'label', 'hidden'].map((k) => `view.ui.annotate.${k}`),
     );
     expect(
       readAnnotateSettings({ label: { source: 'ontology', text: 'cortex', term: 'not a curie', iri: 'http://x', ontology: 'u' } }).dropped,
@@ -655,7 +652,7 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
     });
     const p = await readProject(bytes);
     expect(p.manifest.view.ui.annotate).toEqual({ later: { kept: 1 }, ...r.settings }); // keys that are not settings stay as written
-    expect(p.warnings).toHaveLength(7);
+    expect(p.warnings).toHaveLength(6);
     expect(p.warnings[0]).toMatch(/^a setting was left out \(view\.ui\.annotate\.cls: /);
   });
 

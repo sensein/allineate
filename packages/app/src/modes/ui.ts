@@ -1435,10 +1435,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /** `again`: the same mode, in a new viewer: a tool that was chosen since it is there stays */
   function enterAnnotate(again = false) {
     const a = session.annotate;
+    const cls = a.cls; // a new label set resets the class (the task's change handler): the one asked for is put back
     if (byId<HTMLSelectElement>('trace-task') && [...byId<HTMLSelectElement>('trace-task')!.options].some((x) => x.value === a.task))
       setControl('trace-task', a.task);
-    if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
-    else session.annotate.cls = classes()[0] ?? a.cls;
+    if (classes().includes(cls)) {
+      session.annotate.cls = cls;
+      setControl('trace-cls', String(cls));
+    } else session.annotate.cls = classes()[0] ?? cls;
     setStroke(a.stroke);
     if (again && toolIn === core()) setTool(currentTool);
     else setTool('edit'); // Annotate never opens with a drawing tool on
