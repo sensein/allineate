@@ -8,7 +8,9 @@ const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', H
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 const BASE = `http://127.0.0.1:${PORT}/`, table = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'joins.json'), 'utf8')).slabs;
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const gpuArgs = HW ? ['--ignore-gpu-blocklist', '--use-angle=vulkan']
+  : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));

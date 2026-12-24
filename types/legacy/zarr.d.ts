@@ -19,6 +19,9 @@ export function statedPlace(id: string): Promise<number[] | null>;
  * to the chunk's zarr, key and bytes, least recently used first; past `max` bytes the oldest go, whichever zarr holds them.
  */
 export const CHUNK_CACHE: { max: number; bytes: number; lru: Map<string, { z: Zarr; key: string; n: number }> };
+/** strips that say 1 um where all others of the slab agree on another size: id -> what the file says, and what is used (um; z, y, x) */
+export const resized: Map<string, { said: number[]; used: number[] }>;
+export function agreedSize(sizes: readonly (readonly number[])[]): { strip: number; used: readonly number[] } | null;
 export class Zarr implements VolumeLike {
   constructor(id: string);
   /** this zarr's decoded chunks (`<level>/<cz>/<cy>/<cx>`), and their bytes; CHUNK_CACHE bounds them */
