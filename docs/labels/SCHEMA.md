@@ -136,8 +136,14 @@ no version changes. Absent: not known, as in every shape drawn before.
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
-its class color. Polygons of
+may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+
+- `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
+- `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
+  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  file that is saved without the annotator's name.
+
+Polygons of
 1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an

@@ -224,8 +224,8 @@ await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 
 await press(A.page, '#hw-rail button[data-tool="edit"]');
 // the line's outline recolored in the regions list (Annotate's panel)
 const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
-await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
-await A.page.$eval(`#regions-list li[data-id="${lineId}"] .region-color`, (el) => { el.value = '#ff8800'; el.dispatchEvent(new Event('change', { bubbles: true })); }).catch(() => null);
+await A.page.click(`#regions-list li[data-id="${lineId}"] .region-go`).catch(() => null); await A.page.waitForSelector('#hw-shape-color', { timeout: 10000 }).catch(() => null);
+await A.page.$eval('#hw-shape-color', (el) => { el.value = '#ff8800'; el.dispatchEvent(new Event('change', { bubbles: true })); }).catch(() => null);
 await A.page.waitForFunction((id) => (window.__shell.hook().trace.shapes().find((x) => x.id === id) || {}).color === '#ff8800', lineId, { timeout: 10000 }).catch(() => null);
 const shapesA = await shapesOf(A.page), kindsA = Object.values(shapesA).map((x) => `${x.kind}:${x.mode}`).sort();
 check('A: four shapes drawn in Annotate (a freehand region, its erase, a polygon with a free-text label, a recolored line)',
@@ -351,9 +351,10 @@ await B.page.click('#rv-close');
 check('B: the editor shows the code in Workbench', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
 // the shapes in Annotate's regions list, marked as loaded from a file
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
-await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
-const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.textContent));
-check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
+await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li[data-id]').length === 4, null, { timeout: 10000 }).catch(() => null);
+const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l) => l.textContent));
+await B.page.click('#regions-list .region-go'); await B.page.waitForSelector('#hw-facts', { timeout: 10000 }).catch(() => null); const boxB = await B.page.textContent('#hw-facts'), offB = await B.page.isDisabled('#hw-name');
+check('B: the list shows the four shapes from the file, with their labels, and they cannot be edited yet', rowsB.length === 4 && rowsB.some((r) => /E2e free label/.test(r)) && /from a file/.test(boxB) && offB,
   JSON.stringify(rowsB));
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');

@@ -127,10 +127,10 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
-- Shapes loaded from a file are shown, filled and listed in the regions list, but cannot be edited, recolored, relabeled
+- Shapes loaded from a file are shown, filled and listed in the right panel, but cannot be edited, recolored, renamed, relabeled
   or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
   New shapes drawn after the load can be edited, and saving keeps both.
-- Hiding a shape in the regions list is a choice for this view only and is not saved. The Annotate settings in the file
+- Hiding a shape in the right panel is a choice for this view only and is not saved. The Annotate settings in the file
   (label set, class, add or erase, blind mode) are recorded with the view, but a load does not apply them yet.
 - Review decisions (Review mode) are not saved in project files yet. Export them as JSON or CSV.
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry

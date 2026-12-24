@@ -450,6 +450,8 @@ class trace:
                 props["params"] = st["params"]
             if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
                 props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
+            if isinstance(st.get("name"), str) and st["name"].strip():
+                props["name"] = st["name"].strip()[:256]                # a name that a person typed for this shape
             if closed:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
@@ -545,6 +547,8 @@ class trace:
             c = a.properties.get("color")
             if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
                 o["color"] = c.lower()
+            if traced and isinstance(a.properties.get("name"), str):
+                o["name"] = a.properties["name"]
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
