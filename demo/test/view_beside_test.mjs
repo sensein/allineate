@@ -6,6 +6,7 @@
 // - "Results": labels and each result over the same image, each view with its own; the boxes of the menu; a link brings it back.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
+import { freehand } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -105,7 +106,7 @@ try {
   await mode(page, 'annotate'); await page.waitForTimeout(600); await on(page, 2); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value = 4; }); await loaded(page);
   const count = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
   const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
-  await drag(1); await page.waitForTimeout(3000); check('one cannot draw on the other slab', (await count()) === 0);
+  await freehand(page); await drag(1); await page.waitForTimeout(3000); check('one cannot draw on the other slab', (await count()) === 0);
   await drag(0); for (let i = 0; i < 60 && !(await count()); i++) await page.waitForTimeout(500); check('but on the one that is open', (await count()) > 0);
   const drawnIn = () => ng(page).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((p) => p.sliceView).map((q) => [q, q.element.getBoundingClientRect()]).sort(([, a], [, b]) => a.top - b.top || a.left - b.left).map(([q]) => q).map((p) => p.sliceView.layerManager.managedLayers.filter((l) => l.visible && !l.name.startsWith('view: ')).map((l) => l.name)));
   let d = await drawnIn(); check('the shape does not lie over the other slab', d[0].includes('trace outlines') && !d[1].length, JSON.stringify(d));
@@ -129,6 +130,7 @@ try {
     const inViews = () => ng(p).evaluate(() => [...window.__hwNg.core.viewer.layerSpecification.subsets].map((s) => s.layerManager.managedLayers.filter((l) => l.visible).map((l) => l.name))).then((v) => v.map(only).join(' | ')), until = async (want) => { let now = ''; for (let i = 0; i < 60 && (now = await inViews()) !== want; i++) await p.waitForTimeout(500); return now; };
     await result('allineate cells A', 0); await p.waitForSelector('#set-results', { timeout: 20000 }); await p.click('#set-results'); await on(p, 2); let now = await until(' | allineate cells A'); check('one result: the image alone, and with it', now === ' | allineate cells A', now);
     await mode(p, 'annotate'); await on(p, 2); await p.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value = 4; }); await loaded(p);
+    await freehand(p);
     { const b = await p.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await p.mouse.move(c[0] - 60, c[1] - 40); await p.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await p.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await p.mouse.up(); }
     now = await until('labels | allineate cells A,labels'); check('a shape is seen in every view of Annotate', /labels/.test(now.split(' | ')[0]) && /labels/.test(now.split(' | ')[1] || ''), now);
     await result('allineate cells B', 25); await on(p, 3); now = await until('labels | allineate cells A,labels | allineate cells B,labels'); check('a second result gets a view when it comes', now.split(' | ').length === 3 && /cells B/.test(now), now);
