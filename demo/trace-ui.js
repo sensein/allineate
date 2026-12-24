@@ -239,7 +239,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
     lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
-    const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
+    const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled || redraw ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
       axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || new Date().toISOString(), ...(shapeColor(meta.color) ? { color: shapeColor(meta.color) } : {}) };
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
     let e, n = 0, changed = 0, r = null;
