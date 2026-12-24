@@ -11,10 +11,12 @@ import {
   RUN_LIMITS,
   STATE_LIMITS,
   checkRunParams,
+  colorShader,
+  fileShader,
   classifySource,
   encodeParams,
   isLocalNetworkHost,
-  isPresetShader,
+  presetShader,
   parseNgHash,
   checkSlabId,
   registryMap,
@@ -491,22 +493,22 @@ describe('sanitizeState: shaders', () => {
   });
   const custom = 'void main() { emitRGB(vec3(1.0, 0.0, 0.0)); }';
   it('the presets load with numeric controls only', () => {
-    expect(isPresetShader('image', NG_SHADER.replace(/\n/g, '\n   '))).toBe(true);
-    expect(isPresetShader('annotation', LINE_SHADER)).toBe(true);
-    expect(isPresetShader('annotation', TRACE_OUTLINE_SHADER)).toBe(true);
+    expect(presetShader('image', NG_SHADER.replace(/\n/g, '\n   '))).not.toBeNull();
+    expect(presetShader('annotation', LINE_SHADER)).not.toBeNull();
+    expect(presetShader('annotation', TRACE_OUTLINE_SHADER)).not.toBeNull();
     const before = TRACE_OUTLINE_SHADER.replace(/dot\(uSubspaceMatrix\[a\], uSubspaceMatrix\[a\]\) > 0\.0 && /, '');
     expect(before).not.toBe(TRACE_OUTLINE_SHADER);
-    expect(isPresetShader('annotation', before)).toBe(true); // links from before #280
-    expect(isPresetShader('image', TRACE_OUTLINE_SHADER)).toBe(false);
-    expect(isPresetShader('image', LINE_SHADER)).toBe(false);
+    expect(presetShader('annotation', before)).not.toBeNull(); // links from before #280
+    expect(presetShader('image', TRACE_OUTLINE_SHADER)).toBeNull();
+    expect(presetShader('image', LINE_SHADER)).toBeNull();
     const r = sanitizeState(state(image(slabUrl, { shaderControls: { lo: 4, hi: 'x', gamma: { range: [0, 1] }, 'bad key': 1 } })), ctx);
     expect(r.ask).toEqual([]);
     expect(r.state.layers![0]!.shaderControls).toEqual({ lo: 4 });
   });
   it("the channel shader of a multi-channel view is the app's own, with its color and checkbox controls (#18)", () => {
     expect(CHANNEL_SHADER).toBe(APP_CHANNEL_SHADER);
-    expect(isPresetShader('image', CHANNEL_SHADER)).toBe(true);
-    expect(isPresetShader('annotation', CHANNEL_SHADER)).toBe(false);
+    expect(presetShader('image', CHANNEL_SHADER)).not.toBeNull();
+    expect(presetShader('annotation', CHANNEL_SHADER)).toBeNull();
     const controls = { color: '#ff0000', fire: false, lo: 4.5, gamma: 0.7, w: { range: [0, 1] }, f: 'text', g: 'red' };
     const r = sanitizeState(state(image(slabUrl, { shader: CHANNEL_SHADER, shaderControls: controls })), ctx);
     expect(r.ask).toEqual([]);
@@ -514,6 +516,16 @@ describe('sanitizeState: shaders', () => {
     expect(r.state.layers![0]!.shaderControls).toEqual({ color: '#ff0000', fire: false, lo: 4.5, gamma: 0.7 });
     const plain = sanitizeState(state(image(slabUrl, { shaderControls: controls })), ctx);
     expect(plain.state.layers![0]!.shaderControls).toEqual({ lo: 4.5, gamma: 0.7 });
+  });
+  it("the app's own shader is loaded as the app writes it: joined lines, which a comment would switch off, are not kept", () => {
+    const shaders = [NG_SHADER, CHANNEL_SHADER, colorShader(false), colorShader(true), fileShader(2, false)];
+    for (const own of shaders) {
+      for (const text of [own.replace(/\n/g, ' '), own.replace(/\n/g, '\n\n  '), own]) {
+        const r = sanitizeState(state(image(slabUrl, { shader: text })), ctx);
+        expect(r.ask).toEqual([]);
+        expect(r.state.layers![0]!.shader).toBe(own);
+      }
+    }
   });
   it('an unknown shader is asked for and dropped without consent (the layer loads with the default shader)', () => {
     const r = sanitizeState(state(image(slabUrl, { shader: custom })), ctx);

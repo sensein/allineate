@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import {
+  COLOR_DEFAULT,
+  COLOR_SETS,
+  colorDisplay,
+  colorLook,
+  colorSetName,
+  colorSetOf,
+  colorShader,
+  contrastPerPart,
+  contrastsOf,
+  fileShader,
+  isAsStored,
+  isColorShader,
+  ownFileShader,
+  sanitizeState,
+  withColorDisplay,
+  type SanitizeContext,
+  type VolumeInfo,
+} from '../src/index.js';
+
+const stack = (...contrasts: (string | undefined)[]): Pick<VolumeInfo, 'planes' | 'size' | 'shape'> => ({
+  size: [contrasts.length, 10, 10],
+  shape: 'sections',
+  planes: contrasts.map((contrast) => (contrast === undefined ? {} : { contrast })),
+});
+/** n pixels of one color after those of another, channels one after the other */
+const pixels = (...runs: [number, readonly [number, number, number]][]) =>
+  [0, 1, 2].flatMap((c) => runs.flatMap(([n, rgb]) => Array<number>(n).fill(rgb[c]!)));
+
+describe('the shader of a color image', () => {
+  it('is one that the page writes, for one image and for a stack', () => {
+    for (const s of [false, true]) {
+      expect(isColorShader(colorShader(s))).toBe(true);
+      expect(ownFileShader(fileShader(3, true, s))).not.toBeNull();
+    }
+    expect(ownFileShader(colorShader(true).replace('1.0 - v', 'v'))).toBeNull();
+  });
+  it('has every control once, and a set per contrast for a stack', () => {
+    const names = (s: string) => [...s.matchAll(/^#uicontrol \w+ (\w+) /gm)].map((m) => m[1]);
+    expect(names(colorShader(false))).toEqual(Object.keys(COLOR_DEFAULT));
+    const all = names(colorShader(true));
+    expect(all).toHaveLength(1 + COLOR_SETS * Object.keys(COLOR_DEFAULT).length);
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe('settings per contrast', () => {
+  it('counts the contrasts in the order of the planes', () => {
+    const v = stack('BF', 'DF', 'BF', undefined);
+    expect(contrastsOf(v)).toEqual(['BF', 'DF', '']);
+    expect([0, 1, 2, 3].map((z) => colorSetOf(v, z))).toEqual([0, 1, 0, 2]);
+    expect([0, 1, 2].map((s) => colorSetName(v, s))).toEqual(['BF', 'DF', 'no contrast given']);
+    expect(colorSetName(stack('BF', 'BF'), 0)).toBe('');
+  });
+  it('tells bright and dark field of one stain apart by the file name', () => {
+    const planes = ['a_stain-FS_BF.ome.zarr', 'a_stain-FS_DF.ome.zarr'].map((name) => ({ name, contrast: 'FS' }));
+    expect(contrastsOf({ ...stack('', ''), planes })).toEqual(['FS BF', 'FS DF']);
+    const words = [
+      { name: 'a_BF.tif', contrast: 'brightfield' },
+      { name: 'a_DF.tif', contrast: 'darkfield' },
+    ];
+    expect(contrastsOf({ ...stack('', ''), planes: words })).toEqual(['brightfield', 'darkfield']);
+  });
+  it('lets the contrasts beyond the last set share it', () => {
+    const v = stack('a', 'b', 'c', 'd', 'e');
+    expect(colorSetOf(v, 4)).toBe(3);
+    expect(colorSetName(v, 3)).toBe('d, e');
+  });
+  it('changes one set and leaves the others', () => {
+    let c: Record<string, unknown> = withColorDisplay({ set: 1 }, { black: 0.1 }, 0);
+    c = withColorDisplay(c, { white: 0.31234, gray: 2, invert: 1 }, 1);
+    expect(c).toEqual({ set: 1, black: 0.1, white_1: 0.312, gray_1: 2, invert_1: 1 });
+    expect(colorDisplay(c, 1)).toEqual({ ...COLOR_DEFAULT, white: 0.312, gray: 2, invert: 1 });
+    expect(withColorDisplay(c, null, 1)).toEqual({ set: 1, black: 0.1 });
+  });
+  it('keeps values in their range and ignores what is not a number', () => {
+    expect(colorDisplay({ gamma: 99, black: 'x', white: NaN })).toEqual({ ...COLOR_DEFAULT, gamma: 3 });
+    expect(isAsStored(colorDisplay({}))).toBe(true);
+    expect(isAsStored(colorDisplay({ gamma: 2 }))).toBe(false);
+  });
+  it('comes through a link', () => {
+    const shaderControls = { set: 1, black: 0.1, white_1: 0.3 };
+    const ids = new Set(['08a53cc6-e442-479a-9ef0-bfb6308e9125']);
+    const ctx = {
+      origin: 'link',
+      site: 'https://sensein.group/allineate/',
+      zarrIds: ids,
+      stains: new Set(),
+      models: new Set(),
+      refKinds: new Set(),
+    } as SanitizeContext;
+    const url = 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/08a53cc6-e442-479a-9ef0-bfb6308e9125/';
+    const state = {
+      crossSectionBackgroundColor: '#ffffff',
+      layers: [{ type: 'image', name: 'image', source: url, shader: colorShader(true), shaderControls }],
+    };
+    const out = JSON.stringify(sanitizeState(state, ctx));
+    expect(out).toContain('"white_1":0.3');
+    expect(out).toContain('"crossSectionBackgroundColor":"#ffffff"');
+  });
+});
+
+describe('automatic black and white point', () => {
+  it('leaves a light background white and makes the tissue dark', () => {
+    const r = colorLook(pixels([9000, [230, 228, 232]], [1000, [120, 80, 140]]), 10000, 255)!;
+    expect(r.white).toBeCloseTo(229 / 255, 1);
+    expect(r.black).toBeCloseTo(90 / 255, 1);
+    expect(r.dark).toBe(false);
+  });
+  it('does not take black that surrounds a light image for tissue', () => {
+    const r = colorLook(pixels([5000, [0, 0, 0]], [9000, [230, 230, 230]], [1000, [120, 120, 120]]), 15000, 255)!;
+    expect(r.black).toBeCloseTo(120 / 255, 1);
+  });
+  it('takes the glass for white, not the white around the scan nor tissue that covers more than the glass', () => {
+    const parts = pixels(
+      [19000, [255, 255, 255]],
+      [1000, [252, 254, 251]],
+      [2000, [208, 207, 209]],
+      [7000, [150, 140, 160]],
+      [1000, [60, 50, 70]],
+    );
+    const r = colorLook(parts, 30000, 255)!;
+    expect(r.white).toBeCloseTo(207 / 255, 1);
+    expect(r.black).toBeCloseTo(53 / 255, 1);
+    expect(r.dark).toBe(false);
+  });
+  it('leaves a white image as it is', () => {
+    expect(colorLook(pixels([5000, [255, 255, 255]]), 5000, 255)).toEqual({ black: 0, white: 1, gamma: 1, dark: false });
+  });
+  it('stretches a dark image to its brightest tissue, and says that it is dark', () => {
+    const r = colorLook(pixels([7000, [5, 5, 5]], [3000, [40, 20, 10]]), 10000, 255)!;
+    expect(r.black).toBeCloseTo(5 / 255, 1);
+    expect(r.white).toBeCloseTo(40 / 255, 1);
+    expect(r.dark).toBe(true);
+  });
+  it('reads one color when one is shown', () => {
+    const r = colorLook(pixels([7000, [5, 5, 5]], [3000, [200, 20, 10]]), 10000, 255, 2)!;
+    expect(r.white).toBeCloseTo(20 / 255, 1);
+  });
+  it('says nothing about an empty image', () => {
+    expect(colorLook([], 0, 255)).toBeNull();
+    expect(colorLook(pixels([5000, [0, 0, 0]]), 5000, 255)).toBeNull();
+  });
+});
+
+describe('slides side by side', () => {
+  it('gives each slide the set of its contrast, and follows the values', () => {
+    const state = new Map([
+      ['set', { trackable: { value: 0 } }],
+      ['black', { trackable: { value: 0.1 } }],
+    ]);
+    const controls = { state, controls: 'kept' };
+    const [a, b] = [{}, {}];
+    const renderLayers = [
+      { multiscaleSource: b, shaderControlState: controls },
+      { multiscaleSource: a, shaderControlState: controls },
+      { shaderControlState: controls },
+    ];
+    const layer = { layer: { renderLayers } } as never;
+    contrastPerPart(layer, [a, b], (part) => part);
+    const now = renderLayers.map((r) => r.shaderControlState);
+    expect(now.map((c) => c.state.get('set')!.trackable.value)).toEqual([1, 0, 0]);
+    expect(now[2]).toBe(controls);
+    expect(now[0]!.controls).toBe('kept');
+    state.get('black')!.trackable.value = 0.2;
+    expect(now[0]!.state.get('black')!.trackable.value).toBe(0.2);
+    contrastPerPart(layer, [a, b], (part) => part);
+    expect(renderLayers[0]!.shaderControlState).toBe(now[0]);
+    contrastPerPart(layer, [a, b], () => 2);
+    expect(renderLayers[0]!.shaderControlState.state.get('set')!.trackable.value).toBe(2);
+    expect(Object.getPrototypeOf(renderLayers[0]!.shaderControlState)).toBe(controls);
+  });
+});
