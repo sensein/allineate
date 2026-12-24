@@ -187,13 +187,13 @@ describe('when a field is applied', () => {
 });
 
 describe('the volume id of an even slab', () => {
-  it('~e, next to the former ~s; switching keeps the rest of the URL', () => {
-    expect(parseSlabId(slabVolumeId(['ab', 'cd'], 'even'))).toEqual({ ids: ['ab', 'cd'], seams: false, even: true });
+  it('~j, next to the former ~s; switching keeps the rest of the URL', () => {
+    expect(parseSlabId(slabVolumeId(['ab', 'cd'], 'joined'))).toEqual({ ids: ['ab', 'cd'], seams: false, even: true, joined: true });
     const u = `precomputed://https://h/virtual/${'0'.repeat(32)}/slab/ab+cd`;
-    expect(withSlabValues(u, 'even')).toBe(u + '~e');
-    expect(withSlabValues(u + '~s', 'even')).toBe(u + '~e');
-    expect(withSlabValues(u + '~e', false)).toBe(u);
-    expect(withSlabValues('zarr://https://h/x', 'even')).toBe('zarr://https://h/x');
+    expect(withSlabValues(u, 'joined')).toBe(u + '~j');
+    expect(withSlabValues(u + '~s', 'joined')).toBe(u + '~j');
+    expect(withSlabValues(u + '~j', false)).toBe(u);
+    expect(withSlabValues('zarr://https://h/x', 'joined')).toBe('zarr://https://h/x');
   });
 });
 

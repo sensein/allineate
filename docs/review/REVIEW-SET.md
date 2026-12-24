@@ -23,7 +23,7 @@ Nobody changes a set after it was sent: the answers name the SHA-256 of its file
   "images": {
     "slab105": { "kind": "slab", "title": "Slab 105", "dandiset": "000108", "subject": "MITU01", "session": "20211109h17m54s46",
                  "sample": "105", "stains": { "YO": ["<zarr id of each strip>"], "NN": ["..."] }, "unit": "um",
-                 "voxel": [2.563, 3.625, 2.563] } },
+                 "voxel": [2.563, 3.625, 2.563], "strip_places": "corrected 3.4" } },
   "places": [ { "id": "4", "title": "Place 4", "image": "slab105", "stain": "YO", "axis": "z", "position": 2834.7,
                 "center": [16253, 81147], "field": [8700, 15100], "windows": { "YO": [55, 8100] }, "look_at": "neutral text" } ],
   "structures": [ { "id": "4-9", "place": "4",
@@ -39,7 +39,9 @@ Nobody changes a set after it was sent: the answers name the SHA-256 of its file
 - **Numbers** are in the `unit` of the image: `um`, or `pixel` when its size is not known. They count from the corner of the first
   voxel of level 0 (of the joined slab, for a slab). Axes are in the order z, y, x.
 - **`images`** have a `kind`:
-  - `slab`: a slab of DANDI:000108, by the zarr ids of its strips per stain.
+  - `slab`: a slab of DANDI:000108, by the zarr ids of its strips per stain. `strip_places` says where the strips lay when the outlines
+    were made: `stated` (by the archive; also when it is missing), or `corrected` and the version (`places` in `demo/joins.json`, see
+    [STRIPS.md](../models/STRIPS.md)).
   - `files`: an image of a public dandiset or a folder. `spec` is what a copied allineate link holds in `ui.image`. A section has
     `null` as the first `voxel` size when the distance between sections is not known.
   - `zarr`: an OME-Zarr of a dandiset (`dandiset`, `path`, `zarr`). It is listed, and the page can not show it yet (#242).
@@ -61,6 +63,10 @@ and the strips of each stain. Strips that the archive lists and the page leaves 
 says what, and the structures of that slab can not be answered: the outlines count from the corner of the joined slab, so they would lie
 in the wrong place.
 
+**So must be the places of its strips.** They differ by up to 1 mm. When they are not those of `strip_places`, the page hides the outlines,
+takes no answers, and says why: even illumination has to be switched on or off, or the set has to be made again for the version that the
+page has.
+
 **What is checked.** A set comes from somebody else. All of it is shown as text. Images are named by ids of the archive, so a set
 can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,000 points per structure, 1,000,000 in all.
 
@@ -80,7 +86,7 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
       "shown": { "version": 1, "label": { "source": "ontology", "text": "..." } }, "at": "2026-12-23T10:00:00Z",
       "judged": "2026-12-23T10:00:00Z", "commented": "2026-12-23T10:01:00Z", "changed": "2026-12-23T10:01:00Z", "seconds": 34,
       "view": { "image": "slab105", "axis": "z", "position": 2834.7, "center": [16253, 81147], "unit_per_pixel": 12, "stains": ["YO"],
-                "values": "even", "loaded": true, "picture_voxel": 10.25, "outlines": true },
+                "values": "even", "strip_places": "corrected 3.4", "loaded": true, "picture_voxel": 10.25, "outlines": true },
       "earlier": [] } ],
   "open": ["ids without an answer"], "notes_seen": { "4-9": "2026-12-23T10:02:00Z" } }
 ```

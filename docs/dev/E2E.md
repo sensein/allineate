@@ -113,7 +113,7 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about, color | ~13 min |
-| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch | ~13 min |
+| 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~15 min |
 | 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets | ~14 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front | ~13 min |
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
@@ -125,8 +125,7 @@ The longest shard, runtime, sets the length of a run: about 15 minutes after the
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
-CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own (the
-project test has one too). When a
+CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own. When a
 shard grows past the others, move a test: the step times are in each run's job log.
 
 On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
