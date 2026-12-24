@@ -224,27 +224,27 @@ function segInfo(g) {
 function parseChunkPath(path) {
   const m = path.match(/^([^/]+)\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/);
   if (!m) return null;
-  const box = m.slice(2).map(Number);
-  if (box[1] <= box[0] || box[3] <= box[2] || box[5] <= box[4]) return null;
-  return { scale: m[1] ?? "", box };
+  const box2 = m.slice(2).map(Number);
+  if (box2[1] <= box2[0] || box2[3] <= box2[2] || box2[5] <= box2[4]) return null;
+  return { scale: m[1] ?? "", box: box2 };
 }
-function clipToScale(box, s) {
-  const out = box.slice();
+function clipToScale(box2, s) {
+  const out = box2.slice();
   for (let a = 0; a < 3; a++) {
     const lo = s.voxel_offset[a] ?? 0;
     const hi = lo + (s.size[a] ?? 0);
-    out[2 * a] = Math.max(lo, box[2 * a] ?? 0);
-    out[2 * a + 1] = Math.min(hi, box[2 * a + 1] ?? 0);
+    out[2 * a] = Math.max(lo, box2[2 * a] ?? 0);
+    out[2 * a + 1] = Math.min(hi, box2[2 * a + 1] ?? 0);
     if (out[2 * a + 1] <= out[2 * a]) return null;
   }
   return out;
 }
 var boxVoxels = (b) => (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
-function expectedBytes(box, info) {
-  return boxVoxels(box) * bytesPerVoxel(info.data_type) * info.num_channels;
+function expectedBytes(box2, info) {
+  return boxVoxels(box2) * bytesPerVoxel(info.data_type) * info.num_channels;
 }
-function assembleLabels(blocks, box, vo) {
-  const [x0, x1, y0, y1, z0, z1] = box;
+function assembleLabels(blocks, box2, vo) {
+  const [x0, x1, y0, y1, z0, z1] = box2;
   const W = x1 - x0;
   const H = y1 - y0;
   const out = new Uint32Array(W * H * (z1 - z0));
@@ -493,7 +493,7 @@ var AXES = ["x", "y", "z"];
 var chunkOf = (s) => s.chunk_sizes[0];
 function zarrAttrs(info) {
   const many = info.num_channels > 1;
-  const place = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
+  const place2 = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
   const unit = (a) => info.pixelAxes?.[a] ? 1e3 : 1;
   return {
     multiscales: [
@@ -507,7 +507,7 @@ function zarrAttrs(info) {
           path: s.key,
           coordinateTransformations: [
             { type: "scale", scale: [...[0, 1, 2].map((a) => s.resolution[a] / unit(a)), ...many ? [1] : []] },
-            { type: "translation", translation: [...[0, 1, 2].map((a) => place(s, a) / unit(a)), ...many ? [0] : []] }
+            { type: "translation", translation: [...[0, 1, 2].map((a) => place2(s, a) / unit(a)), ...many ? [0] : []] }
           ]
         }))
       }
@@ -544,14 +544,14 @@ function zarrChunkBox(s, at2) {
   return clipToScale([lo(0), lo(0) + c[0], lo(1), lo(1) + c[1], lo(2), lo(2) + c[2]], s);
 }
 var zarrChunkBytes = (info, s) => chunkOf(s).reduce((a, b) => a * b, 1) * info.num_channels * bytesPerVoxel(info.data_type);
-function wholeChunk(info, s, box, data) {
+function wholeChunk(info, s, box2, data) {
   const total = zarrChunkBytes(info, s);
   if (data.byteLength === total) return data;
   const b = bytesPerVoxel(info.data_type);
   const [cx, cy, cz] = chunkOf(s);
-  const w = box[1] - box[0];
-  const h = box[3] - box[2];
-  const d = box[5] - box[4];
+  const w = box2[1] - box2[0];
+  const h = box2[3] - box2[2];
+  const d = box2[5] - box2[4];
   const src = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   if (src.length !== w * h * d * info.num_channels * b)
     throw new Error(`chunk has ${src.length} bytes, expected ${w * h * d * info.num_channels * b}`);
@@ -712,10 +712,10 @@ var VolumeHost = class {
         if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
         if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
         else {
-          const box = zarrChunkBox(scale, z.at);
-          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          const box2 = zarrChunkBox(scale, z.at);
+          if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
           expected = zarrChunkBytes(info, scale);
-          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info, signal)));
+          r = chunkReply(wholeChunk(info, scale, box2, await p.chunk(scale, box2, info, signal)));
         }
       } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
         return errorReply(404, `no ${req.path}`);
@@ -724,10 +724,10 @@ var VolumeHost = class {
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
         if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
-        const box = clipToScale(ch.box, scale);
-        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
-        expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info, signal));
+        const box2 = clipToScale(ch.box, scale);
+        if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+        expected = expectedBytes(box2, info);
+        r = chunkReply(await p.chunk(scale, box2, info, signal));
       }
       r = checkReply(r, req, expected);
     } catch (e) {
@@ -801,9 +801,9 @@ function claimRank(which, id, o) {
 function slabProvider(open) {
   return {
     info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box, _info, signal) {
+    async chunk(scale, box2, _info, signal) {
       const z = await open();
-      const [x0, x1, y0, y1, z0, z1] = box;
+      const [x0, x1, y0, y1, z0, z1] = box2;
       const l = Number(scale.key);
       return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1, signal) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, void 0, signal));
     }
@@ -930,7 +930,7 @@ var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
 var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
 var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
-function partSource(p, voxel, z, apart) {
+function partSource(p, voxel, z, apart, on) {
   const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
   const input = [];
   const output = [];
@@ -948,11 +948,13 @@ function partSource(p, voxel, z, apart) {
     shift.push(z);
   }
   const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
   return {
     url: `zarr://${p.url}`,
     transform: {
       ...flat ? { sourceRank: n - 1 } : {},
-      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j))),
+      matrix,
       outputDimensions: Object.fromEntries(output),
       inputDimensions: Object.fromEntries(input)
     },
@@ -960,6 +962,27 @@ function partSource(p, voxel, z, apart) {
     subsources: { default: true }
   };
 }
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
 var PAD = "plane";
 var CHANNEL = "c'";
 function zarrLayerSource(v) {
@@ -1000,7 +1023,136 @@ function zarrIdsOf(source) {
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
+var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
+
+// packages/core/src/together.ts
+var SAME = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0]
+];
+var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
+function inverse(m) {
+  const [a, b, c] = m;
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+var step = (of, on) => of !== null && on !== null ? of / on : 1;
+function centered(a, b) {
+  const measured = [1, 2].every((k) => a.voxel[k] !== null && b.voxel[k] !== null);
+  return [0, 1, 2].map((k) => {
+    const s = measured ? step(b.voxel[k], a.voxel[k]) : 1;
+    const from = b.size[k] / 2;
+    const to = k === 0 && b.size[0] === 1 ? Math.floor(a.size[0] / 2) + 0.5 : a.size[k] / 2;
+    const r = [0, 0, 0, to - s * from];
+    r[k] = s;
+    return r;
+  });
+}
+var place = (x, space) => x.places.find((p) => p.space === space)?.matrix;
+var box = (m, size) => {
+  const all = Array.from({ length: 8 }, (_, i) => applied(m, [i & 1 ? size[0] : 0, i & 2 ? size[1] : 0, i & 4 ? size[2] : 0]));
+  return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
+};
+var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function groupsOf(all) {
+  const left = new Set(all.keys());
+  const out = [];
+  for (; ; ) {
+    let best = null;
+    for (const s of new Set([...left].flatMap((i) => all[i].places.map((p) => p.space))))
+      for (const flat of [false, true]) {
+        const members = [...left].filter((i) => all[i].flat === flat && place(all[i], s));
+        if (members.length > 1 && members.length > (best?.members.length ?? 0)) best = { space: s, members };
+      }
+    if (!best) return out;
+    out.push(best);
+    best.members.forEach((i) => left.delete(i));
+  }
+}
+function commonSpace(all) {
+  const g = groupsOf(all)[0];
+  return g ? { space: g.space, n: g.members.length } : null;
+}
+var share = (all) => groupsOf(all)[0]?.members.length === all.length;
+function firstOf(all, groups) {
+  const slide = (x) => x.size[0] === 1;
+  const extent = (x) => Math.hypot(...x.size.map((n, k) => k === 0 && slide(x) ? 0 : n * (x.voxel[k] ?? 0)));
+  const voxel = (x) => (x.voxel[1] ?? 1) * (x.voxel[2] ?? 1) * (slide(x) ? 1 : x.voxel[0] ?? 1);
+  const turned = (i) => {
+    const g = groups.find((q) => q.members.includes(i));
+    const m = g && place(all[i], g.space);
+    if (!m) return 0;
+    const parts = m.flatMap((r, k) => r.slice(0, 3).map((v, j) => ({ v: Math.abs(v), off: j !== k })));
+    return parts.reduce((s, q) => s + (q.off ? q.v : 0), 0) / Math.max(...parts.map((q) => q.v));
+  };
+  const nearly = (p, q, by) => Math.abs(p - q) <= by * Math.max(p, q);
+  return [...all.keys()].reduce((a, b) => {
+    const [p, q] = [all[a], all[b]];
+    if (slide(p) !== slide(q)) return slide(p) ? b : a;
+    if (!nearly(extent(p), extent(q), 0.1)) return extent(q) > extent(p) ? b : a;
+    if (!nearly(voxel(p), voxel(q), 0.01)) return voxel(q) < voxel(p) ? b : a;
+    return turned(b) < turned(a) - 1e-6 ? b : a;
+  });
+}
+function layTogether(all, first) {
+  const groups = groupsOf(all);
+  const a = first ?? firstOf(all, groups);
+  const base = all[a];
+  const laid = all.map(() => ({ matrix: SAME, how: "space" }));
+  const center = (i, lead, rel) => {
+    const about = { size: [...lead.size], voxel: lead.voxel, rel };
+    laid[i] = { matrix: compose(centered(base, about), rel), how: "center", about };
+  };
+  const done = /* @__PURE__ */ new Set([a]);
+  for (const { space, members } of groups) {
+    const lead = members.includes(a) ? a : members[0];
+    const back2 = inverse(place(all[lead], space));
+    if (!back2) continue;
+    for (const i of members) {
+      if (done.has(i)) continue;
+      const rel = compose(back2, place(all[i], space));
+      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      else center(i, all[lead], rel);
+      done.add(i);
+    }
+  }
+  const back = base.own && inverse(base.own);
+  all.forEach((x, i) => {
+    if (done.has(i)) return;
+    if (back && x.own && x.flat === base.flat && (says(x) || says(base))) {
+      const matrix = compose(back, x.own);
+      const [lo, hi] = box(matrix, x.size);
+      if (lo.every((v, k) => v < base.size[k] && hi[k] > 0)) return void (laid[i] = { matrix, how: "own" });
+    }
+    center(i, x, SAME);
+  });
+  return { first: a, laid };
+}
+var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var count = (n) => n === 1 ? "One image" : `${n} images`;
+var be = (n) => n === 1 ? "is" : "are";
+function laidText(beside, first) {
+  if (!beside?.length) return "";
+  const of = (how) => beside.filter((b) => b.how === how);
+  const spaces = [...new Set(of("space").map((b) => b.space))];
+  const [shared, own, center] = ["space", "own", "center"].map((h) => of(h).length);
+  return [
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${spaces[0]}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
+    center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
+    beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
+  ].filter(Boolean).join(" ");
+}
+var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
 
 // packages/core/src/chunkvalues.ts
 function spreadChunks(g, most) {
@@ -1008,11 +1160,11 @@ function spreadChunks(g, most) {
   let all = [[]];
   g.axes.forEach((a, d) => {
     const at2 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
-    const step2 = Math.max(1, Math.ceil(at2.length / (4 * most)));
-    all = all.flatMap((p) => at2.filter((_, i) => i % step2 === step2 >> 1 || at2.length === 1).map((i) => [...p, i]));
+    const step3 = Math.max(1, Math.ceil(at2.length / (4 * most)));
+    all = all.flatMap((p) => at2.filter((_, i) => i % step3 === step3 >> 1 || at2.length === 1).map((i) => [...p, i]));
   });
-  const step = Math.max(1, all.length / most);
-  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step)]);
+  const step2 = Math.max(1, all.length / most);
+  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step2)]);
 }
 function pickValues(data, dims, at2, g, channels, most = 4096) {
   const rank = g.axes.length;
@@ -1022,10 +1174,10 @@ function pickValues(data, dims, at2, g, channels, most = 4096) {
   const c = g.axes.indexOf("c");
   const space = g.axes.flatMap((a, d) => a === "c" || a === "rest" ? [] : [d]);
   const total = space.reduce((n, d) => n * Math.max(0, inside[d]), 1);
-  const step = Math.max(1, Math.floor(total / most)) | 1;
+  const step2 = Math.max(1, Math.floor(total / most)) | 1;
   return Array.from({ length: channels }, (_, ch) => {
     const out = [];
-    for (let i = 0; i < total; i += step) {
+    for (let i = 0; i < total; i += step2) {
       let rest = i;
       let q = c < 0 ? 0 : ch * stride[c];
       for (const d of space) {
@@ -1297,12 +1449,12 @@ var SegmentationStore = class _SegmentationStore {
     const { id } = splitSegId(idFull);
     return {
       info: async () => segInfo(await this.geometry(id, this.params(id))),
-      chunk: async (_scale, box) => {
+      chunk: async (_scale, box2) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
+        const own = this.backend.render ? await this.backend.render(P, box2, g, id) : null;
         if (own) return own;
-        return assembleLabels(await this.blocks(id, P), box, g.vo);
+        return assembleLabels(await this.blocks(id, P), box2, g.vo);
       }
     };
   }
@@ -1880,24 +2032,56 @@ var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var isFileShader = (s) => [FILE_RGB_SHADER, APART_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
   (p) => squashed(p) === squashed(s)
 );
+var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
+var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function imageLayers(v, at2, windows, name, opacity = 1) {
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: name(i),
+      source: at2.source,
+      ...at2.place?.(i),
+      tab: "rendering",
+      opacity,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    }));
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: "image",
+      name: name(0),
+      source: at2.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...at2.place ? { ...at2.place(0), opacity } : {},
+      tab: "rendering",
+      shader: fileShader(n, v.rgb),
+      ...Object.keys(controls).length ? { shaderControls: controls } : {}
+    }
+  ];
+}
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
   const side = v.voxel.map((u) => dim(u)[0]);
-  const step = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
-  const extent = v.size.map((s, a) => s * side[a] / step);
+  const step2 = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
+  const extent = v.size.map((s, a) => s * side[a] / step2);
   const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
   return {
     dimensions: dims,
     // sections shown one at a time have no third axis on screen, and no scale bar for it
@@ -1909,34 +2093,28 @@ function fileNgState(v, url, panel, windows = null) {
     ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {},
     layout: "xy",
     showDefaultAnnotations: false,
-    layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: apartName(i),
-      source: zarrLayerSource(v),
-      ...zarrPlace(v, i),
-      tab: "rendering",
-      opacity: 1,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    })) : [
-      {
-        type: "image",
-        name: "image",
-        source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
-        // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-        ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
-        tab: "rendering",
-        shader: fileShader(n, v.rgb),
-        ...Object.keys(controls).length ? { shaderControls: controls } : {}
-      }
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap(
+        (b, i) => imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1
+        )
+      )
     ]
   };
 }
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 
@@ -2862,6 +3040,7 @@ export {
   RUN_OPTIONAL,
   RUN_SCHEMA_VERSION,
   RunBudget,
+  SAME,
   SHELL,
   STATE_LIMITS,
   SegmentationStore,
@@ -2878,8 +3057,12 @@ export {
   ZARR_BASE,
   ZARR_URL2 as ZARR_URL,
   apartName,
+  applied,
   assembleLabels,
   axisIndex,
+  besideName,
+  besideOf,
+  besideSource,
   boxVoxels,
   bytesPerVoxel,
   cameraOf,
@@ -2891,6 +3074,8 @@ export {
   classifySource,
   clipToScale,
   cloneState,
+  commonSpace,
+  compose,
   contentText,
   countsFromLog,
   createViewerCore,
@@ -2906,6 +3091,7 @@ export {
   filePrecision,
   fileShader,
   fileVolumeAddress,
+  filesIn,
   fillGroups,
   fovFromProbes,
   fovFromState,
@@ -2919,6 +3105,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  inverse,
   isClaimRank,
   isClaimReply,
   isFileShader,
@@ -2929,6 +3116,9 @@ export {
   isPresetShader,
   isSegmentationLayer,
   jsonReply,
+  laidAgain,
+  laidText,
+  layTogether,
   layerSourceUrl,
   levelFactor,
   lookFrom,
@@ -2976,6 +3166,7 @@ export {
   segInfo,
   segLayer,
   serialize,
+  share,
   slabInfo,
   slabProvider,
   slabVolumeId,
@@ -3014,5 +3205,6 @@ export {
   zarrIdsOf,
   zarrLayerSource,
   zarrPlace,
-  zarrSourceUrl
+  zarrSourceUrl,
+  zarrsIn
 };

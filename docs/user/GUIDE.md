@@ -94,7 +94,7 @@ strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
    examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
-2. Pick one image, or several to open them as one stack in the order of the list, and press **Open**.
+2. Pick one image, or [several to open them together](#images-together), and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
 
@@ -104,13 +104,28 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 
 - **Volumes**, such as HiP-CT and MRI, open in the middle plane. The list at the lower left has the other planes, and
   **all**: the three planes and 3-D.
-- **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
+- **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
 The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
 the pixel size to give or correct it. Shapes stay where they are in the image.
+
+#### Images together
+
+Pick several OME-Zarrs and press **Open**: volumes, slides, or both. The list **Images** at the upper left of the view has a line for
+each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
+
+- **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
+  size. A small scan then lies at its place in a large one, and a bright-field image on the dark-field image of the same section. The
+  page does not check that they fit. Switch one off and on to see it.
+- **When they name no common space**, the images open all the same. They are put in the middle, at the right size, and marked
+  "not aligned". When the files state places in spaces of their own, these are used, and the list says so.
+- **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
+  another image covers it.
+- **Different sections** without a common space become a stack instead: one section after the other.
+- Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
 images yet. A page address that ends in `?data=001278` lists the images of
