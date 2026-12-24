@@ -381,7 +381,7 @@ ANNOTATE_TOOLS = ("freehand", "polygon", "line", "edit")
 ANNOTATE_CHOICES = {"simplify": (0, 0.5, 1, 2), "smooth": (0, 1, 2), "edit_tol": (0.5, 1, 2, 4), "ontologies": ("uberon,cl", "uberon", "cl", "")}
 _SETTING_KEYS = ("task", "cls", "stroke", "blind", "tool", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden")
 _LABEL_KEYS = ("source", "text", "list", "class", "term", "iri", "ontology", "version")
-_SHAPE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_SHAPE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")          # fullmatch: "$" would also match before a final line break
 
 
 def annotate_settings(x: Any) -> tuple[dict, list[str]]:
@@ -424,7 +424,7 @@ def annotate_settings(x: Any) -> tuple[dict, list[str]]:
         if ids is None or len(ids) > LIMITS["annotations_per_doc"]:
             dropped.append(f"view.ui.annotate.hidden: a list of at most {LIMITS['annotations_per_doc']} shape ids required")
         else:
-            ok = [i for i in ids if isinstance(i, str) and _SHAPE_ID.match(i)]
+            ok = [i for i in ids if isinstance(i, str) and _SHAPE_ID.fullmatch(i)]
             out["hidden"] = list(dict.fromkeys(ok))
             if len(ok) < len(ids):
                 dropped.append(f"view.ui.annotate.hidden: {len(ids) - len(ok)} entries that are not shape ids")
