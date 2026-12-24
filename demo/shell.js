@@ -13,7 +13,7 @@ import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
 import { cutAxis, parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
-import { specOf, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
+import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
@@ -183,7 +183,7 @@ function clearView(waiting, none = '') {
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
   for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
-  document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); refreshSets(); $('planebar').hidden = $('imagenote').hidden = true;
+  document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); $('layerlist').hidden = true; refreshSets(); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
   updateInfo(); return opens;
@@ -265,7 +265,10 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
 // say; the Neuroglancer page finds the image in __openImages by its id and reads it itself.
 window.__openImages = new Map();
 guard.ctx.fileIds = { has: (id) => window.__openImages.has(id) };
-guard.ctx.openZarrs = { has: (id) => [...window.__openImages.values()].some((im) => (im.info.zarr || []).some((p) => p.zarr === id)) };   // OME-Zarrs the viewer reads itself (#242)
+guard.ctx.openZarrs = { has: (id) => [...window.__openImages.values()].some((im) => zarrsIn(im.info).includes(id)) };   // OME-Zarrs the viewer reads itself (#242)
+// the images that are open together (#242): on or off, how much of each is seen, its brightness
+let layerList = null;
+const showLayers = (info) => { if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => hook().adjustLayer(l), problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; } }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
 const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
@@ -273,9 +276,9 @@ const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 
 // An image that Explore's list asked for (openEntry), known by its files: the list stays as it is beside it.
 let listed = null;                                                              // the entry on its way
 /** the one dandiset that all files of an image are from, or null */
-const datasetOf = (info) => { const d = new Set(info.files.map((f) => (f.dandi && f.dandi.dandiset) || '')); return d.size === 1 ? [...d][0] || null : null; };
-const filesOf = (info) => info.files.map((f) => (f.dandi ? { asset: f.dandi.asset, path: f.dandi.path } : { asset: '', path: '' }));
-const isListed = (info) => !!listed && listed.files.length === info.files.length && filesOf(info).every((f, i) => f.asset === listed.files[i].asset || (!!f.path && f.path === listed.files[i].path));
+const datasetOf = (info) => { const d = new Set(filesIn(info).map((f) => (f.dandi && f.dandi.dandiset) || '')); return d.size === 1 ? [...d][0] || null : null; };
+const filesOf = (info) => filesIn(info).map((f) => (f.dandi ? { asset: f.dandi.asset, path: f.dandi.path } : { asset: '', path: '' }));
+const isListed = (info) => !!listed && listed.files.length === filesIn(info).length && filesOf(info).every((f, i) => f.asset === listed.files[i].asset || (!!f.path && f.path === listed.files[i].path));
 /** the place on screen, for another image of the same sample with the same voxels (an MRI, and slabs laid into it): plane, position and zoom; else null */
 function placeFor(info) {
   const was = current && current.image, h = hook(); if (!was || !h || !h.ready || String(was.size) !== String(info.size) || !was.voxel.every((v, i) => v && info.voxel[i] && Math.abs(v / info.voxel[i] - 1) < 1e-4)) return null;
@@ -303,7 +306,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info));
     if (!own && window.__modes) window.__modes.follow(datasetOf(info), { keep: !!(ng && what === 'link' && ui.explore && ui.explore.filter) });   // Explore's list is that of this image from now on
-    fillModels(); annotateGeneric(true); showPlanes(); updateInfo();
+    fillModels(); annotateGeneric(true); showPlanes(); showLayers(info); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
     return current;
   });
@@ -412,7 +415,7 @@ $('plane-size').onclick = async () => {
   const { describe, rescaled } = await import('./open-data.js'), old = was.image, info = rescaled(old, describe(old, said)), h = hook(); if (!h || !h.ready) return;
   if (JSON.stringify(old.planes) !== JSON.stringify(info.planes) && !p.take(old, info)) was.corrected = true;   // the list it was opened from takes the sections; without it they are on the image only
   const together = was.image.planes && was.image.planes.some((p) => p.align); if (together && !(info.planes || []).some((p) => p.align)) { const t = 'Every image has another pixel size now. The alignment was made for the sizes before, so it is removed. Align the images again.'; $('imagenote').firstChild.textContent = t; $('imagenote').hidden = false; banner.log(t, 'error'); }
-  window.__openImages.get(info.id).info = info; was.image = info; was.sp = info.voxel.map((v) => v ?? 1);
+  window.__openImages.get(info.id).info = info; was.image = info; showLayers(info); was.sp = info.voxel.map((v) => v ?? 1);
   try { await h.setImage(info); document.body.classList.toggle('hw-stack', isStack(info)); if (isStack(info) && !h.views.on) await startViews(h); else if (!isStack(info) && compareBar) (await compareBar).refresh(); planeKey = ''; showPlanes(); updateInfo(); banner.log(`${info.name}: ${info.voxel[2] === null ? 'shown in pixels' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}; the shapes stay where they are in the image, their sizes in µm follow`); } catch (e) { banner.log('the new pixel size could not be applied: ' + e.message, 'error'); }
 };
 // other people's images start with a label of free text in the plain "tissue" set, not with the cortex classes
@@ -531,7 +534,7 @@ setInterval(() => {
   if (h.ready && h !== infoHook) { infoHook = h; $('ng').contentWindow.addEventListener('keydown', setBar.onKey, true); syncSets(); startViews(h).catch((e) => banner.log('images side by side are not available: ' + e.message, 'error')); if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log((/^trace/.test(e.msg) ? '' : 'model: ') + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : /^trace: /.test(e.msg) ? 'quiet' : 'info'); }   // numbered: the hook keeps only the last 200
-  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); } }
+  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); if (current.image.beside && layerList) layerList.then((l) => l.refresh()); } }
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
   if (runTask && h.events.length) banner.update(runTask, { detail: h.events[h.events.length - 1].msg });
@@ -656,7 +659,8 @@ function linkView() {
 }
 function linkOf(ng) {
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng })); return u.href;
+  const ui = uiState(); if (ui.image) { ui.image = shorten(ui.image); ng = { ...ng, layers: withoutSources(ng.layers) }; }   // an opened image: the page writes the addresses again
+  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...ui, ...(ch ? { ch } : {}) }, ng })); return u.href;
 }
 /** the link to this view and what it leaves out; `choice` = { python: keep Python layers, code and points (default true), unapproved: keep
  *  layers whose code was not approved on this page (default false) } */
@@ -1051,7 +1055,7 @@ async function restore(saved, source = 'This view (a link or a project file)') {
  */
 function named(saved) {
   const u = saved.ui || {}, im = saved.ng && (saved.ng.layers || []).find((l) => l.type === 'image'); if (!im) return u;
-  const id = (JSON.stringify(im.source).match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
+  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
   if (!a) return u;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session };
   if (u.mode === 'strip') at.strip = a.zarr;                                    // one strip: which one is part of its name
@@ -1086,7 +1090,7 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
   try { await (await dataPanel()).openAssets(files, facts); } finally { if (listed === mine) listed = null; }
 }
 /** the files of the image on screen, as a project lists its sources */
-const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
+const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 /** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */
 function openedSlab() {
   const h = hook(), c = current; if (!c || !h || !h.ready || c.at.mode !== 'slab') return null;
@@ -1095,7 +1099,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && 'path' in spec.files[0] ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

@@ -348,14 +348,126 @@ describe('slides', () => {
     expect(st.layers.map((l) => (l as { localPosition?: number[] }).localPosition)).toEqual([[0.5], [1.5], [2.5]]);
     expect(st.layers.map((l) => (l.shaderControls as { color: string }).color)).toEqual(['#ff0000', '#00ff00', '#0000ff']);
   });
-  it('what does not fit together is refused', async () => {
-    const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
-    await expect(openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: block }))).rejects.toThrow(
-      /b\.ome\.zarr is a volume of 40 planes/,
+  // two images with a system of their own of one name, and a further one
+  const other = (name: string, affine: number[][] | null, shape: number[], axes: string[], px = 1) =>
+    v3(
+      {
+        coordinateSystems: ['physical', name].map((q) => ({ name: q, axes: um(...axes) })),
+        datasets: sets([{ ...scale(...shape.map(() => px)), input: { path: '0' }, output: { name: 'physical' } }]),
+        coordinateTransformations: [
+          { type: affine ? 'affine' : 'identity', ...(affine ? { affine } : {}), input: { name: 'physical' }, output: { name } },
+        ],
+      },
+      [arr3(shape, { data_type: 'uint8' })],
+      '0.6',
     );
-    await expect(
-      openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: slide(4, 5, 1, 3, { data_type: 'uint16' }) })),
-    ).rejects.toThrow(/uint16, of the other uint8/);
+  it('two slides that name one space lie on each other, with their turn', async () => {
+    const get = from({
+      a: other('dark 1', [[0, -1, 300], [1, 0, 0]], [400, 300], ['y', 'x'], 0.5), // prettier-ignore
+      b: other('dark 1', null, [600, 400], ['y', 'x'], 0.5),
+    });
+    const { opened } = await openOmeZarrs([file('a'), file('b')], get);
+    const v = opened.info;
+    expect(v).toMatchObject({ name: 'b.ome.zarr', shape: 'plane', size: [1, 600, 400], files: [{ name: 'b.ome.zarr' }] });
+    expect(v.beside).toMatchObject([{ name: 'a.ome.zarr', how: 'space', space: 'dark 1', size: [1, 400, 300] }]);
+    // y = 300 um - x, half a voxel aside: the file counts from the middle of its first voxel
+    expect(v.beside![0]!.matrix.map((r) => r.map((n) => +n.toFixed(6) || 0))).toEqual([[1, 0, 0, 0], [0, 0, -1, 601], [0, 1, 0, 0]]); // prettier-ignore
+    expect(v.notes).toHaveLength(1);
+    expect(v.notes[0]).toMatch(/placed by the space "dark 1"/);
+    // labels belong to the first image: it has the id that it has alone. A link says which one is the first
+    expect(v.id).toBe((await openOmeZarrs([file('b')], get)).opened.info.id);
+    const again = (await openOmeZarrs([file('a'), file('b')], get, undefined, 'together')).opened.info;
+    expect([again.name, again.beside![0]!.name]).toEqual(['a.ome.zarr', 'b.ome.zarr']);
+    const st = fileNgState(v, '', { width: 900, height: 700 });
+    expect(st.layers.map((l) => [l.name, (l as { opacity?: number }).opacity])).toEqual([['image', 1], ['image 2', 0.5]]); // prettier-ignore
+  });
+  it('the name of its own system is not a space that images share', async () => {
+    const get = from({ a: other('dark 1', null, [40, 40], ['y', 'x']), b: other('dark 2', null, [40, 40], ['y', 'x']) });
+    expect((await openOmeZarrs([file('a'), file('b')], get)).opened.info).toMatchObject({ shape: 'sections', size: [2, 40, 40] });
+    // two of three that belong together: a stack, and the page says so
+    const to = (name: string) => other(name, null, [40, 40], ['y', 'x']);
+    const three = from({ a: to('dark 1'), b: to('dark 1'), e: to('dark 2') });
+    const stack = (await openOmeZarrs([file('a'), file('b'), file('e')], three)).opened.info;
+    expect([stack.size[0], stack.notes.at(-1)]).toEqual([3, expect.stringMatching(/^2 of these images name the space "dark 1"/)]);
+    // but it is when another file says how it gets there
+    const system = { name: 'physical 2', axes: um('y', 'x') };
+    const itself = v3(
+      { coordinateSystems: [system], datasets: sets([{ ...scale(2, 2), output: { name: 'physical 2' } }]) },
+      [arr3([90, 90], { data_type: 'uint8' })],
+      '0.6',
+    );
+    const into = from({ a: other('physical 2', null, [40, 40], ['y', 'x']), b: itself });
+    expect((await openOmeZarrs([file('a'), file('b')], into)).opened.info.beside).toMatchObject([{ how: 'space', space: 'physical 2' }]);
+  });
+  it('a further file does not make the own systems of two others one space', async () => {
+    const axes = ['z', 'y', 'x'];
+    const alone = (n: number, o: Json = {}) =>
+      v3(
+        {
+          coordinateSystems: [{ name: 'physical', axes: um(...axes) }],
+          datasets: sets([{ ...scale(1, 1, 1), input: { path: '0' }, output: { name: 'physical' } }]),
+          ...o,
+        },
+        [arr3([n, n, n])],
+        '0.6',
+      );
+    // c is measured in a system of its own, and says how it gets to "physical": to which one, nobody knows
+    const c = v3(
+      {
+        coordinateSystems: ['stage', 'physical'].map((name) => ({ name, axes: um(...axes) })),
+        datasets: sets([{ ...scale(1, 1, 1), input: { path: '0' }, output: { name: 'stage' } }]),
+        coordinateTransformations: [
+          { type: 'translation', translation: [1, 2, 3], input: { name: 'stage' }, output: { name: 'physical' } },
+        ],
+      },
+      [arr3([20, 20, 20])],
+      '0.6',
+    );
+    const how = async (...l: string[]) =>
+      (
+        await openOmeZarrs(
+          l.map((q) => file(q)),
+          from({ a: alone(40), b: alone(30), c }),
+        )
+      ).opened.info.beside!.map((q) => q.how);
+    expect(await how('a', 'b')).toEqual(['center']);
+    expect(await how('a', 'b', 'c')).toEqual(['center', 'center']);
+    expect(await how('a', 'c')).toEqual(['space']);
+  });
+  it('names of spaces that differ only after 80 letters are two spaces', async () => {
+    const long = 's'.repeat(90);
+    const open = async (...l: string[]) =>
+      (
+        await openOmeZarrs(
+          [file('a'), file('b')],
+          from({ a: other(l[0]!, null, [40, 40], ['y', 'x']), b: other(l[1]!, null, [40, 40], ['y', 'x']) }),
+        )
+      ).opened.info;
+    expect((await open(`${long}1`, `${long}2`)).shape).toBe('sections');
+    const same = await open(`${long}1`, `${long}1`);
+    expect(same.beside).toMatchObject([{ how: 'space', space: `${long}1` }]);
+    expect(same.notes[0]).toMatch(/placed by the space "s{79}\u2026"/);
+  });
+  it('the memory of all images together is counted, and asked about', async () => {
+    // stored in one part of 1.6 GB
+    const big = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
+      arr3([4, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 10000, 10000] } } }),
+    ]);
+    const get = from({ a: big, b: big });
+    expect(await openOmeZarrs([file('a')], get)).toMatchObject({ cost: '', heavy: false });
+    const two = await openOmeZarrs([file('a'), file('b')], get);
+    expect([two.heavy, two.cost]).toEqual([true, 'One view of these 2 images together can need 3.2 GB of memory. They open slowly.']);
+  });
+  it('volumes and slides without a common space are open together, not aligned', async () => {
+    const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
+    const v = (await openOmeZarrs([file('a'), file('b')], from({ a: slide(4, 5, 1), b: block }))).opened.info;
+    expect(v).toMatchObject({ name: 'b.ome.zarr', shape: 'volume', beside: [{ name: 'a.ome.zarr', how: 'center' }] });
+    expect(v.notes[0]).toMatch(/name no common space\. One image is not aligned/);
+    // slides that cannot be one stack
+    const two = from({ a: slide(4, 5, 1), b: slide(4, 5, 1, 3, { data_type: 'uint16' }) });
+    expect((await openOmeZarrs([file('a'), file('b')], two)).opened.info.beside).toHaveLength(1);
+    const many = Array.from({ length: 25 }, () => file('b'));
+    await expect(openOmeZarrs(many, from({ b: block }))).rejects.toThrow(/25 images are too many to open together/);
   });
   it('levels of one image are those of its file', async () => {
     const { opened } = await openOmeZarrs([file('a')], from({ a: slide(480, 640, 0.5) }));
