@@ -8,7 +8,7 @@
     return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
   var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-  var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+  var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
   function withPageToken(text, site2, token2) {
     return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token2}/${kind}/`, site2).href}`);
   }
@@ -37,5 +37,5 @@
   var site = new URL("./", script?.src || new URL("../", location.href).href).href;
   var hash = hashWithPageToken(location.hash, site, token);
   if (hash !== location.hash) history.replaceState(history.state, "", location.pathname + location.search + hash);
-  w.__hwOpenedAt = location.href;
+  w.__hwOpenedAt ??= location.href;
 })();

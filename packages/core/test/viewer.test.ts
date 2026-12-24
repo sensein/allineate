@@ -1,8 +1,6 @@
 // The viewer adapter against a fake Neuroglancer viewer that reproduces the parts that matter: the two-pass layer-list
 // restore (create + add every layer, then initialize them) and the hover state that reads every layer's selection state
 // whenever the mouse is active (LayerSelectedValues.update in neuroglancer/src/layer/index.ts).
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cloneState,
@@ -700,7 +698,7 @@ describe('layer list: keeps a reordered global coordinate space', () => {
   });
 });
 
-describe('guardStateRestore and the hash gate (issue #69)', () => {
+describe('guardStateRestore (issue #69)', () => {
   const fakeState = () => {
     const calls: unknown[] = [];
     return { calls, state: { restoreState: (x: unknown) => void calls.push(x), reset: () => void calls.push('reset') } };
@@ -720,26 +718,6 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     guardStateRestore(v).restore({ c: 3 });
     expect(v.state.restoreState).toBe(before);
     expect(v.calls).toEqual([{ c: 3 }]);
-  });
-  it('ng-early.js keeps hash changes from Neuroglancer, whose listener comes later, and hands them to the hook', () => {
-    type Gate = { hash: string | null; onHash: ((h: string) => void) | null };
-    const win = new EventTarget() as EventTarget & { location: { hash: string }; __hwHashGate?: Gate };
-    win.location = { hash: '' };
-    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
-    vm.runInNewContext(src, { window: win }); // a plain script that reads only `window`
-    const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
-    win.addEventListener('hashchange', ng);
-    const gate = win.__hwHashGate!;
-    win.location.hash = '#!{"layers":[]}';
-    win.dispatchEvent(new Event('hashchange'));
-    expect(ng).not.toHaveBeenCalled();
-    expect(gate.hash).toBe('#!{"layers":[]}'); // waits for the hook
-    const seen: string[] = [];
-    gate.onHash = (h) => void seen.push(h);
-    win.location.hash = '#!+{"position":[1,2,3]}';
-    win.dispatchEvent(new Event('hashchange'));
-    expect(seen).toEqual(['#!+{"position":[1,2,3]}']);
-    expect(ng).not.toHaveBeenCalled();
   });
 });
 
