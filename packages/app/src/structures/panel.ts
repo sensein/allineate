@@ -1076,6 +1076,14 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return new Map();
     }
   };
+  /** null when this Neuroglancer does not tell which blocks are in view: then its counts for the whole view decide */
+  const aroundOrNull = (...a: Parameters<typeof blocksAround>) => {
+    try {
+      return blocksAround(...a);
+    } catch {
+      return null;
+    }
+  };
   /** the chosen structure on its outlined plane, with some room around it, along the axes on display */
   function aroundIt(): Box3 | null {
     const s = byIdOf(chosen);
@@ -1111,7 +1119,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         if (!q.spatialScales.size && q.frameNumber < 0) continue; // a layer that draws nothing in a cross-section
         let [have, asked] = [Infinity, Infinity];
         if (before?.get(q) !== q.frameNumber) {
-          const near = box ? blocksAround(views, layer, box) : null;
+          const near = box ? aroundOrNull(views, layer, box) : null;
           for (const [voxel, n] of near ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
