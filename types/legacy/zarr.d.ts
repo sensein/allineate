@@ -69,7 +69,9 @@ interface EvenValues {
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 /** The line all strips wait in for the archive: the coarsest level first, then who came first; an aborted read leaves it. */
 export class Line {
-  constructor(n: number);
+  /** `wait`: whether no read of this level may start now; call `next` when that changes */
+  constructor(n: number, wait?: (level: number) => boolean);
+  next(): void;
   /** reads under way */
   run: number;
   q: { level: number }[];

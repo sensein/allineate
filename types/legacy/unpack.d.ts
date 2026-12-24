@@ -3,17 +3,28 @@
 export interface Port {
   onmessage: ((e: { data: { id: number; values?: Uint16Array; error?: string } }) => void) | null;
   onerror: ((e: { message?: string; preventDefault?: () => void }) => void) | null;
+  onmessageerror: (() => void) | null;
   postMessage(m: { id: number; buf: Uint8Array; n: number }, transfer: Transferable[]): void;
   terminate(): void;
 }
 /** the `n` 16-bit values of a packed chunk (Blosc) */
 export function unpackChunk(buf: Uint8Array, n: number): Uint16Array;
-/** A few workers that share the work; the page does it itself when none can start or one stops. */
+/** A few workers that share the work, the coarsest level first; the page does it itself when none can start or one stops. */
 export class Unpackers {
-  constructor(max: number, start: () => Port);
+  /** chunks a worker has at a time */
+  static EACH: number;
+  /** `quiet`: ms after which a worker that has work and says nothing counts as stopped; `full`: chunks that may wait */
+  constructor(max: number, start: () => Port, options?: { quiet?: number; full?: number });
   /** no workers: the page unpacks */
   off: boolean;
-  /** `buf` goes to the worker and cannot be used afterwards */
-  unpack(buf: Uint8Array, n: number): Promise<Uint16Array>;
+  /** chunks that no worker has yet */
+  queue: { level: number }[];
+  list: { jobs: Map<number, unknown> }[];
+  /** called when a chunk leaves the queue */
+  onroom: () => void;
+  /** so many chunks of this level or a coarser one wait that no more should be read */
+  full(level: number): boolean;
+  /** `buf` goes to a worker and cannot be used afterwards; `signal`: not wanted any more; `here`: the page does it */
+  unpack(buf: Uint8Array, n: number, options?: { level?: number; signal?: AbortSignal; here?: boolean }): Promise<Uint16Array>;
 }
 export const UNPACK: Unpackers;

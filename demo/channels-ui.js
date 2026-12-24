@@ -292,7 +292,7 @@ export function installChannels(o) {
     renderStains();
     const s = state, n = s ? s.channels.length : 0;
     const more = available().length - 1;
-    $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
+    if (!document.body.classList.contains('hw-image')) $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
       : more > 0 ? `· ${more} more stain(s) here` : '';
     if (!s) return;
     const key = JSON.stringify([s.channels.map((c) => [c.layer, c.kind, c.stain]), s.overlays.map((v) => v.layer), o.at().stain]);

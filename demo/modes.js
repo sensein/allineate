@@ -606,49 +606,236 @@ function rowsOf(samples, positions) {
   return { slabs, photos, photoSections };
 }
 
+// packages/app/src/compare/together.ts
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API2 = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/app/src/compare/align.ts
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
+
+// packages/app/src/dandi.ts
+var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
+var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var IS_UUID = new RegExp(`^${UUID2}$`);
+var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID2}|${ZARR_BASE}${UUID2}/)$`);
+
+// packages/app/src/image-spec.ts
+var SPEC_FILES = 5e3;
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var UUID3 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
+var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
+var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
+var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
+function readLocal(f) {
+  const o = isObj(f) ? f : {};
+  const { path, size: bytes, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+}
+function readSpec(x) {
+  const bad = (why) => {
+    throw new Error(`the image is not described in a way this page reads (${why})`);
+  };
+  if (!isObj(x) || x.v !== 1 && x.v !== 2) return bad("version");
+  if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
+  if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
+  const local = isObj(x.files[0]) && !("asset" in x.files[0]);
+  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
+  const assets2 = (own ? [] : x.files).map((f) => {
+    const o = isObj(f) ? f : {};
+    if (typeof o.asset !== "string" || !UUID3.test(o.asset)) return bad("an asset id");
+    const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
+    const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
+    const path = dandiset && version ? placeIn(o.path) : void 0;
+    return { asset: o.asset, dandiset, version, ...path ? { path } : {} };
+  });
+  const p = isObj(x.options) ? x.options : {};
+  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
+  const options = {
+    ...p.reverse === true ? { reverse: true } : {},
+    ...count(p.series) ? { series: count(p.series) } : {},
+    ...count(p.time) ? { time: count(p.time) } : {}
+  };
+  const v = Array.isArray(x.voxel) ? x.voxel : [];
+  const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
+    const o = isObj(q) ? q : {};
+    const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
+    return {
+      section: text(o.section, 80),
+      contrast: text(o.contrast, 80),
+      position: num(o.position),
+      error: num(o.error),
+      from,
+      pixel: size(o.pixel) ?? void 0,
+      align: readAlign(o.align)
+    };
+  }) : void 0;
+  return {
+    v: x.v,
+    id: x.id,
+    files: own ?? assets2,
+    ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
+    ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
+    options,
+    voxel: [size(v[0]), size(v[1]), size(v[2])],
+    shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
+    ...planes ? { planes } : {}
+  };
+}
+
 // packages/app/src/entries.ts
 var NEUROGLANCER = "https://neuroglancer-demo.appspot.com";
 var MAX = 2e4;
-var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var DANDISET = /^\d{6}$/;
 var VERSION = /^(draft|\d+\.\d+\.\d+)$/;
 var FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-var text = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
+var text2 = (x, n) => typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, n) : "";
 var list = (x) => Array.isArray(x) ? x.slice(0, MAX) : [];
 function parseIndex(json) {
   const o = obj(json);
   const seen = /* @__PURE__ */ new Set();
   return (o.v === 1 ? list(o.datasets) : []).map(obj).flatMap((d) => {
-    const id = text(d.id, 40);
-    const entries = d.entries === void 0 ? "" : text(d.entries, 200);
+    const id = text2(d.id, 40);
+    const entries = d.entries === void 0 ? "" : text2(d.entries, 200);
     const file = FILE.test(entries) && entries.endsWith(".json");
     if (!DANDISET.test(id) || seen.has(id) || d.entries !== void 0 && !file) return [];
     seen.add(id);
-    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text(c, 4e3)).filter(Boolean);
+    const citations = [d.citation, ...list(d.cite_also), ...list(obj(d.front).cite_also)].map((c) => text2(c, 4e3)).filter(Boolean);
     return [
       {
         id,
-        name: text(d.name, 120) || `DANDI:${id}`,
+        name: text2(d.name, 120) || `DANDI:${id}`,
         entries,
-        license: text(d.license, 80),
+        license: text2(d.license, 80),
         citations: [...new Set(citations)].slice(0, 10)
       }
     ];
   });
 }
-function parseOpen(x, dataset, version) {
+function parseOpen(x, dataset, version, path) {
   const o = obj(x);
   if (Array.isArray(o.assets)) {
     const assets2 = o.assets.map(obj).map((a2) => {
-      const [asset, d, v] = [text(a2.asset, 40), text(a2.dandiset, 40) || dataset, text(a2.version, 40) || version];
-      return UUID2.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v } : null;
+      const [asset, d, v] = [text2(a2.asset, 40), text2(a2.dandiset, 40) || dataset, text2(a2.version, 40) || version];
+      const at = placeIn(a2.path ?? (o.assets.length === 1 ? path : void 0));
+      return UUID4.test(asset) && DANDISET.test(d) && VERSION.test(v) ? { asset, dandiset: d, version: v, ...at ? { path: at } : {} } : null;
     });
     return assets2.length && assets2.every((a2) => a2) ? { assets: assets2 } : null;
   }
   try {
     const u = new URL(typeof o.neuroglancer === "string" ? o.neuroglancer : "");
-    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text(o.why, 200) } : null;
+    return u.origin === NEUROGLANCER ? { neuroglancer: u.href, why: text2(o.why, 200) } : null;
   } catch {
     return null;
   }
@@ -656,18 +843,18 @@ function parseOpen(x, dataset, version) {
 function parseEntries(json, dataset) {
   const o = obj(json);
   if (o.v !== 1 || o.dataset !== dataset) throw new Error(`the entries of ${dataset} are not in the form this page reads`);
-  const version = VERSION.test(text(o.version, 40)) ? text(o.version, 40) : "draft";
+  const version = VERSION.test(text2(o.version, 40)) ? text2(o.version, 40) : "draft";
   const rows = list(o.entries);
   const seen = /* @__PURE__ */ new Set();
   const entries = rows.map(obj).flatMap((e) => {
     const [p, f] = [obj(e.props), obj(e.facts)];
-    const [id, subject, path, name] = [text(e.id, 200), text(p.subject, 80), text(e.path, 1e3), text(e.name, 120)];
-    const [section2, contrast] = [text(f.section, 80), text(f.contrast, 80)];
-    const sample = text(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
-    const open2 = parseOpen(e.open, dataset, version);
+    const [id, subject, path, name] = [text2(e.id, 200), text2(p.subject, 80), text2(e.path, 1e3), text2(e.name, 120)];
+    const [section2, contrast] = [text2(f.section, 80), text2(f.contrast, 80)];
+    const sample = text2(p.sample, 80) || section2 || name || path.slice(path.lastIndexOf("/") + 1);
+    const open2 = parseOpen(e.open, dataset, version, path);
     if (!id || seen.has(id) || !subject || !sample || !open2) return [];
     seen.add(id);
-    const [date, thumb] = [text(p.date, 40), text(e.thumb, 300)];
+    const [date, thumb] = [text2(p.date, 40), text2(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
     const facts = {
       ...section2 ? { section: section2 } : {},
@@ -678,8 +865,8 @@ function parseEntries(json, dataset) {
     return [
       {
         ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
-        region: text(p.region, 80) || null,
-        note: text(e.note, 400),
+        region: text2(p.region, 80) || null,
+        note: text2(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
         thumb: FILE.test(thumb) && /\.(jpe?g|png|webp)$/i.test(thumb) ? thumb : null
       }
@@ -687,6 +874,7 @@ function parseEntries(json, dataset) {
   });
   return { entries, dropped: rows.length - entries.length };
 }
+var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a2, i) => a2.asset === files[i].asset || !!a2.path && a2.path === files[i].path);
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "compare", "review", "workbench"];
@@ -784,11 +972,10 @@ function encodeModes(s) {
   return out;
 }
 var TOOLS = [
-  { name: "Pan", id: "pan", key: "v", how: "move and zoom the image, without drawing" },
+  { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
   { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
   { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" },
-  { name: "Edit", id: "edit", key: "e", how: "click a shape; drag its points, press on the outline to add one" }
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -797,7 +984,7 @@ var KEY_LIST = [
     keys: [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
-      ["Esc", "cancel the shape"],
+      ["Esc", "cancel the shape; once more: back to Select"],
       ["1 to 9", "choose a class"],
       ["A or S", "add, or subtract"]
     ]
@@ -806,14 +993,15 @@ var KEY_LIST = [
     title: "Changes",
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
-      ["Delete", "Edit: delete the chosen point; with Shift: the shape"],
+      ["Shift + drag", "move the selected shape"],
+      ["Delete", "delete the chosen point; with Shift: the shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
   {
     title: "The image",
     keys: [
-      ["Space + drag", "move it, with any tool; so does the middle button"],
+      ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
       ["Wheel or , .", "next plane, plane before"],
       ["M", "hide or show model results"],
@@ -1338,6 +1526,10 @@ function buildExplore(d) {
   const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
   const notesOf = (s) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(" ");
   const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
+  const named = (s, x) => {
+    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split("/").pop() ?? "");
+    return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split("/").pop(), twins)}`.trim() : x.stain;
+  };
   const chips = (s, primary) => s.stains.filter((x) => x.stain).map(
     (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
       "button",
@@ -1349,7 +1541,7 @@ function buildExplore(d) {
         "aria-pressed": String(x === primary),
         onclick: () => void openNow(s, x)
       },
-      x.stain
+      named(s, x)
     )
   );
   function card({ s, primary, gap }) {
@@ -1534,10 +1726,10 @@ function buildExplore(d) {
   function here() {
     const at = d.onScreen();
     if (!at) return null;
-    if (at.assets === void 0) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
-    const of = (e) => e && "assets" in e.open ? e.open.assets.map((a2) => a2.asset).join() : "";
+    const { files } = at;
+    if (!files) return { key: at.sub ? `${at.sub}/${tissueOf(at.sample, at.stain)}` : "", stain: at.stain };
     for (const x of samples) {
-      const slab = x.stains.find((q) => at.assets && of(q.entry) === at.assets);
+      const slab = x.stains.find((q) => isOpen(q.entry, files));
       if (slab) return { key: x.key, stain: slab.stain };
     }
     return { key: "", stain: "" };
@@ -1968,19 +2160,19 @@ var VIEWER_MIN = 320;
 var PANE_STEP = 20;
 var PANE_BIG_STEP = 80;
 var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+var size2 = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
 function parsePane(raw) {
   const d = defaultPane();
   if (!raw) return d;
   try {
     const o = JSON.parse(raw);
     if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size2(o.w, PANE_MIN_W), h: size2(o.h, PANE_MIN_H) };
   } catch {
     return d;
   }
 }
-var serializePane = (s) => JSON.stringify({ open: s.open, w: size(s.w, PANE_MIN_W), h: size(s.h, PANE_MIN_H) });
+var serializePane = (s) => JSON.stringify({ open: s.open, w: size2(s.w, PANE_MIN_W), h: size2(s.h, PANE_MIN_H) });
 function clampPane(x, avail, min) {
   const max = Math.max(min, avail - VIEWER_MIN);
   return Math.round(Math.min(max, Math.max(min, x)));
@@ -2167,165 +2359,6 @@ function sanitizeLabel(lab, isClass = () => true) {
   if (out.source === "list" && !out.list) return null;
   if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
   return out;
-}
-
-// packages/core/src/source.ts
-var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
-var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
-var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-
-// packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg", "vol"];
-var KINDS = VOLUME_KINDS.join("|");
-var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
-var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
-var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
-var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
-// packages/core/src/zarrimage.ts
-var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
-
-// packages/core/src/csp.ts
-var DATA = "https://dandiarchive.s3.amazonaws.com";
-var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
-var ONTOLOGY = "https://www.ebi.ac.uk";
-var DANDI_API2 = "https://api.dandiarchive.org";
-var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
-var SHELL = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // the page's <style> block and style attributes
-  "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
-  "frame-src": ["'self'"],
-  "worker-src": ["'self'"],
-  ...LOCKED
-};
-var NG = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // Neuroglancer sets inline styles
-  "img-src": ["'self'", "data:", "blob:"],
-  "font-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-var WORKER = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-
-// packages/core/src/sanitize.ts
-var TRACE_OUTLINE_SHADER = `void main() {
-  if (prop_trace_hidden() > 0.5) discard;
-  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
-  int a = int(prop_trace_axis());
-  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
-    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
-    float na = dot(n, uSubspaceMatrix[a]);
-    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
-    float d = uModelClipBounds[a] - prop_trace_plane();
-    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
-  }
-}`;
-var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
-var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
-
-// packages/app/src/compare/align.ts
-var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
-function readAlign(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
-    return void 0;
-  return {
-    set,
-    turn,
-    ...o.mirror === true ? { mirror: true } : {},
-    ...scale !== 1 ? { scale } : {},
-    x: px,
-    y: py,
-    how: o.how === "outline" ? "outline" : "hand"
-  };
-}
-
-// packages/app/src/dandi.ts
-var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
-var UUID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-var IS_UUID = new RegExp(`^${UUID3}$`);
-var ADDRESS2 = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID3}|${ZARR_BASE}${UUID3}/)$`);
-
-// packages/app/src/image-spec.ts
-var SPEC_FILES = 5e3;
-var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
-var UUID4 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-var size2 = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
-var text2 = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
-var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
-function readLocal(f) {
-  const o = isObj(f) ? f : {};
-  const { path, size: bytes, digest } = o;
-  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
-}
-function readSpec(x) {
-  const bad = (why) => {
-    throw new Error(`the image is not described in a way this page reads (${why})`);
-  };
-  if (!isObj(x) || x.v !== 1) return bad("version");
-  if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
-  if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
-  const local = isObj(x.files[0]) && "path" in x.files[0];
-  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
-  const assets2 = (own ? [] : x.files).map((f) => {
-    const o = isObj(f) ? f : {};
-    if (typeof o.asset !== "string" || !UUID4.test(o.asset)) return bad("an asset id");
-    const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
-    const version = typeof o.version === "string" && /^(draft|\d+\.\d+\.\d+)$/.test(o.version) ? o.version : "";
-    return { asset: o.asset, dandiset, version };
-  });
-  const p = isObj(x.options) ? x.options : {};
-  const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
-  const options = {
-    ...p.reverse === true ? { reverse: true } : {},
-    ...count(p.series) ? { series: count(p.series) } : {},
-    ...count(p.time) ? { time: count(p.time) } : {}
-  };
-  const v = Array.isArray(x.voxel) ? x.voxel : [];
-  const planes = Array.isArray(x.planes) ? x.planes.slice(0, 2e4).map((q) => {
-    const o = isObj(q) ? q : {};
-    const from = o.from === "measured" || o.from === "stated" || o.from === "assumed" ? o.from : void 0;
-    return {
-      section: text2(o.section, 80),
-      contrast: text2(o.contrast, 80),
-      position: num(o.position),
-      error: num(o.error),
-      from,
-      pixel: size2(o.pixel) ?? void 0,
-      align: readAlign(o.align)
-    };
-  }) : void 0;
-  return {
-    v: 1,
-    id: x.id,
-    files: own ?? assets2,
-    ...own ? { folder: text2(x.folder, 200) ?? "folder" } : {},
-    options,
-    voxel: [size2(v[0]), size2(v[1]), size2(v[2])],
-    shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
-    ...planes ? { planes } : {}
-  };
 }
 
 // packages/app/src/structures/set.ts
@@ -5355,7 +5388,7 @@ async function installModes(o) {
     chan.classList.add("hw-sec");
   }
   const chanSlots = {};
-  const chanOpen = { explore: true, annotate: false, workbench: false };
+  const chanOpen = { explore: true, annotate: true, workbench: false };
   let chanMode = null;
   chan?.addEventListener("toggle", () => {
     if (chanMode) chanOpen[chanMode] = chan.open;
@@ -5414,7 +5447,7 @@ async function installModes(o) {
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
-      return cur.image ? { ...cur.at, assets: cur.image.files.map((f) => f.dandi?.asset ?? "").join() } : cur.at;
+      return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
     onState: () => render2(),
     goMode: (m) => chooseMode(m),
@@ -5480,7 +5513,21 @@ async function installModes(o) {
   }
   chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
-  const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
+  const rail = h("div", {
+    id: "hw-rail",
+    className: "hw-panel",
+    role: "toolbar",
+    "aria-label": "Tools",
+    dataset: { for: "annotate", area: "rail" }
+  });
+  const toolGroup = (name, ...kids) => {
+    const g = h("div", { className: "hw-tools", role: "group", "aria-label": name }, ...kids);
+    rail.append(g);
+    return g;
+  };
+  const selectGroup = toolGroup("Select");
+  const drawGroup = toolGroup("Draw");
+  const lookGroup = toolGroup("Look");
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
       "button",
@@ -5489,7 +5536,7 @@ async function installModes(o) {
     );
     b.setAttribute("aria-keyshortcuts", key.toUpperCase());
     toolButtons.set(id, b);
-    rail.append(b);
+    (id === "edit" ? selectGroup : drawGroup).append(b);
   }
   const keyList = h(
     "dialog",
@@ -5521,20 +5568,74 @@ async function installModes(o) {
   planeSel.lastElementChild.setAttribute("title", "All three planes, and 3-D");
   const keysBtn = h(
     "button",
-    { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", onclick: showKeys },
-    "Keys ",
-    h("kbd", {}, "?")
+    { type: "button", id: "hw-keys-open", title: "The keys in Annotate (?)", "aria-label": "Keys", onclick: showKeys },
+    "?"
   );
-  rail.append(h("span", { className: "hw-grow" }), keysBtn, planeSel);
-  app.append(rail);
-  let currentTool = "freehand";
+  let openPop = null;
+  function closePop(back = false) {
+    if (!openPop) return false;
+    const { pop, button } = openPop;
+    openPop = null;
+    pop.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (back) button.focus();
+    return true;
+  }
+  function popButton(id, text3, title, ...kids) {
+    const pop = h("div", { id: `${id}-pop`, className: "hw-pop", role: "group", "aria-label": text3, hidden: true }, ...kids);
+    const button = h(
+      "button",
+      {
+        type: "button",
+        id,
+        title,
+        "aria-expanded": "false",
+        "aria-controls": pop.id,
+        onclick: () => {
+          const was = openPop?.pop === pop;
+          closePop();
+          if (was) return;
+          openPop = { pop, button };
+          pop.hidden = false;
+          button.setAttribute("aria-expanded", "true");
+          placePop();
+        }
+      },
+      `${text3} ▾`
+    );
+    pop.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && closePop(true)) e.stopPropagation();
+    });
+    pop.addEventListener("focusout", (e) => {
+      const to = e.relatedTarget;
+      if (to && !pop.contains(to) && !button.contains(to) && openPop?.pop === pop) closePop();
+    });
+    return h("span", { className: "hw-popbox" }, button, pop);
+  }
+  function placePop() {
+    if (!openPop) return;
+    const { pop, button } = openPop;
+    const r = button.getBoundingClientRect();
+    const up = r.top > innerHeight / 2;
+    pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
+    pop.style.top = up ? "auto" : `${r.bottom + 6}px`;
+    pop.style.bottom = up ? `${innerHeight - r.top + 6}px` : "auto";
+    pop.style.maxHeight = `${(up ? r.top : innerHeight - r.bottom) - 14}px`;
+  }
+  const pressed = (e) => {
+    if (openPop && !openPop.pop.contains(e.target) && !openPop.button.contains(e.target)) closePop();
+  };
+  document.addEventListener("pointerdown", pressed, true);
+  window.addEventListener("resize", () => placePop());
+  let currentTool = "edit";
+  let toolIn = null;
   const backToReview = h(
     "button",
     { type: "button", id: "hw-back-review", hidden: true, onclick: () => returnToReview() },
     "Back to Review"
   );
   const palette = h("div", { id: "hw-palette", role: "listbox", "aria-label": "Class" });
-  const labelSec = section("Label for new shapes", true);
+  const labelSec = h("section", { id: "hw-labels" }, h("h3", {}, "Label for new shapes"));
   adopt(labelSec, ["trace-task"]);
   labelSec.append(palette);
   const found = h("div", { id: "hw-pick-found" });
@@ -5556,25 +5657,23 @@ async function installModes(o) {
     ont.title = "Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.";
   const addBtn = h("button", { type: "button", id: "hw-add", onclick: () => setStroke("add") }, "Add ", h("kbd", {}, "A"));
   const subBtn = h("button", { type: "button", id: "hw-sub", onclick: () => setStroke("subtract") }, "Subtract ", h("kbd", {}, "S"));
-  const strokeSec = section("Stroke", true);
-  const strokeRow = h("div", { className: "hw-row", id: "hw-stroke" }, addBtn, subBtn);
-  adopt(strokeRow, ["trace-undo", "trace-redo"]);
-  strokeSec.append(strokeRow);
-  adopt(strokeSec, ["trace-fill"]);
-  const editSec = section("Edit shape", true);
-  adopt(editSec, ["trace-edit", "trace-relabel"]);
+  const strokeGroup = h("div", { className: "hw-tools", id: "hw-stroke", role: "group", "aria-label": "How it draws" }, addBtn, subBtn);
+  adopt(strokeGroup, ["trace-fill"]);
+  strokeGroup.querySelector("label:has(#trace-fill)")?.setAttribute("title", "Fill closed shapes into the label set");
+  const fillText = strokeGroup.querySelector("label:has(#trace-fill)")?.lastChild;
+  if (fillText) fillText.textContent = " Fill";
+  const undoGroup = h("div", { className: "hw-tools", role: "group", "aria-label": "Undo and redo" });
+  adopt(undoGroup, ["trace-undo", "trace-redo"]);
+  const editSec = h("section", { id: "hw-shape" }, h("h3", {}, "Shape you edit"));
+  adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const regions = byId("regionspanel");
-  if (regions) {
-    regions.removeAttribute("style");
-    regions.querySelector(":scope > summary")?.removeAttribute("style");
-    regions.classList.add("hw-sec");
-  }
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
-  const refSec = section(
-    "Reference overlay",
-    true,
+  const resultsBox = popButton(
+    "hw-results",
+    "Results",
+    "Model results over the image: show, hide, or label blind",
     refList,
     h(
       "label",
@@ -5586,16 +5685,28 @@ async function installModes(o) {
       "Label blind"
     )
   );
-  const advSec = section("Advanced", false);
-  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-load", "trace-status"]);
-  const annSec = section("Annotator", true);
+  const advSec = h("section", {}, h("h3", {}, "Outlines"));
+  adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
+  const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
   const annLabel = annSec.querySelector('label[for="trace-annotator"]');
-  if (annLabel) annLabel.textContent = "Your name or initials, for the files you save";
+  if (annLabel) annLabel.textContent = "Your name or initials";
   const annName = annSec.querySelector("#trace-annotator");
-  if (annName) annName.title = "Kept for this browser tab only, and not checked";
-  adopt(annSec, ["trace-export"]);
-  panel("annotate", "right", backToReview, regions, labelSec, strokeSec, editSec, refSec, chanSlot("annotate"), advSec, annSec);
+  if (annName) annName.title = "Kept with the shapes, and in this browser tab only. Not checked.";
+  const labelFiles = h("section", {}, h("h3", {}, "Label file, for other programs"));
+  adopt(labelFiles, ["trace-export", "trace-load"]);
+  const projClose = projPop.querySelector("#hw-projpop-close");
+  if (projClose) projClose.before(annSec, labelFiles);
+  lookGroup.append(popButton("hw-stains", "Stains", "Stains, colors and brightness of the image", chanSlot("annotate")), resultsBox);
+  const alignBtn = h(
+    "button",
+    { type: "button", id: "hw-align", disabled: true, onclick: () => byId("cmp-align-open")?.click() },
+    "Align…"
+  );
+  toolGroup("Align", alignBtn);
+  rail.append(strokeGroup, undoGroup);
+  toolGroup("More", popButton("hw-more", "More", "How outlines are kept, and Clear", advSec), keysBtn);
+  app.append(rail);
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
   const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
@@ -5610,6 +5721,7 @@ async function installModes(o) {
   const below = h(
     "div",
     { id: "hw-planenav", className: "hw-panel", dataset: { for: "annotate", area: "below" } },
+    planeSel,
     nav("«", -10, "Back 10 planes"),
     nav("‹", -1, "Previous plane"),
     planeLabel,
@@ -5619,6 +5731,7 @@ async function installModes(o) {
     nav("»", 10, "Forward 10 planes")
   );
   app.append(below);
+  panel("annotate", "right", backToReview, labelSec, regions, editSec).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
   const pickA = h("div", { className: "hw-pick", id: "hw-pick-a" });
@@ -6044,7 +6157,8 @@ async function installModes(o) {
     placeChannels();
     structures.setActive(session.mode === "review");
     explore.setActive(session.mode === "explore");
-    if (regions) regions.open = session.mode === "annotate";
+    checkRoom();
+    if (regions) regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
@@ -6056,6 +6170,33 @@ async function installModes(o) {
       byId("hw-ex-sub")?.focus();
     });
   }
+  const IMAGE_MIN = { w: 480, h: 200 };
+  const small = h(
+    "div",
+    { id: "hw-small", role: "status", hidden: true },
+    h("p", {}, "Annotate needs a larger window. Use a tablet or a computer, or make this window wider."),
+    h("p", { id: "hw-small-kept", className: "note", hidden: true }, "Your shapes are kept while this page is open."),
+    h("button", { type: "button", id: "hw-small-explore", onclick: () => chooseMode("explore") }, "Go to Explore")
+  );
+  document.body.append(small);
+  let covered = false;
+  function checkRoom() {
+    const r = document.querySelector("main").getBoundingClientRect();
+    const on = session.mode === "annotate" && (r.width < IMAGE_MIN.w || r.height < IMAGE_MIN.h);
+    if (on) {
+      small.style.top = `${top.getBoundingClientRect().bottom}px`;
+      const t = shell.hook()?.trace;
+      byId("hw-small-kept").hidden = !(t?.shapes?.().length || t?.info?.().drawing);
+    }
+    if (on === covered) return;
+    covered = on;
+    if (on) closePop();
+    small.hidden = !on;
+    app.inert = on;
+  }
+  const roomWatch = new ResizeObserver(() => checkRoom());
+  roomWatch.observe(document.querySelector("main"));
+  roomWatch.observe(top);
   let blindHidden = [];
   function classes() {
     const sel = byId("trace-cls");
@@ -6095,15 +6236,23 @@ async function installModes(o) {
   }
   function setTool(t) {
     currentTool = t;
-    if (t !== "pan") setControl("trace-tool", t);
-    if (session.mode === "annotate") setControl("trace-on", t !== "pan");
+    setControl("trace-tool", t);
+    if (session.mode === "annotate") setControl("trace-on", true);
     syncTool();
   }
   function syncTool() {
     const tool = byId("trace-tool")?.value ?? currentTool;
-    if (currentTool !== "pan" && toolButtons.has(tool)) currentTool = tool;
+    if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
-    editSec.hidden = currentTool !== "edit";
+    editSec.hidden = currentTool !== "edit" || !shell.hook()?.trace?.selection?.();
+    strokeGroup.classList.toggle("hw-off", currentTool === "edit");
+  }
+  function syncAlign() {
+    const open2 = byId("cmp-align-open");
+    const can = !!open2 && !open2.disabled && !open2.closest("[hidden]");
+    alignBtn.disabled = !can;
+    alignBtn.title = can ? "Lay one image on another one" : "For two or more images side by side. Open them under Views.";
+    alignBtn.setAttribute("aria-pressed", String(!!shell.hook()?.views?.info?.().align));
   }
   function straighten() {
     viewer()?.navigationState?.pose?.orientation?.reset();
@@ -6161,6 +6310,7 @@ async function installModes(o) {
   function setBlind(on) {
     session.annotate.blind = on;
     blind.checked = on;
+    resultsBox.querySelector("button").textContent = on ? "Results: blind ▾" : "Results ▾";
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -6172,14 +6322,15 @@ async function installModes(o) {
     }
     renderRef();
   }
-  function enterAnnotate() {
+  function enterAnnotate(again = false) {
     const a2 = session.annotate;
     if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a2.task))
       setControl("trace-task", a2.task);
     if (classes().includes(a2.cls)) setControl("trace-cls", String(a2.cls));
     else session.annotate.cls = classes()[0] ?? a2.cls;
     setStroke(a2.stroke);
-    setTool(currentTool);
+    if (again && toolIn === core()) setTool(currentTool);
+    else setTool("edit");
     renderPalette();
     renderRef();
     if (a2.blind) setBlind(true);
@@ -6190,6 +6341,7 @@ async function installModes(o) {
   }
   function leaveAnnotate() {
     coarseBox.hidden = true;
+    closePop();
     setControl("trace-on", false);
     if (blindHidden.length) {
       const v = viewer();
@@ -6204,7 +6356,7 @@ async function installModes(o) {
   }
   async function checkThickness() {
     const t = shell.hook()?.trace;
-    const drawing = currentTool !== "pan" && currentTool !== "edit" && !t?.info?.().drawing;
+    const drawing = currentTool !== "edit" && !t?.info?.().drawing;
     const now = drawing && t?.thickness ? await t.thickness(planeInfo()?.axis ?? "z").catch(() => null) : null;
     if (session.mode !== "annotate" || !now || !now.coarse || now.planes <= coarseOk) {
       coarseBox.hidden = true;
@@ -6666,6 +6818,7 @@ async function installModes(o) {
     true
   );
   function onKey(e) {
+    if (covered) return;
     onCommand(e);
     const typing = isTextField(e.target) || e.target.tagName === "SELECT";
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
@@ -6686,7 +6839,12 @@ async function installModes(o) {
       const t = shell.hook()?.trace;
       const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
       used = true;
-      if (draft && t?.draftPress?.(e.key)) {
+      if (e.key === "Escape" && closePop(true)) {
+      } else if (draft && t?.draftPress?.(e.key)) {
+      } else if (e.key === "Escape" && (draft || inFrame(e) && !t?.info?.().drawing) && currentTool !== "edit") {
+        setTool("edit");
+      } else if (e.key === "Escape" && draft && t?.selection?.()) {
+        t.select?.(null);
       } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.(handHeld = true);
       else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
@@ -6717,7 +6875,10 @@ async function installModes(o) {
     renderPalette();
   });
   byId("trace-cls")?.addEventListener("change", () => renderPalette());
-  byId("trace-tool")?.addEventListener("change", () => syncTool());
+  byId("trace-tool")?.addEventListener("change", () => {
+    toolIn = core();
+    syncTool();
+  });
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
   let tick = 0;
@@ -6738,6 +6899,7 @@ async function installModes(o) {
     if (c !== seenCore) {
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
+      byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       blindHidden = [];
       parkedHidden.clear();
       presetShown.clear();
@@ -6749,7 +6911,7 @@ async function installModes(o) {
       if (session.mode === "compare" && !shell.ownsLayout) openCompare();
       const plan = planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy");
       applyViewer(session.mode === "review" && structures.open ? { ...plan, layout: null } : plan);
-      if (session.mode === "annotate") enterAnnotate();
+      if (session.mode === "annotate") enterAnnotate(true);
       if (session.mode === "review") enterReview();
       if (session.mode === "compare") renderPickers(true);
     }
@@ -6761,6 +6923,7 @@ async function installModes(o) {
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();
+      syncAlign();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
