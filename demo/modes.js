@@ -680,6 +680,21 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -852,6 +867,8 @@ function readSpec(given) {
   if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets2.length !== 1))
     return bad("the images beside it");
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
+  const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
   const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -878,6 +895,7 @@ function readSpec(given) {
     id: x.id,
     files: own ?? assets2,
     ...beside.length ? { beside } : {},
+    ...hand.some(Boolean) ? { hand } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,

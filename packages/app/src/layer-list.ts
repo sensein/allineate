@@ -14,6 +14,8 @@ export interface LayerItem {
   aligned: boolean;
   /** true: placed by a space that both files name, but the two are of different subjects */
   unchecked?: true;
+  /** true: a person laid it there */
+  hand?: true;
 }
 const subject = (path: string): string | undefined => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
 type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside'>;
@@ -28,6 +30,7 @@ export function besideLayers(v: Shown): LayerItem[] {
     aligned: boolean,
     layer: (c: number) => string,
     unchecked = false,
+    hand = false,
   ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
@@ -35,10 +38,13 @@ export function besideLayers(v: Shown): LayerItem[] {
       layer: layer(i),
       aligned,
       ...(unchecked ? { unchecked } : {}),
+      ...(hand ? { hand } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
-    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === 'space', (c) => besideName(i, c), other(b))),
+    ...(v.beside ?? []).flatMap((b, i) =>
+      of(b, b.zarr.zarr, b.how === 'space' || b.how === 'hand', (c) => besideName(i, c), other(b), b.how === 'hand'),
+    ),
   ];
 }
 /** the part of each name that differs: names of one dataset begin and end alike */

@@ -1089,7 +1089,12 @@ export function installOpenData(o: OpenDataOptions) {
     }
     handle?.close();
     handle = im;
-    const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
+    const info = describe(im.info, {
+      voxel: s.voxel,
+      shape: s.shape,
+      ...(s.planes ? { planes: s.planes } : {}),
+      ...(s.hand ? { hand: s.hand } : {}),
+    });
     const from = local ? 'project file' : 'link or file';
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
