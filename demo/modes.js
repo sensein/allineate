@@ -4490,6 +4490,13 @@ Cancel, and press "Save my answers" to keep them.`
       return /* @__PURE__ */ new Map();
     }
   };
+  const aroundOrNull = (...a2) => {
+    try {
+      return blocksAround(...a2);
+    } catch {
+      return null;
+    }
+  };
   function aroundIt() {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -4519,7 +4526,7 @@ Cancel, and press "Save my answers" to keep them.`
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
         let [have, asked] = [Infinity, Infinity];
         if (before?.get(q) !== q.frameNumber) {
-          const near2 = box ? blocksAround(views, layer, box) : null;
+          const near2 = box ? aroundOrNull(views, layer, box) : null;
           for (const [voxel, n] of near2 ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
