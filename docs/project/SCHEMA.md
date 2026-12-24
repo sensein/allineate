@@ -6,7 +6,7 @@ when. The user guide is [docs/user/PROJECT-FILE.md](../user/PROJECT-FILE.md). Th
 | | |
 | --- | --- |
 | Schema id | `hwseg.project` |
-| Version | `1.1.0` (semantic versioning, see [Versions](#versions)); 1.1.0 added Annotate's settings in `view.ui.annotate` |
+| Version | `1.1.0` (semantic versioning, see [Versions](#versions)); 1.1.0 added Annotate's settings in `view.ui.annotate` and Review's queue in `review` |
 | JSON Schema | [packages/annotate/schema/project-1.schema.json](../../packages/annotate/schema/project-1.schema.json) (draft 2020-12, for `project.json`) |
 | Reader and writer, browser | `packages/annotate/src/project.ts` (built to `demo/project.js`), zip handling in `packages/annotate/src/zip.ts` |
 | Reader and writer, Python | `src/hwseg/project.py` (`python -m hwseg.project info FILE`) |
@@ -58,11 +58,13 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
 | `version.author` and every `history[].author` | `anonymous` |
+| every `review.records[].reviewer` (manifest, 1.1.0) | `anonymous` |
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
 counted as "free-text labels (N annotations)"), the pseudonymous author ids in the
-label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
+label set names of a merged document (`<task>__<id>`), the notes of review decisions (listed as "the review: N decision
+notes"), and signing records (provenance `params.key`, `sig`, `log`,
 `head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
 `report.names` is true when any field in the table still holds a name.
 
@@ -117,6 +119,7 @@ without a format change.
 | `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |
 | label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `hwseg.labels`, `hwseg.project` and project.ts, the limit `hwseg.merge` keeps for `<task>__<author>` names (issue #130). |
 | `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
+| `review` | Optional (1.1.0): Review's queue and decisions with the slab they are for. See [Review's queue](#reviews-queue). |
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
 text is UTF-8. **Nothing in a project file is ever run on load.** A Python run's code waits in the viewer's review panel
@@ -147,6 +150,29 @@ Both readers check each key and leave out one that does not fit, with a warning 
 `a setting was left out (view.ui.annotate.tool: one of freehand, polygon, line, edit)`. The rest of the file still
 loads. Keys neither reader knows are kept. The annotator name stays in the browser tab (session storage) and the recent
 labels in the browser (local storage); neither is part of the file.
+
+### Review's queue
+
+Since 1.1.0 a project file can keep Review's queue and decisions in `review`. It is what Review's **Export JSON** writes
+(`allineate.review/1`, packages/app/src/modes/review.ts), without the export's `created` key:
+
+| Key | Value |
+| --- | --- |
+| `schema` | `allineate.review/1`. |
+| `slab` | The slab the queue is for: `sub`, `stain`, `sample`, `session` (names, at most 80 characters each), `mode` (`slab` or `strip`) and `strips`, the zarr ids of its strips (1 to 200 UUIDs). The positions are in the coordinates of these strips. |
+| `queue_without_slab` | Optional, `true`: the queue came from a queue file that named no slab (made before #249), and the page put it on the slab on screen. |
+| `items[]` | 1 to 1000 views: `id` (at most 80 characters, unique), `position` (the viewer's global voxel coordinates), optional `crossSectionScale` (positive) and `question` (at most 300 characters). |
+| `records[]` | At most one per item, for the decided ones: `item` (an id of `items`), `decision` (`accept`, `reject` or `unsure`), `reasons` (at most 10 texts), `note` (at most 2000 characters), `reviewer` (self-asserted, at most 200 characters), `time` (ISO 8601), `view` (`position` and optional `crossSectionScale` when the decision was made) and `layers` (the visible layer names, at most 200). |
+
+The page saves the queue when it has items. On load it puts the queue back only when the slab on screen has the same
+strips, in any order, as `slab.strips`; otherwise it leaves the queue out and its note names the slab the queue is for,
+as Review does for a queue file. Loading asks one question about unsaved work, before anything changes; it counts the
+current review decisions when the file opens another slab or brings its own queue. Restored decisions count as saved.
+Both readers check the queue (`reviewErrors` in project.ts, `review_errors` in project.py) and leave a broken one out with
+a warning such as `the review queue was left out (review.records[0].decision: one of accept, reject, unsure required)`.
+The rest of the file still loads. The page checks it once more against the open viewer: positions must have the viewer's
+number of dimensions. `hwseg.project.write_project` writes the queue back, and `hwseg.project.write(review=...)` refuses
+one that fails the check.
 
 Rules a JSON Schema cannot express, which both readers check:
 
@@ -202,7 +228,7 @@ size cap is the JSON cap below (64 MiB):
   it as labels.
 
 A change that old readers would misread (a key whose meaning changes, a new required key) needs a new major version and
-a migration in both readers. Adding optional keys is a minor version. 1.1.0 added the optional Annotate settings; a 1.0 reader keeps them as unknown keys.
+a migration in both readers. Adding optional keys is a minor version. 1.1.0 added the optional Annotate settings and the optional review queue; a 1.0 reader keeps them as unknown keys.
 
 ## Python
 

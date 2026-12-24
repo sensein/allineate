@@ -1,6 +1,6 @@
 // Review mode (issue #19, UI-MODES.md section 4): the queue, the decisions and their export. Pure: no DOM, no viewer.
-// Decisions are kept in the page and exported as JSON or CSV; saving them in the project file waits for the project file
-// (#22 / PR #59). Reviewer names are self-asserted until signatures exist (#25); the export says so.
+// Decisions are kept in the page, exported as JSON or CSV, and saved in project files with their slab (#253, readReview).
+// Reviewer names are self-asserted until signatures exist (#25); the export says so.
 
 export type Decision = 'accept' | 'reject' | 'unsure';
 export const DECISIONS: readonly Decision[] = ['accept', 'reject', 'unsure'];
@@ -150,6 +150,53 @@ export function readQueue(text: string, dims: number): { items: ReviewItem[]; sl
   return { items, slab };
 }
 
+/**
+ * A review saved in a project file (#253): the `allineate.review/1` object exportReview writes, from a file (untrusted). Its
+ * queue is checked as a queue file's (readQueue) and must name its slab; each record belongs to one item of the queue and has
+ * a decision, reasons, a note, a reviewer and a time of bounded length, the view it was made in (`dims` coordinates) and the
+ * visible layers. Throws with the first problem. Opens at the first item without a decision.
+ */
+export function readReview(x: unknown, dims: number): ReviewState {
+  const o = (x && typeof x === 'object' && !Array.isArray(x) ? x : {}) as Record<string, unknown>;
+  if (o.schema !== 'allineate.review/1') throw new Error('not a review (allineate.review/1)');
+  const q = readQueue(JSON.stringify({ items: o.items, slab: o.slab ?? null }), dims);
+  if (!q.slab) throw new Error('it does not say which slab it is for');
+  const ids = new Set(q.items.map((it) => it.id));
+  if (!Array.isArray(o.records) || o.records.length > q.items.length) throw new Error('records: a list of at most one per item required');
+  const records: Record<string, ReviewRecord> = {};
+  const text = (v: unknown, max: number, what: string): string => {
+    if (typeof v !== 'string' || v.length > max) throw new Error(`${what}: a text of at most ${max} characters required`);
+    return v;
+  };
+  const nums = (v: unknown): v is number[] =>
+    Array.isArray(v) && v.length === dims && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+  o.records.forEach((x, k) => {
+    const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    const at = `record ${k + 1}`;
+    if (typeof r.item !== 'string' || !ids.has(r.item) || records[r.item]) throw new Error(`${at}: an item of the queue, once, required`);
+    if (!DECISIONS.includes(r.decision as Decision)) throw new Error(`${at}: decision must be one of ${DECISIONS.join(', ')}`);
+    if (!Array.isArray(r.reasons) || r.reasons.length > REASONS.length) throw new Error(`${at}: reasons must be a list`);
+    const view = (r.view && typeof r.view === 'object' ? r.view : {}) as Record<string, unknown>;
+    if (!nums(view.position)) throw new Error(`${at}: view.position must be ${dims} numbers`);
+    const scale = view.crossSectionScale;
+    if (scale !== undefined && !(typeof scale === 'number' && scale > 0 && Number.isFinite(scale)))
+      throw new Error(`${at}: view.crossSectionScale must be a positive number`);
+    if (!Array.isArray(r.layers) || r.layers.length > 200) throw new Error(`${at}: layers must be a list of at most 200 names`);
+    records[r.item] = {
+      item: r.item,
+      decision: r.decision as Decision,
+      reasons: r.reasons.map((v, i) => text(v, 80, `${at}: reason ${i + 1}`)),
+      note: text(r.note, 2000, `${at}: note`),
+      reviewer: text(r.reviewer, 200, `${at}: reviewer`),
+      time: text(r.time, 40, `${at}: time`),
+      view: { position: [...view.position], ...(scale !== undefined ? { crossSectionScale: scale as number } : {}) },
+      layers: r.layers.map((v, i) => text(v, 200, `${at}: layer ${i + 1}`)),
+    };
+  });
+  const first = q.items.findIndex((it) => !records[it.id]);
+  return { items: q.items, records, i: first < 0 ? 0 : first, slab: q.slab, ...(o.queue_without_slab === true ? { unnamed: true } : {}) };
+}
+
 export const clampIndex = (s: ReviewState, i: number): number => Math.max(0, Math.min(s.items.length - 1, i));
 export const step = (s: ReviewState, delta: number): ReviewState => ({ ...s, i: clampIndex(s, s.i + delta) });
 
@@ -186,7 +233,7 @@ export function exportReview(s: ReviewState, meta: Record<string, unknown> = {})
   return JSON.stringify(
     {
       schema: 'allineate.review/1',
-      note: 'Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.',
+      note: 'Reviewer names are self-asserted (no signatures yet).',
       ...meta,
       slab: s.slab,
       ...(s.unnamed ? { queue_without_slab: true } : {}),

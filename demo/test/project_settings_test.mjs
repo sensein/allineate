@@ -6,7 +6,11 @@
 // back in the controls, in the tracing module and in the modes UI (rail, palette, blind), and the hidden shape is hidden again
 // (the regions list, the tracing module); B's own save holds the same settings. A third profile (C) loads the same file
 // rewritten as format 1.0.0, without these settings: it loads, with the label set, class, stroke and blind it had, and the
-// other settings keep their defaults. A fourth profile (D) opens a shared link that carries every setting: a link keeps only the
+// other settings keep their defaults. Review's queue (#253 after #252): A decides two items of a queue of its slab with a note;
+// the file keeps the queue, its slab (names and strip ids) and the decisions, and B gets them back as saved. B then decides
+// one more item and loads the file again: the page asks once (the load's own question lists the decision), never with the
+// page's unsaved-work dialog, and the file's queue replaces B's. A file whose queue is for another slab loads without it, and
+// the page names that slab. A fourth profile (D) opens a shared link that carries every setting: a link keeps only the
 // label set, class, stroke and blind, so the page applies those and leaves the tool, fill, outline, edit tolerance, ontologies,
 // label and hidden shapes at their defaults (they come from project files only). All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
@@ -47,8 +51,11 @@ async function fresh(tag, hash = '') {
   const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage();
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
-  page.on('dialog', async (d) => { const yes = !/Python panel/.test(d.message()); t.dialogs.push(d.message().split('\n')[0]); await (yes ? d.accept() : d.dismiss()); });
+  page.on('dialog', async (d) => { const yes = !/Python panel/.test(d.message()); t.dialogs.push(d.message()); await (yes ? d.accept() : d.dismiss()); });
   await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate${hash}`);
+  // count the page's own unsaved-work dialog (#leave, #252): a project load must not open it
+  await page.waitForFunction(() => !!document.getElementById('leave'), null, { timeout: 60000 });
+  await page.evaluate(() => { const d = document.getElementById('leave'), o = d.showModal.bind(d); window.__leaveOpened = 0; d.showModal = () => { window.__leaveOpened++; return o(); }; });
   return t;
 }
 const hookReady = (p, before = null) => p.waitForFunction((b) => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace && h.id !== b
@@ -78,6 +85,12 @@ async function loadFile(t, file) {
   const ok = !!last && last.ok && /^loaded/.test(last.msg) && (await hookReady(t.page, before));
   return { ok, msg: `${last && last.msg} (${secs(t0)})` };
 }
+/** Review's queue and decisions as the modes UI holds them, and what is not saved of them */
+const rev = (p) => p.evaluate(() => { const r = window.__modes.review; return { items: r.items, records: r.records, i: r.i, slab: r.slab, unsaved: window.__modes.unsavedReview,
+  line: document.getElementById('hw-queue-slab').textContent }; });
+const decideIn = async (p, d) => { const n = Object.keys((await rev(p)).records).length; await press(p, `.hw-decide button[data-decision="${d}"]`);
+  return until(p, (k) => Object.keys(window.__modes.review.records).length > k, n, 5000); };
+const mode = (p, m) => p.evaluate((x) => window.__modes.setMode(x), m).then(() => sleep(800));
 async function save(t, name) {
   const [dl] = await Promise.all([t.page.waitForEvent('download', { timeout: 120000 }), press(t.page, '#proj-save')]);
   const file = path.join(OUT, name); await dl.saveAs(file);
@@ -108,6 +121,17 @@ if (!S2) await finish();
 await until(A.page, () => document.querySelectorAll('#regions-list li').length === 2, null, 10000);
 await ctl(A.page, `#regions-list li[data-id="${S2.id}"] .region-shown`, false);
 await until(A.page, (id) => window.__shell.hook().trace.regions().find((r) => r.id === id).hidden, S2.id, 5000);
+// Review: a queue of this slab, two decisions (one with a note and reasons), back to Annotate
+await mode(A.page, 'review');
+await press(A.page, '#hw-newqueue');
+await until(A.page, () => window.__modes.review.items.length > 0, null, 10000);
+await ctl(A.page, '#hw-reviewer', 'reviewer-r');
+await press(A.page, '.hw-chips button', 'boundary off'); await ctl(A.page, '#hw-note', 'zq the pial boundary drifts');
+const decidedA = (await decideIn(A.page, 'reject')) && (await decideIn(A.page, 'accept'));
+const qA = await rev(A.page), curA = await A.page.evaluate(() => window.__shell.current.ids);
+check('A: two items of a Review queue of this slab decided', decidedA && qA.items.length === 20 && Object.keys(qA.records).length === 2 && qA.unsaved === 2
+  && isDeepStrictEqual([...qA.slab.strips].sort(), [...curA].sort()), JSON.stringify({ n: qA.items.length, records: Object.values(qA.records).map((r) => r.decision), slab: qA.slab }));
+await mode(A.page, 'annotate');
 // the settings, as a person changes them: palette, Add / Subtract, rail, the controls; a free-text label from the picker
 await ctl(A.page, '#trace-task', 'layers');
 await press(A.page, '#hw-palette .hw-cls[data-cls="9"]'); await press(A.page, '#hw-sub');
@@ -128,6 +152,12 @@ const saveA = await save(A, 'settings.allineate.zip');
 const anA = saveA.p.manifest.view.ui.annotate;
 check('A: the file (format 1.1.0) keeps every Annotate setting and the hidden shape', saveA.p.manifest.schema_version === '1.1.0' && isDeepStrictEqual(anA, want)
   && saveA.p.warnings.length === 0, JSON.stringify(anA));
+const rvA = saveA.p.manifest.review, recA = Object.values(qA.records);
+check('A: the file keeps the review queue with its slab, strip ids and decisions', !!rvA && rvA.schema === 'allineate.review/1' && isDeepStrictEqual(rvA.slab, qA.slab)
+  && isDeepStrictEqual(rvA.items, qA.items) && isDeepStrictEqual(rvA.records, qA.items.map((it) => qA.records[it.id]).filter(Boolean))
+  && recA.some((r) => r.note === 'zq the pial boundary drifts' && r.reasons.includes('boundary off') && r.reviewer === 'reviewer-r'),
+  JSON.stringify(rvA && { slab: rvA.slab, items: rvA.items.length, records: rvA.records }));
+check('A: once the file is out, its decisions count as saved', (await rev(A.page)).unsaved === 0);
 check('A: no page errors', !A.errs.length, A.errs.slice(0, 3).join(' | '));
 
 // ---------------------------------------------------------------- B: a fresh profile loads it: the settings and the hidden shape come back
@@ -138,6 +168,11 @@ check('B: a fresh profile starts with the default settings', before.controls.too
   JSON.stringify(before.controls));
 const lb = await loadFile(B, saveA.file);
 check('B: "Load project" loads the file', lb.ok, lb.msg);
+await until(B.page, () => window.__modes.review.items.length > 0, null, 10000);
+const qB = await rev(B.page);
+check('B: the review queue comes back on its slab, with its decisions, at the first open item, saved',
+  isDeepStrictEqual(qB.items, qA.items) && isDeepStrictEqual(qB.records, qA.records) && qB.i === qA.i && qB.unsaved === 0 && qB.line.startsWith(`Queue of ${qA.slab.sub} ${qA.slab.stain} sample ${qA.slab.sample}`)
+  && /review queue of .*20 items, 2 decisions/.test(lb.msg), JSON.stringify({ i: qB.i, unsaved: qB.unsaved, line: qB.line, msg: lb.msg.slice(-160) }));
 await until(B.page, () => window.__shell.hook().trace.options().tool === 'line' && window.__shell.hook().trace.regions().length === 2, null, 30000);
 const sB = await shown(B.page);
 check('B: the controls hold the saved settings', isDeepStrictEqual(sB.controls, { task: 'layers', cls: '9', stroke: 'subtract', tool: 'line', fill: false, simplify: '1',
@@ -154,6 +189,26 @@ check('B: the shape hidden in A is hidden again (regions list and tracing module
   && isDeepStrictEqual(rowsB.sort(), [[S1.id, '0', true], [S2.id, '1', false]].sort()), JSON.stringify(rowsB));
 const saveB = await save(B, 'settings-again.allineate.zip');
 check('B: saving again keeps the same settings', isDeepStrictEqual(saveB.p.manifest.view.ui.annotate, want), JSON.stringify(saveB.p.manifest.view.ui.annotate));
+check('B: and the same review queue', isDeepStrictEqual(saveB.p.manifest.review, rvA));
+// one more decision in B, then the file again: one question (the load's own, listing it), not the page's dialog; the file's queue wins
+await mode(B.page, 'review'); const decidedB = await decideIn(B.page, 'unsure'); await mode(B.page, 'annotate');
+const n0 = B.dialogs.length, unsavedB = (await rev(B.page)).unsaved;
+const lb2 = await loadFile(B, saveA.file), asked = B.dialogs.slice(n0), leaveB = await B.page.evaluate(() => window.__leaveOpened);
+await until(B.page, (k) => Object.keys(window.__modes.review.records).length === k, 2, 10000);
+const qB2 = await rev(B.page);
+check('B: loading over unsaved review decisions asks exactly once, in the load\'s question, which lists them', decidedB && unsavedB === 3 && lb2.ok && asked.length === 1
+  && /^Load the project file/.test(asked[0]) && /Not saved in the current view, and lost:\n(- .*\n)*- 3 review decisions /.test(asked[0]) && leaveB === 0,
+  JSON.stringify({ unsavedB, asked: asked.map((a) => a.slice(0, 60) + ' ... ' + a.slice(-120)), leaveB }));
+check('B: the file\'s queue replaces the one with the new decision', isDeepStrictEqual(qB2.records, qA.records) && qB2.unsaved === 0, JSON.stringify(Object.keys(qB2.records)));
+// a file whose queue is for another slab: it loads, without the queue, and the page names that slab
+const other = { ...rvA, slab: { ...rvA.slab, sample: 'zq9', strips: ['00000000-0000-4000-8000-000000000091'] } };
+const OTHER = path.join(OUT, 'review-other-slab.allineate.zip');
+fs.writeFileSync(OTHER, (await writeProject({ ng: resolveView(saveA.p, `http://127.0.0.1:${PORT}/`, 'o').ng, ui: saveA.p.manifest.view.ui, created: saveA.p.manifest.created,
+  labels: saveA.p.labels.map((l) => ({ name: l.name, text: l.text })), review: other })).bytes);
+const lb3 = await loadFile(B, OTHER), qB3 = await rev(B.page);
+check('B: a queue for another slab is not loaded, and the page names that slab', lb3.ok && lb3.msg.includes(`the review queue was not loaded: it is for ${rvA.slab.sub} ${rvA.slab.stain} sample zq9: open that slab first`)
+  && isDeepStrictEqual(qB3.records, qA.records) && isDeepStrictEqual([...qB3.slab.strips].sort(), [...curA].sort()), lb3.msg.slice(-200));
+check('B: the page\'s unsaved-work dialog never opened during the loads', (await B.page.evaluate(() => window.__leaveOpened)) === 0);
 check('B: no page errors', !B.errs.length, B.errs.slice(0, 3).join(' | '));
 
 // ---------------------------------------------------------------- C: the same file as format 1.0.0 (no tracing settings) still loads
@@ -185,6 +240,7 @@ const sC = await shown(C.page), stC = await T(C.page);
 check('C: its label set, class, stroke and blind come back; the other settings keep their defaults; no shape is hidden',
   sC.controls.task === 'tissue' && sC.controls.cls === '4' && sC.controls.stroke === 'add' && !sC.controls.blind && sC.controls.tool === 'freehand' && sC.controls.fill
   && sC.controls.simplify === '0.5' && sC.trace.label === null && stC.regions.length === 2 && stC.regions.every((r) => !r.hidden), JSON.stringify({ ...sC.controls, label: sC.trace.label }));
+check('C: a file without a review queue leaves Review empty', (await rev(C.page)).items.length === 0);
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
 
 // ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four

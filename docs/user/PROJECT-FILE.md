@@ -36,6 +36,7 @@ What is saved:
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
 | Annotate settings | The tracing settings as they were when you saved: label set, class, add or erase, blind mode, tool, fill, simplify, smooth, edit tolerance, the ontologies the label search uses, the label picked for new shapes, and which shapes the annotation list hid. The annotator name stays in this tab and the recent labels in this browser; neither is saved. Shared links carry only the label set, class, add or erase and blind mode. |
+| Review queue | The queue of views in Review and your decisions on them (accept, reject or unsure, reasons, note, reviewer, time, the view and visible layers), with the slab they are for: its subject, stain, sample and session and the zarr ids of its strips. Saved only when the queue has items. Without names, the reviewers are `anonymous` and the notes stay as written. |
 | Sources | The DANDI assets the view reads (for 000108: subject, stain, sample, session). For images on your computer: their folder's name, and each file's path in it, size and checksum. The image data itself is not copied. |
 | Who and when | The time of saving and the annotator name, as this page knows them. Nothing checks them: treat them as what the file claims. |
 
@@ -46,7 +47,9 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
 1. Checks the file before using anything in it: the schema, the version, sizes and entry counts, and that every label chunk
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.
 2. Shows what the file contains, who saved it and when (as stated in the file, not verified), and asks before it replaces
-   the current view.
+   the current view. This is the only question about unsaved work: it lists what the current view would lose (traced labels,
+   an unfinished shape, annotations, and review decisions that are not exported or saved when the file opens another
+   slab or brings its own review queue).
 3. Checks the view like a shared link (see "Security notes"). Parts it refuses are left out and named in the log. If the
    view loads data from other sites (anything other than DANDI 000108 zarrs this site lists and this site's own virtual
    volumes) or uses custom shaders, it lists them and asks. If you cancel, those layers are left out and custom shaders
@@ -55,7 +58,9 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
 4. Shows the mode the file was saved in (Annotate if it was saved in Explore), opens the view in a fresh Neuroglancer frame
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Annotate's settings come back as saved, and the shapes the annotation list hid stay hidden. A setting the page
-   does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
+   does not accept is left out with a note, and the default is used for it. The review queue and its decisions come back
+   only if the slab on screen has the same strips as the queue. A queue for another slab is not loaded, and the note names
+   that slab. A queue that fails a check is left out with a note. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
    the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
 5. **Python layers wait for your review.** The page switches to Workbench, where a banner says the file carries Python
    code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
@@ -134,7 +139,8 @@ Also not done:
   New shapes drawn after the load can be edited, and saving keeps both.
 - Which shapes the list of annotations hid, and Annotate's tracing settings beyond the label set, class, add or erase
   and blind mode, are saved in project files only. Shared links and label exports (**Export**) do not carry them.
-- Review decisions (Review mode) are not saved in project files yet. Export them as JSON or CSV.
+- Review decisions are saved with the slab they are for and come back only on that slab. To use them elsewhere, export
+  them as JSON or CSV in Review.
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry
   painted labels without a format change.
 - Saving from the page writes what the page holds. Top-level keys that a newer minor version added are kept by
