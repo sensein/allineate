@@ -813,7 +813,7 @@ var KEY_LIST = [
   {
     title: "The image",
     keys: [
-      ["Space + drag", "move it, with any tool; so does the middle button"],
+      ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
       ["Wheel or , .", "next plane, plane before"],
       ["M", "hide or show model results"],
@@ -2504,6 +2504,7 @@ async function installModes(o) {
   document.addEventListener("pointerdown", pressed, true);
   window.addEventListener("resize", () => placePop());
   let currentTool = "edit";
+  let toolIn = null;
   const backToReview = h(
     "button",
     { type: "button", id: "hw-back-review", hidden: true, onclick: () => returnToReview() },
@@ -3176,14 +3177,15 @@ async function installModes(o) {
     }
     renderRef();
   }
-  function enterAnnotate() {
+  function enterAnnotate(again = false) {
     const a = session.annotate;
     if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a.task))
       setControl("trace-task", a.task);
     if (classes().includes(a.cls)) setControl("trace-cls", String(a.cls));
     else session.annotate.cls = classes()[0] ?? a.cls;
     setStroke(a.stroke);
-    setTool("edit");
+    if (again && toolIn === core()) setTool(currentTool);
+    else setTool("edit");
     renderPalette();
     renderRef();
     if (a.blind) setBlind(true);
@@ -3692,7 +3694,7 @@ async function installModes(o) {
       used = true;
       if (e.key === "Escape" && closePop(true)) {
       } else if (draft && t?.draftPress?.(e.key)) {
-      } else if (e.key === "Escape" && draft && currentTool !== "edit") {
+      } else if (e.key === "Escape" && (draft || inFrame(e) && !t?.info?.().drawing) && currentTool !== "edit") {
         setTool("edit");
       } else if (e.key === "Escape" && draft && t?.selection?.()) {
         t.select?.(null);
@@ -3724,7 +3726,10 @@ async function installModes(o) {
     renderPalette();
   });
   byId("trace-cls")?.addEventListener("change", () => renderPalette());
-  byId("trace-tool")?.addEventListener("change", () => syncTool());
+  byId("trace-tool")?.addEventListener("change", () => {
+    toolIn = core();
+    syncTool();
+  });
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
   let tick = 0;
@@ -3756,7 +3761,7 @@ async function installModes(o) {
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false;
       if (session.mode === "compare" && !shell.ownsLayout) openCompare();
       applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy"));
-      if (session.mode === "annotate") enterAnnotate();
+      if (session.mode === "annotate") enterAnnotate(true);
       if (session.mode === "review") enterReview();
       if (session.mode === "compare") renderPickers(true);
     }

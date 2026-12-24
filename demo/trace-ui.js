@@ -495,7 +495,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   function clickAt(panel, p) {
     const hit = pickShape(panel, p); if (!hit) { if (sel) { select(null); note('trace: nothing selected', 'Nothing is selected.'); } return; }
     const s = hit.s; if (sel && sel.id === s.id) return; select(s.id, panel);
-    note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or press on the outline to add one.`);
+    note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on plane ${s.axis} ${planeOf(s)}`, `${sentence(named(s.label)).slice(0, -1)} is selected. Drag a point, or drag the outline to add one.`);
   }
   function editDown(ev, panel) {
     if (!grid) return;
@@ -524,8 +524,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (press && ev.button === 0) { const q = press; press = null; if (Math.hypot(ev.clientX - q.p[0], ev.clientY - q.p[1]) < CLICK_PX && opt.on && opt.tool === 'edit') clickAt(q.panel, q.p); return; }
     if (!drag || ev.button !== 0) return; stop(ev);
     const d = drag; drag = null;
-    const op = d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
-      : d.moved < (d.kind === 'move' ? DRAG_PX : 1) ? null
+    if (d.kind === 'insert' && d.moved < DRAG_PX) { if (sel) sel.vertex = null; return; }   // a click on the outline adds nothing
+    const op = d.moved < (d.kind === 'vertex' ? 1 : DRAG_PX) ? null
+      : d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
       : d.kind === 'vertex' ? { op: 'move', i: d.i, v: d.draft[d.i] }
       : { op: 'translate', d: [d.draft[0][0] - d.vertices[0][0], d.draft[0][1] - d.vertices[0][1]] };
     if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
@@ -763,6 +764,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (making.length || refills) { note(`trace: wait until the last shape is filled, then ${what}`, `The last shape is still being filled. Then ${what}.`); return false; }
     const was = store.edits; if (!store[what]()) { note(`trace: nothing to ${what}`, `Nothing to ${what}.`); return false; }
+    if (sel) sel.vertex = null;                                                  // its points are others now
     refreshLayers(); note(`trace: ${what}: ${whatChanged(was, store.edits, what)}`); return true;
   }
   const TOOL_HINT = { pan: 'Drag to move the image.', edit: 'Click a shape to select it. Drag to move the image.', polygon: 'Click the corners. Enter finishes.', line: 'Drag a line, or click its points.', freehand: 'Drag around a region.' };
@@ -772,7 +774,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     get told() { return told; },
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks); }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
-      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag with Shift to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, drag an edge to add one, double-click or Delete removes one, drag with Shift to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     /** true while a shape is drawn or dragged: the page must not go to another plane; the person is told why */
     hold,

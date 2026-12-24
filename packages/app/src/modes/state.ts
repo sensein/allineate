@@ -214,7 +214,7 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
   {
     title: 'The image',
     keys: [
-      ['Space + drag', 'move it, with any tool; so does the middle button'],
+      ['Space + drag', 'always moves the image; so does the middle button'],
       ['Ctrl + wheel', 'zoom (or pinch)'],
       ['Wheel or , .', 'next plane, plane before'],
       ['M', 'hide or show model results'],

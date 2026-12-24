@@ -621,6 +621,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   document.addEventListener('pointerdown', pressed, true);
   window.addEventListener('resize', () => placePop());
   let currentTool = 'edit'; // Select
+  let toolIn: CoreLike | null = null; // the viewer that was there when the tool was last chosen
 
   const backToReview = h(
     'button',
@@ -1356,14 +1357,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     renderRef();
   }
-  function enterAnnotate() {
+  /** `again`: the same mode, in a new viewer: a tool that was chosen since it is there stays */
+  function enterAnnotate(again = false) {
     const a = session.annotate;
     if (byId<HTMLSelectElement>('trace-task') && [...byId<HTMLSelectElement>('trace-task')!.options].some((x) => x.value === a.task))
       setControl('trace-task', a.task);
     if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
     else session.annotate.cls = classes()[0] ?? a.cls;
     setStroke(a.stroke);
-    setTool('edit'); // Annotate never opens with a drawing tool on
+    if (again && toolIn === core()) setTool(currentTool);
+    else setTool('edit'); // Annotate never opens with a drawing tool on
     renderPalette();
     renderRef();
     if (a.blind) setBlind(true);
@@ -1922,7 +1925,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         // what is open over the image closes first; the shape that is being drawn stays
       } else if (draft && t?.draftPress?.(e.key)) {
         // the shape that is being drawn has Enter, Backspace and Esc, also after a click in the panel
-      } else if (e.key === 'Escape' && draft && currentTool !== 'edit') {
+      } else if (e.key === 'Escape' && (draft || (inFrame(e) && !t?.info?.().drawing)) && currentTool !== 'edit') {
         setTool('edit');
       } else if (e.key === 'Escape' && draft && t?.selection?.()) {
         t.select?.(null);
@@ -1956,7 +1959,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderPalette();
   });
   byId('trace-cls')?.addEventListener('change', () => renderPalette());
-  byId('trace-tool')?.addEventListener('change', () => syncTool());
+  byId('trace-tool')?.addEventListener('change', () => {
+    toolIn = core();
+    syncTool();
+  });
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
   let tick = 0;
@@ -1990,7 +1996,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false; // chosen for another image
       if (session.mode === 'compare' && !shell.ownsLayout) openCompare();
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' && !shell.ownsLayout ? compareNow() : 'xy'));
-      if (session.mode === 'annotate') enterAnnotate();
+      if (session.mode === 'annotate') enterAnnotate(true);
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
     }

@@ -72,4 +72,25 @@ for (const [size, width, height, touch] of SIZES) {
   }
   await ctx.close();
 }
+{ // Esc with the keyboard in the image: the shape first, then the tool. A click on an outline adds no point.
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
+  const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`), b = await p.locator('#ng').boundingBox(), at = (x, y) => [b.x + b.width / 2 + x, b.y + b.height / 2 + y];
+  const focused = () => p.evaluate(() => document.activeElement.id === 'ng'), go = async (x, y) => { await p.mouse.move(...at(x, y), { steps: 4 }); };
+  await p.click('#hw-rail button[data-tool="freehand"]'); await go(-80, -60); await p.mouse.down(); for (const [x, y] of [[80, -60], [80, 60], [-80, 60], [-80, -55]]) await go(x, y); await p.mouse.up();
+  await p.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1 && !window.__shell.hook().trace.busy, null, { timeout: 120000 });
+  check('after drawing, Esc in the image goes back to Select', await focused() && (await p.keyboard.press('Escape'), await sleep(200), await T('t.options().tool')) === 'edit', await T('t.options().tool'));
+  await p.click('#hw-rail button[data-tool="polygon"]'); await p.mouse.click(...at(150, 100)); await p.mouse.click(...at(190, 120)); await sleep(200);
+  await p.keyboard.press('Escape'); await sleep(200); check('Esc cancels the polygon and keeps the tool', await focused() && (await T('[t.info().drawing, t.options().tool].join()')) === 'false,polygon', await T('[t.info().drawing, t.options().tool].join()'));
+  await p.keyboard.press('Escape'); await sleep(200); check('the next Esc goes back to Select', (await T('t.options().tool')) === 'edit');
+  await p.mouse.click(...at(0, 0)); await sleep(300); const n = await T('t.shapes()[0].vertices.length'); check('a click selects the shape', await T('!!t.selection()'));
+  await p.mouse.click(...at(0, -60)); await sleep(900); check('a click on the outline adds no point', (await T('t.shapes()[0].vertices.length')) === n && (await T('t.selection().vertex')) === null, `${n} ${await T('JSON.stringify([t.shapes()[0].vertices.length, t.selection()])')}`);
+  await go(0, -60); await p.mouse.down(); await go(0, -90); await p.mouse.up(); await sleep(1200); check('a drag of the outline adds one', (await T('t.shapes()[0].vertices.length')) === n + 1, await T('t.shapes()[0].vertices.length'));
+  await p.keyboard.press('Control+z'); await sleep(500); check('undo takes it away, and no point is chosen', (await T('t.shapes()[0].vertices.length')) === n && (await T('t.selection().vertex')) === null, await T('JSON.stringify(t.selection())')); await ctx.close();
+}
+{ // a tool that is picked in the first moment, before the page has noticed the new viewer, stays
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 790 } }), p = await ctx.newPage(); await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);
+  await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); if (!(h && h.ready && h.trace)) return false; const t = document.getElementById('trace-tool'); t.value = 'polygon'; t.dispatchEvent(new Event('change')); return true; }, null, { timeout: 120000, polling: 'raf' });
+  await sleep(1500); const tool = await p.evaluate(() => { const o = window.__shell.hook().trace.options(); return [o.on, o.tool].join(' '); }); check('a tool picked as soon as the viewer is there stays', tool === 'true polygon', tool); await ctx.close();
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
