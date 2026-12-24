@@ -306,6 +306,12 @@ describe('another pixel size for the same image (#269)', () => {
             [3 * f, 4 * f],
             [7 * f, 4 * f],
           ],
+          rings_um: [
+            [
+              [f, f],
+              [2 * f, f],
+            ],
+          ],
         },
       },
       { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },

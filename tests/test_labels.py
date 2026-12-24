@@ -318,9 +318,19 @@ def test_deep_validation_catches_orphans_and_missing_provenance():
         L.LabelDocument.from_dict(doc.to_dict())
 
 
-def test_newer_minor_version_is_accepted_and_unknown_keys_kept():
+def test_a_newer_minor_version_is_refused_and_says_so():
+    # what a newer version adds can change what is labeled: a reader that did not know rings_um would fill the holes
     d = make_doc().to_dict()
-    d["schema_version"] = "1.4.0"
+    major, minor, _ = map(int, L.SCHEMA_VERSION.split("."))
+    d["schema_version"] = f"{major}.{minor + 1}.0"
+    with pytest.raises(L.SchemaError, match=rf"newer version of the label format \({major}\.{minor + 1}\.0\).*reads up to"):
+        L.LabelDocument.from_dict(d)
+    d["schema_version"] = f"{major}.{minor}.7"
+    assert L.validate(d) == []
+
+
+def test_unknown_keys_are_kept():
+    d = make_doc().to_dict()
     d["future_field"] = {"x": 1}
     doc = L.LabelDocument.from_dict(d)
     assert doc.extra["future_field"] == {"x": 1}
@@ -453,6 +463,50 @@ def test_polygon_mask_square_and_triangle():
     assert m.sum() == 16 and m[:4, :4].all()
     t = L.polygon_mask([[0, 0], [10, 0], [0, 10]], (12, 12))
     assert 40 <= t.sum() <= 60  # area 50
+
+
+Z = {"axis": "z", "position_um": 8.0}
+SQUARE = [[0, 0], [0, 20], [20, 20], [20, 0]]           # 10 x 10 px at 2 um
+HOLE = [[4, 4], [4, 12], [12, 12], [12, 4]]             # 4 x 4 px inside it
+ISLAND = [[6, 6], [6, 10], [10, 10], [10, 6]]           # 2 x 2 px inside the hole
+PIECE = [[24, 0], [24, 6], [30, 6], [30, 0]]            # 3 x 3 px beside it
+
+
+def test_a_polygon_with_a_hole_and_a_second_piece():
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    other = doc.add_annotation("polygon", "background", 1, {"plane": Z, "vertices_um": HOLE})
+    doc.rasterize_annotation(other, "tissue")
+    a = doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE, PIECE, ISLAND]})
+    doc = L.LabelDocument.from_dict(json.loads(json.dumps(doc.to_dict())))         # through the file
+    assert doc.annotations[a].geometry["rings_um"] == [HOLE, PIECE, ISLAND]
+    assert doc.rasterize_annotation(a, "tissue") == 100 - 16 + 9 + 4
+    want = np.zeros(doc.volume.shape, np.uint8)
+    want[2, :10, :10] = want[2, 12:15, :3] = L.class_id("tissue")
+    want[2, 2:6, 2:6] = L.class_id("background")                                   # another label in the hole stays
+    want[2, 3:5, 3:5] = L.class_id("tissue")
+    assert np.array_equal(doc.class_and_prov("tissue")[0], want)
+    # what training and evaluation see
+    assert np.array_equal(L.evaluation_labels(doc, "tissue"), want)
+    targets, weights = L.training_targets(doc, "tissue")
+    assert np.array_equal(targets[weights > 0], want[weights > 0]) and np.array_equal(weights > 0, want > 0)
+
+
+@pytest.mark.parametrize("rings", [[], "x", [[[0, 0], [1, 1]]], [[[0, 0], [1, 1], [2]]], None])
+def test_rings_that_are_not_rings_are_refused(rings):
+    with pytest.raises(L.SchemaError, match="rings_um"):
+        make_doc().add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": rings})
+
+
+def test_rings_need_their_version_and_count_together():
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    assert L.validate(d) == []
+    assert any("rings_um: needs schema_version 1.4.0" in e for e in L.validate({**d, "schema_version": "1.3.0"}))
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    g["rings_um"] = [HOLE * 1300] * 2                                               # 4 + 2 x 5200 points
+    assert any("10404 points in 3 rings" in e for e in L.validate(d))
 
 
 def test_rasterize_polygon_and_box():

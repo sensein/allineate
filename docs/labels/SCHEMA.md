@@ -1,8 +1,8 @@
-# Label schema (v1.3.0)
+# Label schema (v1.4.0)
 
 Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
-#25), 2026-12-22.
+#25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24.
 Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
@@ -86,8 +86,19 @@ pyramid levels. Types:
 |---|---|
 | point | `position_um: [z, y, x]` (cell centres, seeds) |
 | polyline | `points_um: [[z, y, x], ...]` (>= 2), optional `radius_um` (vessel centrelines); since 1.1.0 optional `plane: {axis, position_um}`, as a polygon's: every point then lies on that plane (an open line drawn on one plane) |
-| polygon | `plane: {axis: z|y|x, position_um}`, `vertices_um: [[a, b], ...]` (>= 3, in the other two axes, in order). MicroDraw polygons map here. |
+| polygon | `plane: {axis: z|y|x, position_um}`, `vertices_um: [[a, b], ...]` (>= 3, in the other two axes, in order); since 1.4.0 optional `rings_um: [[[a, b], ...], ...]`, see below. MicroDraw polygons map here. |
 | box | `min_um`, `max_um` (`min < max` per axis) |
+
+**Holes and pieces (1.4.0).** A polygon is one ring, `vertices_um`, and may have more in `rings_um` (at least one ring there, each of 3 vertices
+or more, on the same plane). A place is inside the polygon when an **odd number of rings** go around it. So a ring inside another one is
+a hole, a ring inside that hole is an island, and a ring beside the others is another piece.
+
+- `vertices_um` is the outer ring of the largest piece. The order of the other rings and the direction of a ring mean nothing.
+- Rings do not cross each other or themselves. This is a rule for whoever writes them; readers do not check it, and the odd number decides anyway.
+- When a painted label set and an outline differ, **the voxels count**. The outline of painted voxels is an approximation: it is at most
+  half a voxel away from their edge. That is half a voxel of the level that was painted (`volume.level`), which can be coarse: at 8 µm per voxel it is 4 µm.
+- A hole is never stored as a second polygon with `properties.mode = "subtract"`. That records that somebody erased, and it would erase other labels too.
+- `rings_um` in a document marked older than 1.4.0 is an error.
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`. Since 1.1.0 it may also have:
@@ -279,7 +290,9 @@ says it was made by ...", and nothing verifies it.
 
 ## Compatibility
 
-- Same major version: readable. A newer minor or patch version is accepted; unknown top-level keys are kept under
+- Same major version: readable up to the minor version that the reader knows. **A newer minor version is refused** with a message that names both
+  versions, because what it adds can change what is labeled: a reader that did not know `rings_um` would fill the holes. (Readers from before
+  1.4.0 accept any 1.x and would do that.) A newer patch version is accepted. Unknown top-level keys are kept under
   `extra` and written back (since 1.1.0, unknown annotation keys too; a 1.0 reader drops 1.1's annotation fields
   `label`, `author`, `created` when it rewrites a document).
 - 1.1.0 (issue #145) adds: polylines bound to a plane, `properties.kind` / `properties.fill` of traced shapes, and the
@@ -303,6 +316,7 @@ says it was made by ...", and nothing verifies it.
     (`{}` when it had none; this also marks the status as set on reading, not given by a reviewer in a merge);
   - the set names with `__` are listed in the document's `extra.legacy_1_2.set_names`, and stay plain sets;
   - a `complete` that would make a coverage region is moved, unchanged, to the annotation's `legacy_1_2.properties`.
+- 1.4.0 (issue #152) adds `rings_um`. Every older document stays valid and means the same.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.

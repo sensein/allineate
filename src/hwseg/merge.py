@@ -84,6 +84,7 @@ from hwseg.labels import (
     _norm_region,
     ancestors,
     annotation_mask,
+    polygon_rings,
     canonical_json,
     class_id,
     evaluation_labels,
@@ -635,14 +636,14 @@ def _in_region_um(p: np.ndarray, a: Annotation, vol: VolumeRef) -> np.ndarray:
     ax = "zyx".index(g["plane"]["axis"])
     others = [i for i in range(3) if i != ax]
     near = np.abs(p[:, ax] - g["plane"]["position_um"]) <= vol.voxel_size_um[ax] / 2.0 + _TOL
-    v = np.asarray(g["vertices_um"], float)
     x, y = p[:, others[0]], p[:, others[1]]
     inside = np.zeros(len(p), bool)
-    for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
-        if y0 == y1:
-            continue
-        crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
-        inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+    for v in polygon_rings(g):
+        for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
+            if y0 == y1:
+                continue
+            crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
+            inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
     return near & inside
 
 
@@ -1932,7 +1933,7 @@ def crop_to_view(doc: LabelDocument, view: VolumeRef, *, doc_id: str | None = No
         else:
             ax = "zyx".index(g["plane"]["axis"])
             others = [i for i in range(3) if i != ax]
-            v = np.asarray(g["vertices_um"], float)
+            v = np.concatenate(polygon_rings(g))
             pts = np.zeros((len(v), 3))
             pts[:, others] = v
             pts[:, ax] = g["plane"]["position_um"]

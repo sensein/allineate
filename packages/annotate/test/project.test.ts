@@ -24,6 +24,9 @@ import {
   readZip,
   resolveView,
   sniffProject,
+  LABELS_VERSION,
+  parseVersion,
+  validateLabelDoc,
   validateManifest,
   writeProject,
   writeZip,
@@ -262,6 +265,28 @@ describe('project file: build', () => {
     await expect(buildProject(input({ labels: [{ name: 'trace', text: '{"schema": ' }] }))).rejects.toThrow(/invalid JSON/);
     await expect(buildProject(input({ labels: [{ name: 'trace', doc: bad }] }))).rejects.toThrow(/schema_version/);
   });
+  it('refuses labels of a newer minor version with both versions named, and knows the version that hwseg.labels writes', () => {
+    const [major, minor] = parseVersion(LABELS_VERSION)!;
+    const doc = { ...(JSON.parse(MERGED_TEXT) as LabelDocJson), schema_version: `${major}.${minor + 1}.0` };
+    expect(validateLabelDoc(doc, 'x', 'inline')).toEqual([
+      expect.stringMatching(/newer version of the label format \(1\.\d+\.0\); this page reads up to 1\.\d+\.0/),
+    ]);
+    expect(validateLabelDoc({ ...doc, schema_version: `${major}.${minor}.9` }, 'x', 'inline')).toEqual([]);
+    expect(fs.readFileSync(new URL('../../../src/hwseg/labels.py', import.meta.url), 'utf8')).toContain(
+      `\nSCHEMA_VERSION = "${LABELS_VERSION}"\n`,
+    );
+  });
+  it('counts the points of all rings of a polygon together', () => {
+    const ring = (n: number) => Array.from({ length: n }, (_, i) => [i, i]);
+    const doc = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    const geometry = { plane: { axis: 'z', position_um: 0 }, vertices_um: ring(4), rings_um: [ring(5000), ring(5000)] };
+    const said = validateLabelDoc(
+      { ...doc, annotations: [{ id: 'r', type: 'polygon', class: 'cortex', prov: 1, geometry }] },
+      'x',
+      'inline',
+    );
+    expect(said).toEqual([expect.stringContaining('10004 points in 3 rings (limit 10000)')]);
+  });
 });
 
 // tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json, #63,
@@ -345,11 +370,11 @@ describe('project file: names left out of a merged document (#129)', () => {
 
   it('the merge conventions are label schema 1.3.0; a save without names reads them alike in older documents (#25)', async () => {
     const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
-    expect(src.schema_version).toBe('1.3.0'); // hwseg.labels writes 1.3.0, the version from which the merge conventions apply
+    expect(src.schema_version).toBe('1.4.0'); // written now; the merge conventions apply from 1.3.0 on
     // hwseg.labels reads a document marked older without them (truth, coverage, set names). A save without names does not
     // decide truth: it removes params.identity and lists <task>__<id> names as kept in any version, since removing a name is
     // never wrong and a set name with __ in an older document may hold one too (docs/labels/SCHEMA.md, "Names").
-    for (const v of ['1.2.0', '1.3.0']) {
+    for (const v of ['1.2.0', '1.3.0', '1.4.0']) {
       const d = { ...src, schema_version: v };
       expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
       const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));

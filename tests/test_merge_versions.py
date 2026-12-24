@@ -64,10 +64,10 @@ def assert_consensus_is_truth(doc, set_name="regions"):
     assert np.all(w[0:3, :4, :4] == 1.0)
 
 
-def test_the_library_writes_1_3_0_and_keys_the_merge_rules_to_it():
-    assert L.SCHEMA_VERSION == "1.3.0" and L.MERGE_RULES == (1, 3, 0)
-    assert L.LabelDocument(VOL).to_dict()["schema_version"] == "1.3.0"
-    assert json.loads(FIXTURE.read_text())["schema_version"] == "1.3.0"
+def test_the_merge_rules_are_those_of_1_3_0():
+    assert L.MERGE_RULES == (1, 3, 0)
+    assert L.LabelDocument(VOL).to_dict()["schema_version"] == L.SCHEMA_VERSION
+    assert json.loads(FIXTURE.read_text())["schema_version"] == L.SCHEMA_VERSION
 
 
 @pytest.mark.parametrize("version", OLDER)
@@ -155,7 +155,7 @@ def test_merging_older_author_documents_gives_a_1_3_0_document_under_the_rules()
     old = {a: L.LabelDocument.from_dict(as_version(d, "1.2.0")) for a, d in layers.items()}
     res = M.merge_documents(old, merged_by="m", date=DATE, doc_id="merged-from-1-2")
     j = json.loads(L.canonical_json(res.doc.to_dict()))
-    assert j["schema_version"] == "1.3.0" and L.validate(j) == []
+    assert j["schema_version"] == L.SCHEMA_VERSION and L.validate(j) == []
     doc = L.LabelDocument.from_dict(j)
     for name in ("regions__a1", "regions__candidate"):
         with pytest.raises(L.SchemaError, match="never evaluation truth"):
