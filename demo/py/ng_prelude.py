@@ -8,7 +8,7 @@ from the store, the strips' raw-0 padding) are NaN in `v.data`, and `v.valid` is
 `v.data[v.valid]`; the `ng.util` helpers skip no-data voxels (smoothing is normalized, so neither NaN nor zeros bleed into
 the image); `ng.segmentation` writes 0 there. For code that cannot take NaN (scipy filters), use `v.filled()`.
 """
-import re, sys, types
+import dataclasses, re, sys, types
 import numpy as np
 import js
 from pyodide.ffi import to_js
@@ -398,6 +398,9 @@ class trace:
                                     f"({doc.volume.shape}, level {doc.volume.level})")
         else:
             doc = L.LabelDocument(L.VolumeRef.from_dict(volume), doc_id=doc_id)
+        now = volume.get("places")
+        if base is not None and now and now != (doc.volume.places or "stated"):   # the strips lay elsewhere when the loaded file was made
+            doc.volume = dataclasses.replace(doc.volume, places="mixed")
         pid_trace, prov_ids = None, {}
 
         def prov_for(e):
