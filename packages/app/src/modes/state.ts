@@ -7,6 +7,8 @@ import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
 export const MODES = ['explore', 'annotate', 'review', 'workbench'] as const;
 export type ModeName = (typeof MODES)[number];
+/** said when a link or project file was made in Compare, a mode that is gone */
+export const COMPARE_GONE = 'Compare is gone. Samples and Results, above the image, show images side by side.';
 export const isMode = (x: unknown): x is ModeName => typeof x === 'string' && (MODES as readonly string[]).includes(x);
 
 export interface ModeSpec {
@@ -122,6 +124,7 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   let notice = '';
   if (raw !== undefined) {
     if (isMode(raw)) session.mode = raw;
+    else if (raw === 'compare') notice = COMPARE_GONE;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   const an = obj(u.annotate);

@@ -93,6 +93,17 @@ export function defaultSets(has: Has, first?: string): ViewSet[] {
     ...(results.length ? [{ ...set('results', []), views: over.map((o) => ({ show: [stainRole(one)], over: o })) }] : []),
   ];
 }
+/** What each view shows and draws, to tell whether two sets are the same. */
+const roles = (s: ViewSet) => s.views.map((v) => [v.show.join('+'), ...(v.over ?? [])].join('|')).join();
+/** Results, made again when labels or a result came or went; null: it is right as it is, or a person changed it. */
+export function resultsAgain(now: ViewSet, has: Has, first?: string): ViewSet | null {
+  if (now.set !== 'results' || now.changed) return null;
+  const next = defaultSets(has, first).find((s) => s.set === 'results');
+  if (!next || roles(next) === roles(now)) return null;
+  const key = (v?: SetView) => v?.over?.join();
+  const active = next.views.findIndex((v) => key(v) === key(now.views[now.active]));
+  return { ...next, active: Math.max(0, active), ...(now.layout ? { layout: now.layout } : {}) };
+}
 /** The image `by` steps further: one stain at a time, then the other pictures; from a combined view the first. */
 export function nextImage(has: Has, show: readonly Role[], by: 1 | -1): Role[] {
   const all: Role[] = [...has.stains.map(stainRole), ...(has.others ?? [])];
@@ -107,6 +118,10 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
   const offered = defaultSets(has, first);
   const own = offered.find((s) => s.set === chosen.set);
   const asked = [...new Set(chosen.views.flatMap((v) => v.show))];
+  const reason = asked.map((r) => has.missing?.[r]).find(Boolean);
+  // a sample that a person or a link chose, which is not there: the next slab does not bring it
+  if (!own && chosen.set === 'samples' && chosen.changed && reason && !asked.some((r) => has.near?.includes(r)))
+    return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why, what] = {
       mri: [has.missing?.mri ?? 'The place of this slab in the MRI is not known.', 'it'],
@@ -118,7 +133,6 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     return { set: null, note: `${why} ${SET_NAMES[chosen.set]} comes back with the next slab that has ${what}.` };
   }
   const layout = chosen.layout ? { layout: chosen.layout } : {};
-  const roles = (s: ViewSet) => s.views.map((v) => [v.show.join('+'), ...(v.over ?? [])].join('|')).join();
   const fresh = own && (roles(own) === roles(chosen) ? chosen : { ...own, ...layout });
   if (fresh && !chosen.changed && chosen.set === 'stains') {
     const out = has.stains.slice(MAX_VIEWS - 1);

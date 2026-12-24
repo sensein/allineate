@@ -385,6 +385,7 @@ stains of a slab see [Stains of a slab side by side](#stains-of-a-slab-side-by-s
 - **Samples**: this sample and the next one of the list. They move and zoom together. `J` goes to the next sample, and the view beside it
   follows. **+ View** also adds the sample before, and **Show beside the sample on screen**, in the details of a sample, adds any other.
 - **Results**: your labels and what each model or Python run found, each over the same image. It is there when there is a result.
+  A result that comes later gets its own view. In Annotate, every view shows your labels, so you see what you draw. One strip alone has it too.
   Under **Over it** in the menu of a view you choose which labels and results are drawn in that view.
 
 ![The set Samples: slab 99 above and the next slab below, turned to the same place.](img/compare.jpg)
