@@ -155,6 +155,8 @@ def test_valid_document_has_no_errors():
     (lambda d: d.update(schema="other"), "schema"),
     (lambda d: d.update(schema_version="2.0.0"), "major version"),
     (lambda d: d["volume"].update(shape=[1, 2]), "volume.shape"),
+    (lambda d: d["volume"].update(content="0123456789"), "volume.content"),
+    (lambda d: d["volume"].update(content="0123g5......"), "volume.content"),
     (lambda d: d["volume"].update(voxel_size_um=[1, 0, 1]), "voxel_size_um"),
     (lambda d: d["provenance"].append(dict(d["provenance"][0])), "duplicate id"),
     (lambda d: d["annotations"][0].update(prov=42), "unknown provenance"),
@@ -405,6 +407,13 @@ def test_commit_chain_and_verification():
     assert not L.verify_version(doc)
     with pytest.raises(L.SchemaError):
         L.commit(doc, "", "no author")
+
+
+@pytest.mark.parametrize("content", ["01ab56", "01ab56......ffffff", "0123456789abcdef"])
+def test_content_of_the_files_of_an_image(content):
+    d = make_doc().to_dict()
+    d["volume"]["content"] = content
+    assert L.validate(d) == []
 
 
 def test_content_hash_is_deterministic_and_order_independent():
