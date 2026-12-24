@@ -9,6 +9,7 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
+import { freehand } from './controls.mjs';
 const PORT = +(process.env.PORT || 8452), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -135,7 +136,7 @@ check('the page says that no model applies, and Python neither', /None of the mo
 
 // ---- an outline drawn with the mouse, exported in the image's own voxels
 /** draws a box around the middle of the view, `r` screen pixels each way */
-async function draw(p, r) { const [X, Y] = await middle(p), n = await p.evaluate(() => window.__shell.hook().trace.shapes().length); await p.mouse.move(X - r, Y - r); await p.mouse.down(); for (const [x, y] of [[r, -r], [r, r], [-r, r], [-r, -r + 4]]) await p.mouse.move(X + x, Y + y, { steps: 6 }); await p.mouse.up(); await p.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 180000 }).catch(() => {}); }
+async function draw(p, r) { const [X, Y] = await middle(p), n = await p.evaluate(() => window.__shell.hook().trace.shapes().length); await freehand(p); await p.mouse.move(X - r, Y - r); await p.mouse.down(); for (const [x, y] of [[r, -r], [r, r], [-r, r], [-r, -r + 4]]) await p.mouse.move(X + x, Y + y, { steps: 6 }); await p.mouse.up(); await p.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 180000 }).catch(() => {}); }
 /** the shapes in voxels of the finest level: [x0, y0, x1, y1, plane], and what the export says about the volume */
 const shapes = (p) => p.evaluate(async () => { const h = window.__shell.hook(), g = h.trace.info().grid, Z = window.__shell.current.image.zarr, L = Z.length === 1 ? Z[0].levels[g.level].factor : [1, 2 ** g.level, 2 ** g.level]; return { at: h.trace.shapes().map((s) => { const [ys, xs] = [0, 1].map((k) => s.vertices.map((v) => v[k])); return [Math.min(...xs) * L[2], Math.min(...ys) * L[1], Math.max(...xs) * L[2], Math.max(...ys) * L[1], s.index * L[0]].map((v) => +v.toFixed(2)); }), vol: JSON.parse(await h.trace.exportJson()).volume }; });
 await seen(A, 120, 100, 30, 0.5); await draw(A, 60); let D = await shapes(A);
@@ -174,7 +175,7 @@ const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== un
 await openOne(A, 's1_stain-Nissl', 's1_stain-Myelin', 's2_stain-Nissl'); await size(A); U = await up(A, 's1_'); I = await info(A); check('three slides open at once as one stack that counts pixels', U.wait && !U.fail && I.shape === 'sections' && I.size.join() === '3,480,640' && I.rgb && I.voxel.join() === ',,', JSON.stringify([U, I]));
 const order = await A.evaluate(() => window.__shell.current.image.planes.map((q) => [q.section, q.contrast, q.pixel, q.size.join('x')].join(' '))); check('each keeps its section, stain, pixel size and own size', order.join() === 's1 Myelin 0.5 480x640,s1 Nissl 0.5 480x640,s2 Nissl 1 240x320', order.join()); const K = [1, 0, 2];
 const go = async (p, z) => { await p.evaluate((n) => { const e = document.getElementById('plane-at'); e.value = String(n); e.dispatchEvent(new Event('input')); }, z); await sleep(1500); };
-const color = async (p, x, y, z, want) => { let c; for (let i = 0; i < 8; i++) { c = await seen(p, x, y, z); if (near(c, want)) break; } return [near(c, want), JSON.stringify([c, want])]; }, at = (f, x, y) => [0, 1, 2].map((c) => f([c, y, x]));
+const color = async (p, x, y, z, want) => { let c; for (let i = 0; i < 8; i++) { c = await seen(p, x, y, z, 0.25); if (near(c, want)) break; } return [near(c, want), JSON.stringify([c, want])]; }, at = (f, x, y) => [0, 1, 2].map((c) => f([c, y, x]));
 for (const z of [0, 1, 2]) { await go(A, z); for (const [x, y] of [[100, 100], [300, 220]]) check(`slide ${z + 1}: its color at pixel ${x}, ${y}`, ...(await color(A, x, y, z, at(slide(K[z]), x, y)))); }
 await shot(A, 'slides'); await go(A, 0); await A.keyboard.press('f'); await sleep(2500); check('F goes to the other stain of the section', /^Plane 2 of 3/.test(await A.textContent('#plane-text')), await A.textContent('#plane-text'));
 await A.evaluate(() => window.__shell.hook().views.setCount(2)); await sleep(4000); check('two slides stand side by side', await A.evaluate(() => { const v = window.__shell.hook().views.info(); return v.views.length === 2 && v.views[0].plane !== v.views[1].plane; })); await shot(A, 'side_by_side'); await A.evaluate(() => window.__shell.hook().views.setCount(1)); await sleep(1500);

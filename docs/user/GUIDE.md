@@ -168,7 +168,7 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 
 | To | Do this |
 |---|---|
-| pan | drag with the left mouse button (in Annotate, choose the **Pan** tool first); the arrow keys move one voxel |
+| pan | drag with the left mouse button (in Annotate with the **Select** tool, or with Space held); the arrow keys move one voxel |
 | zoom | Ctrl + mouse wheel |
 | move one plane in depth | mouse wheel, or `,` and `.` |
 | move ten planes | Shift + mouse wheel |
@@ -242,8 +242,8 @@ follow a shift, a turn, a mirror and one size: torn or stretched sections fit in
 
 ## 4. Draw and label regions (Annotate)
 
-Click **Annotate** in the top bar (or on the sample's panel). The tools are in one bar over the image: **Freehand**, **Polygon** and **Line** draw, **Edit**
-changes a shape, and **Pan**, **Stains** and **Results** are for looking. The labels and the list of your annotations are on the right,
+Click **Annotate** in the top bar (or on the sample's panel). The tools are in one bar over the image: **Select** moves the image and
+changes a shape, **Freehand**, **Polygon** and **Line** draw, and **Stains** and **Results** are for looking. Annotate opens with **Select**, so nothing is drawn until you choose a drawing tool. The labels and the list of your annotations are on the right,
 or under the image in a tall window.
 
 ![Annotate: the tools in one bar over the image, three freehand regions on one x-y plane, and the labels and the list of annotations on the right.](img/annotate.jpg)
@@ -252,21 +252,20 @@ or under the image in a tall window.
 
 | Tool | How |
 |---|---|
+| **Select** | Drag to move the image. Click a shape to select it, then drag its points (see below). |
 | **Freehand** | Drag around a region. Releasing the button closes it. |
 | **Polygon** | Click the corners. Enter or a double-click finishes, Backspace removes the last corner, Esc cancels. |
 | **Line** | An open line: drag, or click the points and press Enter. |
-| **Edit** | Change a shape (see below). |
-| **Pan** | Pan and zoom without drawing. |
 
 - A shape belongs to the plane it began on. While you draw, the wheel, the keys and the slider do not change the plane. Finish the
   shape (Enter) or cancel it (Esc) first. Ctrl and the wheel still zoom.
 - The controls for the planes are at the right end of the bar, or under the image in a narrow window. The menu chooses the plane
   to draw on: `xy`, `xz` or `yz`. The buttons move one plane (‹ ›) or ten planes (« »), and the slider jumps.
-- **Keys:** `V` pan, `D` freehand, `P` polygon, `L` line, `E` edit. **?** in the bar, or the key `?`, lists them all.
+- **Keys:** `V` select, `D` freehand, `P` polygon, `L` line. Esc goes back to Select. **?** in the bar, or the key `?`, lists them all.
 - **Move the image while you draw:** hold Space and drag, or drag with the middle button. It works with every tool, also between two
   corners of a polygon. The points stay on the tissue.
 - **On a tablet:** one finger draws with the chosen tool, two fingers move and zoom the image. A tap places a point of a polygon; a tap on
-  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Pan, one finger moves the image.
+  the first point, a double tap, or **Finish** closes it. **Undo point** and **Cancel** are beside it. With Select, one finger moves the image, and a tap selects a shape.
   Change the plane with the slider. A pen draws; while it is in use the hand does not, and for a minute after it a finger moves the image.
 
 **Choose the label first.** A shape gets the label that is current when you draw it.
@@ -290,8 +289,8 @@ While you draw, the view keeps its panels, and a point on the button in the corn
 several panels, press that button when no shape is begun. What just happened is said on the image, near its lower edge. The first shape
 takes a few seconds, because Python is loaded for it.
 
-**Edit a shape.** Choose **Edit**. The shape that is marked in the list is selected; click another one on its own plane to change that. Drag a point to move it, press on the outline to add
-one, and double-click a point (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
+**Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, press on the outline to add
+one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
 The buttons for the shape stand under the list. **Delete shape** (or Shift+Delete) removes the whole shape, **Simplify** removes
 points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
 
@@ -301,8 +300,8 @@ stain it was drawn on, an orange dot while it is not saved, an eye to show or hi
 <img src="img/regions.png" width="420" alt="The list of annotations: three shapes, each with its color, label, plane and stain. The chosen
 one also shows its kind and author, and the buttons Relabel and Rename.">
 
-- Click a row to go to its shape. The shape gets a blue outline. With **Edit**, the click also selects it.
-- A shape that you draw, or choose in the image with **Edit**, marks its row.
+- Click a row to go to its shape. The shape gets a blue outline. With **Select**, the click also selects it.
+- A shape that you draw, or choose in the image with **Select**, marks its row.
 - The chosen row also shows the kind, the term and the author, with **Relabel** (gives it the current label) and **Rename** (free text).
 - Click the color to change it. Hiding is for this view only: exports and links keep every shape.
 - With six shapes or more, you can search by label, or list only the shapes on the plane in view.
@@ -481,7 +480,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 - **The list of samples does not load:** the DANDI API may be down. The app falls back to its stored list and says so.
 - **No image, or bright bands where strips overlap:** the service worker is not running. Allow it, or leave private
   browsing.
-- **A stroke does nothing:** check that a drawing tool is chosen (not **Pan**) and that you draw on an x-y, x-z or y-z
+- **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
 - **Python does not start:** run **Self-test** in Workbench.
 - **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from

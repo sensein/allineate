@@ -221,7 +221,7 @@ await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing ==
 await A.page.keyboard.press('Enter'); await edits(3);
 await press(A.page, '#trace-label-reset'); await press(A.page, '#hw-rail button[data-tool="line"]');
 await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 40, cy + 120]]); await edits(4);
-await press(A.page, '#hw-rail button[data-tool="pan"]');
+await press(A.page, '#hw-rail button[data-tool="edit"]');
 // the line's outline recolored in the regions list (Annotate's panel)
 const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
 await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
