@@ -905,7 +905,6 @@ function chunkBytes(a, key) {
   for (let i = 0; i < 3; i++) n *= Math.min(a.chunks[i], a.shape[i] - idx[i] * a.chunks[i]);
   return n;
 }
-var ANNOTATE_TOOLS = ["freehand", "polygon", "line", "edit"];
 var ANNOTATE_CHOICES = {
   simplify: [0, 0.5, 1, 2],
   smooth: [0, 1, 2],
@@ -913,7 +912,8 @@ var ANNOTATE_CHOICES = {
   ontologies: ["uberon,cl", "uberon", "cl", ""]
 };
 var SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
-var SETTING_KEYS = ["task", "cls", "stroke", "blind", "tool", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
+var SETTING_KEYS = ["task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
+var ONLY_FILES = ["fill", "simplify", "smooth", "edit_tol", "label", "ontologies"];
 function readAnnotateSettings(x) {
   const settings = {};
   const dropped = [];
@@ -929,7 +929,6 @@ function readAnnotateSettings(x) {
   one("cls", Number.isInteger(x.cls) && x.cls >= 0 && x.cls <= 255, x.cls, "a class id from 0 to 255");
   one("stroke", x.stroke === "add" || x.stroke === "subtract", x.stroke, "add or subtract");
   one("blind", typeof x.blind === "boolean", x.blind, "true or false");
-  one("tool", ANNOTATE_TOOLS.includes(x.tool), x.tool, `one of ${ANNOTATE_TOOLS.join(", ")}`);
   one("fill", typeof x.fill === "boolean", x.fill, "true or false");
   choice("simplify");
   choice("smooth");
@@ -1447,9 +1446,9 @@ function describeProject(p) {
   if (m.editor_code) lines.push(`Python editor code (${m.editor_code.bytes} bytes): never run on load`);
   const an = readAnnotateSettings(m.view.ui.annotate).settings;
   const hid = an.hidden?.length ?? 0;
-  if (an.tool !== void 0 || hid)
+  if (ONLY_FILES.some((k) => an[k] !== void 0) || hid)
     lines.push(
-      `Annotate settings${an.tool ? ` (tool ${an.tool}${an.label ? `, label "${shownText(an.label.text)}"` : ""})` : ""}` + (hid ? `, ${hid} shape${hid > 1 ? "s" : ""} hidden in the regions list` : "")
+      `Annotate settings${an.label ? ` (label "${shownText(an.label.text)}")` : ""}` + (hid ? `, ${hid} shape${hid > 1 ? "s" : ""} hidden in the list of annotations` : "")
     );
   const strip = m.model_runs.filter((r) => r.code_stripped).length;
   if (strip) lines.push(`${strip} Python run${strip > 1 ? "s" : ""} saved without code (not shown)`);
@@ -1457,7 +1456,6 @@ function describeProject(p) {
 }
 export {
   ANNOTATE_CHOICES,
-  ANNOTATE_TOOLS,
   ANONYMIZED_MESSAGE,
   LABELS_SCHEMA,
   NAME_PARAMS,

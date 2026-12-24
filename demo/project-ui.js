@@ -147,9 +147,9 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
       h.trace.clear();
       notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`));
-      // the shapes the regions list hid when the file was saved (issue #253; ids in this document, checked by readProject)
+      // the shapes the list of annotations hid when the file was saved (issue #253; ids in this document, checked by readProject)
       const hide = (readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || []).filter((id) => { try { h.trace.setHidden(id, true); return true; } catch (e) { return false; } });
-      if (hide.length) notes.push(`${hide.length} shape(s) hidden in the regions list, as saved`);
+      if (hide.length) notes.push(`${hide.length} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       state.project = { file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs };
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);

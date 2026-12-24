@@ -129,6 +129,7 @@ the panel.
 Since 1.1.0 a project file keeps Annotate's settings in `view.ui.annotate`, so loading the file brings back the tracing
 tools as they were. Shared links keep only the first four keys: the page applies the others from a project file only,
 never from a link. Every key is optional, and a 1.0 file without them loads with the page's defaults for the missing ones.
+The tool is not kept: Annotate always opens with Select, whether from a file, a link or the start page.
 
 | Key | Value |
 | --- | --- |
@@ -136,7 +137,6 @@ never from a link. Every key is optional, and a 1.0 file without them loads with
 | `cls` | The class drawn with: a whole number from 0 to 255. |
 | `stroke` | `add` or `subtract`. |
 | `blind` | `true` or `false`: model layers hidden while tracing. |
-| `tool` | `freehand`, `polygon`, `line` or `edit`. |
 | `fill` | `true` or `false`: closed shapes painted as regions. |
 | `simplify`, `smooth`, `edit_tol` | One of the tracing panel's choices: `simplify` 0, 0.5, 1 or 2 voxels; `smooth` 0, 1 or 2 passes; `edit_tol` 0.5, 1, 2 or 4 voxels. |
 | `ontologies` | The ontologies the label search uses: `uberon,cl`, `uberon`, `cl` or `""` (free text only). |
@@ -144,8 +144,8 @@ never from a link. Every key is optional, and a 1.0 file without them loads with
 | `hidden` | Shape ids (`[A-Za-z0-9_.-]{1,64}`, at most 200,000) the list of annotations hid when the file was saved. The page hides those of the loaded label document's shapes. |
 
 Both readers check each key and leave out one that does not fit, with a warning such as
-`a setting was left out (view.ui.annotate.tool: one of freehand, polygon, line, edit)`. The rest of the file still
-loads. Keys neither reader knows are kept. The annotator name stays in the browser tab (session storage) and the recent
+`a setting was left out (view.ui.annotate.simplify: one of [0,0.5,1,2])`. The rest of the file still loads. Keys neither
+reader knows are kept. The annotator name stays in the browser tab (session storage) and the recent
 labels in the browser (local storage); neither is part of the file.
 
 Rules a JSON Schema cannot express, which both readers check:
