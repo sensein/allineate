@@ -66,7 +66,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 
 // packages/core/src/zarrimage.ts
 var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
-function partSource(p, voxel, z, apart) {
+function partSource(p, voxel, z, apart, on) {
   const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
   const input = [];
   const output = [];
@@ -84,11 +84,13 @@ function partSource(p, voxel, z, apart) {
     shift.push(z);
   }
   const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
   return {
     url: `zarr://${p.url}`,
     transform: {
       ...flat ? { sourceRank: n - 1 } : {},
-      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j))),
+      matrix,
       outputDimensions: Object.fromEntries(output),
       inputDimensions: Object.fromEntries(input)
     },
@@ -96,6 +98,27 @@ function partSource(p, voxel, z, apart) {
     subsources: { default: true }
   };
 }
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
 var PAD = "plane";
 var CHANNEL = "c'";
 function zarrLayerSource(v) {
@@ -229,6 +252,47 @@ var ownFileShader = (s) => [
   APART_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
+var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
+var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function imageLayers(v, at2, windows, name2, opacity = 1, stack = false) {
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: name2(i),
+      source: at2.source,
+      ...at2.place?.(i),
+      tab: "rendering",
+      opacity,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    }));
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: "image",
+      name: name2(0),
+      source: at2.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...at2.place ? { ...at2.place(0), opacity } : {},
+      tab: "rendering",
+      shader: fileShader(n, v.rgb, stack),
+      ...Object.keys(controls).length ? { shaderControls: controls } : {}
+    }
+  ];
+}
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
@@ -238,15 +302,6 @@ function fileNgState(v, url, panel, windows = null) {
   const step = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
   const extent = v.size.map((s, a) => s * side[a] / step);
   const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
   return {
     dimensions: dims,
     // sections shown one at a time have no third axis on screen, and no scale bar for it
@@ -259,34 +314,30 @@ function fileNgState(v, url, panel, windows = null) {
     layout: "xy",
     ...BACKGROUND,
     showDefaultAnnotations: false,
-    layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: apartName(i),
-      source: zarrLayerSource(v),
-      ...zarrPlace(v, i),
-      tab: "rendering",
-      opacity: 1,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    })) : [
-      {
-        type: "image",
-        name: "image",
-        source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
-        // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-        ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
-        tab: "rendering",
-        shader: fileShader(n, v.rgb, isColorStack(v)),
-        ...Object.keys(controls).length ? { shaderControls: controls } : {}
-      }
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName,
+        1,
+        isColorStack(v)
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap(
+        (b, i) => imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1
+        )
+      )
     ]
   };
 }
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 export {
@@ -295,6 +346,7 @@ export {
   NG_SHADER,
   ZARR_URL,
   apartName,
+  besideName,
   fileNgState,
   fileShader,
   ngState,
