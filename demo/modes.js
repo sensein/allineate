@@ -63,66 +63,6 @@ function setLayersVisible(viewer, names, visible) {
   return changed;
 }
 
-// packages/app/src/modes/dom.ts
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === void 0 || v === null) continue;
-    if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
-      el[k] = v;
-    else el.setAttribute(k, String(v));
-  }
-  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
-  return el;
-}
-var byId = (id) => document.getElementById(id);
-function controlNodes(id) {
-  const el = byId(id);
-  if (!el) return [];
-  const wrap = el.parentElement;
-  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
-  const lab = document.querySelector(`label[for="${id}"]`);
-  return lab ? [lab, el] : [el];
-}
-function adopt(into, ids) {
-  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
-}
-function setControl(id, value) {
-  const el = byId(id);
-  if (!el) return;
-  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
-    if (el.checked === value) return;
-    el.checked = value;
-  } else {
-    if (el.value === String(value)) return;
-    el.value = String(value);
-  }
-  el.dispatchEvent(new Event("change"));
-}
-function section(title, open2 = true, ...kids) {
-  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
-  return d;
-}
-function download(name, text3, type) {
-  const a2 = h("a", { download: name });
-  a2.href = URL.createObjectURL(new Blob([text3], { type }));
-  document.body.append(a2);
-  a2.click();
-  a2.remove();
-  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
-}
-var isTextField = (t) => {
-  const el = t;
-  if (!el || typeof el.tagName !== "string") return false;
-  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
-  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
-};
-
-// packages/app/src/modes/explore.ts
-import { Slab } from "./zarr.js";
-
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -413,6 +353,66 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
     extra: others.size
   };
 }
+
+// packages/app/src/modes/dom.ts
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === void 0 || v === null) continue;
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
+      el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
+  return el;
+}
+var byId = (id) => document.getElementById(id);
+function controlNodes(id) {
+  const el = byId(id);
+  if (!el) return [];
+  const wrap = el.parentElement;
+  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
+  const lab = document.querySelector(`label[for="${id}"]`);
+  return lab ? [lab, el] : [el];
+}
+function adopt(into, ids) {
+  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
+}
+function setControl(id, value) {
+  const el = byId(id);
+  if (!el) return;
+  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
+    if (el.checked === value) return;
+    el.checked = value;
+  } else {
+    if (el.value === String(value)) return;
+    el.value = String(value);
+  }
+  el.dispatchEvent(new Event("change"));
+}
+function section(title, open2 = true, ...kids) {
+  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
+  return d;
+}
+function download(name, text3, type) {
+  const a2 = h("a", { download: name });
+  a2.href = URL.createObjectURL(new Blob([text3], { type }));
+  document.body.append(a2);
+  a2.click();
+  a2.remove();
+  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
+}
+var isTextField = (t) => {
+  const el = t;
+  if (!el || typeof el.tagName !== "string") return false;
+  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
+  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
+};
+
+// packages/app/src/modes/explore.ts
+import { Slab } from "./zarr.js";
 
 // packages/app/src/bids.ts
 var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -1898,7 +1898,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true) {
+  async function openNow(s, primary, choice = true, leavesList = true) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1915,17 +1915,17 @@ function buildExplore(d) {
     const opening = () => {
       n = ++openings;
       failedAt = "";
-      if (e) tell("");
+      if (e && leavesList) tell("");
       opened = s;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
       renderOpened(primary, []);
-      show("view");
+      if (leavesList) show("view");
     };
     try {
       if (e && "assets" in e.open) {
-        tell(`Opening ${nameOf(s)}…`, true);
+        if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
         await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
@@ -1951,6 +1951,15 @@ function buildExplore(d) {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+  }
+  async function openFirst() {
+    load();
+    await others_;
+    if (openings) return true;
+    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+    if (!first) return false;
+    await openNow(first.s, first.primary, false, false);
+    return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
   function renderOpened(primary, ch) {
@@ -2126,6 +2135,7 @@ function buildExplore(d) {
       return opened;
     },
     ready,
+    openFirst,
     go,
     tick,
     setWidth,
@@ -6934,6 +6944,12 @@ async function installModes(o) {
       if (!keep) explore.follow(dataset);
       explore.show(list2 ? "browse" : "view");
     },
+    get listOf() {
+      const { dataset, ...rest } = session.explore.filter;
+      if (session.mode !== "explore" || !dataset || dataset === BUILT_IN.id) return null;
+      return { dataset, all: !Object.values(rest).some(Boolean) };
+    },
+    openFirst: explore.openFirst,
     showPythonPane,
     linkState: () => encodeModes(session),
     get session() {
