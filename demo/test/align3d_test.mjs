@@ -46,7 +46,7 @@ async function archive(ctx) {
   await serveZarrs(ctx, new Map(S.map((f) => [f.zarr, f.store])));
 }
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-async function fresh(at) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
+async function fresh(at, more = {}) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, ...more }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `align3d_${name}.png`) }), said = (p) => p.textContent('#od-say');
 async function pick(p, ...names) {
   await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
@@ -102,7 +102,16 @@ await A.click('#al3-remove'); check('and can be removed', (await info(A)).pairs 
   check('Shift and drag, and scrolling, move one view and leave the other', JSON.stringify(now[0]) === JSON.stringify(was[0]) && now[1].at[2] < was[1].at[2] - 1 && now[1].at[0] !== was[1].at[0] && (await info(A)).pairs === 5, JSON.stringify([was, now]));
   await A.click('#al3-pair-5'); await sleep(300); await A.mouse.move(...at); await A.mouse.down(); await A.mouse.move(at[0] + 40, at[1], { steps: 4 }); await A.mouse.up(); await sleep(200); const far = (await info(A)).fit.rms; check('a point can be dragged, and the pairs say that they fit worse', far > 5, far); await A.keyboard.press('Control+z'); check('   and back', (await info(A)).fit.rms < 5); }
 await A.click('#al3-see'); await sleep(1500); { const [l, r] = await looks(A); check('"See the fit": both views show one place', near(l.at, r.at, 1e-3) && l.zoom === r.zoom && /^Both views show the same place/.test(await text(A, '#al3-say')), JSON.stringify([l, r])); await shot(A, 'fit'); }
-await A.click('#al3-see'); await sleep(800); await A.click('#al3-done'); await sleep(2500);
+await A.click('#al3-see'); await sleep(800);
+// ---- nothing marked is lost: another mode and back, another image
+{ const views = () => frame(A).evaluate(() => [[...window.viewer.display.panels].filter((q) => q.sliceView).length, [...window.viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices].map((i) => window.viewer.coordinateSpace.value.names[i]).join('')].join()), was = [await views(), JSON.stringify(await looks(A))], seen = [];
+  for (const m of ['explore', 'compare', 'review', 'annotate']) { await A.click(`#hw-modeswitch button[data-mode="${m}"]`); await sleep(1500); const i = await info(A); seen.push(`${m}: ${await views()}, ${i && i.pairs} pairs`); }
+  check('the views and the pairs stay in every mode', was[0] === '2,xyz' && seen.every((t) => t.endsWith(': 2,xyz, 5 pairs')), seen.join('; ')); check('   and look at the same places', JSON.stringify(await looks(A)) === was[1], JSON.stringify([was[1], await looks(A)])); await shot(A, 'modes'); }
+/** opens another image, and answers the question that comes; what it says */
+const other = async (p, go) => { await pick(p, 'slide_BF', 'whole_XPCT'); await p.waitForSelector('#leave[open]', { timeout: 15000 }).catch(() => {}); const t = await p.evaluate(() => (document.getElementById('leave').open ? document.getElementById('leave-what').textContent : 'no question')); if (t !== 'no question') await p.click(go ? '#leave-go' : '#leave-stay'); await sleep(300); return t; }, counted = (p) => p.evaluate(() => window.__shell.unsavedCount);
+check('another image is asked about while pairs are marked', /the pairs that you marked/.test(await other(A, false)) && (await info(A)).pairs === 5 && (await counted(A)) === 1, await counted(A));
+await A.click('#al3-done'); await sleep(2500);
+check('and after "Done"', /how you aligned the images/.test(await other(A, false)) && (await counted(A)) === 1, await counted(A));
 const lies = (p) => p.evaluate(() => { const v = window.__shell.current.image, b = v.beside[0]; return { how: b.how, matrix: b.matrix, points: b.hand && b.hand.points.length, on: !!window.__shell.hook().align3d.on, layout: window.__shell.hook().core.viewer.layout.toJSON(), rows: document.querySelector('#layerlist').innerText }; });
 let R = await lies(A); check('done: one view again, "aligned by hand"', R.how === 'hand' && !R.on && R.layout === 'xy' && /aligned by hand/.test(R.rows) && (await A.isVisible('#layerlist')), JSON.stringify(R));
 const TEST = [[12.5, 20.5, 20.5], [30.5, 30.5, 45.5], [5.5, 44.5, 8.5]], xyz = ([z, y, x]) => [x, y, z];
@@ -116,7 +125,21 @@ await start(A); I = await info(A); check('opened again, the pairs are there to c
 await A.click('#layerlist button:has-text("Back to the file")'); await sleep(1500); R = await lies(A); check('back to the place of the file', R.how === 'center' && /not aligned/.test(R.rows) && !/aligned by hand/.test(R.rows), JSON.stringify(R));
 
 // ---- a slide laid into the volume
-await pick(A, 'slide_BF', 'whole_XPCT'); U = await up(A, 'whole'); await start(A); await shot(A, 'slide_start'); const ON = [[0.5, 20.5, 25.5], [0.5, 180.5, 40.5], [0.5, 100.5, 220.5], [0.5, 40.5, 180.5]]; still = true;
+check('"Back to the file\'s place" is a change too', /how you aligned the images/.test(await other(A, true))); U = await up(A, 'whole'); check('the next image starts with nothing to save', (await counted(A)) === 0, await counted(A)); await start(A); await shot(A, 'slide_start'); const ON = [[0.5, 20.5, 25.5], [0.5, 180.5, 40.5], [0.5, 100.5, 220.5], [0.5, 40.5, 180.5]]; still = true;
 for (const q of ON) { still = (await mark(A, 1, [0.5, q[1] / 10, q[2] / 10])) && still; still = (await mark(A, 0, onWhole(q, [1, 1, 1], SLIDE))) && still; } I = await info(A); check('a slide: four pairs, nothing moved', still && I.pairs === 4 && I.fit.rms < 5, JSON.stringify(I)); await A.click('#al3-done'); await sleep(2500); R = await lies(A);
 { const q = [0.5, 120.5, 90.5], want = brain(put(SLIDE, [0, 120, 90])), [v] = await held(A, 'image 2', [xyz(onWhole(q, [1, 1, 1], SLIDE))], 0.05); check('it lies in the volume at its angle', R.how === 'hand' && near(v, [want], 45), JSON.stringify([v, want])); await shot(A, 'slide'); }
+
+// ---- fingers: one marks, two move and zoom one view, the planes have a slider
+{ const T = await fresh(`${URL0}?app=annotate`, { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }); await T.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(T, 'block_XPCT', 'whole_XPCT'); await up(T, 'whole'); await start(T);
+  const cdp = await T.context().newCDPSession(T), touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) }), o = await (await T.$('#ng')).boundingBox();
+  const c = await frame(T).evaluate(() => { const e = [...window.viewer.display.panels].filter((x) => x.sliceView).map((x) => x.element.getBoundingClientRect()).sort((a, b) => b.left - a.left)[0]; return [e.left + e.width / 2, e.top + e.height / 2]; }), at = [o.x + c[0], o.y + c[1]], was = await looks(T);
+  const two = (dx, d) => [[at[0] + dx - d, at[1]], [at[0] + dx + d, at[1]]]; await touch('touchStart', [two(0, 50)[0]]); await sleep(30); await touch('touchStart', two(0, 50)); for (let i = 1; i <= 10; i++) { await touch('touchMove', two(6 * i, 50)); await sleep(16); } await sleep(100); const moved = await looks(T);
+  // the middle of the fingers goes 60 pixels to the right: the image under them, too
+  const px = await frame(T).evaluate(() => { const q = [...window.viewer.display.panels].filter((x) => x.sliceView).sort((a, b) => b.element.getBoundingClientRect().left - a.element.getBoundingClientRect().left)[0].sliceView; const m = q.projectionParameters.value.invViewMatrix; return Math.hypot(m[0], m[1], m[2]); });
+  check('two fingers move one view sideways, on its plane', near(moved[1].at, [was[1].at[0], was[1].at[1], was[1].at[2] - 60 * px], 0.15 * 60 * px) && moved[1].at[2] < was[1].at[2] && JSON.stringify(moved[0]) === JSON.stringify(was[0]), JSON.stringify([was, moved, px]));
+  for (let i = 1; i <= 10; i++) { await touch('touchMove', two(60, 50 + 5 * i)); await sleep(16); } await touch('touchEnd', []); await sleep(300); const zoomed = await looks(T);
+  check('   and zoom it', Math.abs(zoomed[1].zoom / was[1].zoom - 0.5) < 0.05 && zoomed[1].at[0] === was[1].at[0] && JSON.stringify(zoomed[0]) === JSON.stringify(was[0]), JSON.stringify(zoomed)); check('   and mark nothing', (await info(T)).next.number === 1 && !(await info(T)).next.side);
+  await touch('touchStart', [at]); await sleep(40); await touch('touchEnd', []); await sleep(400); check('a tap marks', (await info(T)).next.side === 'other' && JSON.stringify(await looks(T)) === JSON.stringify(zoomed), JSON.stringify((await info(T)).next));
+  const slider = (v) => frame(T).evaluate((q) => { const e = document.querySelector('.al3-head[data-side=own] input'); if (q) { e.value = q; e.dispatchEvent(new Event('input')); } return [+e.value, +e.max]; }, v), z = async () => (await looks(T))[1].at[0] * 4; await slider(9); await sleep(300); const z9 = await z();
+  await frame(T).evaluate(() => [...document.querySelectorAll('.al3-head[data-side=own] .al3-step')].pop().click()); await sleep(300); check('a slider and buttons go through the planes', Math.abs(z9 - 8.5) < 1e-3 && Math.abs((await z()) - 9.5) < 1e-3 && (await slider())[0] === 10, JSON.stringify([z9, await z(), await slider()])); await shot(T, 'touch'); await T.context().close(); }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

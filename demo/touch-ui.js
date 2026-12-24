@@ -10,7 +10,7 @@ const MOVE_PX = 6, STROKE_PX = 30, DOUBLE_MS = 400, DOUBLE_PX = 24, PALM_MS = 60
 
 /**
  * on(target, at): what a finger does there: null (Neuroglancer's own touch), or { pan, taps, tap, own }: pan: it moves the image, taps: each tap is a
- * point, tap: a tap is a click although a drag moves the image, own: two fingers are Neuroglancer's. reach(kind): the pointer is a 'touch', 'pen' or 'mouse'. drop(): give up the stroke or drag that began.
+ * point, tap: a tap is a click although a drag moves the image, own: two fingers are Neuroglancer's, two(from, to): two fingers moved; x, y: their middle, d: how far apart. reach(kind): the pointer is a 'touch', 'pen' or 'mouse'. drop(): give up the stroke or drag that began.
  * hand(on): a drag moves the image, whatever the tool. afterPen(): a finger moves the image now only because a pen was used.
  */
 export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () => {}, afterPen = () => {}, win = window }) {
@@ -47,7 +47,7 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
     if (live.length === 1) { first = p; if (!does.pan && performance.now() - penAt < PEN_MS) { p.does = { ...does, pan: true, taps: false }; afterPen(); } return; }
     if (first && first.sent && !first.does.pan && first.far > STROKE_PX) { p.palm = true; return; }   // well into a stroke: the second touch is a hand, not a gesture
     if (first && first.sent) giveUp();
-    first = null; tap = null; gesture = { own: does.own, at: null, turn: 0 };
+    first = null; tap = null; gesture = { own: does.own, two: does.two, at: null, turn: 0 };
   }, true);
 
   win.addEventListener('pointermove', (ev) => {
@@ -90,7 +90,7 @@ export function installTouch({ on, reach = () => {}, drop = () => {}, hand = () 
   /** two fingers where Neuroglancer's gesture does not apply: scrolling moves, and scrolling with Ctrl zooms */
   function wheel() {
     const [a, b] = [...fingers.values()].filter((f) => !f.palm); if (!b) return;
-    const at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, far(a, b)) }, was = gesture.at; gesture.at = at; if (!was) return;
+    const at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, far(a, b)) }, was = gesture.at; gesture.at = at; if (!was) return; if (gesture.two) return gesture.two(was, at);
     const go = (o) => a.target.dispatchEvent(new win.WheelEvent('wheel', { bubbles: true, cancelable: true, view: win, clientX: at.x, clientY: at.y, ...o }));
     go({ deltaX: was.x - at.x, deltaY: was.y - at.y }); if (at.d !== was.d) go({ deltaY: 100 * Math.log(was.d / at.d), ctrlKey: true });
   }

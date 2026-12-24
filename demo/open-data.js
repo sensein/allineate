@@ -118,10 +118,14 @@ function fit(h2, b, a, lookMirrored) {
   const min = needed(h2.kind, flat2);
   if (n < min)
     return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
-  const um = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
-  const sizeOf = (v, other) => um ? [v.voxel[0] ?? other, v.voxel[1], v.voxel[2]] : [1, 1, 1];
-  const ua = sizeOf(a, Math.max(a.voxel[1] ?? 1, a.voxel[2] ?? 1));
-  const ub = sizeOf(b, Math.max(...ua));
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat2 ? null : 1, 1, 1];
+  const ub = [z === null || flat2 && !sa ? thick : z * by, y * by, x * by];
   const from = h2.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h2.mirror && k === 2 ? -1 : 1)));
   const to = h2.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
   const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
@@ -149,18 +153,18 @@ function fit(h2, b, a, lookMirrored) {
       [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
     );
     if (flat2) {
-      const [y, x] = [m.map((r) => r[1]), m.map((r) => r[2])];
-      const up = cross(y, x);
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
       const len = Math.hypot(...up);
       m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
     }
   } else {
     m = turnOf(p, q);
     if (h2.kind === "similar") {
-      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x, v, j) => x + v * r[j], 0), 0), 0);
-      const by = s / p.reduce((t, r) => t + r.reduce((x, v) => x + v * v, 0), 0);
-      if (!(by > 0)) return "The places do not fit: look whether each pair shows the same place.";
-      m = m.map((r) => r.map((v) => v * by));
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
     }
   }
   const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
@@ -3341,7 +3345,7 @@ function installAlign3dBar(o) {
     h(
       "p",
       { className: "al3-how" },
-      "Space and drag moves a view. Scroll goes through the planes, Ctrl and scroll zooms. Drag a point to correct it."
+      "Space and drag moves a view. Scroll goes through the planes, Ctrl and scroll zooms. Drag a point to correct it. On a touch screen two fingers move and zoom a view."
     )
   );
   let sig = "";
@@ -3468,7 +3472,7 @@ function alignFile(v, i) {
       coordinateTransformations: [{ type: "affine", name: "aligned by hand", input: a, output: c, affine }]
     },
     allineate: {
-      note: "Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given. Places are z, y, x in voxels; voxel 0 covers 0 to 1.",
+      note: "Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given, also when the file of an image states its coordinate system in another unit. Places are z, y, x in voxels; voxel 0 covers 0 to 1.",
       images: { input: source(b.file), output: source(v.files[0]) },
       fit: { rigid: "turned and moved", similar: "turned, moved and stretched alike in all directions", affine: "affine" }[b.hand.kind],
       ...b.hand.mirror ? { mirrored: true } : {},

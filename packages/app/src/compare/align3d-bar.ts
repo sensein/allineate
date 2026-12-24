@@ -91,7 +91,8 @@ export function installAlign3dBar(o: Align3dBarOptions) {
     h(
       'p',
       { className: 'al3-how' },
-      'Space and drag moves a view. Scroll goes through the planes, Ctrl and scroll zooms. Drag a point to correct it.',
+      'Space and drag moves a view. Scroll goes through the planes, Ctrl and scroll zooms. Drag a point to correct it. ' +
+        'On a touch screen two fingers move and zoom a view.',
     ),
   );
 

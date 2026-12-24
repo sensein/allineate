@@ -57,7 +57,8 @@ export function alignFile(
     },
     allineate: {
       note:
-        'Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given. ' +
+        'Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given, ' +
+        'also when the file of an image states its coordinate system in another unit. ' +
         'Places are z, y, x in voxels; voxel 0 covers 0 to 1.',
       images: { input: source(b.file), output: source(v.files[0]!) },
       fit: { rigid: 'turned and moved', similar: 'turned, moved and stretched alike in all directions', affine: 'affine' }[b.hand.kind],

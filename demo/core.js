@@ -1102,10 +1102,14 @@ function fit(h, b, a, lookMirrored) {
   const min = needed(h.kind, flat);
   if (n < min)
     return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
-  const um3 = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
-  const sizeOf = (v, other) => um3 ? [v.voxel[0] ?? other, v.voxel[1], v.voxel[2]] : [1, 1, 1];
-  const ua = sizeOf(a, Math.max(a.voxel[1] ?? 1, a.voxel[2] ?? 1));
-  const ub = sizeOf(b, Math.max(...ua));
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um3 = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || flat && !sa ? thick : z * by, y * by, x * by];
   const from = h.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h.mirror && k === 2 ? -1 : 1)));
   const to = h.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
   const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
@@ -1133,18 +1137,18 @@ function fit(h, b, a, lookMirrored) {
       [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
     );
     if (flat) {
-      const [y, x] = [m.map((r) => r[1]), m.map((r) => r[2])];
-      const up = cross(y, x);
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
       const len = Math.hypot(...up);
       m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
     }
   } else {
     m = turnOf(p, q);
     if (h.kind === "similar") {
-      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x, v, j) => x + v * r[j], 0), 0), 0);
-      const by = s / p.reduce((t, r) => t + r.reduce((x, v) => x + v * v, 0), 0);
-      if (!(by > 0)) return "The places do not fit: look whether each pair shows the same place.";
-      m = m.map((r) => r.map((v) => v * by));
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
     }
   }
   const at2 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));

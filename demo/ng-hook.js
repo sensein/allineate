@@ -493,7 +493,7 @@ const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!
     } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
   const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
-  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
+  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;

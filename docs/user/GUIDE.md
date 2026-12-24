@@ -137,11 +137,13 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 volume, and for two slides or slabs.
 
 1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
-   and drag moves. The buttons above a view choose another cut.
+   and drag moves. The slider and buttons above a view choose the plane and another cut. On a touch screen two fingers move and zoom a
+   view, and a tap marks a place.
 2. Click a place that you find in both images, then the same place in the other image. No image moves when you click.
 3. Mark three pairs or more, far apart. The bar says how far they are off, for each pair too. Click a pair to see it in both views. Drag a
    point to correct it.
-4. **See the fit** shows the same place in both views. **Done** keeps the alignment.
+4. **See the fit** shows the same place in both views. **Done** keeps the alignment. "Save project" or a link keeps it for later: the page
+   asks before you leave marked pairs or an alignment that is not saved.
 
 **Turn and move** keeps shape and size. **Also change the size** stretches all directions alike. **Stretch each way** is a full affine, and
 needs four pairs that are not in one plane. **Mirrored** is for an image that shows the other side.

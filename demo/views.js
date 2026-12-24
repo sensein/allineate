@@ -134,10 +134,14 @@ function fit(h2, b, a, lookMirrored) {
   const min = needed(h2.kind, flat);
   if (n < min)
     return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
-  const um2 = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
-  const sizeOf = (v, other) => um2 ? [v.voxel[0] ?? other, v.voxel[1], v.voxel[2]] : [1, 1, 1];
-  const ua = sizeOf(a, Math.max(a.voxel[1] ?? 1, a.voxel[2] ?? 1));
-  const ub = sizeOf(b, Math.max(...ua));
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um2 = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || flat && !sa ? thick : z * by, y * by, x * by];
   const from = h2.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h2.mirror && k === 2 ? -1 : 1)));
   const to = h2.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
   const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
@@ -165,18 +169,18 @@ function fit(h2, b, a, lookMirrored) {
       [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
     );
     if (flat) {
-      const [y, x] = [m.map((r) => r[1]), m.map((r) => r[2])];
-      const up = cross(y, x);
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
       const len = Math.hypot(...up);
       m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
     }
   } else {
     m = turnOf(p, q);
     if (h2.kind === "similar") {
-      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x, v, j) => x + v * r[j], 0), 0), 0);
-      const by = s / p.reduce((t, r) => t + r.reduce((x, v) => x + v * v, 0), 0);
-      if (!(by > 0)) return "The places do not fit: look whether each pair shows the same place.";
-      m = m.map((r) => r.map((v) => v * by));
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
     }
   }
   const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
@@ -2795,6 +2799,7 @@ body.al3-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-pane
 .al3-head { position:fixed; z-index:20; height:${HEAD2}px; box-sizing:border-box; padding:0 8px; display:flex; gap:8px; align-items:center; }
 .al3-head, .al3-scale { color:#eee; background:rgba(20,21,26,.9); font:12px/1.5 system-ui, sans-serif; white-space:nowrap; }
 .al3-head b { overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:0; } .al3-head span { flex:1 1 0; }
+.al3-head input { flex:0 1 140px; min-width:50px; margin:0; } .al3-head .al3-step { padding:1px 6px; }
 .al3-head button { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; border-radius:5px; padding:1px 8px; cursor:pointer; }
 .al3-head button[aria-pressed=true] { background:#2a6fdb; border-color:#2a6fdb; } .al3-head button:focus-visible { outline:2px solid #4da3ff; }
 @media (pointer:coarse) { .al3-head button { min-width:40px; min-height:28px; } }
@@ -3024,6 +3029,20 @@ function installAlign3d(o) {
       const name = el("b", "", w.names[side]);
       name.title = w.names[side];
       head.append(name, el("span"));
+      let plane = null;
+      if (!flat(side)) {
+        plane = el("input");
+        Object.assign(plane, { type: "range", min: "1", title: "The plane of this view" });
+        plane.setAttribute("aria-label", `Plane of ${w.names[side]}`);
+        plane.oninput = () => toPlane(side, +plane.value - 1);
+        const step = (by, text, title) => {
+          const b = el("button", "al3-step", text);
+          Object.assign(b, { type: "button", title });
+          b.onclick = () => toPlane(side, planeOf(side).at + by);
+          return b;
+        };
+        head.append(step(-1, "−", "One plane back"), plane, step(1, "+", "One plane ahead"));
+      }
       if (!flat(side))
         for (const c of ["xy", "xz", "yz"]) {
           const b = el("button", "", AXES2[c]);
@@ -3034,9 +3053,25 @@ function installAlign3d(o) {
           head.append(b);
         }
       document.body.append(box, head);
-      return { box, marks, head, scale, next };
+      return { box, marks, head, scale, next, plane };
     };
     heads = { own: one("own"), other: one("other") };
+  }
+  function planeOf(side) {
+    const k = { xy: 0, xz: 1, yz: 2 }[w.cuts[w.joined ? "other" : side]];
+    const own = side === "own" && !w.joined;
+    const [n, step] = own ? [beside().size[k], shownBy[k][k]] : [w.info.size[k], 1];
+    const at = Math.floor((lookOf(side)?.at[k] ?? 0) / step + 1e-6);
+    return { k, n, step, at: Math.min(n - 1, Math.max(0, at)) };
+  }
+  function toPlane(side, z) {
+    const now = lookOf(side);
+    if (!w || !now) return;
+    const { k, n, step } = planeOf(side);
+    const at = [...now.at];
+    at[k] = (Math.min(n - 1, Math.max(0, z)) + 0.5) * step;
+    look(w.joined ? "other" : side, { at });
+    draw();
   }
   function cut(side, to) {
     if (!w || w.cuts[w.joined ? "other" : side] === to) return;
@@ -3143,6 +3178,20 @@ function installAlign3d(o) {
     },
     onChange(f) {
       told = f;
+    },
+    /** two fingers on a view: what was between them stays between them */
+    pinch(target, from, to) {
+      const side = sideAt(target);
+      const q = side && view(side);
+      const now = side && lookOf(w.joined ? "other" : side);
+      if (!q || !now) return;
+      grab = null;
+      const by = from.d / to.d;
+      const [i, j] = [to.x - q.left - q.v.width / 2, to.y - q.top - q.v.height / 2].map((v) => v * by);
+      const [a, mid] = [under(q, from.x, from.y), under(q, q.left + q.v.width / 2, q.top + q.v.height / 2)];
+      const at = ["z", "y", "x"].map((k, n) => now.at[n] + a[n] - mid[n] - i * q.v.right[k] - j * q.v.down[k]);
+      look(w.joined ? "other" : side, { at, zoom: now.zoom * by });
+      draw();
     },
     /** a key pressed here or in the page around; true: it was used */
     key(e) {
@@ -3304,6 +3353,10 @@ function installAlign3d(o) {
       if (!q) continue;
       Object.assign(h2.box.style, { left: `${q.left}px`, top: `${q.top}px`, width: `${q.v.width}px`, height: `${q.v.height}px` });
       Object.assign(h2.head.style, { left: `${q.left}px`, top: `${q.r.top - HEAD2}px`, width: `${q.v.width}px` });
+      if (h2.plane) {
+        const p = planeOf(side);
+        Object.assign(h2.plane, { max: String(p.n), value: String(p.at + 1) });
+      }
       const c = w.cuts[w.joined ? "other" : side];
       h2.head.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cut === c)));
       h2.marks.replaceChildren(
