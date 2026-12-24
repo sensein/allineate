@@ -17,6 +17,10 @@ do not move. See [STRIPS.md](models/STRIPS.md).
 named by all its strips. The page says so, and does not change the file. Of an older project file, the view still opens. Links still
 open, with all strips of the slab.
 
+A review set says at which places the strips were when its outlines were made (`strip_places`). When the page shows them elsewhere, it
+hides the outlines, takes no answers and says what to do. A set that does not say it counts as made at the stated places. See
+[REVIEW-SET.md](review/REVIEW-SET.md).
+
 ### Virtual volumes are served by the tab that opened them (page tokens, issue #73)
 
 Every virtual volume URL (the stitched slab, model segmentations, painted labels) now names the Neuroglancer tab that
