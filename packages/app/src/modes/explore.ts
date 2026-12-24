@@ -101,6 +101,8 @@ export interface ExploreDeps {
   currentChannels(): Channel[];
   /** a view set shows the images: the ticks of the channels wait (#306) */
   viewSetOn(): boolean;
+  /** the image on screen is being opened or loads what is in view */
+  loading(): boolean;
   /** the slab on screen, or null while one is being opened */
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
@@ -126,6 +128,8 @@ export interface ExploreApi {
   readonly opened: Sample | null;
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
+  /** the first image of the list opens and the list stays; false when none did */
+  openFirst(): Promise<boolean>;
   /** open the next (1) or the previous (-1) sample of the list */
   go(by: number): void;
   /** keep the channel boxes in step with the viewer's own eye toggles */
@@ -207,7 +211,22 @@ let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+// They also wait while the image on screen loads (#329): the archive gives a browser six connections, and the image needs them.
 const THUMB_CONCURRENCY = 2;
+/** how long they wait at most: an image that never comes to an end must not leave the list without pictures */
+const THUMB_WAIT_MS = 60000;
+/** set by buildExplore: whether the image on screen is still loading */
+let imageLoading: () => boolean = () => false;
+let waitsSince = 0;
+let look: ReturnType<typeof setTimeout> | undefined;
+function imageFirst(): boolean {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 let running = 0;
 const queue: { key: string; run: () => Promise<void> }[] = [];
 const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
@@ -231,12 +250,17 @@ function inSight(key: string): boolean {
   );
 }
 function pump(): void {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
+  }
   // a slot takes its job once the page is idle: what is in sight may have changed by then
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle()
       .then(() => {
-        if (!listShown || !queue.length) return undefined;
+        if (!listShown || !queue.length || imageFirst()) return undefined;
         return queue
           .splice(
             Math.max(
@@ -276,7 +300,7 @@ function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> 
         .map((a) => a.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true); // the finest and the coarsest level are enough
       const L = src.levels[src.top]!;
       const [nz, ny, nx] = L.shape as [number, number, number];
       if (ny * nx > 4e6) return null; // the coarsest level is still large: no thumbnail rather than a big download
@@ -341,6 +365,7 @@ const gapText = (g: Gap): string =>
     : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
 
 export function buildExplore(d: ExploreDeps): ExploreApi {
+  imageLoading = d.loading;
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
@@ -1066,8 +1091,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   // ------------------------------------------------------------ open
   let openings = 0;
-  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list */
-  async function openNow(s: Sample, primary: CatalogSlab, choice = true) {
+  /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes */
+  async function openNow(s: Sample, primary: CatalogSlab, choice = true, leavesList = true) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1085,17 +1110,17 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const opening = () => {
       n = ++openings; // only the latest choice may say what is open
       failedAt = '';
-      if (e) tell('');
+      if (e && leavesList) tell('');
       opened = s;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = '1';
       renderOpened(primary, []);
-      show('view');
+      if (leavesList) show('view');
     };
     try {
       if (e && 'assets' in e.open) {
-        tell(`Opening ${nameOf(s)}…`, true);
+        if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
         await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
@@ -1121,6 +1146,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     } finally {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
+  }
+  /** the page starts on the list of one of the other datasets: its first image opens beside it. False when none was opened */
+  async function openFirst(): Promise<boolean> {
+    load();
+    await others_;
+    if (openings) return true; // the person was faster
+    const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
+    if (!first) return false;
+    await openNow(first.s, first.primary, false, false);
+    return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels: Channel[] = [];
   function renderOpened(primary: CatalogSlab, ch: Channel[]) {
@@ -1315,6 +1350,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       return opened;
     },
     ready,
+    openFirst,
     go,
     tick,
     setWidth,

@@ -31,13 +31,17 @@ export function ownImage(ng: unknown, own: unknown): { state: Obj; say: string }
   const state = isObj(ng) ? { ...ng } : {};
   // one layer, or one per channel (VolumeInfo.apart)
   const base = layersOf(own as Obj).filter((l) => l.type === 'image');
-  const want = volume(base[0]!.source);
+  const want = new Set(base.map((l) => volume(l.source)));
   const left = new Set(base);
   let out = 0;
+  const alone = layersOf(state).filter((l) => l.type === 'image').length === 1;
   state.layers = layersOf(state).flatMap((l) => {
     if (l.type !== 'image') return [l];
-    const b =
-      volume(l.source) === want ? ([...left].find((q) => q.name === l.name) ?? (base.length === 1 ? [...left][0] : undefined)) : undefined;
+    const which = volume(l.source);
+    // a link leaves the address out: the name says which layer it is
+    const bare = l.source === undefined;
+    const same = [...left].filter((q) => bare || volume(q.source) === which);
+    const b = same.find((q) => q.name === l.name) ?? (base.length === 1 && (alone || !bare) ? same[0] : undefined);
     // the name and the whole source are the page's own: a link gives only how the image is shown
     if (b) {
       left.delete(b);
@@ -45,7 +49,7 @@ export function ownImage(ng: unknown, own: unknown): { state: Obj; say: string }
       return [{ ...l, name: b.name, source: b.source, ...(localPosition ? { localDimensions, localPosition } : {}) }];
     }
     // a second layer of the same image is dropped without a word, as before
-    if (volume(l.source) !== want) out++;
+    if (!bare && !want.has(which)) out++;
     return [];
   });
   // a channel that the link left out is there, but not shown
