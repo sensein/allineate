@@ -10,6 +10,7 @@ await new Promise((res) => srv.stdout.once('data', res));
 const AT = { sub: 'MITU01h3', sample: '4', session: '20211209h18m42s25' }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }), browserDialogs = [];
+await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } });   // else the first save asks for a name
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const newPage = async (url) => {
   const p = await ctx.newPage(); p.leaving = 0; p.on('dialog', (d) => { if (d.type() === 'beforeunload') { p.leaving++; d.dismiss(); return; } browserDialogs.push(d.message().slice(0, 200)); d.accept(); }); p.on('pageerror', (e) => { fails++; console.log('FAIL  page error: ' + e.message); });
@@ -103,7 +104,7 @@ check('a polygon that is not finished: another mode asks, and Escape keeps drawi
 await vert(60, 60); await p.keyboard.press('Enter'); const pend = await p.evaluate(() => { const t = window.__shell.hook().trace; return t.info().edits === 0 && !!t.unsaved(); });
 await p.waitForFunction(() => window.__shell.hook().trace.info().edits === 1, null, { timeout: 180000 }).catch(() => {}); s = await state(p); check('while its fill is made it counts as unsaved', pend); check('... and it can be finished', s.edits === 1, JSON.stringify(s));
 await p.click('#hw-modeswitch button[data-mode="review"]'); await sleep(500); check('a finished shape: the mode changes without a question', !(await state(p)).asks && (await p.evaluate(() => window.__modes.mode)) === 'review');
-await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await vert(-60, -60); await p.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(300); s = await state(p); await p.click('#leave-go'); await sleep(500);
+await p.click('#hw-modeswitch button[data-mode="annotate"]'); await sleep(800); await p.click('#hw-rail button[data-tool="polygon"]'); await vert(-60, -60); await p.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(300); s = await state(p); await p.click('#leave-go'); await sleep(500);
 check('"Go on without it" changes the mode', s.asks && (await p.evaluate(() => window.__modes.mode)) === 'explore' && (await placing()) === 0, JSON.stringify(s));
 
 check('no browser dialog at any time', !browserDialogs.length, browserDialogs.join(' / ')); check('no Content Security Policy violations', csp.ok(), csp.summary());

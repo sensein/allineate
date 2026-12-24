@@ -2,6 +2,7 @@
 // tests. A plane is decoded once; its coarser levels are averages of 2 x 2 pixels in the plane. Planes are never mixed.
 import {
   FINGERPRINT,
+  formerTexts,
   identityText,
   planeLevels,
   sampleRanges,
@@ -153,8 +154,10 @@ export async function fingerprint(f: Readable): Promise<FileRef> {
   }
   return { name: f.name, size: f.size, digest: 'sha256-samples:' + hex(await crypto.subtle.digest('SHA-256', all)) };
 }
-export const volumeIdOfFiles = async (files: readonly FileRef[], options: ReadOptions): Promise<string> =>
-  'f' + hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identityText(files, options))));
+const idOf = async (text: string) => 'f' + hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+export const volumeIdOfFiles = (files: readonly FileRef[], options: ReadOptions): Promise<string> => idOf(identityText(files, options));
+export const formerIdsOfFiles = (files: readonly FileRef[], options: ReadOptions): Promise<string[]> =>
+  Promise.all(formerTexts(files, options).map(idOf));
 
 /** Averages of 2 x 2 pixels, per channel; at an odd edge of what there is. Whole numbers are rounded half up, NaN is left out. */
 export function halve(p: Plane, channels: number): Plane {
@@ -242,6 +245,7 @@ export class OpenedImage {
     const info: VolumeInfo = {
       ...d,
       id: await volumeIdOfFiles(refs, opts),
+      former: await formerIdsOfFiles(refs, opts),
       name: files.length > 1 ? `${files[0]!.name} and ${files.length - 1} more` : files[0]!.name,
       range: null,
       files: refs,

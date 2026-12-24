@@ -11,8 +11,9 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
 - the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
   (subject, stain, sample, model, depth) and the mode the page shows;
 - the image layers (from the DANDI archive);
-- for an image from **Open data**: the asset ids, in their order, with the dandiset, the pixel size and what is known about
-  each plane. The page that opens the link asks the archive for the files again and checks that they are the same. An image
+- for an image from **Open data**: the paths and asset ids, in their order, with the dandiset, the pixel size and what is known about
+  each plane. The page that opens the link asks the archive for the files again and checks that they are the same. When an
+  OME-Zarr was changed on DANDI in the meantime, it still opens, and the page says so: check your outlines then. An image
   from your computer cannot be in a link: the page says so and offers a project file, which names the files and their folder;
 - every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
   opens the link recomputes it in their own browser;
@@ -46,14 +47,14 @@ like the code and the view it contains.
 **Export labels (JSON)** first shows what the file records:
 
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
-- for your labels, the **annotator name** typed in Annotate (or Workbench's tracing controls) and the **export time**;
+- for your labels, the **annotator name** you gave (it stands under **Project**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
-**Omit my current name** writes `anonymous` instead of the name typed in the tracing panel, in the records this export adds
+**Omit my current name** writes `anonymous` instead of the name you gave, in the records this export adds
 (your labels: their provenance, and the author of each shape you drew under that name), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
 loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
 the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes

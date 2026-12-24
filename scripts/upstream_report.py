@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from live_check_issue import inert, read_summary, run_url
 
 SHA = re.compile(r"[0-9a-f]{40}")
-PATCHES = ("annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "numcodecs-no-eval.patch")
+PATCHES = ("annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "scale-bar.patch", "numcodecs-no-eval.patch")
 STAGES = {
     "fetch": "Neuroglancer's source could not be fetched.",
     **{f"patch {p}": f"Our patch `scripts/neuroglancer/{p}` does not apply." for p in PATCHES},

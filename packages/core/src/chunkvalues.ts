@@ -101,18 +101,21 @@ export function valueWindow(values: readonly number[]): [number, number] | null 
   return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
 }
 
-/** a level of an image as chunks: the coarsest one that still has something to see */
-function coarse(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; factor: number } | null {
+/** the levels of an image as chunks, finest first; `pixel`: how wide a pixel is */
+function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; pixel: number }[] {
   const scales = m.getSources({
     displayRank: 3,
     multiscaleToViewTransform: new Float32Array(3 * m.rank),
     modelChannelDimensionIndices: [],
   })[0];
-  if (!scales?.length) return null;
-  const grids = scales.map(({ chunkSource: source, chunkToMultiscaleTransform: t }) => {
+  return (scales ?? []).map(({ chunkSource: source, chunkToMultiscaleTransform: t }) => {
     const r = m.rank;
-    // the dimensions of a chunk are those of the array in another order: each has one place in the transform
-    const order = Array.from({ length: r }, (_, d) => Array.from({ length: r }, (_, i) => i).find((i) => t[d * (r + 1) + i] !== 0) ?? d);
+    // the dimensions of a chunk are those of the array in another order: each has one place in the transform. The largest entry counts: a
+    // transform that was calculated can have 1e-19 where a zero should be
+    const order = Array.from({ length: r }, (_, d) => {
+      const row = Array.from({ length: r }, (_, i) => Math.abs(t[d * (r + 1) + i]!));
+      return row.indexOf(Math.max(...row));
+    });
     const grid: Grid = {
       axes: order.map((i) => axes[i] ?? 'rest'),
       size: Array.from(source.spec.upperVoxelBound),
@@ -121,6 +124,11 @@ function coarse(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSo
     const x = grid.axes.indexOf('x');
     return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]!))) };
   });
+}
+/** a level of an image as chunks: the coarsest one that still has something to see */
+function coarse(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; factor: number } | null {
+  const grids = levelsOf(m, axes);
+  if (!grids.length) return null;
   const wide = ({ grid: g }: { grid: Grid }) => Math.max(...g.axes.map((a, d) => (a === 'x' || a === 'y' ? g.size[d]! : 0)));
   let k = grids.length - 1;
   while (k > 0 && wide(grids[k]!) < 64) k--;
@@ -188,6 +196,88 @@ export async function valueWindows(
   );
   if (!read && failed) throw failed as Error;
   return values.map(valueWindow);
+}
+
+/** the volumes of the image's sources, in their order */
+export const partVolumes = (l: ManagedLayerLike | undefined): readonly unknown[] => images(l);
+
+/** a part of a plane is read with about this many pixels, from this many chunks at most */
+const VIEW_PIXELS = 512 * 512;
+const VIEW_CHUNKS = 48;
+/**
+ * The pixels of a color image in a part of the plane (`x`, `y`: from and to, in pixels of its finest level; `z`: the plane, of a source that
+ * has several), from the finest level at which that is not too much: channels one after the other in `data`, `n` pixels.
+ */
+export async function pixelsIn(
+  l: ManagedLayerLike | undefined,
+  axes: readonly (readonly ZarrAxis[])[],
+  part: number,
+  channels: number,
+  at: { x: readonly [number, number]; y: readonly [number, number]; z?: number },
+): Promise<{ data: Float32Array; n: number }> {
+  const m = images(l)[part];
+  if (!m) throw new Error('the image is not open');
+  const all = levelsOf(m, axes[part] ?? []);
+  const none = { data: new Float32Array(0), n: 0 };
+  let pick: { source: ChunkSourceLike; grid: Grid; from: number[]; to: number[] } | null = null;
+  for (const { source, grid: g, pixel } of all) {
+    const f = pixel / all[0]!.pixel;
+    const range = g.axes.map((a, d): [number, number] => {
+      if (a === 'x' || a === 'y')
+        return [Math.max(0, Math.floor(Math.min(...at[a]) / f)), Math.min(g.size[d]!, Math.ceil(Math.max(...at[a]) / f))];
+      if (a === 'c') return [0, Math.min(channels, g.size[d]!)];
+      const p = a === 'z' ? Math.max(0, Math.min(g.size[d]! - 1, Math.floor(at.z ?? 0))) : 0;
+      return [p, p + 1];
+    });
+    if (range.some(([a, b]) => b <= a)) continue;
+    pick = { source, grid: g, from: range.map((r) => r[0]), to: range.map((r) => r[1]) };
+    const pixels = g.axes.reduce((t, a, d) => (a === 'x' || a === 'y' ? t * (range[d]![1] - range[d]![0]) : t), 1);
+    const chunks = range.reduce((t, [a, b], d) => t * (Math.ceil(b / g.chunk[d]!) - Math.floor(a / g.chunk[d]!)), 1);
+    if (pixels <= VIEW_PIXELS && chunks <= VIEW_CHUNKS) break;
+  }
+  if (!pick) return none;
+  const { source, grid: g, from, to } = pick;
+  const [x, y, c] = (['x', 'y', 'c'] as const).map((a) => g.axes.indexOf(a)) as [number, number, number];
+  let chunks: number[][] = [[]];
+  g.chunk.forEach((s, d) => {
+    const first = Math.floor(from[d]! / s);
+    const n = Math.ceil(to[d]! / s) - first;
+    chunks = chunks.flatMap((p) => Array.from({ length: n }, (_, i) => [...p, first + i]));
+  });
+  if (chunks.length > 4 * VIEW_CHUNKS) throw new Error('the image has no small version of itself');
+  const [w, h] = [to[x]! - from[x]!, to[y]! - from[y]!];
+  const got = new Float32Array(w * h * channels).fill(NaN); // a chunk that is not stored says nothing
+  await Promise.all(
+    chunks.map((p) =>
+      source.fetchChunk(
+        Float32Array.from(p),
+        (q) => {
+          if (!q.data) return;
+          const dims = Array.from(q.chunkDataSize);
+          const stride = dims.map((_, d) => dims.slice(0, d).reduce((a, b) => a * b, 1));
+          const span = (d: number): [number, number] => {
+            const o = p[d]! * g.chunk[d]!;
+            return [Math.max(from[d]!, o) - o, Math.min(to[d]!, o + dims[d]!) - o];
+          };
+          const rest = g.axes.reduce((t, a, d) => (a === 'z' || a === 'rest' ? t + span(d)[0] * stride[d]! : t), 0);
+          const [xs, ys, cs] = [span(x), span(y), c < 0 ? ([0, 1] as const) : span(c)];
+          for (let k = cs[0]; k < cs[1]; k++)
+            for (let j = ys[0]; j < ys[1]; j++)
+              for (let i = xs[0]; i < xs[1]; i++) {
+                const [gx, gy] = [p[x]! * g.chunk[x]! + i - from[x]!, p[y]! * g.chunk[y]! + j - from[y]!];
+                const ch = c < 0 ? 0 : p[c]! * g.chunk[c]! + k;
+                got[(ch * h + gy) * w + gx] = Number(q.data[i * stride[x]! + j * stride[y]! + (c < 0 ? 0 : k * stride[c]!) + rest]);
+              }
+        },
+        {},
+      ),
+    ),
+  );
+  const keep: number[] = [];
+  for (let i = 0; i < w * h; i++) if (!Number.isNaN(got[i])) keep.push(i);
+  const data = new Float32Array(keep.length * channels);
+  for (let k = 0; k < channels; k++) keep.forEach((i, j) => (data[k * keep.length + j] = got[k * w * h + i]!));
+  return { data, n: keep.length };
 }
 
 /** whether slide `part` is in a view and nothing of it is there yet */
