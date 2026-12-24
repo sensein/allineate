@@ -5,6 +5,7 @@
 // back, a link that names other data is put right, and files that cannot be opened say why. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
+import { createHash } from 'crypto';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
@@ -25,6 +26,7 @@ const old = ([z, y, x]) => Math.floor(10 + x + 0.5 * y + 2 * z);
 const slide = (k) => ([c, y, x]) => [Math.floor(x / 80) * 28, Math.floor(y / 80) * 40, 40 + 80 * k][c];
 const RGB = [C, um('y'), um('x')], fixture = (d) => { const at = path.join(HERE, 'jpegxl', d), out = new Map(); for (const f of fs.readdirSync(at, { recursive: true, withFileTypes: true })) if (f.isFile()) { const p = path.join(f.parentPath, f.name); out.set(path.relative(at, p), fs.readFileSync(p)); } return out; };
 const vol = { axes: [um('z'), um('y'), um('x')], chunk: [16, 32, 32] }, small = { ...vol, shape: [8, 40, 40], scale: [2, 1, 1], value: old };
+const dim = (p) => slide(0)(p) >> 3;   // a dark-field slide: nothing in it is brighter than 31 of 255
 const S = [
   ['sub-A_sample-block_XPCT.ome.zarr', { ...vol, shape: [61, 201, 241], shard: [2, 4, 4], dtype: 'uint16', scale: [20, 10, 10], place: [10, 5, 5], levels: 3, value: brain }],
   ['sub-A_flip-2_VFA.ome.zarr', { version: '0.6', axes: [T, C, um('z'), um('y'), um('x')], shape: [1, 1, 40, 100, 80], chunk: [1, 1, 16, 32, 32], shard: [1, 1, 3, 4, 3], dtype: 'float32', scale: [1, 1, 120, 120, 120], place: [0, 0, -94737.25, -72597.5, 33126.4], levels: 3, value: mri, omero: { channels: [{ label: 'VFA', color: 'FFFFFF', window: { start: 0, end: 9, min: 0, max: 99 } }] } }],
@@ -44,13 +46,16 @@ const S = [
   ['bad_type.ome.zarr', { ...small, dtype: 'float64' }],
   ['bad_codec.ome.zarr', { ...small, codecName: 'packbits' }],
   ['bad_data.ome.zarr', { ...small, damage: true }],
+  ['dark_DF.ome.zarr', { axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: dim }],
   // 0.6 files that also put a slide into the space of another image: nearly as it is, and turned by 90 degrees
   ...[['linked_BF', [[1, 0, 0, 0], [0, 1.02, -0.05, 90], [0, 0.05, 0.99, -40]]], ['quarter_BF', [[1, 0, 0, 0], [0, 0.01, -1, 300], [0, 1, 0.01, 20]]]].map(([n, affine]) => [`${n}.ome.zarr`, { version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 0.5, 0.5], levels: 3, value: slide(1), into: { name: 'other', affine } }]),
+  // one shard for each level, 1200 parts and more than its level needs, that is 1.8 GB by its index, which stands first
+  ['whole_BF.ome.zarr', { version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 16, 16], shard: [1, 30, 40], scale: [1, 0.5, 0.5], levels: 3, value: slide(2), gap: 1.8e9 }],
   ['bad_plain.zarr', new Map([['zarr.json', Buffer.from('{"zarr_format":3,"node_type":"array","shape":[4,4]}')]])],
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
 for (const [i, name, bytes] of [[1, 'large.tif', 97e6], [2, 'huge.tif', 1.2e9]]) S.push({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `sub-A/micr/${name}`, size: bytes, modified: '2026-01-02T00:00:00Z' });
-// one that the archive has not checked yet: no size and no checksum, but its files are there
+// DANDI computes size and checksum of a Zarr in a background task after the upload; its files can be read all the time: one is in that state
 S.find((f) => f.path.includes('old_SPIM')).size = 0;
 const stores = new Map(S.filter((f) => f.zarr).map((f) => [f.zarr, f.store])), find = (name) => S.find((f) => f.path.includes(name)), row = ({ store, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -109,7 +114,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 const mean = (f, [x, y, z], l, size, wrap, half = [1, 1, 1]) => { let s = 0, n = 0; const k = half.map((h) => (h ? 2 ** l : 1)), o = [z, y, x].map((v, a) => Math.floor(v / k[a]) * k[a]); for (let a = o[0]; a < Math.min(size[0], o[0] + k[0]); a++) for (let b = o[1]; b < Math.min(size[1], o[1] + k[1]); b++) for (let c = o[2]; c < Math.min(size[2], o[2] + k[2]); c++) { s += f(wrap([a, b, c])); n++; } return s / n; };
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await lookUp(A, '000001'); check('the list shows the Zarrs', /23 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
+await lookUp(A, '000001'); check('the list shows the Zarrs', /25 images in dandiset 000001/.test(await say(A)), await say(A)); await shot(A, 'list');
 // ---- volumes: every level where it belongs
 for (const [name, value, wrap, pts, tol] of [
   ['block_XPCT', brain, (p) => p, [[100, 90, 30], [238, 198, 59], [12, 0, 0], [161, 119, 31]], 1.01],
@@ -158,7 +163,19 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
-{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 23 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+{ const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 25 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+
+// ---- a link to other data opens in Explore, and nothing but these data is asked for: not the slabs, their list or their small pictures
+{ const target = find('old_SPIM'), zarrs = (l) => [...new Set(l.flatMap((u) => /\/zarr\/([0-9a-f-]{36})/.exec(u)?.[1] || []))].join(), foreign = (l) => l.filter((u) => /000108|blobs\/|\/(catalog|positions)\.json/.test(u)).join(' ');
+  const visit = async (at) => { const p = await fresh('about:blank'), asked = []; p.context().on('request', (r) => asked.push(r.url())); await p.goto(at); return [p, asked]; }, now = (p) => p.evaluate(() => `${document.body.dataset.hwMode} ${document.body.dataset.hwExplore}`);
+  const [B, asked] = await visit(`${URL0}?data=000001/${target.path}`), u = await up(B, 'old_SPIM'); await sleep(4000);
+  check('a link that names no mode opens its image in Explore', u.wait && !u.fail && (await now(B)) === 'explore view', JSON.stringify([u, await now(B)])); check('   and asks for no other store, and nothing of the slabs', zarrs(asked) === target.zarr && !foreign(asked), zarrs(asked) + foreign(asked)); await shot(B, 'link_explore');
+  const l = new URL(await B.evaluate(() => window.__shell.shareUrl())), s = JSON.parse(new URLSearchParams(l.hash.slice(1)).get('s')); check('   a copied link keeps mode and dataset', s.ui.app === 'explore' && s.ui.explore.filter.dataset === '000001', JSON.stringify(s.ui.explore)); delete s.ui.app; delete s.ui.explore; l.hash = 's=' + encodeURIComponent(JSON.stringify(s));
+  await B.click('button:has-text("All samples")'); await sleep(1500); check('   its list is that of the dataset, which has none here', /DANDI 000001/.test(await B.textContent('#hw-ex-heading')) && /no list of this dataset/.test(await B.textContent('#hw-ex-dataset')) && !foreign(asked), await B.textContent('#hw-ex-heading') + foreign(asked)); await shot(B, 'link_no_list'); await B.context().close();
+  { const [C, a2] = await visit(l.href), v = await up(C, 'old_SPIM'); await sleep(4000); check('so does a link with a view that names no mode', v.wait && !v.fail && (await now(C)) === 'explore view' && zarrs(a2) === target.zarr && !foreign(a2), JSON.stringify([v, await now(C), zarrs(a2), foreign(a2)])); await C.context().close(); }
+  { const [C, a3] = await visit(`${URL0}?data=000001`); await C.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); await C.click('#od-close'); await sleep(3000);
+    check('a dataset closed without an image: no slab opens, and the page says so', (await now(C)) === 'explore browse' && !zarrs(a3) && !foreign(a3) && await C.evaluate(() => !window.__shell.current) && /No image is open/.test(await C.textContent('#openwait')) && (await C.textContent('#hw-dataline')) === 'No image', JSON.stringify([await now(C), zarrs(a3), foreign(a3)])); await shot(C, 'link_closed');
+    await C.click('#hw-ex-clear'); await C.waitForFunction(() => document.querySelectorAll('#hw-ex-list > li').length > 100, null, { timeout: 60000 }).catch(() => {}); check('   the slabs are listed when the person asks for them', (await C.$$('#hw-ex-list > li')).length > 100 && /catalog\.json/.test(foreign(a3)), String((await C.$$('#hw-ex-list > li')).length)); await C.context().close(); } }
 
 // ---- a link to other data opens in Explore, and nothing but these data is asked for: not the slabs, their list or their small pictures
 { const target = find('old_SPIM'), zarrs = (l) => [...new Set(l.flatMap((u) => /\/zarr\/([0-9a-f-]{36})/.exec(u)?.[1] || []))].join(), foreign = (l) => l.filter((u) => /000108|blobs\/|\/(catalog|positions)\.json/.test(u)).join(' ');
@@ -189,6 +206,8 @@ await openOne(A, 'planar_BF'); await size(A, '0.5'); U = await up(A, 'planar'); 
 await A.click('#plane-size'); await A.fill('#od-px', '2'); await A.click('#od-ok'); await sleep(3000); check('a corrected pixel size keeps the image in its place', ...(await color(A, 500, 420, 0, at(slide(0), 500, 420))));
 { const B = await fresh(await A.evaluate(() => window.__shell.shareUrl())), u = await up(B, 'planar'); check('its link says that its pixel size is not that of the file, only when the file has one', (await B.isHidden('#imagenote'))); check('its link keeps the size and the color', u.wait && !u.fail && (await info(B)).voxel[2] === 2, JSON.stringify(u)); check('   on screen', ...(await color(B, 100, 100, 0, at(slide(0), 100, 100)))); await B.context().close(); }
 // two channels that are not a color image
+// a dark color slide: its colors as they are stored
+await openOne(A, 'dark_DF'); U = await up(A, 'dark_DF'); check('a dark color slide opens', U.wait && !U.fail, JSON.stringify(U)); check('   its stored color', ...(await color(A, 500, 420, 0, at(dim, 500, 420))));
 // a slide whose file also puts it into the space of another image: its own pixels as they are stored, with the size that its own system states
 for (const n of ['linked_BF', 'quarter_BF']) {
   await openOne(A, n); U = await up(A, n); I = await info(A); check(`${n}: a slide that is linked to another image keeps its own pixel size`, U.wait && !U.fail && I.voxel.slice(1).join() === '0.5,0.5' && I.size.join() === '1,480,640' && /lies in another space/.test(I.notes.join()), JSON.stringify([U, I]));
@@ -197,6 +216,35 @@ for (const n of ['linked_BF', 'quarter_BF']) {
 await openOne(A, 'two_SPIM'); U = await up(A, 'two_SPIM'); I = await info(A); const two = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls)); check('two channels, each with its brightness', U.wait && !U.fail && !I.rgb && two.length === 2 && two[0].value.range[1] < 200 && two[1].value.range[0] > 900, JSON.stringify([U, two]));
 // 16-bit stains in red, green and blue are no color photo
 await openOne(A, 'stains_FLUO'); U = await up(A, 'stains_FLUO'); const lit = await A.evaluate(() => window.__shell.hook().viewState().layers.filter((q) => q.type === 'image').map((l) => l.shaderControls.value.range)); check('three 16-bit stains have a brightness each', U.wait && !U.fail && lit.length === 3 && lit.every((r, c) => r[0] >= 100 + 200 * c && r[1] <= 164 + 200 * c), JSON.stringify([U, lit])); { const c = await seen(A, 60, 30); check('   and are on screen, not black', c.every((v) => v > 180), c.join()); }
+// one very large shard for each level: only the index and the parts in view are asked for
+await openOne(A, 'whole_BF'); U = await up(A, 'whole_BF'); I = await info(A); check('a slide with one shard for each level opens', U.wait && !U.fail && I.size.join() === '1,480,640', JSON.stringify([U, I]));
+for (const l of [2, 1, 0]) { const pts = [[100, 100], [600, 440]], got = await held(A, pts.map((q) => [...q, 0]), 2 ** l * 1.05, l), want = pts.map(([x, y]) => at(slide(2), x, y)); check(`   level ${l}: its colors`, got.every((g, i) => g && near(g, want[i], 1)), JSON.stringify([got, want])); }
+// a slide whose metadata were changed in the archive (issue #320): the same Zarr id and pixels, another asset id, size and checksum. A link, a
+// project file and exported labels made before still open and lie where they were, and the page says that the image has changed
+{ await openOne(A, 's1_stain-Nissl'); await up(A, 's1_stain-Nissl'); await seen(A, 200, 160, 0, 0.5); await draw(A, 60); const was = await shapes(A), one = await info(A), link5 = await A.evaluate(() => window.__shell.shareUrl()), labels = await A.evaluate(() => window.__shell.hook().trace.exportJson());
+  const [d5] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), F5 = path.join(SHOTS, 'open_zarr_05.allineate.zip'); await d5.saveAs(F5);
+  const note = async (p) => { await sleep(500); return (await p.isHidden('#imagenote')) ? '' : p.textContent('#imagenote span'); }, drawn = (p) => p.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 180000 }).catch(() => {}), CHANGED = /has changed on DANDI since the view was saved/;
+  { const B = await fresh(link5); await up(B, 's1_stain-Nissl'); check('nothing is said about an image that is as it was', !CHANGED.test(await note(B)), await note(B)); await B.context().close(); }
+  const f = find('s1_stain-Nissl'), before = { ...f }; Object.assign(f, { asset_id: 'ee000000-0000-4000-8000-0000000000ee', size: f.size + 500, store: makeZarr({ version: '0.6', axes: RGB, shape: [3, 480, 640], chunk: [3, 128, 128], shard: [1, 4, 5], scale: [1, 0.5, 0.5], levels: 3, value: slide(0), into: { name: 'other', affine: [[1, 0, 0, 0], [0, 1.02, -0.05, 90], [0, 0.05, 0.99, -40]] } }) }); stores.set(f.zarr, f.store);
+  const same = async (p, what, kept) => { const u = await up(p, 's1_stain-Nissl'); await drawn(p); const E = await shapes(p), i = await info(p); check(`${what} opens the slide after its metadata changed from 0.5 to 0.6`, u.wait && !u.fail && /0\.6/.test(i.format) && /0\.5/.test(one.format) && i.id === one.id, JSON.stringify([u, i.format])); check('   its outline lies where it was', E.at[0]?.join() === was.at[0].join() && E.vol.asset === was.vol.asset && (E.vol.content === was.vol.content) === !!kept, JSON.stringify([was, E])); check('   the page says that the image has changed', CHANGED.test(await note(p)), await note(p)); check('   its color', ...(await color(p, 40, 40, 0, at(slide(0), 40, 40)))); };
+  { const B = await fresh(link5); await same(B, 'a link'); await shot(B, 'changed'); const again = await B.evaluate(() => window.__shell.shareUrl()); await B.context().close(); const C2 = await fresh(again); await up(C2, 's1_stain-Nissl'); check('a new link from there says nothing more', !CHANGED.test(await note(C2)), await note(C2)); await C2.evaluate(() => window.__shell.hook().trace.clear()); const r = await C2.evaluate((t) => window.__shell.hook().trace.loadJson(t), labels); check('labels exported before load on it, with a word about the change', r.changed && r.outlines + r.blocks > 0, JSON.stringify(r)); await C2.context().close(); }
+  { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes && document.getElementById('proj-load'), null, { timeout: 120000 }); await B.setInputFiles('#proj-load', F5); await same(B, 'a project file', true);   // its labels still say what they were made on
+    await B.context().close(); }
+  Object.assign(f, before); stores.set(f.zarr, f.store); await A.evaluate(() => window.__shell.hook().trace.clear()); }
+// what is made while DANDI has no checksum opens when it has one, and the other way round; so does what was made when ids came from the checksum
+{ const f = find('s1_stain-Nissl'), full = f.size, sum = `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${full}`, CHANGED = /has changed on DANDI/, one = (p) => p.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 60000 }).catch(() => {});
+  const old = (size, digest) => 'f' + createHash('sha256').update(JSON.stringify(['allineate.image/1', [[size, digest]], [false, 0, 0]])).digest('hex'), first = {}, places = {};
+  const opens = async (p, what, labels, want) => { const u = await up(p, 's1_stain-Nissl'); await one(p); const E = await shapes(p), t = (await p.isHidden('#imagenote')) ? '' : await p.textContent('#imagenote span'); check(`${what} opens with its outline`, u.wait && !u.fail && E.at[0]?.join() === want.at[0].join() && E.vol.asset === first.id && !CHANGED.test(t) && /cannot tell whether this image is still as when/.test(t), JSON.stringify([u, E.at, t])); if (labels) { await p.evaluate(() => window.__shell.hook().trace.clear()); const r = await p.evaluate((q) => window.__shell.hook().trace.loadJson(q).catch((e) => ({ error: e.message })), labels); check('   and its labels load', r.outlines + r.blocks > 0, JSON.stringify(r)); } };
+  for (const [now, later, say] of [[0, full, 'without a checksum'], [full, 0, 'with a checksum']]) {
+    f.size = now; await openOne(A, 's1_stain-Nissl'); await up(A, 's1_stain-Nissl'); await seen(A, 200, 160, 0, 0.5); await draw(A, 60); const was = places[now] = await shapes(A), i = await info(A); if (first.id) check('the id is the same with and without a checksum', i.id === first.id); first.id = i.id;
+    const url = await A.evaluate(() => window.__shell.shareUrl()), labels = await A.evaluate(() => window.__shell.hook().trace.exportJson()), [d] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), F = path.join(SHOTS, `open_zarr_sum_${now}.allineate.zip`); await d.saveAs(F);
+    f.size = later; { const B = await fresh(url); await opens(B, `a link made ${say}`, labels, was); await B.context().close(); }
+    { const B = await fresh(`${URL0}?app=annotate`); await B.waitForFunction(() => window.__shell && window.__modes && document.getElementById('proj-load'), null, { timeout: 120000 }); await B.setInputFiles('#proj-load', F); await opens(B, `a project file made ${say}`, null, was); await B.context().close(); }
+    f.size = full; for (const [id, how] of [[old(full, `dandi-zarr:${sum}`), 'from the checksum'], [old(0, `dandi-zarr-id:${f.zarr}`), 'from the Zarr id']]) {
+      const u = new URL(url), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s').replaceAll(i.id, id)); s.ui.image.v = 1; delete s.ui.image.content; for (const q of s.ui.image.files) delete q.path; u.hash = `s=${encodeURIComponent(JSON.stringify(s))}`; const B = await fresh(u.href); await opens(B, `an old link with an id ${how}`, labels.replaceAll(i.id, id), was); await B.context().close(); }
+    if (now) { const u = new URL(url), s = JSON.parse(new URLSearchParams(u.hash.slice(1)).get('s').replaceAll(i.id, 'f' + '1'.repeat(64))); s.ui.image.v = 1; u.hash = `s=${encodeURIComponent(JSON.stringify(s))}`; const B = await fresh(u.href), r = await up(B, 's1_stain-Nissl'); check('an old link whose image cannot be known again is refused, and says what to do', /earlier version of this page.*save the view again/.test(r.fail) && await B.evaluate(() => !window.__shell.current), JSON.stringify(r)); await B.context().close(); }
+    await A.evaluate(() => window.__shell.hook().trace.clear()); }
+  f.size = full; }
 // JPEG XL
 await openOne(A, 'j1_BF', 'j2_BF'); await size(A); U = await up(A, 'j1_'); check('slides in JPEG XL', U.wait && !U.fail, JSON.stringify(U)); for (const [x, y, z] of [[20, 40, 0], [120, 70, 1]]) { await go(A, z); check(`   their color at ${x}, ${y}`, ...(await color(A, x, y, z, [(3 * x + y) & 255, (5 * y) & 255, x ^ y]))); }
 

@@ -115,6 +115,10 @@ You can annotate in the plane, copy a link and save a project. Models, Python an
 images yet. A page address that ends in `?data=001278` lists the images of
 that dandiset ([Links to a dandiset](SHARING.md#links-to-a-dandiset-or-one-of-its-images)).
 
+For some dandisets the site knows the sections, their stains and their order, such as `?data=001762`: brain sections of a macaque.
+Their list has only these images; **Show the other images too** adds the rest, such as maps made from them. A position marked
+"assumed" was not measured.
+
 ### Open images on your computer
 
 **Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.

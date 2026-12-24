@@ -19,9 +19,9 @@ export interface FileRef {
   name: string;
   size: number;
   /**
-   * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive states it, `sha256:...`, or `sha256-samples:...` for a large
+   * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive gives it, `sha256:...`, or `sha256-samples:...` for a large
    * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr.
-   * `dandi-blob:...`, `dandi-zarr-id:...`: the id of the content, while the archive states no checksum
+   * `dandi-blob:...`, `dandi-zarr-id:...`: the id of the content, while the archive has no checksum
    */
   digest: string;
   /** a file of the DANDI archive: where it is listed, and its address */
@@ -100,6 +100,13 @@ export interface VolumeInfo {
   range: [number, number] | null;
   files: FileRef[];
   options: ReadOptions;
+  /**
+   * OME-Zarr: for each file 6 hex digits of its checksum, or 6 dots while the archive has none. They change with any part of the file, also
+   * when only its description changed. The id does not. So saved work still opens, and the page can say that a file is another one than it was
+   */
+  content?: string;
+  /** ids that this image had in earlier states of the site (formerTexts) */
+  former?: string[];
   /** one per plane, in the order shown; left out when nothing is known */
   planes?: PlaneInfo[];
   /** plain sentences for the person: what was assumed or left out */
@@ -139,9 +146,44 @@ export function sampleRanges(size: number): [number, number][] {
   });
 }
 
-/** What the id is the hash of: the files' contents in reading order (not their names) and the options that move pixels. */
-export const identityText = (files: readonly FileRef[], options: ReadOptions): string =>
-  JSON.stringify(['allineate.image/1', files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+const BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
+/**
+ * What the id is the hash of: the files in reading order (not their names) and the options that move pixels. A file of the archive counts by
+ * the archive's lasting id of it, never by its checksum or size, which a background task computes after an upload. An OME-Zarr also counts by
+ * the axes and sizes of its levels, which say where each pixel is: it stays the same image when its description is changed (issue #320).
+ */
+export const identityText = (files: readonly FileRef[], options: ReadOptions, zarr?: readonly ZarrPart[]): string =>
+  JSON.stringify([
+    'allineate.image/2',
+    files.map((f, i) => {
+      if (zarr?.[i]) return ['zarr', zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+      const blob = BLOB.exec(f.url ?? '')?.[1];
+      return blob ? ['blob', blob] : [f.size, f.digest];
+    }),
+    orderOf(options),
+  ]);
+const orderOf = (o: ReadOptions) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+/**
+ * The same for the ids that files of the archive had before: from size and checksum, and from the Zarr id while the archive had none.
+ * Labels that were saved with such an id find their image again. To be removed before a release.
+ */
+export const formerTexts = (files: readonly FileRef[], options: ReadOptions, zarr?: readonly ZarrPart[]): string[] =>
+  [files.map((f) => [f.size, f.digest]), ...(zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : [])].map((l) =>
+    JSON.stringify(['allineate.image/1', l, orderOf(options)]),
+  );
+const UNKNOWN = '......';
+/** `content` of OME-Zarrs; `hash`: a text to `f` and hex digits, as for the id */
+export const contentOf = async (files: readonly FileRef[], hash: (text: string) => Promise<string>): Promise<string> =>
+  (await Promise.all(files.map(async (f) => (f.digest.startsWith('dandi-zarr:') ? (await hash(f.digest)).slice(1, 7) : UNKNOWN)))).join('');
+export const CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+/** Whether the files of an image changed between two states, file by file; `unknown`: none is seen to have changed, and one has no checksum. */
+export function contentChange(was: string | undefined, now: string | undefined): 'same' | 'changed' | 'unknown' {
+  if (was === now && !was?.includes('.')) return 'same';
+  const parts = (s = '') => (CONTENT.test(s) ? (s.match(/.{6}/g) ?? []) : []);
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => (x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]])) : [];
+  return both.includes(false) ? 'changed' : 'unknown';
+}
 
 /** Levels made by averaging 2 x 2 pixels in the plane until the plane is at most `target` pixels wide and high; planes are never mixed. */
 export function planeLevels(
