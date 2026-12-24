@@ -352,10 +352,10 @@ Where it runs:
   checked before the frame was made. The full opening address stays in `window.__hwOpenedAt`, where the first visit's reload
   for the service worker finds it, and in the history entry until Neuroglancer writes its own state there, so that a reload
   while the page is starting finds the link again. Every other whole-state restore on such a page (Neuroglancer's state
-  editor) is checked too. Share app links (`index.html#s=...`), which can ask the person.
+  editor) is checked too. Share app links (`index.html#s=...`), which can ask the person. Tests: `hash-gate.test.ts`.
 - **Forms of a hash** (`parseNgHash`): JSON, and Neuroglancer's URL-safe form of it (`url-safe.ts`, the rules of `urlSafeParse` in
   its `src/util/json.ts`). Anything else is refused with a message, Python literals too: Neuroglancer's own hash does not read
-  them either.
+  them either. Tests: `url-safe.test.ts`.
 - **A changed hash, on every Neuroglancer page** (the app's frame and a page opened directly): Neuroglancer restores a
   new `#!{...}` at once, and a page that opened ours (`window.open`) can set one at any time. `demo/ng-early.js`, the
   first script of `ng/index.html` (put before Neuroglancer's by `scripts/assemble_pages.sh`), keeps the change from
@@ -426,7 +426,7 @@ Layer names are not checked: the app's result layers are `allineate ...`, and li
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
 Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
-still pass), `budget.test.ts`, `viewer.test.ts` (the restore guard), `hash-gate.test.ts` (`ng-early.js`), `url-safe.test.ts`, `packages/annotate/test/project.test.ts` (a
+still pass), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
 project's view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
 
 ## What stays as it is

@@ -72,7 +72,7 @@ const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng }))}`;
 
 /** a fresh profile on `url`: dialogs answered by `answer(message)` (true: accept) and logged; every request URL recorded */
-async function fresh(tag, url, answer = () => false, before = async () => {}) {
+async function fresh(tag, url, answer = () => false) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
   const t = { ctx, tag, errs: [], dialogs: [], requests: [], refusedOther: [] };
   await ctx.route(/foreign\.example/, (route) => route.fulfill({ status: 404, body: '' }));
@@ -82,7 +82,6 @@ async function fresh(tag, url, answer = () => false, before = async () => {}) {
   // the policy refusing a connection to the other site or the login-flow host: the page tried to load it (the browser sends nothing)
   t.page.on('console', (m) => { if (/Content Security Policy|CSP violation/.test(m.text()) && OUTSIDE.test(m.text())) t.refusedOther.push(m.text()); });
   t.page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
-  await before(t);
   await t.page.goto(url);
   return t;
 }
@@ -356,7 +355,8 @@ for (const [tag, what, hash, says] of [
 {
   // the first load gets neither Neuroglancer nor the hook, as on a slow connection; then the person reloads
   const slow = (route) => route.abort(), late = /\/ng\/[^/]+\.js|\/ng-hook\.js/;
-  const t = await fresh('G5', direct('#!' + encodeURIComponent(JSON.stringify(cleanNg))), undefined, (t) => t.ctx.route(late, slow));
+  const t = await fresh('G5', 'about:blank'); await t.ctx.route(late, slow);
+  await t.page.goto(direct('#!' + encodeURIComponent(JSON.stringify(cleanNg))));
   const kept = await t.page.evaluate(() => ({ hash: location.hash, opened: !!(window.__hwHashGate && window.__hwHashGate.opened) }));
   await t.ctx.unroute(late, slow); await t.page.reload();
   let f = null;
