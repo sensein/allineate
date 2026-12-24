@@ -11,10 +11,11 @@
     "position": [0, 71338.3798557416, 8352.103448275862, 24725.539692611746],
     "crossSectionScale": 1.2093964257535434,
     "layout": "xy",
+    "crossSectionBackgroundColor": "#000000",
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "strip"
     },
     "layers": [
@@ -38,10 +39,11 @@
     "position": [0, 1019.3901278792754, 1023.551724137931, 24819.170383637826],
     "crossSectionScale": 1.2093964257535434,
     "layout": "xy",
+    "crossSectionBackgroundColor": "#000000",
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "slab (2 strips)"
     },
     "layers": [
@@ -71,10 +73,11 @@
     "position": [24818, 1023, 1019],
     "crossSectionScale": 1.2093964257535434,
     "layout": "xy",
+    "crossSectionBackgroundColor": "#000000",
     "displayDimensions": ["x", "y", "z"],
     "showDefaultAnnotations": false,
     "selectedLayer": {
-      "visible": true,
+      "visible": false,
       "layer": "slab (2 strips, stitched)"
     },
     "layers": [

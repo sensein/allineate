@@ -13,8 +13,10 @@ is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
+- **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
+  a link to a view skips it.
 - **Modes.** The page is laid out in five modes around our own Neuroglancer build (pinned commit), switched from the top
-  bar without reloading the viewer: **Explore** (the default) browses DANDI 000108 sample by sample and opens one with
+  bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels; **Annotate** holds the tracing and shape tools and the regions list; **Compare** puts two sets
   of layers side by side; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
   control, Python on the view and the layer list. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
@@ -36,8 +38,8 @@ is archived in [`pilot/`](pilot/README.md).
   2-D panel to outline a region, which is filled into a painted segmentation layer, with undo / redo. *Export labels* writes
   label-schema JSON ([`docs/labels/SCHEMA.md`](docs/labels/SCHEMA.md)) and *Load labels* reads it back; shared links redraw
   the outlines within limits. Neuroglancer's own voxel editing is not used.
-- **Editing shapes** (issue #147). The "edit shapes" tool selects a shape on its own plane. You can drag a vertex, press
-  on an edge to add one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
+- **Editing shapes** (issue #147). The Select tool selects a shape on its own plane. You can drag a vertex, press
+  on an edge to add one, and double-click a vertex (or choose it and press Delete) to remove it. Hold Shift and drag inside it to move it.
   Deleting the whole shape takes Shift+Delete or the Delete shape button. Buttons simplify the shape (Douglas-Peucker; the
   tolerance is in the shape's own label-voxel grid, not in micrometres, so on anisotropic x-z / y-z planes it is not
   physically uniform), turn it into an open line or back, and delete it. The
@@ -173,8 +175,8 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 - **Merging.** Rebase the branch onto `main` right before merging (or "Update branch"), let CI pass, then squash-merge.
   The commit on `main` then has the tree the pull request's CI tested in full, so `main` only builds and deploys instead
   of running every suite again ([`docs/dev/DEPLOY.md`](docs/dev/DEPLOY.md), "Skipping a tree that already passed").
-- **Contributor guide.** [`CONTRIBUTING.md`](CONTRIBUTING.md) is being written (issue #27). Until it lands, the dev loop and
-  the package boundaries are in [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md).
+- **Guides.** [Using the app](docs/user/GUIDE.md), [developing](docs/dev/GUIDE.md) and [contributing](CONTRIBUTING.md)
+  (for people and agents). The package boundaries and the dev loop are in [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md).
 - **Rules.** TypeScript is strict, with ESLint and Prettier. No code line is over 160 characters, and new Python code is
   ruff-clean. New logic comes with tests. Docs say what is not done. Changes go through pull requests, and CI must be
   green.

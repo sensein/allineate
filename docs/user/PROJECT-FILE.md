@@ -10,14 +10,14 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 
 ## Save
 
-1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**. In
-   Annotate, **Save to project** (under the tools) saves with the options as they are set there.
+1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
+   **Save** beside it, or Ctrl or Cmd + S, saves at once with the options as they are set there.
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
-   - **include names** (on by default). Stores the annotator name (Annotate, "Annotator") as the file's author, in the
+   - **include names** (on by default). Stores the annotator name ("Your name or initials" under **Project**) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
      who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
@@ -35,7 +35,7 @@ What is saved:
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
-| Sources | The DANDI 000108 zarr assets the view reads (subject, stain, sample, session). The image data itself is not copied. |
+| Sources | The DANDI assets the view reads (for 000108: subject, stain, sample, session). For images on your computer: their folder's name, and each file's path in it, size and checksum. The image data itself is not copied. |
 | Who and when | The time of saving and the annotator name, as this page knows them. Nothing checks them: treat them as what the file claims. |
 
 ## Load
@@ -55,12 +55,15 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
    the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your approval.** The page switches to Workbench, and the code is shown in the Python panel and
-   in a prompt. Until you approve,
-   the layer's volume answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code:
-   loading the file again asks again.
-6. If the file has code for the Python panel, it asks before putting it there (and then shows Workbench). That code is
-   never run on load. Read it and run it yourself only if you trust it.
+5. **Python layers wait for your review.** The page switches to Workbench, where a banner says the file carries Python
+   code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
+   file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
+   data each layer reads. Until you choose **Allow on this data until reload**, the layer's volume answers "waiting for
+   approval" and nothing runs. Approval applies to this load, to this exact code and to that data: the same code on other
+   data is asked about again, and loading the file again asks again.
+6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor (shown in
+   Workbench) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
+   you trust it.
 
 A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.
 
@@ -88,8 +91,8 @@ From the command line: `python -m hwseg.project info FILE`. It checks the file a
 A project file is untrusted input, like a shared link (see the security review, docs/security/REVIEW.md on the
 security-review branch):
 
-- Python code never runs on load. Python layers wait for the approval prompt, and editor code is only placed in the panel
-  if you agree.
+- Python code never runs on load. Python layers and editor code wait in the review panel (issue #67), which refuses to
+  approve while the page is framed by another site.
 - Who and when are self-asserted. There is no signature.
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
   size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters. Label documents
@@ -119,8 +122,7 @@ use until they land:
 
 Also not done:
 
-- The code sandbox and the review panel from the security review (F1, F2) are not built. Approval uses the page's
-  existing confirmation prompt.
+- The code sandbox from the security review (F1, issue #66) is not built: approved code runs in the page.
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks

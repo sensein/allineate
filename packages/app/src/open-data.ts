@@ -1,0 +1,1298 @@
+// "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
+// images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
+// textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
+import { contentChange, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
+import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
+import { ordered } from './bids.js';
+import { DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { inStackOrder, withFacts, type Facts } from './facts.js';
+import { factsEditor } from './facts-ui.js';
+import {
+  FolderCollection,
+  findAgain,
+  folderOfFiles,
+  folderOfHandle,
+  goneText,
+  renamedText,
+  sameFiles,
+  type DirHandle,
+  type Folder,
+} from './folder.js';
+import { forgetFolder, keepFolder, keptAs, keptFolders, type KeptFolder } from './folder-store.js';
+import {
+  describe,
+  filesOfSpec,
+  itemsOfSpec,
+  localFiles,
+  planePath,
+  readSpec,
+  renamedPlanes,
+  renamedPlanesText,
+  type ImageSpec,
+  type SpecAsset,
+} from './image-spec.js';
+import { factsIn, listedFacts, siteEntries } from './entries.js';
+import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
+import { h } from './modes/dom.js';
+import { positive, twoWays } from './numbers.js';
+export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
+export { filesIn } from '@hwseg/core';
+export { besideLayers, installLayerList } from './layer-list.js';
+export { rescaled } from './compare/align.js';
+export { installCompareBar } from './compare/bar.js';
+export { installAlign3dBar } from './compare/align3d-bar.js';
+export { alignFile } from './align-file.js';
+
+export interface ShownImage {
+  info: VolumeInfo;
+  files: FileRef[];
+  windows: [number, number][];
+  /** the files themselves, when they are on the computer */
+  local?: readonly File[];
+  /** what the person should know about a link or project file that names the image */
+  say?: string;
+}
+export interface OpenDataOptions {
+  doc: Document;
+  /** put the image on screen; resolves once it is there, null when the person stayed with the view before */
+  show(image: ShownImage): Promise<unknown>;
+  log(message: string, kind?: 'info' | 'error'): void;
+  /** asked when an opening starts; the answer says later whether it is still the newest one of the page (a slab, a link and a project count too) */
+  turn?(): () => boolean;
+  /** asks before what the person typed is dropped; true: go on */
+  ask?(why: string, what: string[]): Promise<boolean | null>;
+  worker?: () => Worker;
+  get?: Get;
+  /** reads the metadata of an OME-Zarr */
+  fetch?: typeof fetch;
+  /** facts beside the archive (demo/open-data.json); by default read from the site */
+  known?: () => Promise<unknown>;
+}
+
+/** an OME-Zarr that was changed in the archive since a link or project file was made: its pixels stand where they were, but may be others */
+const changedText = (files: number, together = false): string =>
+  `${files > 1 ? (together ? 'One of these images' : 'An image of this stack') : 'This image'} has changed on DANDI since the view was ` +
+  'saved. Check that the outlines still fit.';
+
+const unknownText = (files: number, together = false): string => {
+  const which = files === 1 ? 'this image is' : together ? 'all these images are' : 'all images of this stack are';
+  return (
+    `This page cannot tell whether ${which} still as when the view was saved: ` +
+    `DANDI has, or had, no checksum for ${files > 1 ? 'some of them' : 'it'}.`
+  );
+};
+
+const mb = (n: number) =>
+  n >= 1e9
+    ? `${(n / 1e9).toFixed(1)} GB`
+    : n >= 1e6
+      ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`
+      : `${Math.max(1, Math.round(n / 1e3))} KB`;
+const inputOf = (f: FileRef) => ({ name: f.name, size: f.size, url: f.url! });
+/** largest files that get a small picture: from the archive (they are loaded for it), and from the computer */
+const THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 200e6 };
+const isZarr = (f: FileRef): boolean => f.url !== undefined && zarrIdOf(f.url) !== null;
+/** files of the archive that are loaded whole: from this many bytes on the page says what it costs before it starts, and above the other it refuses */
+const WHOLE = { say: 20e6, most: 500e6 };
+const ZARR_LOADS = 'OME-Zarr loads only what is on the screen.';
+/** what loading these files of the archive costs, in words; empty when that is little */
+export function costText(files: readonly FileRef[]): string {
+  const whole = files.filter((f) => !f.local && !isZarr(f));
+  const n = whole.reduce((s, f) => s + f.size, 0);
+  if (n < WHOLE.say) return '';
+  return whole.length === 1
+    ? `This file is ${mb(n)} and is loaded as a whole. ${ZARR_LOADS}`
+    : `These ${whole.length} files are ${mb(n)} together. Each is loaded as a whole when it is shown. ${ZARR_LOADS}`;
+}
+function refuseTooLarge(files: readonly FileRef[]): void {
+  const large = files.find((f) => !isZarr(f) && f.size > WHOLE.most);
+  if (large)
+    throw new ReadError(
+      `${large.name} is ${mb(large.size)}. TIFF, PNG and JPEG images are loaded as a whole, and more than ${mb(WHOLE.most)} is too much for ` +
+        `a normal laptop. ${ZARR_LOADS}`,
+    );
+}
+type Item = CollectionItem & { size?: number };
+/** an opened image, as the dialog uses it */
+type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
+  /** what looking at it costs, in words, when that is much */
+  cost?: string;
+  heavy?: boolean;
+};
+
+/** The answers of the panel about an image. */
+export interface Said {
+  voxel: VolumeInfo['voxel'];
+  shape: VolumeInfo['shape'];
+  planes?: PlaneInfo[];
+}
+
+export function installOpenData(o: OpenDataOptions) {
+  const { doc } = o;
+  const get = o.get ?? getJson;
+  const start = o.worker ?? (() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' }));
+  const reader = new Reader(start);
+  const thumbs = new Reader(start); // its own worker: a large image being opened does not hold up the list
+  const checker = new Reader(start);
+  let handle: Opened | null = null;
+  const zarrJson = archiveJson(o.fetch);
+  /** opens the files of the archive: images are read here, OME-Zarrs by the viewer (only their metadata are read here) */
+  async function openFiles(files: FileRef[], options: ImageSpec['options'] = {}, how?: 'together'): Promise<Opened> {
+    const zarrs = files.filter(isZarr).length;
+    refuseTooLarge(files);
+    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
+    const z = await openOmeZarrs(files, zarrJson, undefined, how);
+    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost, heavy: z.heavy };
+  }
+  // without the file the dialog works all the same: it asks for what the file would say
+  const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
+    .then(readKnown)
+    .catch(() => NOTHING_KNOWN);
+
+  // ------------------------------------------------------------ small images for the list
+  function small(of: CanvasImageSource, nx: number, ny: number, px: number): Promise<Blob> {
+    const f = Math.min(1, px / Math.max(nx, ny));
+    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
+    const t = s.getContext('2d')!;
+    t.imageSmoothingQuality = 'high';
+    t.drawImage(of, 0, 0, s.width, s.height);
+    return s.convertToBlob();
+  }
+  async function drawn(im: ImageHandle, px: number): Promise<Blob | null> {
+    const l = im.levels.length - 1;
+    const [, ny, nx] = im.levels[l]!.shape;
+    const n = im.info.channels.length;
+    const [data, win] = await Promise.all([im.read(l, [0, nx, 0, ny, 0, 1]), im.info.rgb ? null : im.window(0)]);
+    const c = new OffscreenCanvas(nx, ny);
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(nx, ny);
+    const size = nx * ny;
+    const max = im.info.dtype === 'uint16' ? 257 : 1;
+    for (let i = 0; i < size; i++) {
+      for (let k = 0; k < 3; k++) {
+        const at = n >= 3 ? k : 0;
+        const v = data[at * size + i]!;
+        const w = win?.[at];
+        img.data[4 * i + k] = w ? (255 * (v - w[0])) / (w[1] - w[0]) : v / max;
+      }
+      img.data[4 * i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return small(c, nx, ny, px);
+  }
+  /** the small picture of a file; `key`: what stands for its digest, which the list does not need */
+  async function picture(f: Input, format: unknown, key: string, px: number, signal?: AbortSignal): Promise<Blob | null> {
+    const remote = 'url' in f;
+    const jpeg = format === 'JPEG';
+    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === 'PNG' ? THUMB.bytes : THUMB.tiffBytes)) return null;
+    if (jpeg) {
+      // the browser's own decoder: exact values do not matter here, and it is many times faster. It turns photos as the camera noted
+      let b: Blob;
+      if (remote) {
+        const r = await fetch(f.url, signal ? { signal } : {});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        b = await r.blob();
+      } else b = f;
+      const m = await createImageBitmap(b);
+      try {
+        return await small(m, m.width, m.height, px);
+      } finally {
+        m.close();
+      }
+    }
+    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
+    try {
+      return await drawn(im, px);
+    } finally {
+      im.close();
+    }
+  }
+  const thumbnail = async (i: DandiItem, px: number, signal?: AbortSignal) => {
+    if (i.kind === 'zarr') throw new Error('OME-Zarr images have no small picture yet');
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  };
+  let checking: (text: string) => void = () => {};
+  const tools = {
+    fingerprint: (f: File) => checker.fingerprint(f),
+    thumbnail: (f: File, format: unknown, px: number, signal?: AbortSignal) => picture(f, format, f.name, px, signal),
+    progress: (n: number, of: number) => checking(`Checking the files: ${n} of ${of}…`),
+  };
+
+  // ------------------------------------------------------------ the dialog
+  const say = h('p', { id: 'od-say', role: 'status' });
+  const input = h('input', {
+    id: 'od-input',
+    type: 'text',
+    placeholder: 'dandiset number, link or asset id',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  const go = h('button', { type: 'submit', className: 'od-primary' }, 'Look up');
+  const form = h(
+    'form',
+    { id: 'od-form' },
+    h('label', { htmlFor: 'od-input' }, 'A public dandiset, or an image in it'),
+    h('div', { className: 'od-row' }, input, go),
+  );
+  const examples = h('p', { className: 'od-note', id: 'od-examples' }, 'Try: ');
+  void known.then((k) => {
+    examples.hidden ||= !k.examples.length;
+    k.examples.forEach(({ name, open }, i) => {
+      const b = h('button', { type: 'button', className: 'od-link', onclick: () => ((input.value = open), void look()) }, name);
+      examples.append(i ? ' · ' : '', b);
+    });
+  });
+  const kept = h('span', { id: 'od-kept' });
+  const canKeep = typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+  const folderBox = h(
+    'section',
+    { id: 'od-folder' },
+    h(
+      'div',
+      { className: 'od-row' },
+      h('span', {}, 'Or images on this computer: '),
+      h('button', { type: 'button', id: 'od-pick', onclick: () => void pickFolder(readFolder) }, 'Choose a folder…'),
+      kept,
+    ),
+    h(
+      'p',
+      { className: 'od-note' },
+      'The files stay on this computer. Nothing is uploaded.' +
+        (canKeep
+          ? ''
+          : ' Your browser may call it an upload: that only lets this page read the files, and you choose the folder again next time.'),
+    ),
+  );
+  const listBox = h('section', { id: 'od-list', hidden: true });
+  const about = h('section', { id: 'od-about', hidden: true });
+  const close = h('button', { type: 'button', id: 'od-close', 'aria-label': 'Close' }, 'Close');
+  const dlg = h('dialog', { id: 'opendata', 'aria-labelledby': 'od-title' });
+  dlg.append(
+    h('header', {}, h('h2', { id: 'od-title' }, 'Open data'), close),
+    h('div', { className: 'od-body' }, form, examples, folderBox, say, listBox, about),
+  );
+  doc.body.append(dlg);
+  close.onclick = () => dlg.close();
+  let busy: AbortController | null = null;
+  const stop = () => {
+    busy?.abort();
+    busy = null;
+  };
+  dlg.addEventListener('close', () => {
+    stop();
+    closed?.();
+    if (!about.hidden) leaveAbout();
+  });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    void look();
+  };
+  /** a project waits for its folder: called when the person closes the dialog */
+  let closed: (() => void) | null = null;
+  const tell = (text: string, bad = false) => {
+    say.textContent = text;
+    say.className = bad ? 'od-bad' : '';
+  };
+
+  // ------------------------------------------------------------ the list of a dandiset's images
+  let collection: DandiCollection | FolderCollection | null = null;
+  let items: Item[] = [];
+  let picked: Item[] = [];
+  /** what the person said about an image, by its id; the rest comes from its name */
+  let said = new Map<string, Facts>();
+  /** what the site's own list of the dandiset says (demo/collections), by the image's id */
+  let listed = new Map<string, Facts>();
+  let siteFacts: ReturnType<typeof factsIn> | null = null;
+  /** images of the dandiset that this list does not have, such as maps made from the others: shown on request */
+  let others: Item[] = [];
+  /** the images for which it is held in the list only: not in a remembered folder or a project file */
+  let unkept = new Set<string>();
+  /** stands for the list: another folder or dandiset is another one, the same folder chosen again is the same */
+  let listKey = {};
+  /** which images of which list an opened image was made of, by its id */
+  const madeOf = new Map<string, { list: object; ids: string[] }>();
+  /** names that several images of the list have: these are shown with their folder */
+  let twice = new Set<string>();
+  const label = (i: Item) => (twice.has(i.name) ? i.path : i.name);
+  let keptKey: number | null = null;
+  let dir: DirHandle | null = null;
+  let sort: string | null = null;
+  let reverse = false;
+  let filter = '';
+  const SHOW = 200;
+  const PICK = 500;
+  let more = SHOW;
+
+  const factsOf = (i: Item): Facts => {
+    const { section, sample, contrast, position } = i.props;
+    const s = section ?? sample;
+    return {
+      ...(s !== undefined ? { section: String(s) } : {}),
+      ...(contrast !== undefined ? { contrast: String(contrast) } : {}),
+      ...(typeof position === 'number' ? { position } : {}),
+      ...listed.get(i.id),
+      ...said.get(i.id),
+    };
+  };
+  const COLLECTIONS = new URL('collections/', import.meta.url).href;
+  /** notes what the site's list says about images */
+  function lookIn(l: readonly { id: string; path: string }[]): void {
+    for (const i of l) {
+      const f = siteFacts?.(i);
+      if (f) listed.set(i.id, f);
+    }
+  }
+  /** what would be lost with the list, in words */
+  const lost = (): string[] =>
+    unkept.size
+      ? [
+          `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ` +
+            `${dir ? '"Remember this folder", or ' : ''}"Save project" once the images are open)`,
+        ]
+      : [];
+  /** another list replaces this one: asks first when the person would lose what they typed */
+  const mayReplace = async () => !unkept.size || !o.ask || !!(await o.ask('Another list replaces this one. Not saved:', lost()));
+  function begin(): AbortController {
+    stop();
+    busy = new AbortController();
+    listBox.hidden = about.hidden = true;
+    search.value = filter = '';
+    items = [];
+    picked = [];
+    said = new Map();
+    listed = new Map();
+    siteFacts = null;
+    others = [];
+    unkept = new Set();
+    listKey = {};
+    collection = dir = keptKey = null;
+    forgetRows();
+    more = SHOW;
+    return busy;
+  }
+  /** the images of the collection as they are found; false when something else was asked for meanwhile */
+  async function list(c: Collection, mine: AbortController): Promise<boolean> {
+    listBox.hidden = false;
+    renderList();
+    for await (const part of c.items(mine.signal)) {
+      if (mine.signal.aborted) return false;
+      lookIn(part.items);
+      // a list of the site shows its images; a folder that the person named shows all it holds
+      const whole = !siteFacts || (c instanceof DandiCollection && !!c.under);
+      items.push(...(whole ? part.items : part.items.filter((i) => listed.has(i.id))));
+      if (!whole) others.push(...part.items.filter((i) => !listed.has(i.id)));
+      const { total } = part;
+      if (part.items.length) renderList();
+      tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ''} images…`);
+    }
+    return !mine.signal.aborted;
+  }
+  const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
+
+  async function look() {
+    const t = parseTarget(input.value);
+    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
+    if (!(await mayReplace())) return;
+    const mine = begin();
+    keepBox.hidden = furtherButton.hidden = othersButton.hidden = true;
+    tell('Asking the archive…');
+    try {
+      const r = await openTarget(t, get, thumbnail);
+      if (mine.signal.aborted) return;
+      const c = r.collection;
+      collection = c;
+      const own = c ? await siteEntries(COLLECTIONS, c.info.id) : [];
+      if (mine.signal.aborted) return;
+      if (own.length) siteFacts = factsIn(own);
+      if (r.item) lookIn([r.item]);
+      if (r.item) return void (await examine([r.item]));
+      if (!c || !(await list(c, mine))) return;
+      if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
+        sort = 'position';
+        renderList();
+      }
+      if (!items.length) showOthers();
+      othersButton.hidden = !others.length;
+      othersButton.textContent = `Show the ${others.length} other images too`;
+      const { info } = c;
+      tell(
+        `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
+          (info.license ? `. License: ${info.license}` : ''),
+      );
+      if (!items.length)
+        tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
+    } catch (e) {
+      if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
+    }
+  }
+
+  // ------------------------------------------------------------ a folder on the computer
+  type Chosen = (folder: Folder, handle: DirHandle | null, before?: KeptFolder) => Promise<void>;
+  const filesInput = h('input', { type: 'file', id: 'od-files', hidden: true, multiple: true });
+  filesInput.webkitdirectory = true;
+  dlg.append(filesInput);
+  /** the browser's own dialog; every call comes from a click, as the browser asks */
+  async function pickFolder(then: Chosen) {
+    if (!canKeep) {
+      filesInput.value = '';
+      filesInput.onchange = () => {
+        const f = [...(filesInput.files ?? [])];
+        if (f.length) void then(folderOfFiles(f), null);
+        else tell('The folder has no files.', true);
+      };
+      return filesInput.click();
+    }
+    const pick = (window as unknown as { showDirectoryPicker(o: object): Promise<DirHandle> }).showDirectoryPicker;
+    try {
+      const d = await pick.call(window, { id: 'images', mode: 'read' });
+      await then(folderOfHandle(d), d);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') tell(`The folder cannot be opened: ${(e as Error).message}`, true);
+    }
+  }
+  async function openKept(k: KeptFolder, then: Chosen) {
+    try {
+      const ok = (await k.handle.queryPermission?.({ mode: 'read' })) ?? 'granted';
+      if (ok !== 'granted' && (await k.handle.requestPermission?.({ mode: 'read' })) !== 'granted')
+        return tell(`The browser does not let this page read "${k.name}".`, true);
+      await then(folderOfHandle(k.handle), k.handle, k);
+    } catch (e) {
+      tell(goneText(e, k.name) ?? `"${k.name}" cannot be opened: ${(e as Error).message}`, true);
+    }
+  }
+  /** buttons for the folders of earlier visits; `only`: those with this name */
+  async function showKept(into: HTMLElement, then: Chosen, only?: string) {
+    const l = canKeep ? (await keptFolders()).filter((k) => only === undefined || k.name === only) : [];
+    into.replaceChildren(
+      ...l.flatMap((k) => [
+        h('button', { type: 'button', className: 'od-again', onclick: () => void openKept(k, then) }, `Open "${k.name}" again`),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'od-link',
+            'aria-label': `Forget the folder ${k.name}`,
+            onclick: () => {
+              if (k.key === keptKey) {
+                keptKey = null;
+                keepTick.checked = false;
+                unkept = new Set(said.keys());
+              }
+              void forgetFolder(k.key).then(() => showKept(into, then, only));
+            },
+          },
+          'forget',
+        ),
+      ]),
+    );
+  }
+  /** the folder of the list chosen again (a folder input gives no handle to compare: then most of its files have to be the same) */
+  async function isSame(folder: Folder, handle_: DirHandle | null): Promise<boolean> {
+    if (!(collection instanceof FolderCollection)) return false;
+    if (handle_ && dir) return (await dir.isSameEntry?.(handle_).catch(() => false)) ?? false;
+    return !handle_ && !dir && sameFiles(collection.folder, folder, items);
+  }
+  const readFolder: Chosen = async (folder, handle_, given) => {
+    const before = given ?? (handle_ ? await keptAs(handle_) : undefined);
+    const again = await isSame(folder, handle_);
+    if (!again && !(await mayReplace())) return;
+    const held = again ? { said, unkept, listKey } : null; // what was said stays, by path
+    const mine = begin();
+    const c = new FolderCollection(folder, tools);
+    collection = c;
+    dir = handle_;
+    keptKey = before?.key ?? null;
+    said = new Map([...(before?.facts ?? []), ...(held?.said ?? [])]);
+    if (held) ({ unkept, listKey } = held);
+    keepTick.checked = !!before;
+    keepBox.hidden = !handle_;
+    if (before && held) void keep();
+    await readOn(c, mine);
+  };
+  void showKept(kept, readFolder);
+  async function readOn(c: FolderCollection, mine: AbortController) {
+    furtherButton.hidden = othersButton.hidden = true;
+    tell(`Reading the names in "${c.title}"…`);
+    try {
+      if (!(await list(c, mine))) return;
+      furtherButton.hidden = !c.more;
+      const others = c.othersText();
+      const rest = others ? ` ${others}` : '';
+      const looked = c.more ? ` The first ${c.seen} files were looked at.` : '';
+      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
+      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
+    } catch (e) {
+      if (!mine.signal.aborted) tell(goneText(e, c.title) ?? `The folder cannot be read: ${(e as Error).message}`, true);
+    }
+  }
+  const furtherButton = h(
+    'button',
+    {
+      type: 'button',
+      id: 'od-further',
+      hidden: true,
+      onclick: () => {
+        stop();
+        if (collection instanceof FolderCollection) void readOn(collection, (busy = new AbortController()));
+      },
+    },
+    'Look at more files',
+  );
+  function showOthers() {
+    items.push(...others);
+    others = [];
+    othersButton.hidden = true;
+    renderList();
+  }
+  const othersButton = h('button', { type: 'button', id: 'od-others', hidden: true, onclick: showOthers });
+  const keepTick: HTMLInputElement = h('input', { type: 'checkbox', id: 'od-keep', onchange: () => void keep(true) });
+  const keepBox = h(
+    'div',
+    { id: 'od-keepbox', hidden: true },
+    h('label', { className: 'od-check' }, keepTick, 'Remember this folder and its sections in this browser'),
+    h(
+      'p',
+      { className: 'od-note' },
+      'Other pages on sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data.',
+    ),
+  );
+  /** keeps the folder with what was said about its images, when the person asked for it */
+  async function keep(changed = false) {
+    try {
+      if (keepTick.checked && dir) {
+        const list = listKey;
+        const d = dir;
+        const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
+        if (list !== listKey) return; // another list meanwhile
+        keptKey = key;
+        const now = [...said];
+        await keepFolder({ key, name: d.name, handle: d, facts: now });
+        if (list === listKey) for (const [k, f] of now) if (said.get(k) === f) unkept.delete(k);
+      } else if (changed && keptKey !== null) {
+        const k = keptKey;
+        keptKey = null;
+        unkept = new Set(said.keys());
+        await forgetFolder(k);
+      }
+      if (changed) await showKept(kept, readFolder);
+    } catch (e) {
+      keepTick.checked = false;
+      tell(`This browser cannot remember the folder (${(e as Error).message}).`, true);
+    }
+  }
+
+  const search = h('input', {
+    type: 'search',
+    id: 'od-filter',
+    placeholder: 'filter by name',
+    'aria-label': 'Filter by name',
+    oninput: () => ((filter = search.value.trim().toLowerCase()), (more = SHOW), renderRows()),
+  });
+  const sorting = h('select', { id: 'od-sort', 'aria-label': 'Order', onchange: () => ((sort = sorting.value || null), renderRows()) });
+  const back = h('input', { type: 'checkbox', id: 'od-reverse', onchange: () => ((reverse = back.checked), renderRows()) });
+  const all = h(
+    'button',
+    {
+      type: 'button',
+      id: 'od-all',
+      onclick: () => {
+        const list = shownItems();
+        const none = picked.length > 0;
+        picked = none ? [] : list.slice(0, PICK);
+        renderRows();
+        if (!none && list.length > PICK) tell(`The first ${PICK} of ${list.length} images are picked: "Pick all shown" stops there.`);
+      },
+    },
+    'Pick all shown',
+  );
+  const openButton = h(
+    'button',
+    { type: 'button', id: 'od-open', className: 'od-primary', onclick: () => void examine(inListOrder(picked)) },
+    'Open',
+  );
+  const facts = factsEditor({
+    id: 'od',
+    rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
+    get: (k) => {
+      const i = items.find((x) => x.id === k);
+      return i ? factsOf(i) : {};
+    },
+    set(changes) {
+      for (const [k, f] of changes) {
+        said.set(k, f);
+        unkept.add(k);
+      }
+      // a stack is put together by section or position once these are known
+      if (!sort) sort = [...changes.values()].every((f) => f.position !== undefined) ? 'position' : changes.size > 1 ? 'section' : null;
+      renderList();
+      void keep();
+    },
+  });
+  const rows = h('ol', { id: 'od-rows' });
+  const moreButton = h(
+    'button',
+    { type: 'button', id: 'od-more', hidden: true, onclick: () => ((more += SHOW), renderRows()) },
+    'Show more',
+  );
+  listBox.append(
+    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
+    h('p', { className: 'od-note' }, 'Pick one image, or several to open them together. Sections become a stack in the order of the list.'),
+    facts.element,
+    rows,
+    h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
+    keepBox,
+  );
+
+  const inOrder = (l: readonly Item[]): Item[] => {
+    const o =
+      sort === 'section' || sort === 'position' || sort === 'contrast'
+        ? inStackOrder(
+            l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
+            sort,
+          ).map((x) => x.i)
+        : ordered(l, sort);
+    return reverse ? o.reverse() : o;
+  };
+  const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
+  const inListOrder = inOrder;
+  function renderList() {
+    const names = new Set<string>();
+    twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
+    const f = items.map(factsOf);
+    const value = (n: number, key: string) =>
+      key === 'section' || key === 'position' || key === 'contrast' ? f[n]![key] : items[n]!.props[key];
+    // sections that are only the samples under another name are offered once
+    const own = items.some((i) => i.props.section !== undefined || said.has(i.id) || listed.has(i.id));
+    const have = (collection?.properties ?? []).filter(
+      (p) => (p.key !== 'section' || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1,
+    );
+    sorting.replaceChildren(
+      h('option', { value: '' }, 'order: name'),
+      ...have.map((p) => h('option', { value: p.key }, `order: ${p.label.toLowerCase()}`)),
+    );
+    if (!have.some((p) => p.key === sort)) sort = null;
+    sorting.value = sort ?? '';
+    renderRows();
+  }
+  /** the row of each image, made once: a list that arrives in parts, or is put in another order, keeps the rows and their pictures */
+  const made = new Map<string, HTMLLIElement>();
+  const box = (li: Element) => li.querySelector('input')!;
+  // the rows on screen without a picture, in the order they came into view; one picture is made at a time
+  const wanted = new Map<Element, Item>();
+  const waiting = new Map<Element, Item>();
+  const watch = new IntersectionObserver(
+    (seen) => {
+      for (const { target, isIntersecting } of seen) {
+        const i = waiting.get(target);
+        if (i && isIntersecting) wanted.set(target, i);
+        else wanted.delete(target);
+      }
+      void pictures();
+    },
+    { root: rows, rootMargin: '100px' },
+  );
+  let drawing = false;
+  async function pictures() {
+    if (drawing) return;
+    drawing = true;
+    for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
+      const [c, i] = e as [HTMLCanvasElement, Item];
+      wanted.delete(c);
+      waiting.delete(c);
+      watch.unobserve(c);
+      await paint(c, i);
+    }
+    drawing = false;
+  }
+  const factText = (i: Item) => {
+    const f = factsOf(i);
+    return [
+      f.section !== undefined ? `section ${f.section}` : '',
+      f.contrast,
+      f.position !== undefined ? `at ${f.position} µm${f.from === 'assumed' ? ' (assumed)' : ''}` : '',
+      i.props.acquisition,
+      i.props.format,
+      i.size ? mb(i.size) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+  function rowOf(i: Item): HTMLLIElement {
+    const c = h('canvas', { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, 'aria-hidden': 'true' });
+    waiting.set(c, i);
+    watch.observe(c);
+    const tick: HTMLInputElement = h('input', {
+      type: 'checkbox',
+      'aria-label': `Pick ${i.name}`,
+      onchange: () => pick(i, tick.checked),
+    });
+    return h('li', {}, h('label', {}, tick, c, h('span', { className: 'od-name', title: i.path }, i.name, h('small', {}))));
+  }
+  function forgetRows() {
+    watch.disconnect();
+    for (const m of [made, wanted, waiting]) m.clear();
+    rows.replaceChildren();
+  }
+  function renderRows() {
+    const list = shownItems();
+    const on = new Set(picked);
+    rows.replaceChildren(
+      ...list.slice(0, more).map((i) => {
+        let li = made.get(i.id);
+        if (!li) made.set(i.id, (li = rowOf(i)));
+        box(li).checked = on.has(i);
+        li.className = on.has(i) ? 'on' : '';
+        li.querySelector('small')!.textContent = factText(i);
+        li.querySelector('.od-name')!.firstChild!.nodeValue = label(i);
+        return li;
+      }),
+    );
+    moreButton.hidden = list.length <= more;
+    moreButton.textContent = `Show more (${list.length - more} left)`;
+    facts.refresh();
+    count();
+  }
+  async function paint(c: HTMLCanvasElement, i: Item) {
+    const g = c.getContext('2d')!;
+    let why = 'the file is too large for a small picture';
+    try {
+      const b = await collection?.thumbnail(i, THUMB.px);
+      if (b) {
+        const m = await createImageBitmap(b);
+        g.drawImage(m, (THUMB.px - m.width) / 2, (THUMB.px - m.height) / 2);
+        m.close();
+        return;
+      }
+    } catch (e) {
+      why = (e as Error).message;
+    }
+    c.dataset.none = c.title = `No preview: ${why}`;
+    g.fillStyle = '#bbb';
+    g.font = '13px sans-serif';
+    g.textAlign = 'center';
+    g.fillText('no preview', THUMB.px / 2, THUMB.px / 2 + 4);
+  }
+  function pick(i: Item, on: boolean) {
+    picked = on ? [...picked, i] : picked.filter((x) => x !== i);
+    const li = made.get(i.id);
+    if (li) li.className = on ? 'on' : '';
+    facts.refresh();
+    count();
+  }
+  function count() {
+    openButton.disabled = !picked.length;
+    openButton.textContent =
+      picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? 'together' : 'as one stack'}` : 'Open';
+    all.textContent = picked.length ? 'Pick none' : 'Pick all shown';
+  }
+
+  // ------------------------------------------------------------ what the files say, and what the person is asked
+  /** reads the headers of the picked images, asks what is missing, and shows the image */
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true)) {
+    if (!list.length) return;
+    stop();
+    const mine = (busy = new AbortController());
+    // what the person opened in the meantime stays: an image that comes late is dropped
+    const late = () => mine.signal.aborted || !newest();
+    checking = (t) => !late() && tell(t);
+    tell(list.length > 1 ? `Reading the headers of ${list.length} files…` : `Reading ${list[0]!.name}…`);
+    try {
+      const c = collection;
+      const r = c
+        ? await c.resolve(list, mine.signal)
+        : {
+            files: await filesOfSpec({ files: list.map((i) => ({ asset: i.id, dandiset: '', version: '' })) }, get),
+            planes: [],
+            voxel: [null, null, null] as VolumeInfo['voxel'],
+          };
+      if (late()) return;
+      const local = 'local' in r ? r.local : undefined;
+      if (!local) refuseTooLarge(r.files);
+      const cost = local ? '' : costText(r.files);
+      if (cost && !(await agreed(cost))) return tell('');
+      if (late()) return;
+      if (cost) tell('Loading…');
+      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      if (late()) return im.close();
+      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      if (late()) return;
+      const { voxel: v } = im.info;
+      // images open together: what is asked, and what the lists say, is about the first of them
+      const at = im.info.beside ? r.files.findIndex((f) => f.url === im.info.files[0]!.url) : -1;
+      const only = <T>(l: readonly T[]): readonly T[] => (at < 0 ? l : l.slice(at, at + 1));
+      const items_ = only(list);
+      // the file itself first, then its side file
+      const voxel = (im.info.beside ? [...v] : [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]]) as VolumeInfo['voxel'];
+      let from = v[2] !== null ? 'From the image file.' : 'voxelFrom' in r && r.voxelFrom ? `From ${r.voxelFrom}.` : '';
+      if (voxel[2] === null && !c)
+        from = 'Not in the image file. An asset id does not lead to its side files: a link to the dandiset does. ';
+      else if (voxel[2] === null && 'sideFailed' in r && r.sideFailed) from = 'Not in the image file. Its side files could not be read. ';
+      const assets = only(r.files).map((f) => f.dandi?.asset);
+      const sides = only(r.planes);
+      const k = voxel[2] === null ? knownPixel(await known, assets, im.info.planes) : null;
+      if (k && 'um' in k) {
+        [voxel[1], voxel[2]] = k.um;
+        from = `Not in the file: ${k.how}.`;
+      }
+      const each = k && 'each' in k ? k.each : [];
+      const planes = withFacts(
+        items_.map((_, i): PlaneInfo => {
+          const pixel = im.info.planes?.[i]?.pixel ?? sides[i]?.pixel ?? each[i]?.pixel;
+          return { ...sides[i], ...(pixel !== undefined ? { pixel } : {}) };
+        }),
+        items_.map((i) => ({ ...listed.get(i.id), ...said.get(i.id) })),
+      );
+      const sizes = voxel[2] === null && items_.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
+      if (sizes.length) {
+        const [lo, hi] = [Math.min(...sizes), Math.max(...sizes)].map((v) => +v.toPrecision(3));
+        const few =
+          sizes.length < items_.length
+            ? `${sizes.length} of the ${items_.length} images give their pixel size`
+            : 'The images have their own pixel sizes';
+        from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
+      }
+      const info = describe(im.info, { voxel, planes });
+      if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
+      const thickness = 'thickness' in r ? r.thickness : undefined;
+      const sized = (voxel[1] !== null && voxel[2] !== null) || (!!info.planes?.length && info.planes.every((p) => p.pixel !== undefined));
+      // slides that say their pixel size open at once, as separate sections: the distance between them can be given later
+      const slides = !!info.zarr && info.shape === 'sections';
+      const complete =
+        sized &&
+        (info.size[0] === 1 || slides || (voxel[1] !== null && voxel[2] !== null && voxel[0] !== null && !im.opened.shapeUnknown)) &&
+        !im.opened.series &&
+        !im.opened.times;
+      handle?.close();
+      handle = im;
+      if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
+      if (complete) return void (await put(info, r.files, local, late));
+      tell('');
+      ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
+        await put(describe(info, answer), r.files, local, late);
+      });
+    } catch (e) {
+      const c = collection;
+      if (!late()) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
+    }
+  }
+  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
+    const im = handle!;
+    const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    if (late()) return;
+    dlg.close();
+    await o.show({ info, files, windows, ...(local ? { local } : {}) });
+  }
+
+  let answered: ((s: Said | null) => void) | null = null;
+  function leaveAbout() {
+    about.hidden = true;
+    form.hidden = examples.hidden = folderBox.hidden = false;
+    if (items.length) listBox.hidden = false;
+    dlg.classList.remove('od-asking');
+    const a = answered;
+    answered = null;
+    a?.(null);
+  }
+  /** says what the images cost to load; true: go on */
+  function agreed(cost: string, go = 'Load'): Promise<boolean> {
+    return new Promise((res) => {
+      tell('');
+      const ok = h('button', { type: 'button', id: 'od-load', className: 'od-primary' }, go);
+      ok.onclick = () => {
+        answered = null;
+        leaveAbout();
+        res(true);
+      };
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h('p', { id: 'od-cost' }, cost),
+        h('div', { className: 'od-row' }, ok, h('button', { type: 'button', id: 'od-back', onclick: () => leaveAbout() }, 'Back')),
+      );
+      dlg.classList.add('od-asking');
+      about.hidden = false;
+      answered = () => res(false);
+      if (!dlg.open) dlg.showModal();
+      ok.focus();
+    });
+  }
+  /** The panel about an image: the pixel size first. `known`: what the panel is filled with. */
+  function ask(
+    info: VolumeInfo,
+    known: { opened?: OpenedInfo; from?: string; thickness?: number; again?: boolean },
+    then: (s: Said) => Promise<void>,
+  ) {
+    const [z0, y0, x0] = info.voxel;
+    const stack = info.size[0] > 1;
+    const hint = known.opened?.hint;
+    const show = (v: number | null) => (v === null ? '' : String(+v.toPrecision(7)));
+    const px = h('input', { id: 'od-px', type: 'text', inputMode: 'decimal', value: show(x0), placeholder: 'not known' });
+    const py = h('input', { id: 'od-py', type: 'text', inputMode: 'decimal', value: show(y0), placeholder: 'same' });
+    const uneven = x0 !== null && y0 !== null && x0 !== y0;
+    const pyRow = h('span', { hidden: !uneven }, ' height ', py, ' µm');
+    const dz = h('input', { id: 'od-dz', type: 'text', inputMode: 'decimal', value: show(z0), placeholder: 'not known' });
+    const aligned = h('input', { type: 'radio', name: 'od-shape', value: 'volume', checked: info.shape === 'volume' });
+    const loose = h('input', { type: 'radio', name: 'od-shape', value: 'sections', checked: info.shape !== 'volume' });
+    const open = h('button', { type: 'submit', id: 'od-ok', className: 'od-primary' });
+    const label = () => {
+      const known_ = positive(px.value) !== null;
+      const own = info.planes?.some((p) => p.pixel !== undefined);
+      open.textContent = known.again ? 'Use this' : known_ || own ? 'Open' : 'Open in pixels';
+      state.textContent = known_
+        ? own
+          ? 'This replaces the size of each image.'
+          : ''
+        : own
+          ? 'Lengths in label files count pixels, because the images differ. The project file holds the size of each.'
+          : 'Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.';
+    };
+    const state = h('p', { className: 'od-note', id: 'od-pxstate' });
+    px.oninput = label;
+    const facts = [
+      `${info.size[2]} x ${info.size[1]} pixels`,
+      stack ? `${info.size[0]} planes` : 'one plane',
+      info.rgb ? 'color' : info.channels.length > 1 ? `${info.channels.length} channels` : 'gray',
+      info.dtype,
+      info.format,
+    ].join(', ');
+    const use = (to: HTMLInputElement, v: number, text: string) =>
+      h('button', { type: 'button', className: 'od-link', onclick: () => ((to.value = show(v)), label()) }, text);
+    const f = h(
+      'form',
+      { id: 'od-ask' },
+      h('h3', {}, info.name),
+      h('p', { className: 'od-note', id: 'od-facts' }, facts),
+      h(
+        'fieldset',
+        { className: 'od-first' },
+        h('legend', {}, 'Pixel size'),
+        h('label', { htmlFor: 'od-px' }, 'One pixel is '),
+        px,
+        ' µm wide',
+        pyRow,
+        h(
+          'p',
+          { className: 'od-note' },
+          known.from ?? '',
+          x0 === null && !known.again && !known.from ? 'The files do not say it. ' : '',
+          hint && x0 === null ? use(px, hint.um, `Use ${hint.um} µm`) : '',
+          hint && x0 === null ? ` (${hint.why})` : '',
+        ),
+        state,
+      ),
+    );
+    if (stack)
+      f.append(
+        h(
+          'fieldset',
+          {},
+          h('legend', {}, 'Planes'),
+          h('label', { htmlFor: 'od-dz' }, 'From one plane to the next: '),
+          dz,
+          ' µm ',
+          known.thickness && z0 === null ? use(dz, known.thickness, `Use ${known.thickness} µm`) : '',
+          known.thickness && z0 === null
+            ? h('span', { className: 'od-note' }, ' (the thickness of a section in the side files; right only if no section is missing)')
+            : '',
+          h('label', { className: 'od-check' }, loose, 'separate sections: shown and annotated one at a time'),
+          h('label', { className: 'od-check' }, aligned, 'one aligned volume: it can also be cut across'),
+        ),
+      );
+    // sections and contrasts can be corrected on the image on screen too; the order of the planes is part of the image and stays
+    let planes: PlaneInfo[] | null = null;
+    if (stack && known.again) {
+      const now = Array.from({ length: info.size[0] }, (_, z): PlaneInfo => ({ ...info.planes?.[z] }));
+      const same = new Set(now.map((p) => p.name)).size < now.length;
+      const list = now.map((p, z) => {
+        const path = planePath(info, z) ?? p.name ?? '';
+        return { key: String(z), name: `${z + 1}. ${(same && path) || p.name || 'plane'}`, path };
+      });
+      const editor = factsEditor({
+        id: 'od-this',
+        rows: () => list,
+        get: (k) => now[Number(k)]!,
+        set(changes) {
+          for (const [k, v] of changes) now[Number(k)] = { ...now[Number(k)], ...v } as PlaneInfo;
+          planes = now;
+          editor.refresh();
+        },
+      });
+      f.append(editor.element);
+    }
+    if (info.notes.length) f.append(h('ul', { className: 'od-note' }, ...info.notes.map((n) => h('li', {}, n))));
+    f.append(
+      h(
+        'div',
+        { className: 'od-row' },
+        open,
+        h(
+          'button',
+          { type: 'button', id: 'od-back', onclick: () => (known.again ? dlg.close() : leaveAbout()) },
+          known.again ? 'Cancel' : 'Back',
+        ),
+      ),
+    );
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const x = positive(px.value);
+      const d = positive(dz.value);
+      for (const [box, what] of [
+        [px, 'The pixel size'],
+        [py, 'The height of a pixel'],
+        [dz, 'The distance between planes'],
+      ] as const) {
+        const t = box.value.trim();
+        const two = twoWays(t);
+        if (two) return tell(`${what}: ${t} can be read as ${two.join(' or ')}. Write one of these.`, true);
+        if (t && positive(t) === null) return tell(`${what} is not a number above 0.`, true);
+      }
+      const y = uneven ? (positive(py.value) ?? x) : x;
+      open.disabled = true;
+      answered = null;
+      void then({
+        voxel: [stack ? d : z0, y, x],
+        shape: !stack ? 'plane' : aligned.checked ? 'volume' : 'sections',
+        ...(planes ? { planes } : {}),
+      }).catch((err: Error) => {
+        open.disabled = false;
+        tell(err.message, true);
+      });
+    };
+    label();
+    listBox.hidden = true;
+    form.hidden = examples.hidden = folderBox.hidden = true;
+    dlg.classList.add('od-asking');
+    about.replaceChildren(f);
+    about.hidden = false;
+    px.focus();
+    px.select();
+  }
+
+  async function shownFrom(s: ImageSpec, all: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
+    const files = s.beside ? all.slice(0, 1) : all;
+    const im: Opened = await (local
+      ? reader.open([...local], { ...s.options, known: files })
+      : openFiles(all, s.options, s.beside && 'together'));
+    // an id from before ids were lasting: one that this image had
+    const old = s.v === 1 && !!im.info.former?.includes(s.id);
+    if (im.info.id !== s.id && !old) {
+      im.close();
+      if (s.v === 1)
+        throw new Error(
+          'it was saved by an earlier version of this page, which cannot tell whether the image is still the same. ' +
+            'Open the image from "Open data" and save the view again',
+        );
+      throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
+    }
+    if (im.heavy && im.cost) {
+      const go = await agreed(im.cost, 'Open anyway');
+      dlg.close();
+      if (!go) throw new Error('you chose not to open it');
+    }
+    handle?.close();
+    handle = im;
+    const info = describe(im.info, {
+      voxel: s.voxel,
+      shape: s.shape,
+      ...(s.planes ? { planes: s.planes } : {}),
+      ...(s.hand ? { hand: s.hand } : {}),
+    });
+    const from = local ? 'project file' : 'link or file';
+    let renamed = renamedPlanes(s, files);
+    if (renamed.length && !local) {
+      const asked = files.map((f) => ({ id: f.dandi?.asset ?? '', path: f.dandi?.path ?? '', dandiset: f.dandi?.dandiset || 'none' }));
+      renamed = renamedPlanes(s, files, await listedFacts(COLLECTIONS, asked));
+    }
+    const other = renamedPlanesText(s, files, renamed, from);
+    // a corrected pixel size is part of a link; when the file states another one, the person hears of both
+    const [was, now] = [im.info.voxel[2], info.voxel[2]];
+    const sized =
+      was !== null && now !== null && Math.abs(was - now) > 1e-6 * was
+        ? `The ${local ? 'project' : 'link or'} file gives ${+now.toPrecision(4)} \u00b5m per pixel; the image itself says ${+was.toPrecision(4)} \u00b5m.`
+        : '';
+    const change = contentChange(s.content, im.info.content);
+    const changed =
+      change === 'same' ? '' : change === 'changed' ? changedText(all.length, !!s.beside) : unknownText(all.length, !!s.beside);
+    const text = [note, changed, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
+    const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
+    return {
+      info,
+      files,
+      windows,
+      ...(local ? { local } : {}),
+      ...(text ? { say: text } : {}),
+    };
+  }
+  /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
+  function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+    stop(); // an image on its way gives way to the question
+    const want = localFiles(s)!;
+    const name = s.folder ?? 'folder';
+    return new Promise((res) => {
+      const end = (im: ShownImage | null) => {
+        closed = null;
+        res(im);
+        if (dlg.open) dlg.close(); // its close event puts the dialog back
+      };
+      closed = () => end(null);
+      const then: Chosen = async (folder) => {
+        checking = (t) => closed && tell(t);
+        tell('Looking for the files…');
+        try {
+          const found = await findAgain(want, folder, tools);
+          const local = found.files;
+          const files = want.map((w, i): FileRef => ({
+            name: local[i]!.name,
+            size: w.size,
+            digest: w.digest,
+            local: { folder: folder.name, path: found.paths[i]! },
+          }));
+          const im = await shownFrom(s, files, local, renamedText(found.renamed));
+          if (closed) end(im);
+        } catch (e) {
+          tell(goneText(e, folder.name) ?? `${(e as Error).message}. Choose another folder, or close this.`, true);
+        }
+      };
+      const again = h('span', {});
+      void showKept(again, then, name);
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h('h3', {}, `Where is the folder "${name}"?`),
+        h(
+          'p',
+          {},
+          `The project shows ${imagesText(want.length)} from a folder on a computer, such as ${want[0]!.path}. The images are not in the project file. ` +
+            'Choose the folder, and the page checks that they are the same files.',
+        ),
+        h(
+          'div',
+          { className: 'od-row' },
+          again,
+          h(
+            'button',
+            { type: 'button', id: 'od-pick-again', className: 'od-primary', onclick: () => void pickFolder(then) },
+            'Choose the folder…',
+          ),
+        ),
+      );
+      dlg.classList.add('od-asking');
+      about.hidden = false;
+      tell('');
+      if (!dlg.open) dlg.showModal();
+    });
+  }
+
+  return {
+    dialog: dlg,
+    /** the dialog, with `text` looked up when given */
+    open(text = '') {
+      if (!about.hidden) leaveAbout();
+      if (!dlg.open) dlg.showModal();
+      if (text) {
+        input.value = text;
+        void look();
+      } else input.focus();
+    },
+    /** the panel again for the image on screen: resolves to what the person says now, null when nothing changes */
+    correct(info: VolumeInfo): Promise<Said | null> {
+      return new Promise((res) => {
+        tell('');
+        if (!dlg.open) dlg.showModal();
+        answered = res;
+        ask(info, { again: true }, async (s) => {
+          res(s);
+          dlg.close();
+        });
+        answered = res;
+      });
+    },
+    /**
+     * An image as a link or a project file names it, the same files again: from the archive, or (only for a project file) from the folder on
+     * the computer, which the person is asked for. Null when they close the dialog instead.
+     */
+    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link'): Promise<ShownImage | null> {
+      const s = readSpec(x);
+      if (localFiles(s)) {
+        if (from === 'link') throw new Error('it is on the computer of the person who made the link, and a link cannot carry it');
+        return askFolder(s);
+      }
+      return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get));
+    },
+    /**
+     * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
+     * each. Without a pixel size the image opens in pixels, and the bar under it says so. The dialog appears only to ask about an image that
+     * costs much. What is opened in the meantime stays: an image that comes late is dropped. Throws when it cannot be opened.
+     */
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+      const newest = o.turn?.() ?? (() => true);
+      stop();
+      const mine = (busy = new AbortController());
+      const late = () => mine.signal.aborted || !newest();
+      const may = async (cost: string | undefined, go?: string) => {
+        if (!cost || (await agreed(cost, go))) return true;
+        dlg.close();
+        return false;
+      };
+      try {
+        const { dandiset, version } = assets[0]!;
+        const found = await itemsOfSpec(assets, get);
+        const set = dandiset ? await dandisetInfo(dandiset, version || undefined, get) : null;
+        const r = set
+          ? await new DandiCollection(set, '', get).resolve(found.map((x) => x.item))
+          : { files: found.map((x) => x.file), planes: [], voxel: [null, null, null] as VolumeInfo['voxel'] };
+        if (late()) return;
+        refuseTooLarge(r.files);
+        if (!(await may(costText(r.files))) || late()) return;
+        const im = await openFiles(r.files);
+        if (late()) return im.close();
+        if (!(await may(im.cost, 'Open anyway')) || late()) return;
+        handle?.close();
+        handle = im;
+        const { voxel: v, beside } = im.info;
+        const at = beside ? r.files.findIndex((f) => f.url === im.info.files[0]!.url) : -1;
+        const only = <T>(l: readonly T[]): readonly T[] => (at < 0 ? l : l.slice(at, at + 1));
+        const voxel = (beside ? [...v] : [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]]) as VolumeInfo['voxel'];
+        // measured sizes that the file does not say (open-data.json), such as the scale of the photos of the slabs
+        const ids = only(r.files).map((f) => f.dandi?.asset);
+        const k = voxel[2] === null ? knownPixel(await known, ids, im.info.planes) : null;
+        if (k && 'um' in k) [voxel[1], voxel[2]] = k.um;
+        if (late()) return;
+        const info = describe(im.info, { voxel, planes: withFacts(only(r.planes), only(facts)) });
+        if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
+        await put(info, r.files, undefined, late);
+      } catch (e) {
+        if (!late()) throw e;
+      }
+    },
+    /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
+    lost,
+    /** takes corrections made on the image on screen into the list it was opened from; false: that list is gone */
+    take(was: VolumeInfo, now: VolumeInfo): boolean {
+      const from = madeOf.get(now.id);
+      if (!from || from.list !== listKey || from.ids.length !== now.size[0]) return false;
+      from.ids.forEach((id, z) => {
+        const [a, b] = [was.planes?.[z], now.planes?.[z]];
+        if ((['section', 'contrast', 'position', 'from'] as const).every((k) => a?.[k] === b?.[k])) return;
+        said.set(id, { section: b?.section, contrast: b?.contrast, position: b?.position, from: b?.from });
+        unkept.add(id);
+      });
+      renderList();
+      void keep();
+      return true;
+    },
+    /** a project file holds this image now, with what was said about its planes */
+    projectSaved(info: VolumeInfo): void {
+      const from = madeOf.get(info.id);
+      if (from?.list !== listKey) return;
+      from.ids.forEach((id, z) => {
+        const i = items.find((x) => x.id === id);
+        const f = i ? factsOf(i) : {};
+        const p = info.planes?.[from.ids.length === info.size[0] ? z : 0];
+        if (f.section === p?.section && f.contrast === p?.contrast && f.position === p?.position) unkept.delete(id);
+      });
+    },
+    /** for tests: the readers' answers without the dialog */
+    examine,
+    look,
+  };
+}

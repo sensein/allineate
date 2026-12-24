@@ -25,10 +25,10 @@ describe('fzstd, bundled from npm into demo/vendor/fzstd.js', () => {
     expect(read('demo/vendor/LICENSE-fzstd')).toMatch(/MIT License/);
   });
 
-  it('is what demo/zarr.js imports, from this site', () => {
-    const zarr = read('demo/zarr.js');
-    expect(zarr).toMatch(/^import \* as fz from '\.\/vendor\/fzstd\.js';/m);
-    expect(zarr).not.toMatch(/https?:\/\/[^'"]*fzstd/);
+  it('is what demo/unpack.js imports, from this site', () => {
+    const unpack = read('demo/unpack.js');
+    expect(unpack).toMatch(/^import \* as fz from '\.\/vendor\/fzstd\.js';/m);
+    expect(unpack).not.toMatch(/https?:\/\/[^'"]*fzstd/);
   });
 
   it.skipIf(!zstd)('decodes Zstandard frames (made by node:zlib) into a caller-sized buffer', () => {

@@ -1,23 +1,49 @@
-import { bloscDecode } from './blosc.js';
-import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by scripts/build.mjs (no CDN: issue #70)
+import { UNPACK } from './unpack.js';
 
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
-export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
-  async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
-    try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
+// The archive answers over HTTP/1.1, so a browser has six connections to it, whatever is asked at once. All strips wait in this one
+// line: the coarsest level goes first (it covers the most of the view with the fewest bytes), then who came first. A read that nobody
+// waits for any more leaves the line at once.
+export class Line { constructor(n, wait = () => false) { this.n = n; this.wait = wait; this.q = []; this.run = 0; }   // wait(level): no read of this level now
+  async go(level, fn, signal) {
+    await new Promise((start, reject) => {
+      if (signal && signal.aborted) return reject(abortError(signal));
+      const me = { level, start: () => { signal && signal.removeEventListener('abort', leave); start(); } };
+      const leave = () => { this.q.splice(this.q.indexOf(me), 1); reject(abortError(signal)); };
+      if (signal) signal.addEventListener('abort', leave, { once: true });
+      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me); this.next();
+    });
+    try { return await fn(); } finally { this.run--; this.next(); }
+  }
+  next() { while (this.run < this.n && this.q.length && !this.wait(this.q[0].level)) { this.run++; this.q.shift().start(); } }
+}
+export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
+UNPACK.onroom = () => LINE.next();
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
 export const lacking = new Map();
+// Strips whose file states no real voxel size: id -> { said, used }, um (z, y, x). The first strip of six slabs says 1 x 1 x 1 um, and
+// all the others agree on another size. Only then is it replaced, in the strip itself, so everything that reads the slab gets it. Other
+// differences stay as the files state them (76 LEC: two strips of another height). Rounding differs by 0.03 % between strips.
+export const resized = new Map();
+const SIZE_TOL = 1e-3;
+/** the voxel size for the one strip that says 1 um: what most of the others say, when all of them agree; else null. `sizes`: um (z, y, x) of each strip */
+export function agreedSize(sizes) {
+  const one = sizes.flatMap((s, i) => (s.every((v) => v === 1) ? [i] : [])), others = sizes.filter((_, i) => !one.includes(i));
+  if (one.length !== 1 || others.length < 2 || !others.every((s) => s.every((v, a) => Math.abs(v / others[0][a] - 1) < SIZE_TOL))) return null;
+  const count = (s) => others.filter((q) => String(q) === String(s)).length;
+  return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
+}
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
-async function meta(url) {
+async function meta(url, later = false) {   // later: after the other reads that wait for a connection
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, later ? { priority: 'low' } : undefined);
       if (r.ok) return await r.json();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
@@ -56,31 +82,37 @@ export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
-    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map();
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
-  async init() {
-    try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
+  /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies and for a small picture; the levels between stay empty */
+  async init(ends = false, later = false) {
+    try { await this._init(ends, later); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
-  async _init() {
-    const attrs = await meta(this.base + '/.zattrs');
+  async _init(ends, later) {
+    const attrs = await meta(this.base + '/.zattrs', later);
     const ds = attrs.multiscales[0].datasets;
     if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
-    this.levels = await Promise.all(ds.map(async (d) => {
-      const za = await meta(`${this.base}/${d.path}/.zarray`), ct = d.coordinateTransformations;
+    this.levels = await Promise.all(ds.map(async (d, l) => {
+      if (ends && l > 0 && l < ds.length - 1) return null;
+      const za = await meta(`${this.base}/${d.path}/.zarray`, later), ct = d.coordinateTransformations;
       const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
       const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
       return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
     }));
     this.top = this.levels.length - 1;
   }
-  // true when the archive holds the metadata of this strip but no image data: no chunk of the coarsest level is there. False when
-  // one is, or when that cannot be told. Asks for the middle first, so a normal strip costs one small request.
-  async empty() {
-    const L = this.levels[this.top], [nz, ny, nx] = L.shape.map((v, a) => Math.ceil(v / L.chunks[a])), at = [];
-    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) at.push([z, y, x]);
-    at.sort((a, b) => Math.abs(a[2] - nx / 2) - Math.abs(b[2] - nx / 2));
-    for (const c of at) { const r = await fetch(`${this.base}/${L.path}/0/0/${c.join('/')}`, { method: 'HEAD' }).catch(() => null); if (!r || (r.status !== 404 && r.status !== 403)) return false; }
-    return true;
+  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when it cannot be told. From
+  // one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all strips that lack a level
+  // lack some of them (3,873 strips checked, issue #273). A strip that lacks only finer chunks is not found.
+  async held() {
+    const from = Math.max(0, this.levels.length - 3), root = `zarr/${this.base.slice(S3.length)}/`, levels = this.levels.slice(from);
+    const list = async (q) => { const r = await fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`).catch(() => null), t = r && r.ok ? await r.text().catch(() => '') : ''; return /<KeyCount>\d/.test(t) && !/<IsTruncated>true/.test(t) ? [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length)) : null; };
+    const keys = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!keys) return null;
+    const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
+    if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / L.chunks[k]), 1))) return 'all';
+    if (n.some(Boolean)) return 'part';
+    const finer = await Promise.all(this.levels.slice(0, from).map((L) => fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', 'max-keys': '1', prefix: `${root}${L.path}/0/` })}`).then((r) => (r.ok ? r.text() : null)).then((t) => (t ? !/<KeyCount>0</.test(t) : null), () => null)));
+    return finer.includes(true) ? 'part' : finer.includes(null) ? null : 'none';
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
   // stops retrying, once no caller is waiting for it any more
@@ -123,20 +155,19 @@ export class Zarr {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       try {
-        arr = await this.lim.go(async () => {
+        arr = await LINE.go(l, async () => {
           const r = await fetch(url, { signal });
           if (r.status === 404) return new Uint16Array(n);
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
-          const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
-          const a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
-          if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
-          return a;
-        });
+          return buf;
+        }, signal);
+        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
     this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;
@@ -189,15 +220,18 @@ export class Slab {
   get stat() { const t = { inflight: 0, chunks: 0, bytes: 0 }; for (const m of this.members) { t.inflight += m.stat.inflight; t.chunks += m.stat.chunks; t.bytes += m.stat.bytes; } return t; }
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
-  async init() {
+  async init(ends = false, later = false) {   // as for Zarr.init
     // a strip the archive does not hold completely is left out; any other failure fails the slab
-    const got = await Promise.allSettled(this.members.map((m) => m.init())), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
+    const got = await Promise.allSettled(this.members.map((m) => m.init(ends, later))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
     if (bad) throw bad.reason;
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
+    this.listed = this.ids;   // also the strips left out below: a volume id names these, so that joined() can bring back the ones whose place is known
+    const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
-    // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
+    // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped. For 42 images the archive states other parts of the slab there; joined() shows those where they belong.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
     const keep = [], dropped = [];
     this.members.forEach((m, i) => {
@@ -205,9 +239,10 @@ export class Slab {
       (dup === undefined ? keep : dropped).push(i);
     });
     keep.sort((a, b) => yr(this.members[a])[0] - yr(this.members[b])[0]);   // seams pair each strip with the one above it
-    this.dropped = dropped.map((i) => this.ids[i]); this.members = keep.map((i) => this.members[i]); this.ids = keep.map((i) => this.ids[i]); void top0;
+    this.dropped = dropped.map((i) => this.ids[i]); this.spare = dropped.map((i) => this.members[i]); this.members = keep.map((i) => this.members[i]); this.ids = keep.map((i) => this.ids[i]); void top0;
     const nl = Math.min(...this.members.map((m) => m.levels.length)); this.top = nl - 1; this.levels = [];
     for (let l = 0; l < nl; l++) {
+      if (this.members.some((m) => !m.levels[l])) { this.levels.push(null); continue; }
       const sp = this.members[0].levels[l].sp, org = [0, 1, 2].map((a) => Math.min(...this.members.map((m) => m.levels[l].tr[a])));
       const end = [0, 1, 2].map((a) => Math.max(...this.members.map((m) => m.levels[l].tr[a] + m.levels[l].shape[a] * sp[a])));
       const offs = this.members.map((m) => [0, 1, 2].map((a) => Math.round((m.levels[l].tr[a] - org[a]) / sp[a])));
@@ -215,10 +250,66 @@ export class Slab {
     }
     this.seamOn = false;   // the former seam correction (setSeams), only for links that name it: the page offers even illumination now (#236)
     this.field = null;     // even illumination, see even()
+    this.join = null;      // corrected places of the strips, see joined()
   }
   // The same slab with even illumination (issue #236): `field` is an EvenField (illumination.js) that knows every strip. It shares
   // this slab's strips and their chunk cache. Values differ as Python's hwseg.illumination.apply says; no data stays no data.
   even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
+  // The grid also has room for the strips at corrected places. The page calls this for the stated places too, so that labels, runs and links have one grid for both.
+  widen(join) { const end = join.end; this.levels = this.levels.map((L, l) => L && { ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) }); return this; }
+  // The same slab with its strips joined (issue #295): `join` is a StripJoin (packages/core/src/join.ts) made for it. Strips lie at corrected places, and
+  // where two overlap the sharper one is shown, with one brightness at the cut. Alone or with even(); it shares the strips and their chunk cache.
+  // `own`: every voxel is the stored value of one strip, not mixed and without the change of brightness (for models and Python).
+  // Its grid starts where the stated one does, and ends later where the last strips lie further on than stated.
+  joined(join, own = false) {
+    const z = Object.create(this), member = new Map([...this.members.entries()].map(([i, m]) => [this.ids[i], m]).concat((this.dropped || []).map((id, i) => [id, this.spare[i]])));
+    z.join = join; z.joinOwn = own; z.seamOn = false; z.ids = join.strips.map((s) => s.id); z.members = z.ids.map((id) => member.get(id));   // also a strip left out above, when its place is known
+    return z.widen(join);
+  }
+  // Counts of a box of the joined slab, not rounded, 0 = no data. Each strip is read once, for the rows it is shown in, and its voxels
+  // are moved whole; two strips are mixed only in the few rows around a cut. Where the strip on screen has no data, the other fills in.
+  async _joined(level, z0, z1, y0, y1, x0, x1, signal) {
+    const J = this.join, w = x1 - x0, h = y1 - y0, d = z1 - z0, out = new Float32Array(d * h * w), n = this.members.length;
+    const own = this.joinOwn, shown = own && Array.from({ length: h }, (_, y) => J.stripAt(level, y0 + y));
+    const share = Array.from({ length: n }, (_, i) => Float32Array.from({ length: h }, (_, y) => (own ? (shown[y] === i ? 1 : 0) : J.share(i, level, y0 + y))));
+    // strip i's values for the rows that `want` names, in one box of the strip, or null: rows [y in the box, shift, part of the strip]; za to xb: the part of the box
+    const read = async (i, want, za = z0, zb = z1, xa = x0, xb = x1) => {
+      const m = this.members[i], sh = m.levels[level].shape, rows = []; let b = null;
+      for (let y = 0; y < h; y++) {
+        if (!want(y)) continue;
+        const s = J.shift(i, level, y0 + y), r = y0 + y - s[1], a = [Math.max(0, za - s[0]), Math.min(sh[0], zb - s[0]), r, r + 1, Math.max(0, xa - s[2]), Math.min(sh[2], xb - s[2])];
+        if (r < 0 || r >= sh[1] || a[1] <= a[0] || a[5] <= a[4]) continue;
+        rows.push([y, s, a]); b = b ? b.map((v, k) => (k % 2 ? Math.max(v, a[k]) : Math.min(v, a[k]))) : a;
+      }
+      if (!b) return null;
+      const raw = await m.counts(level, ...b, signal);
+      return { i, rows, b, v: this.field && this.field.knows(this.ids[i]) ? this.field.corrected(this.ids[i], m.levels[level].sp, b, raw) : raw };
+    };
+    // a strip's rows into the box: how(y) 0 as they are, 1 mixed (logs, by share), 2 only where there is no data yet
+    const place = (g, how) => {
+      const ny = g.b[3] - g.b[2], nx = g.b[5] - g.b[4], v = g.v;
+      for (const [y, s, a] of g.rows) {
+        const k = own ? 1 : J.gain(g.i, level, y0 + y, !!this.field), kind = how(y), q = share[g.i][y], len = a[5] - a[4];
+        for (let z = a[0]; z < a[1]; z++) {
+          let src = ((z - g.b[0]) * ny + (a[2] - g.b[2])) * nx + (a[4] - g.b[4]), dst = ((z + s[0] - z0) * h + y) * w + (a[4] + s[2] - x0);
+          for (const e = src + len; src < e; src++, dst++) {
+            const c = v[src]; if (!(c > 0)) continue;
+            const m = c * k < 1 ? 1 : c * k;                                     // a voxel with data never reads as none
+            if (kind === 0) out[dst] = m; else if (kind === 1) { out[dst] += q * Math.log(m + 1); sum[dst] += q; } else if (out[dst] === 0) out[dst] = m;
+          }
+        }
+      }
+    };
+    const got = await Promise.all(this.members.map((_, i) => read(i, (y) => share[i][y] > 0)));
+    const mixed = Uint8Array.from({ length: h }, (_, y) => (share.some((s) => s[y] > 0 && s[y] < 1) ? 1 : 0)), any = mixed.includes(1), sum = any ? new Float32Array(out.length) : null;
+    for (const g of got) if (g) place(g, (y) => mixed[y]);
+    if (any) for (let y = 0; y < h; y++) if (mixed[y]) for (let z = 0; z < d; z++) for (let o = (z * h + y) * w, e = o + w; o < e; o++) if (sum[o] > 0) out[o] = Math.exp(out[o] / sum[o]) - 1;
+    // no data in the strip on screen: another one may have it. Only the part of the box that holds such voxels is read. Strips without a known place come last.
+    const holes = new Uint8Array(h); let za = d, zb = 0, xa = w, xb = 0;
+    for (let z = 0, o = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++, o++) if (out[o] === 0) { holes[y] = 1; if (z < za) za = z; if (z >= zb) zb = z + 1; if (x < xa) xa = x; if (x >= xb) xb = x + 1; }
+    if (zb) for (const g of await Promise.all([...J.order, ...this.members.keys()].filter((i, k, a) => a.indexOf(i) === k).map((i) => read(i, (y) => holes[y] && share[i][y] === 0, z0 + za, z0 + zb, x0 + xa, x0 + xb)))) if (g) place(g, () => 2);
+    return out;
+  }
   async setSeams(on, signal) { if (on && !this.seam) await this._seams(signal); this.seamOn = !!on; }
   // Local seam correction: for each neighbouring pair (A above B) estimate the smooth log-intensity difference field
   // D(y, x) = log B - log A inside their overlap (z-averaged over tissue voxels, normalised Gaussian smoothing) at a coarse level.
@@ -268,6 +359,7 @@ export class Slab {
   // rows where strips overlap go through crop(), and so does a slab with the former seam correction.
   async counts(level, z0, z1, y0, y1, x0, x1, signal) {
     const L = this.levels[level], w = x1 - x0, h = y1 - y0, out = new Uint16Array((z1 - z0) * h * w), jobs = [];
+    if (this.join) { const v = await this._joined(level, z0, z1, y0, y1, x0, x1, signal); for (let i = 0; i < v.length; i++) { const c = v[i] + 0.5; out[i] = c > 65535 ? 65535 : c; } return out; }
     const spans = this.members.map((m, i) => [L.offs[i][1], L.offs[i][1] + m.levels[level].shape[1]]);
     const cuts = [...new Set([y0, y1, ...spans.flat().filter((y) => y > y0 && y < y1)])].sort((a, b) => a - b);
     for (let c = 0; c + 1 < cuts.length; c++) {
@@ -279,6 +371,17 @@ export class Slab {
     }
     await Promise.all(jobs);
     return out;
+  }
+  // Read the whole coarsest level at planes [z0, z1) into the chunk cache, so that zooming out has a picture at once: some 60 chunks,
+  // half a megabyte, for the largest slab.
+  async preview(z0, z1) {
+    const l = this.top, L = this.levels[l], jobs = [];
+    this.members.forEach((m, i) => {
+      const { shape: s, chunks: c } = m.levels[l], o = this.join ? this.join.shift(i, l, L.shape[1] >> 1)[0] : L.offs[i][0], near = this.join ? 1 : 0;   // joined: the place in depth changes a little along y
+      const a = Math.max(0, z0 - o - near), b = Math.min(s[0], z1 - o + near);
+      for (let z = Math.floor(a / c[0]); z * c[0] < b; z++) for (let y = 0; y * c[1] < s[1]; y++) for (let x = 0; x * c[2] < s[2]; x++) jobs.push(m.chunk(l, z, y, x));
+    });
+    await Promise.all(jobs);
   }
   // strip i's counts of a box of the slab, written to `out` from `start` on; `plane`: values per z in it
   async _one(i, level, [z0, z1, y0, y1, x0, x1], signal, out, start, plane) {
@@ -295,6 +398,7 @@ export class Slab {
   // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
   // darken the real data of the strip it overlaps; with even illumination the same (without either, the values are the viewer's, unchanged).
   async crop(level, z0, z1, y0, y1, x0, x1, valid, signal) {
+    if (this.join) { const v = await this._joined(level, z0, z1, y0, y1, x0, x1, signal); for (let i = 0; i < v.length; i++) { if (valid && v[i] > 0) valid[i] = 1; v[i] = Math.log(v[i] + 1); } return v; }
     const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n), skip0 = !!valid || !!this.field;
     const feather = Math.max(2, Math.round(780 / L.sp[1])), jobs = [];
     this.members.forEach((m, i) => {

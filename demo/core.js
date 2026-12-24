@@ -10,9 +10,102 @@ function viewKey(state, ignoreLayer = () => false) {
   return JSON.stringify([state.position, state.crossSectionScale, state.layout, names]);
 }
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
+function xPerPixel(state, zoom = state.crossSectionScale ?? 1) {
+  const d = state.dimensions ?? {};
+  const shown = Array.isArray(state.displayDimensions) ? state.displayDimensions : ["x", "y", "z"];
+  const sides = shown.flatMap((k) => d[k]?.[0] ? [d[k][0]] : []);
+  return sides.length && d.x?.[0] ? zoom * Math.min(...sides) / d.x[0] : zoom;
+}
+var VIEW_NORMAL = { xy: [0, 0, 1], xz: [0, 1, 0], yz: [1, 0, 0] };
+function cutAxis(state) {
+  const [a, b, c] = VIEW_NORMAL[typeof state.layout === "string" ? state.layout : "xy"] ?? VIEW_NORMAL.xy;
+  const q = state.crossSectionOrientation;
+  const [x, y, z, w] = Array.isArray(q) && q.length === 4 && q.every(Number.isFinite) ? q : [0, 0, 0, 1];
+  const [p, r, s] = [y * c - z * b + w * a, z * a - x * c + w * b, x * b - y * a + w * c];
+  const n = [a + 2 * (y * s - z * r), b + 2 * (z * p - x * s), c + 2 * (x * r - y * p)];
+  const i = n.findIndex((v) => Math.abs(v) > 0.9995);
+  const names = Array.isArray(state.displayDimensions) && state.displayDimensions.length === 3 ? state.displayDimensions : ["x", "y", "z"];
+  const name2 = i < 0 ? void 0 : names[i];
+  return name2 === "x" || name2 === "y" || name2 === "z" ? name2 : null;
+}
+
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var fileVolumeAddress = (id, voxel) => `${id}.${voxel.map((v) => v === null ? "p" : v.toFixed(9).replace(/\.?0+$/, "")).join("_")}`;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+function parseFileVolumeAddress(text) {
+  const m = ADDRESS.exec(text);
+  if (!m) return null;
+  const voxel = [m[2], m[3], m[4]].map((v) => v === "p" ? null : Number(v));
+  return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
+}
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+function sampleRanges(size) {
+  const { samples: n, sampleBytes: b } = FINGERPRINT;
+  return Array.from({ length: n }, (_, i) => {
+    const at4 = Math.floor((size - b) * i / (n - 1));
+    return [at4, at4 + b];
+  });
+}
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
+var identityText = (files, options, zarr) => JSON.stringify([
+  "allineate.image/2",
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
+]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+function contentChange(was, now) {
+  if (was === now && !was?.includes(".")) return "same";
+  const parts = (s = "") => CONTENT.test(s) ? s.match(/.{6}/g) ?? [] : [];
+  const [a, b] = [parts(was), parts(now)];
+  const both = a.length === b.length ? a.flatMap((x, i) => x === UNKNOWN || b[i] === UNKNOWN ? [] : [x === b[i]]) : [];
+  return both.includes(false) ? "changed" : "unknown";
+}
+function planeLevels(size, voxel, target = 1024) {
+  const [nz, ny, nx] = size;
+  const out = [];
+  for (let f = 1; ; f *= 2) {
+    const shape = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
+    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
+    if (Math.max(shape[1], shape[2]) <= target) return out;
+  }
+}
+function volumeInfoJson(v, levels) {
+  return {
+    "@type": "neuroglancer_multiscale_volume",
+    type: "image",
+    data_type: v.dtype,
+    num_channels: v.channels.length,
+    pixelAxes: [v.voxel[2] === null, v.voxel[1] === null, v.voxel[0] === null],
+    scales: levels.map((L, l) => ({
+      key: String(l),
+      size: [L.shape[2], L.shape[1], L.shape[0]],
+      resolution: [L.sp[2] * 1e3, L.sp[1] * 1e3, L.sp[0] * 1e3],
+      chunk_sizes: [[256, 256, 1]],
+      encoding: "raw",
+      voxel_offset: [0, 0, 0]
+    }))
+  };
+}
+var levelFactor = (levels, l) => {
+  const f = levels[l]?.factor;
+  return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
+};
 
 // packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg"];
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
 var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
@@ -30,7 +123,7 @@ var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 function newPageToken(random = (a) => crypto.getRandomValues(a)) {
   return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
 var toRequest = (m) => {
   try {
     return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
@@ -53,7 +146,7 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
 }
@@ -77,14 +170,17 @@ function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
 function volumeSourceUrl(which, id, base, token = null) {
-  return "precomputed://" + volumeUrl(which, id, base, token);
+  return which === "vol" ? zarrSourceUrl(which, id, base, token) : "precomputed://" + volumeUrl(which, id, base, token);
 }
+var zarrSourceUrl = (which, id, base, token = null) => "zarr://" + volumeUrl(which, id, base, token) + "/";
 function slabVolumeId(ids, values = false) {
-  return ids.join("+") + (values === "even" ? "~e" : values ? "~s" : "");
+  return ids.join("+") + (values === "joined" ? "~j" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
-  return m ? { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~e" } : null;
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  if (!m) return null;
+  const joined = m[2] === "~j";
+  return { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: joined, ...joined ? { joined } : {} };
 }
 function withSlabValues(url, values) {
   const v = volumeIdOf(url);
@@ -95,8 +191,9 @@ function splitSegId(idFull) {
   const i = idFull.indexOf(".");
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 function volumeIdOf(url) {
-  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  const m = url.match(VOLUME_URL);
   return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
@@ -121,7 +218,7 @@ function decodeParams(id) {
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
-var BYTES = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
+var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
 function slabInfo(levels) {
   const scales = levels.map((L, l) => ({
@@ -140,33 +237,34 @@ function segInfo(g) {
     type: "segmentation",
     data_type: "uint32",
     num_channels: 1,
+    ...g.pixelAxes ? { pixelAxes: g.pixelAxes } : {},
     scales: [{ key: "0", size: g.size, resolution: g.res, chunk_sizes: [[64, 64, 16]], encoding: "raw", voxel_offset: g.vo }]
   };
 }
 function parseChunkPath(path) {
   const m = path.match(/^([^/]+)\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/);
   if (!m) return null;
-  const box = m.slice(2).map(Number);
-  if (box[1] <= box[0] || box[3] <= box[2] || box[5] <= box[4]) return null;
-  return { scale: m[1] ?? "", box };
+  const box2 = m.slice(2).map(Number);
+  if (box2[1] <= box2[0] || box2[3] <= box2[2] || box2[5] <= box2[4]) return null;
+  return { scale: m[1] ?? "", box: box2 };
 }
-function clipToScale(box, s) {
-  const out = box.slice();
+function clipToScale(box2, s) {
+  const out = box2.slice();
   for (let a = 0; a < 3; a++) {
     const lo = s.voxel_offset[a] ?? 0;
     const hi = lo + (s.size[a] ?? 0);
-    out[2 * a] = Math.max(lo, box[2 * a] ?? 0);
-    out[2 * a + 1] = Math.min(hi, box[2 * a + 1] ?? 0);
+    out[2 * a] = Math.max(lo, box2[2 * a] ?? 0);
+    out[2 * a + 1] = Math.min(hi, box2[2 * a + 1] ?? 0);
     if (out[2 * a + 1] <= out[2 * a]) return null;
   }
   return out;
 }
 var boxVoxels = (b) => (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
-function expectedBytes(box, info) {
-  return boxVoxels(box) * bytesPerVoxel(info.data_type) * info.num_channels;
+function expectedBytes(box2, info) {
+  return boxVoxels(box2) * bytesPerVoxel(info.data_type) * info.num_channels;
 }
-function assembleLabels(blocks, box, vo) {
-  const [x0, x1, y0, y1, z0, z1] = box;
+function assembleLabels(blocks, box2, vo) {
+  const [x0, x1, y0, y1, z0, z1] = box2;
   const W = x1 - x0;
   const H = y1 - y0;
   const out = new Uint32Array(W * H * (z1 - z0));
@@ -210,6 +308,7 @@ function errorReply(status, message) {
   return { status: s, type: "text/plain; charset=utf-8", body: enc(message) };
 }
 var replyText = (r) => new TextDecoder().decode(r.body);
+var isMetaPath = (path) => path === "info" || path === ".zattrs" || /^\d+\/\.zarray$/.test(path);
 function checkReply(r, req, expected = null) {
   if (!r || typeof r !== "object") return errorReply(502, `virtual volume ${req.which}/${req.path}: the page sent no reply`);
   const { status, type, body } = r;
@@ -217,8 +316,8 @@ function checkReply(r, req, expected = null) {
   const st = typeof status === "number" && status >= 100 && status < 600 ? status : 200;
   const ty = typeof type === "string" ? type : "application/octet-stream";
   if (st < 200 || st >= 300) return { status: st, type: /^text\//.test(ty) ? ty : "text/plain; charset=utf-8", body };
-  if (req.path === "info") {
-    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: info is not JSON (${ty})`);
+  if (isMetaPath(req.path)) {
+    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: ${req.path} is not JSON (${ty})`);
     return { status: st, type: ty, body };
   }
   if (/^text\/|json/.test(ty)) return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk reply is ${ty}, not binary`);
@@ -274,11 +373,11 @@ var Lru = class {
 // packages/core/src/layers.ts
 var HW_PREFIX = "allineate ";
 var LEGACY_HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
+var isHwLayer = (name2) => name2.startsWith(HW_PREFIX) || name2.startsWith(LEGACY_HW_PREFIX);
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
-function segLayer(name, source, alpha, extra = {}) {
-  return { type: "segmentation", name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
+function segLayer(name2, source, alpha, extra = {}) {
+  return { type: "segmentation", name: name2, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
 }
 function layerSourceUrl(l) {
   const s = Array.isArray(l.source) ? l.source[0] : l.source;
@@ -343,13 +442,17 @@ function restampSegSources(layers, stamp, only = null) {
   });
   return { layers: out, n };
 }
-function imageSource(layers) {
+function imageSource(layers, opened) {
   const L = (layers ?? []).find((l) => l.type === "image");
   if (!L) throw new Error("no image layer");
+  const own2 = opened?.(L.source);
+  if (own2) return { ids: [own2], virtual: true, seams: false };
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
+    const file = v && v.which === "vol" ? parseFileVolumeAddress(v.id) : null;
+    if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
-    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams, ...slab.joined ? { joined: true } : {} };
   }
   const txt = JSON.stringify(L.source);
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
@@ -395,6 +498,379 @@ function padRange([a, b], margin = 0.15) {
   return [a - m, b + m];
 }
 
+// packages/core/src/join.ts
+var BLEND_UM = 30;
+var SPREAD = 0.5;
+var EVEN_FROM = 0.01;
+var FADE_UM = 800;
+var at = (a, i) => a[i];
+var clip = (t) => Math.min(1, Math.max(0, t));
+var StripJoin = class {
+  constructor(strips, knots, stain, sp, version = "", org) {
+    this.knots = knots;
+    this.stain = stain;
+    this.sp = sp;
+    this.version = version;
+    this.strips = strips;
+    this.half = BLEND_UM / sp[1];
+    this.fade = FADE_UM / sp[1];
+    this.org = org ?? [0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a))));
+    this.places = strips.map((s, i) => {
+      const r = stain.strips.find((q) => q[0] === s.chunk);
+      return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;
+    });
+    const top = this.places.filter((p) => !!p).sort((a, b) => a.at[1] - b.at[1]);
+    this.order = top.map((p) => p.i);
+    this.seams = top.slice(1).map((b, k) => {
+      const a = top[k];
+      const [ca, cb] = [strips[a.i], strips[b.i]];
+      const r = stain.seams.find((q) => q[0] === ca.chunk && q[1] === cb.chunk);
+      const y = r ? a.at[1] + r[2] * a.h : (a.at[1] + ca.shape[1] * a.h + b.at[1]) / 2;
+      return { cut: (this.pageY(y) - this.org[1]) / sp[1], how: r ? r[3] : 0, light: r ? [r[4], r[5]] : [0, 0] };
+    });
+  }
+  knots;
+  stain;
+  sp;
+  version;
+  /** the strips of the slab, in its order */
+  strips;
+  /** strips with a known place, as positions in `strips`, from top to bottom */
+  order;
+  /** seams[k]: between order[k] and order[k + 1] */
+  seams;
+  org;
+  /** true places by position in `strips`; null: as stated, below the others */
+  places;
+  half;
+  fade;
+  /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
+  warp(y) {
+    const K = this.knots;
+    let i = 0;
+    while (i + 1 < K.length && K[i + 1][0] <= y) i++;
+    const a = K[i];
+    const b = K[i + 1];
+    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+    const t = (y - a[0]) / (b[0] - a[0]);
+    const near2 = clip((t - 0.5) / SPREAD + 0.5);
+    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near2;
+    return [a[1] + (b[1] - a[1]) * near2, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near2];
+  }
+  /** the page y (um) that shows the true y `t` (um) */
+  pageY(t) {
+    let y = t - this.warp(t)[1];
+    for (let k = 0; k < 30; k++) {
+      const d = y + this.warp(y)[1] - t;
+      if (Math.abs(d) < 1e-3) break;
+      y -= d;
+    }
+    return y;
+  }
+  /**
+   * Whole voxels of level `l` between the slab and strip `i` at row `y` of that level: strip voxel = slab voxel - shift. Every
+   * level rounds the same place, so levels differ by at most half a voxel of the coarser one.
+   */
+  shift(i, l, y) {
+    const f = 2 ** l;
+    const [sz, sy, sx] = this.sp;
+    const p = this.places[i];
+    if (!p) return at3((a) => Math.round((at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a) / f));
+    const Y = this.org[1] + (y + 0.5) * f * sy;
+    const w = this.warp(Y);
+    return [
+      Math.round((p.at[0] - w[0] - this.org[0]) / sz / f),
+      y - Math.floor((Y + w[1] - p.at[1]) / p.h / f + 1e-6),
+      Math.round((p.at[2] - w[2] - this.org[2]) / sx / f)
+    ];
+  }
+  /** The share (0 to 1) of strip `i` in the picture at row `y` of level `l`; the shares of all strips sum to 1. */
+  share(i, l, y) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 0;
+    const row = (y + 0.5) * 2 ** l;
+    const up = (s, none) => {
+      if (!s) return none;
+      const t = clip((row - s.cut) / (2 * this.half) + 0.5);
+      return t * t * (3 - 2 * t);
+    };
+    return Math.min(up(this.seams[k - 1], 1), 1 - up(this.seams[k], 0));
+  }
+  /** What the counts of strip `i` are multiplied with at row `y` of level `l`, so that its brightness meets its neighbors' at the cuts. */
+  gain(i, l, y, even) {
+    const k = this.order.indexOf(i);
+    if (k < 0) return 1;
+    const row = (y + 0.5) * 2 ** l;
+    const part = (s) => s ? s.light[even ? 1 : 0] / 2 * Math.max(0, 1 - Math.abs(row - s.cut) / this.fade) : 0;
+    return Math.exp(part(this.seams[k]) - part(this.seams[k - 1]));
+  }
+  /** The first voxel after the strips with a known place, per axis at level 0: corrected places can end after the stated ones. */
+  get end() {
+    const end = [0, 0, 0];
+    for (const i of this.order) {
+      const { shape } = this.strips[i];
+      const p = this.places[i];
+      const rows = Math.ceil((this.pageY(p.at[1] + shape[1] * p.h) - this.org[1]) / this.sp[1]);
+      const at0 = this.shift(i, 0, Math.max(0, rows - shape[1]));
+      const at1 = this.shift(i, 0, rows - 1);
+      [Math.max(at0[0], at1[0]) + shape[0], rows, Math.max(at0[2], at1[2]) + shape[2]].forEach(
+        (v, a) => end[a] = Math.max(end[a], v)
+      );
+    }
+    return end;
+  }
+  /** The strip shown at row `y` of level `l`: the one with the larger share. */
+  stripAt(l, y) {
+    let best = this.order[0];
+    for (const i of this.order) if (this.share(i, l, y) > this.share(best, l, y)) best = i;
+    return best;
+  }
+  /** A level-0 voxel of the page (z, y, x) -> the strip on screen there and the voxel of that strip as stored (may lie outside it). */
+  voxelAt(page) {
+    const strip = this.stripAt(0, page[1]);
+    const s = this.shift(strip, 0, page[1]);
+    const { id, chunk } = this.strips[strip];
+    return { strip, id, chunk, voxel: [page[0] - s[0], page[1] - s[1], page[2] - s[2]] };
+  }
+  /** A stored voxel of strip `i` -> its place on the page. The nearest row, where a row is left out or shown twice. */
+  pageOf(i, voxel) {
+    const p = this.places[i];
+    if (!p) return at3((a) => at(voxel, a) + this.shift(i, 0, 0)[a]);
+    const y = Math.floor((this.pageY(p.at[1] + (voxel[1] + 0.5) * p.h) - this.org[1]) / this.sp[1] + 1e-6);
+    const s = this.shift(i, 0, y);
+    return [voxel[0] + s[0], y, voxel[2] + s[2]];
+  }
+  /** A stored voxel of strip `i` -> where the archive states it: voxel of the slab. */
+  statedOf(i, voxel) {
+    return at3((a) => at(voxel, a) + (at(this.strips[i].um, a) - at(this.org, a)) / at(this.sp, a));
+  }
+  /** The center of a stored voxel of strip `i` -> its true place as measured (um; z, y, x); null if that is not known. */
+  trueOf(i, voxel) {
+    const p = this.places[i];
+    const size = [this.sp[0], p?.h ?? 0, this.sp[2]];
+    return p ? at3((a) => at(p.at, a) + (at(voxel, a) + 0.5) * at(size, a)) : null;
+  }
+  /** Seams that could not be measured, as pairs of strip numbers. */
+  get unknown() {
+    const n = (i) => this.strips[i].chunk;
+    const gap = (a, b) => this.copies.some(([c]) => c > Math.min(a, b) && c < Math.max(a, b));
+    return this.seams.map((s, k) => [s.how, n(this.order[k]), n(this.order[k + 1])]).filter(([how, a, b]) => !how && !gap(a, b)).map(([, a, b]) => [a, b]);
+  }
+  /** Strips that hold a copy of another stain, and which one. They are not shown. */
+  get copies() {
+    return this.stain.copies ?? [];
+  }
+  /** Numbers of the strips whose place is not known: shown as stated, only where no other strip has data. */
+  get left() {
+    return this.strips.filter((_, i) => !this.places[i]).map((s) => s.chunk);
+  }
+  /** what the page says of a stain beside its places */
+  get turned() {
+    return !!this.stain.turned;
+  }
+  /** voxel height (um) as stated, and as used for the places */
+  get height() {
+    return [this.sp[1], this.stain.h];
+  }
+  /** The largest move of anything on screen against its stated place (um; z, y, x). Strips in `far` are not counted. */
+  get largest() {
+    return this.moves().most;
+  }
+  /** Numbers of the strips that the archive states more than half a strip from their place along y: at another strip's place. */
+  get far() {
+    return this.moves().far;
+  }
+  moves() {
+    const most = [0, 0, 0];
+    const far = [];
+    for (const i of this.order) {
+      const { um: um3, shape } = this.strips[i];
+      const k = this.order.indexOf(i);
+      const rows = [this.seams[k - 1]?.cut ?? 0, this.seams[k]?.cut ?? Infinity];
+      for (let v = 0; v <= shape[1]; v += 16) {
+        const p = this.pageOf(i, [0, v, 0]);
+        if (p[1] < rows[0] || p[1] > rows[1]) continue;
+        const d = [0, 1, 2].map((a) => Math.abs(at(this.org, a) + at(p, a) * at(this.sp, a) - at(um3, a) - (a === 1 ? v * this.sp[1] : 0)));
+        if (d[1] > shape[1] * this.sp[1] / 2) {
+          far.push(this.strips[i].chunk);
+          break;
+        }
+        d.forEach((q, a) => most[a] = Math.max(at(most, a), q));
+      }
+    }
+    return { most, far };
+  }
+  /** The largest change of size along y, as a share: where it is above 0, rows are left out or shown twice. */
+  get stretch() {
+    let most = Math.abs(this.sp[1] / this.stain.h - 1);
+    this.knots.slice(0, -1).forEach((a, k) => {
+      const b = this.knots[k + 1];
+      const s = (b[2] - a[2]) / (b[0] - a[0]);
+      most = Math.max(most, Math.abs((1 + (Math.abs(s) > EVEN_FROM ? s : s / SPREAD)) * (this.sp[1] / this.stain.h) - 1));
+    });
+    return most;
+  }
+};
+var at3 = (f) => [f(0), f(1), f(2)];
+var isNumbers = (r, n) => Array.isArray(r) && r.length === n && r.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e7);
+function checkJoins(t) {
+  const o = t && typeof t === "object" ? t : {};
+  if (o.v !== 2) throw new Error(`joins.json: version ${String(o.v)}, this page reads version 2`);
+  if (typeof o.places !== "string" || !o.places) throw new Error("joins.json: no version of the places");
+  if (!o.slabs || typeof o.slabs !== "object") throw new Error("joins.json: no slabs");
+  return o;
+}
+function faultOf(knots, s) {
+  if (!Array.isArray(knots) || !knots.length || !knots.every((k) => isNumbers(k, 4))) return "knots";
+  if (knots.some((k, i) => i && k[0] <= knots[i - 1][0])) return "order of the knots";
+  if (!(s.h > 1 && s.h < 10)) return "voxel height";
+  if (!Array.isArray(s.strips) || !s.strips.every((r) => isNumbers(r, 4) || isNumbers(r, 5) && r[4] > 1 && r[4] < 10)) return "strips";
+  if (new Set(s.strips.map((r) => r[0])).size < s.strips.length) return "a strip twice";
+  if (!(s.copies ?? []).every((r) => Array.isArray(r) && isNumbers([r[0]], 1) && /^\w{1,20}$/.test(r[1]))) return "copies";
+  if (!Array.isArray(s.seams) || !s.seams.every((r) => isNumbers(r, 6) && Math.abs(r[4]) < 3 && Math.abs(r[5]) < 3)) return "seams";
+  return null;
+}
+function joinOf(slab, table, assets) {
+  const asset = (id) => assets.find((a) => a.zarr === id);
+  const first = asset(slab.ids[0]);
+  if (!first || slab.ids.some((id) => !asset(id))) return null;
+  const key = [first.sub, first.session, first.sample].join("/");
+  const entry = table.slabs[key];
+  const stain = entry?.stains?.[first.stain];
+  if (!entry || !stain) return null;
+  const fault = faultOf(entry.knots, stain);
+  if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
+  const strip = (id, m) => {
+    const L = m.levels[0];
+    return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr], shape: [...L.shape] };
+  };
+  const known = (s) => stain.strips.some((r) => r[0] === s.chunk);
+  const all = slab.members.map((m, i) => strip(slab.ids[i], m));
+  const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
+  const own2 = (s) => !stain.copies?.some(([c]) => c === s.chunk);
+  const shown = all.filter(own2);
+  const back = (slab.spare ?? []).map((m, i) => strip(slab.dropped[i], m)).filter((s) => known(s) && own2(s) && !shown.some((q) => q.chunk === s.chunk));
+  const strips = [...shown, ...back];
+  if (strips.filter(known).length < 2) return null;
+  return new StripJoin(strips, entry.knots, stain, [...slab.members[0].levels[0].sp], table.places, org);
+}
+function copiesIn(slab, table, assets) {
+  const a = assets.find((q) => q.zarr === slab.ids[0]);
+  return (a && table.slabs[[a.sub, a.session, a.sample].join("/")]?.stains?.[a.stain]?.copies) ?? [];
+}
+var Joins = class {
+  constructor(base, assets) {
+    this.base = base;
+    this.assets = assets;
+  }
+  base;
+  assets;
+  table = null;
+  read() {
+    const get = async () => {
+      const r = await fetch(new URL("joins.json", this.base), { signal: AbortSignal.timeout(15e3) });
+      if (!r.ok) throw new Error(`joins.json: HTTP ${r.status}`);
+      return checkJoins(await r.json());
+    };
+    this.table ??= get().catch(get);
+    return this.table;
+  }
+  /** Rejects when the table can't be used. */
+  async of(slab) {
+    return joinOf(slab, await this.read(), await this.assets());
+  }
+  async copies(slab) {
+    return copiesIn(slab, await this.read(), await this.assets());
+  }
+};
+
+// packages/core/src/zarrface.ts
+var DTYPE = {
+  uint8: "|u1",
+  int8: "|i1",
+  uint16: "<u2",
+  int16: "<i2",
+  uint32: "<u4",
+  int32: "<i4",
+  uint64: "<u8",
+  float32: "<f4"
+};
+var AXES = ["x", "y", "z"];
+var chunkOf = (s) => s.chunk_sizes[0];
+function zarrAttrs(info) {
+  const many = info.num_channels > 1;
+  const place2 = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
+  const unit = (a) => info.pixelAxes?.[a] ? 1e3 : 1;
+  return {
+    multiscales: [
+      {
+        version: "0.4",
+        axes: [
+          ...[0, 1, 2].map((a) => ({ name: AXES[a], type: "space", ...info.pixelAxes?.[a] ? {} : { unit: "nanometer" } })),
+          ...many ? [{ name: "c", type: "channel" }] : []
+        ],
+        datasets: info.scales.map((s) => ({
+          path: s.key,
+          coordinateTransformations: [
+            { type: "scale", scale: [...[0, 1, 2].map((a) => s.resolution[a] / unit(a)), ...many ? [1] : []] },
+            { type: "translation", translation: [...[0, 1, 2].map((a) => place2(s, a) / unit(a)), ...many ? [0] : []] }
+          ]
+        }))
+      }
+    ]
+  };
+}
+function zarrArray(info, s) {
+  const c = info.num_channels > 1 ? [info.num_channels] : [];
+  return {
+    zarr_format: 2,
+    shape: [...s.size, ...c],
+    chunks: [...chunkOf(s), ...c],
+    dtype: DTYPE[info.data_type],
+    compressor: null,
+    filters: null,
+    fill_value: 0,
+    order: "F",
+    dimension_separator: "/"
+  };
+}
+function parseZarrPath(path, channels) {
+  if (path === ".zattrs") return { kind: "attrs" };
+  const m = path.match(/^(\d{1,2})\/(\.zarray|\d+(?:\/\d+){2,3})$/);
+  if (!m) return null;
+  if (m[2] === ".zarray") return { kind: "array", scale: m[1] };
+  const n = m[2].split("/").map(Number);
+  if (channels > 1 && n.pop() !== 0) return null;
+  return n.length === 3 ? { kind: "chunk", scale: m[1], at: [n[0], n[1], n[2]] } : null;
+}
+function zarrChunkBox(s, at4) {
+  const c = chunkOf(s);
+  const o = s.voxel_offset;
+  const lo = (a) => o[a] + at4[a] * c[a];
+  return clipToScale([lo(0), lo(0) + c[0], lo(1), lo(1) + c[1], lo(2), lo(2) + c[2]], s);
+}
+var zarrChunkBytes = (info, s) => chunkOf(s).reduce((a, b) => a * b, 1) * info.num_channels * bytesPerVoxel(info.data_type);
+function wholeChunk(info, s, box2, data) {
+  const total = zarrChunkBytes(info, s);
+  if (data.byteLength === total) return data;
+  const b = bytesPerVoxel(info.data_type);
+  const [cx, cy, cz] = chunkOf(s);
+  const w = box2[1] - box2[0];
+  const h = box2[3] - box2[2];
+  const d = box2[5] - box2[4];
+  const src = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (src.length !== w * h * d * info.num_channels * b)
+    throw new Error(`chunk has ${src.length} bytes, expected ${w * h * d * info.num_channels * b}`);
+  const out = new Uint8Array(total);
+  for (let c = 0; c < info.num_channels; c++)
+    for (let z = 0; z < d; z++)
+      for (let y = 0; y < h; y++) {
+        const from = ((c * d + z) * h + y) * w * b;
+        out.set(src.subarray(from, from + w * b), ((c * cz + z) * cy + y) * cx * b);
+      }
+  return out;
+}
+
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
@@ -431,14 +907,17 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/host.ts
+var ZARR_PROBE = /(^|\/)(zarr\.json|\.zgroup|\.zattrs|\.zarray|\.zmetadata)$/;
 var TRANSIENT_NOTE_MS = 1e4;
 var VolumeError = class extends Error {
-  constructor(status, message) {
+  constructor(status, message, quiet = false) {
     super(message);
     this.status = status;
+    this.quiet = quiet;
     this.name = "VolumeError";
   }
   status;
+  quiet;
 };
 var VolumeHost = class {
   constructor(backend, options = {}) {
@@ -517,7 +996,7 @@ var VolumeHost = class {
    * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
    * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
    */
-  async serve(req, minRank) {
+  async serve(req, minRank, signal) {
     const st = this.stat(req);
     st.requests++;
     let r;
@@ -531,19 +1010,35 @@ var VolumeHost = class {
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
+      const z = req.which === "slab" ? null : parseZarrPath(req.path, info.num_channels);
       if (req.path === "info") r = jsonReply(info);
-      else {
+      else if (z?.kind === "attrs") r = jsonReply(zarrAttrs(info));
+      else if (z) {
+        const scale = info.scales.find((s) => s.key === z.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
+        if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
+        else {
+          const box2 = zarrChunkBox(scale, z.at);
+          if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          expected = zarrChunkBytes(info, scale);
+          r = chunkReply(wholeChunk(info, scale, box2, await p.chunk(scale, box2, info, signal)));
+        }
+      } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
+        return errorReply(404, `no ${req.path}`);
+      } else {
         const ch = parseChunkPath(req.path);
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
         if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
-        const box = clipToScale(ch.box, scale);
-        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
-        expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info));
+        const box2 = clipToScale(ch.box, scale);
+        if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+        expected = expectedBytes(box2, info);
+        r = chunkReply(await p.chunk(scale, box2, info, signal));
       }
       r = checkReply(r, req, expected);
     } catch (e) {
+      if (signal?.aborted) return errorReply(499, "nobody waits for this chunk any more");
+      if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
       transient = e?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
@@ -572,13 +1067,22 @@ var VolumeHost = class {
       if (!m || typeof m !== "object") return;
       const port = ev.ports[0];
       const token2 = typeof m.token === "string" ? m.token : null;
-      const own = this.options.token;
-      if (m.kind === "hw-who" && port && own !== void 0)
-        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own });
+      const own2 = this.options.token;
+      if (m.kind === "hw-who" && port && own2 !== void 0)
+        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own2 });
       else if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string")
         port.postMessage(this.claimReply(m.which, m.id, token2));
       else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, isClaimRank(m.rank) ? m.rank : void 0);
+        const gone = new AbortController();
+        port.onmessage = (q) => {
+          if (q.data?.kind === "hw-cancel") gone.abort();
+        };
+        const r = await this.serve(
+          { which: m.which, id: m.ids, path: m.path, token: token2 },
+          isClaimRank(m.rank) ? m.rank : void 0,
+          gone.signal
+        );
+        port.onmessage = null;
         port.postMessage(r, [r.body]);
       } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
     };
@@ -603,11 +1107,11 @@ function claimRank(which, id, o) {
 function slabProvider(open) {
   return {
     info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box) {
+    async chunk(scale, box2, _info, signal) {
       const z = await open();
-      const [x0, x1, y0, y1, z0, z1] = box;
+      const [x0, x1, y0, y1, z0, z1] = box2;
       const l = Number(scale.key);
-      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1));
+      return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1, signal) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, void 0, signal));
     }
   };
 }
@@ -624,7 +1128,7 @@ function activated(reg) {
     check();
   });
 }
-var VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i;
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
@@ -634,6 +1138,891 @@ async function registerVolumeWorker(container, swUrl, o) {
     return true;
   } catch {
     return false;
+  }
+}
+
+// packages/core/src/wanted.ts
+var FINER = 4;
+function pixelSize(viewer) {
+  let least = null;
+  const panels = [...viewer?.display.panels ?? []];
+  const layers = [
+    ...viewer?.layerManager?.managedLayers ?? []
+  ];
+  if (panels.some((p) => p.sliceViews) && layers.some((m) => m.layer?.volumeRenderingMode?.value)) return null;
+  for (const slice of panels.flatMap((p) => [...p.sliceView ? [p.sliceView] : [], ...[...p.sliceViews ?? []].map(([s]) => s)])) {
+    const p = slice.projectionParameters?.value;
+    const scale = p?.displayDimensionRenderInfo?.displayDimensionScales;
+    if (!p || !scale) return null;
+    const um3 = Math.hypot(...[0, 1, 2].map((i) => (p.invViewMatrix[i] ?? 0) * (scale[i] ?? 0))) * 1e6;
+    if (!(um3 > 0) || !Number.isFinite(um3)) return null;
+    least = least === null ? um3 : Math.min(least, um3);
+  }
+  return least;
+}
+var Wanted = class {
+  /**
+   * `pixel`: the size of a pixel now (um), null when not known, and then nothing is put aside. `holdMs`: how long a chunk waits before it is
+   * answered with 503, which Neuroglancer asks again (the service worker waits no longer than 290 s).
+   */
+  constructor(pixel, holdMs = 24e4, everyMs = 150) {
+    this.pixel = pixel;
+    this.holdMs = holdMs;
+    this.everyMs = everyMs;
+  }
+  pixel;
+  holdMs;
+  everyMs;
+  looks = /* @__PURE__ */ new Set();
+  timer;
+  needs(voxel) {
+    const px = this.pixel();
+    return px === null || voxel * FINER > px;
+  }
+  /** calls `look` again and again until the returned function is called */
+  watch(look) {
+    this.looks.add(look);
+    this.timer ??= setInterval(() => [...this.looks].forEach((f) => f()), this.everyMs);
+    return () => {
+      this.looks.delete(look);
+      if (this.looks.size) return;
+      clearInterval(this.timer);
+      this.timer = void 0;
+    };
+  }
+  /**
+   * `run` reads a chunk whose voxels are `voxel` um wide; its signal fires when the chunk is put aside or given up. Only a chunk that a view
+   * needed since it was asked for is put aside: one that no view needed was asked for by somebody else, and is read.
+   */
+  async read(voxel, run, signal) {
+    let needed2 = this.needs(voxel);
+    for (; ; ) {
+      if (needed2) await this.back(voxel, signal);
+      const stop = new AbortController();
+      const off = this.watch(() => {
+        const now = this.needs(voxel);
+        if (signal?.aborted || needed2 && !now) stop.abort();
+        needed2 ||= now;
+      });
+      try {
+        return await run(stop.signal);
+      } catch (e) {
+        if (signal?.aborted || !stop.signal.aborted) throw e;
+      } finally {
+        off();
+      }
+    }
+  }
+  back(voxel, signal) {
+    if (!signal?.aborted && this.needs(voxel)) return Promise.resolve();
+    const since = Date.now();
+    return new Promise((go, no) => {
+      const off = this.watch(() => {
+        const late = Date.now() - since > this.holdMs;
+        if (signal?.aborted || late) {
+          off();
+          no(new VolumeError(503, "no view needs this level now", true));
+        } else if (this.needs(voxel)) {
+          off();
+          go();
+        }
+      });
+    });
+  }
+};
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
+var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
+var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
+function partSource(p, voxel, z, apart, on) {
+  const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
+  const input = [];
+  const output = [];
+  const shift = [];
+  p.axes.forEach((a, i) => {
+    const d = a === "c" || a === "rest" ? [1, ""] : dims[a];
+    input.push([p.names[i], d]);
+    output.push([a === "c" ? apart ? CHANNEL : "c^" : a === "rest" ? `d${i}'` : a, d]);
+    shift.push(p.shift[i] + (a === "z" ? z : 0));
+  });
+  const flat = !p.axes.includes("z");
+  if (flat) {
+    input.push([PAD, dims.z]);
+    output.push(["z", dims.z]);
+    shift.push(z);
+  }
+  const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
+  return {
+    url: `zarr://${p.url}`,
+    transform: {
+      ...flat ? { sourceRank: n - 1 } : {},
+      matrix,
+      outputDimensions: Object.fromEntries(output),
+      inputDimensions: Object.fromEntries(input)
+    },
+    enableDefaultSubsources: false,
+    subsources: { default: true }
+  };
+}
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own2 = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own2[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
+var PAD = "plane";
+var CHANNEL = "c'";
+function zarrLayerSource(v) {
+  const s = (v.zarr ?? []).map((p, i) => partSource(p, v.voxel, i, !!v.apart));
+  return s.length === 1 ? s[0] : s;
+}
+function zarrPlace(v, c = 0) {
+  const at4 = /* @__PURE__ */ new Map();
+  for (const p of v.zarr ?? [])
+    p.axes.forEach((a, i) => {
+      if (a === "rest") at4.set(`d${i}'`, 0.5);
+      else if (a === "c" && v.apart) at4.set(CHANNEL, c + 0.5);
+    });
+  return at4.size ? { localDimensions: Object.fromEntries([...at4].map(([k]) => [k, [1, ""]])), localPosition: [...at4.values()] } : {};
+}
+function namePadding(source) {
+  for (const s of Array.isArray(source) ? source : [source]) {
+    const t = s?.transform;
+    if (!t || typeof t.sourceRank !== "number" || !t.inputDimensions) continue;
+    const all = Object.entries(t.inputDimensions);
+    const isNumber = ([k]) => /^\d+$/.test(k);
+    if (all.some(isNumber))
+      t.inputDimensions = Object.fromEntries([
+        ...all.filter((e) => !isNumber(e)),
+        ...all.filter(isNumber).map(([k, d]) => [`${PAD}${k}`, d])
+      ]);
+  }
+}
+function imageLevels(v) {
+  if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
+  return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
+}
+function zarrIdsOf(source) {
+  const list = Array.isArray(source) ? source : [source];
+  const ids = list.map((s) => {
+    const url = typeof s === "string" ? s : s?.url;
+    return typeof url === "string" ? zarrIdOf(url.replace(/\|.*$/, "")) : null;
+  });
+  return ids.length && ids.every((x) => x !== null) ? ids : null;
+}
+var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
+var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
+
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
+var mul = (a, b) => a.map((r) => b[0].map((_, j) => r.reduce((s, v, k) => s + v * b[k][j], 0)));
+var turnedOver = (a) => a[0].map((_, j) => a.map((r) => r[j]));
+var det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+var cross = (p, q) => [
+  p[1] * q[2] - p[2] * q[1],
+  p[2] * q[0] - p[0] * q[2],
+  p[0] * q[1] - p[1] * q[0]
+];
+function eigen(given) {
+  const n = given.length;
+  let a = given.map((r) => [...r]);
+  let v = a.map((_, i) => a.map((_2, j) => +(i === j)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    const all = Math.hypot(...a.flat());
+    if (Math.hypot(...a.flatMap((r, i) => r.filter((_, j) => i !== j))) <= 1e-15 * all) break;
+    for (let p = 0; p < n; p++)
+      for (let q = p + 1; q < n; q++) {
+        if (a[p][q] === 0) continue;
+        const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const g = a.map((_, i) => a.map((_2, j) => +(i === j)));
+        g[p][p] = g[q][q] = c;
+        g[p][q] = -t * c;
+        g[q][p] = t * c;
+        a = mul(mul(g, a), turnedOver(g));
+        v = mul(g, v);
+      }
+  }
+  const order = a.map((_, i) => i).sort((i, j) => a[j][j] - a[i][i]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => v[i]) };
+}
+function turnOf(p, q) {
+  const s = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((t, r, k) => t + r[i] * q[k][j], 0)));
+  const [xx, xy, xz, yx, yy, yz, zx, zy, zz] = s.flat();
+  const [w, x, y, z] = eigen([
+    [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+    [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+    [zx - xz, xy + yx, yy - xx - zz, yz + zy],
+    [xy - yx, zx + xz, yz + zy, zz - xx - yy]
+  ]).vectors[0];
+  return [
+    [w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]
+  ];
+}
+var FLAT = 1e-4;
+var fitByHand = (h, b, a) => fit(h, b, a, true);
+function fit(h, b, a, lookMirrored) {
+  const flat = b.size[0] === 1;
+  const n = h.points.length;
+  const min = needed(h.kind, flat);
+  if (n < min)
+    return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um3 = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || flat && !sa ? thick : z * by, y * by, x * by];
+  const from = h.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h.mirror && k === 2 ? -1 : 1)));
+  const to = h.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
+  const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
+  const [mp, mq] = [mean(from), mean(to)];
+  const [p, q] = [from.map((r) => r.map((v, k) => v - mp[k])), to.map((r) => r.map((v, k) => v - mq[k]))];
+  const spread = (l) => eigen([0, 1, 2].map((i) => [0, 1, 2].map((j) => l.reduce((s, r) => s + r[i] * r[j], 0))));
+  const [sp, sq] = [spread(p), spread(q)];
+  for (const [s, whose] of [
+    [sp, "this image"],
+    [sq, "the first image"]
+  ]) {
+    if (!(s.values[0] > 0)) return `All places in ${whose} are the same. Mark places that are far apart.`;
+    if (s.values[1] < FLAT * s.values[0]) return `The places in ${whose} lie on one line. Mark one beside it.`;
+    if (h.kind === "affine" && !flat && s.values[2] < FLAT * s.values[0])
+      return `The places in ${whose} lie in one plane. Mark one above or below it, or fit without shear.`;
+  }
+  let m;
+  if (h.kind === "affine") {
+    const pp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r) => s + r[i] * r[j], 0)));
+    const qp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r, k) => s + q[k][i] * r[j], 0)));
+    if (flat) pp[0][0] = 1;
+    const { values, vectors } = eigen(pp);
+    m = mul(
+      qp,
+      [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
+    );
+    if (flat) {
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
+      const len = Math.hypot(...up);
+      m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
+    }
+  } else {
+    m = turnOf(p, q);
+    if (h.kind === "similar") {
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
+    }
+  }
+  const at4 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
+  const off = p.map((r, k) => Math.hypot(...at4(r).map((v, i) => v - q[k][i])));
+  const moved = at4(mp);
+  const matrix = m.map((r, i) => [
+    ...r.map((v, j) => v * ub[j] * (h.mirror && j === 2 ? -1 : 1) / ua[i]),
+    (mq[i] - moved[i]) / ua[i]
+  ]);
+  if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
+  const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
+  let mirrored = !flat && det3(m) < 0;
+  if (lookMirrored && h.kind !== "affine" && n > 3 && sp.values[2] >= FLAT * sp.values[0]) {
+    const { mirror, ...rest } = h;
+    const other = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
+    mirrored = typeof other !== "string" && other.rms < rms / 2;
+  }
+  const stretch = [0, 1, 2].map((j) => Math.hypot(...m.map((r) => r[j])));
+  return { matrix, off, um: um3, rms, spare: n - min, stretch, mirrored };
+}
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place2 = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place2(q[0]) && place2(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
+// packages/core/src/together.ts
+var SAME = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0]
+];
+var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
+function inverse(m) {
+  const [a, b, c] = m;
+  const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross2(b, c), cross2(c, a), cross2(a, b)];
+  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+var step = (of, on) => of !== null && on !== null ? of / on : 1;
+function centered(a, b) {
+  const measured = [1, 2].every((k) => a.voxel[k] !== null && b.voxel[k] !== null);
+  return [0, 1, 2].map((k) => {
+    const s = measured ? step(b.voxel[k], a.voxel[k]) : 1;
+    const from = b.size[k] / 2;
+    const to = k === 0 && b.size[0] === 1 ? Math.floor(a.size[0] / 2) + 0.5 : a.size[k] / 2;
+    const r = [0, 0, 0, to - s * from];
+    r[k] = s;
+    return r;
+  });
+}
+var place = (x, space) => x.places.find((p) => p.space === space)?.matrix;
+var box = (m, size) => {
+  const all = Array.from({ length: 8 }, (_, i) => applied(m, [i & 1 ? size[0] : 0, i & 2 ? size[1] : 0, i & 4 ? size[2] : 0]));
+  return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
+};
+var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function groupsOf(all) {
+  const left = new Set(all.keys());
+  const out = [];
+  for (; ; ) {
+    let best = null;
+    for (const s of new Set([...left].flatMap((i) => all[i].places.map((p) => p.space))))
+      for (const flat of [false, true]) {
+        const members = [...left].filter((i) => all[i].flat === flat && place(all[i], s));
+        if (members.length > 1 && members.length > (best?.members.length ?? 0)) best = { space: s, members };
+      }
+    if (!best) return out;
+    out.push(best);
+    best.members.forEach((i) => left.delete(i));
+  }
+}
+function commonSpace(all) {
+  const g = groupsOf(all)[0];
+  return g ? { space: g.space, n: g.members.length } : null;
+}
+var share = (all) => groupsOf(all)[0]?.members.length === all.length;
+function firstOf(all, groups) {
+  const slide = (x) => x.size[0] === 1;
+  const extent = (x) => Math.hypot(...x.size.map((n, k) => k === 0 && slide(x) ? 0 : n * (x.voxel[k] ?? 0)));
+  const voxel = (x) => (x.voxel[1] ?? 1) * (x.voxel[2] ?? 1) * (slide(x) ? 1 : x.voxel[0] ?? 1);
+  const turned = (i) => {
+    const g = groups.find((q) => q.members.includes(i));
+    const m = g && place(all[i], g.space);
+    if (!m) return 0;
+    const parts = m.flatMap((r, k) => r.slice(0, 3).map((v, j) => ({ v: Math.abs(v), off: j !== k })));
+    return parts.reduce((s, q) => s + (q.off ? q.v : 0), 0) / Math.max(...parts.map((q) => q.v));
+  };
+  const nearly = (p, q, by) => Math.abs(p - q) <= by * Math.max(p, q);
+  return [...all.keys()].reduce((a, b) => {
+    const [p, q] = [all[a], all[b]];
+    if (slide(p) !== slide(q)) return slide(p) ? b : a;
+    if (!nearly(extent(p), extent(q), 0.1)) return extent(q) > extent(p) ? b : a;
+    if (!nearly(voxel(p), voxel(q), 0.01)) return voxel(q) < voxel(p) ? b : a;
+    return turned(b) < turned(a) - 1e-6 ? b : a;
+  });
+}
+function layTogether(all, first) {
+  const groups = groupsOf(all);
+  const a = first ?? firstOf(all, groups);
+  const base = all[a];
+  const laid = all.map(() => ({ matrix: SAME, how: "space" }));
+  const center = (i, lead, rel) => {
+    const about = { size: [...lead.size], voxel: lead.voxel, rel };
+    laid[i] = { matrix: compose(centered(base, about), rel), how: "center", about };
+  };
+  const done = /* @__PURE__ */ new Set([a]);
+  for (const { space, members } of groups) {
+    const lead = members.includes(a) ? a : members[0];
+    const back2 = inverse(place(all[lead], space));
+    if (!back2) continue;
+    for (const i of members) {
+      if (done.has(i)) continue;
+      const rel = compose(back2, place(all[i], space));
+      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      else center(i, all[lead], rel);
+      done.add(i);
+    }
+  }
+  const back = base.own && inverse(base.own);
+  all.forEach((x, i) => {
+    if (done.has(i)) return;
+    if (back && x.own && x.flat === base.flat && (says(x) || says(base))) {
+      const matrix = compose(back, x.own);
+      const [lo, hi] = box(matrix, x.size);
+      if (lo.every((v, k) => v < base.size[k] && hi[k] > 0)) return void (laid[i] = { matrix, how: "own" });
+    }
+    center(i, x, SAME);
+  });
+  return { first: a, laid };
+}
+var laidOf = ({ matrix, how, space, about }) => ({
+  matrix,
+  how,
+  ...space !== void 0 ? { space } : {},
+  ...about ? { about } : {}
+});
+function layByHand(b, hand, v) {
+  const { stated, ...rest } = b;
+  for (const k of ["hand", "about", "space"]) delete rest[k];
+  const file = stated ?? laidOf(b);
+  if (!hand) return { ...rest, ...file };
+  const f = fitByHand(hand, b, v);
+  return typeof f === "string" ? f : { ...rest, matrix: f.matrix, how: "hand", hand, stated: file };
+}
+var again = (b, v) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b;
+var laidAgain = (v) => v.beside?.map((b) => {
+  if (!b.hand || !b.stated) return again(b, v);
+  const file = { ...b, stated: again(b.stated, v) };
+  const now = layByHand(file, b.hand, v);
+  return typeof now === "string" ? layByHand(file, null, v) : now;
+});
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
+var count = (n) => n === 1 ? "One image" : `${n} images`;
+var be = (n) => n === 1 ? "is" : "are";
+function laidText(beside, first) {
+  if (!beside?.length) return "";
+  const of = (how) => beside.filter((b) => b.how === how);
+  const spaces = [...new Set(of("space").map((b) => b.space))];
+  const [shared, own2, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  return [
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
+    own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
+    center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
+    beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
+  ].filter(Boolean).join(" ");
+}
+var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
+
+// packages/core/src/chunkvalues.ts
+function spreadChunks(g, most) {
+  const n = g.size.map((s, d) => Math.max(1, Math.ceil(s / g.chunk[d])));
+  let all = [[]];
+  g.axes.forEach((a, d) => {
+    const at4 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
+    const step3 = Math.max(1, Math.ceil(at4.length / (4 * most)));
+    all = all.flatMap((p) => at4.filter((_, i) => i % step3 === step3 >> 1 || at4.length === 1).map((i) => [...p, i]));
+  });
+  const step2 = Math.max(1, all.length / most);
+  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step2)]);
+}
+function pickValues(data, dims, at4, g, channels, most = 4096) {
+  const rank = g.axes.length;
+  const inside = g.size.map((s, d) => Math.min(dims[d], s - at4[d] * g.chunk[d]));
+  const stride = [];
+  for (let d = 0, k = 1; d < rank; k *= dims[d], d++) stride.push(k);
+  const c = g.axes.indexOf("c");
+  const space = g.axes.flatMap((a, d) => a === "c" || a === "rest" ? [] : [d]);
+  const total = space.reduce((n, d) => n * Math.max(0, inside[d]), 1);
+  const step2 = Math.max(1, Math.floor(total / most)) | 1;
+  return Array.from({ length: channels }, (_, ch) => {
+    const out = [];
+    for (let i = 0; i < total; i += step2) {
+      let rest = i;
+      let q = c < 0 ? 0 : ch * stride[c];
+      for (const d of space) {
+        q += rest % inside[d] * stride[d];
+        rest = Math.floor(rest / inside[d]);
+      }
+      out.push(Number(data[q]));
+    }
+    return out;
+  });
+}
+function valueWindow(values) {
+  let v = Float64Array.from(values.filter((x) => Number.isFinite(x))).sort();
+  if (!v.length) return null;
+  const some = v.filter((x) => x !== 0);
+  if (some.length && v.length - some.length > 0.02 * v.length) v = some;
+  const at4 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
+  const [lo, hi] = [at4(2e-3), at4(0.998)];
+  if (hi > lo) return [lo, hi];
+  const [a, b] = [v[0], v[v.length - 1]];
+  return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
+}
+function levelsOf(m, axes) {
+  const scales = m.getSources({
+    displayRank: 3,
+    multiscaleToViewTransform: new Float32Array(3 * m.rank),
+    modelChannelDimensionIndices: []
+  })[0];
+  return (scales ?? []).map(({ chunkSource: source, chunkToMultiscaleTransform: t }) => {
+    const r = m.rank;
+    const order = Array.from({ length: r }, (_, d) => {
+      const row = Array.from({ length: r }, (_2, i) => Math.abs(t[d * (r + 1) + i]));
+      return row.indexOf(Math.max(...row));
+    });
+    const grid = {
+      axes: order.map((i) => axes[i] ?? "rest"),
+      size: Array.from(source.spec.upperVoxelBound),
+      chunk: Array.from(source.spec.chunkDataSize)
+    };
+    const x = grid.axes.indexOf("x");
+    return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]))) };
+  });
+}
+function coarse(m, axes) {
+  const grids = levelsOf(m, axes);
+  if (!grids.length) return null;
+  const wide = ({ grid: g }) => Math.max(...g.axes.map((a, d) => a === "x" || a === "y" ? g.size[d] : 0));
+  let k = grids.length - 1;
+  while (k > 0 && wide(grids[k]) < 64) k--;
+  return { ...grids[k], factor: grids[k].pixel / grids[0].pixel };
+}
+var sources = (l) => [...l?.layer?.dataSources ?? []];
+var images = (l) => sources(l).map(
+  (d) => [...d.loadState?.subsources ?? []].find((q) => q.subsourceEntry.subsource.volume)?.subsourceEntry.subsource.volume
+);
+function sourceProblem(l) {
+  for (const d of sources(l)) if (d.loadState?.error) return d.loadState.error.message ?? "not known";
+  return null;
+}
+var openParts = (l) => images(l).filter(Boolean).length;
+async function valueWindows(l, axes, channels, o = {}) {
+  const all = images(l);
+  const parts = o.part !== void 0 ? [o.part] : spreadChunks({ axes: ["x"], size: [all.length], chunk: [1] }, 8).map((p) => p[0]);
+  const most = Math.max(1, Math.floor((o.chunks ?? 48) / parts.length));
+  const values = Array.from({ length: channels }, () => []);
+  let failed = null;
+  let read = 0;
+  await Promise.all(
+    parts.map(async (i) => {
+      const at4 = all[i] && coarse(all[i], axes[i] ?? []);
+      if (!at4) return;
+      const { source, grid } = at4;
+      const cAt = grid.axes.indexOf("c");
+      const each = cAt < 0 ? channels : grid.chunk[cAt];
+      const groups = Math.ceil(channels / each);
+      await Promise.all(
+        spreadChunks(grid, Math.max(1, Math.floor(most / groups))).flatMap(
+          (q) => Array.from({ length: groups }, async (_, k) => {
+            const p = q.map((i2, d) => d === cAt ? k : i2);
+            try {
+              const got = await source.fetchChunk(
+                Float32Array.from(p),
+                (c) => c.data ? pickValues(c.data, c.chunkDataSize, p, grid, Math.min(each, channels - k * each)) : null,
+                // null: a chunk that is not stored
+                o.signal ? { signal: o.signal } : {}
+              );
+              read++;
+              got?.forEach((v, c) => values[k * each + c].push(...v));
+            } catch (e) {
+              failed ??= e;
+            }
+          })
+        )
+      );
+    })
+  );
+  if (!read && failed) throw failed;
+  return values.map(valueWindow);
+}
+var partVolumes = (l) => images(l);
+var VIEW_PIXELS = 512 * 512;
+var VIEW_CHUNKS = 48;
+async function pixelsIn(l, axes, part, channels, at4) {
+  const m = images(l)[part];
+  if (!m) throw new Error("the image is not open");
+  const all = levelsOf(m, axes[part] ?? []);
+  const none = { data: new Float32Array(0), n: 0 };
+  let pick = null;
+  for (const { source: source2, grid: g2, pixel } of all) {
+    const f = pixel / all[0].pixel;
+    const range = g2.axes.map((a, d) => {
+      if (a === "x" || a === "y")
+        return [Math.max(0, Math.floor(Math.min(...at4[a]) / f)), Math.min(g2.size[d], Math.ceil(Math.max(...at4[a]) / f))];
+      if (a === "c") return [0, Math.min(channels, g2.size[d])];
+      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor(at4.z ?? 0))) : 0;
+      return [p, p + 1];
+    });
+    if (range.some(([a, b]) => b <= a)) continue;
+    pick = { source: source2, grid: g2, from: range.map((r) => r[0]), to: range.map((r) => r[1]) };
+    const pixels = g2.axes.reduce((t, a, d) => a === "x" || a === "y" ? t * (range[d][1] - range[d][0]) : t, 1);
+    const chunks2 = range.reduce((t, [a, b], d) => t * (Math.ceil(b / g2.chunk[d]) - Math.floor(a / g2.chunk[d])), 1);
+    if (pixels <= VIEW_PIXELS && chunks2 <= VIEW_CHUNKS) break;
+  }
+  if (!pick) return none;
+  const { source, grid: g, from, to } = pick;
+  const [x, y, c] = ["x", "y", "c"].map((a) => g.axes.indexOf(a));
+  let chunks = [[]];
+  g.chunk.forEach((s, d) => {
+    const first = Math.floor(from[d] / s);
+    const n = Math.ceil(to[d] / s) - first;
+    chunks = chunks.flatMap((p) => Array.from({ length: n }, (_, i) => [...p, first + i]));
+  });
+  if (chunks.length > 4 * VIEW_CHUNKS) throw new Error("the image has no small version of itself");
+  const [w, h] = [to[x] - from[x], to[y] - from[y]];
+  const got = new Float32Array(w * h * channels).fill(NaN);
+  await Promise.all(
+    chunks.map(
+      (p) => source.fetchChunk(
+        Float32Array.from(p),
+        (q) => {
+          if (!q.data) return;
+          const dims = Array.from(q.chunkDataSize);
+          const stride = dims.map((_, d) => dims.slice(0, d).reduce((a, b) => a * b, 1));
+          const span = (d) => {
+            const o = p[d] * g.chunk[d];
+            return [Math.max(from[d], o) - o, Math.min(to[d], o + dims[d]) - o];
+          };
+          const rest = g.axes.reduce((t, a, d) => a === "z" || a === "rest" ? t + span(d)[0] * stride[d] : t, 0);
+          const [xs, ys, cs] = [span(x), span(y), c < 0 ? [0, 1] : span(c)];
+          for (let k = cs[0]; k < cs[1]; k++)
+            for (let j = ys[0]; j < ys[1]; j++)
+              for (let i = xs[0]; i < xs[1]; i++) {
+                const [gx, gy] = [p[x] * g.chunk[x] + i - from[x], p[y] * g.chunk[y] + j - from[y]];
+                const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k;
+                got[(ch * h + gy) * w + gx] = Number(q.data[i * stride[x] + j * stride[y] + (c < 0 ? 0 : k * stride[c]) + rest]);
+              }
+        },
+        {}
+      )
+    )
+  );
+  const keep = [];
+  for (let i = 0; i < w * h; i++) if (!Number.isNaN(got[i])) keep.push(i);
+  const data = new Float32Array(keep.length * channels);
+  for (let k = 0; k < channels; k++) keep.forEach((i, j) => data[k * keep.length + j] = got[k * w * h + i]);
+  return { data, n: keep.length };
+}
+function partLoading(l, part) {
+  const m = images(l)[part];
+  const p = m && [...(l?.layer).renderLayers ?? []].find((r) => r.multiscaleSource === m)?.layerChunkProgressInfo;
+  return !!p && p.numVisibleChunksNeeded > 0 && !p.numVisibleChunksAvailable;
+}
+var SMALL_CHUNKS = 256;
+async function planeOf(l, axes, part, channels) {
+  const m = images(l)[part];
+  const at4 = m && coarse(m, axes[part] ?? []);
+  if (!m || !at4) throw new Error("the image is not open");
+  const { source, grid: g, factor } = at4;
+  const [x, y, c] = ["x", "y", "c"].map((a) => g.axes.indexOf(a));
+  const [w, h] = [g.size[x], g.size[y]];
+  const n = g.size.map((s, d) => d === x || d === y || d === c ? Math.ceil(s / g.chunk[d]) : 1);
+  if (n.reduce((a, b) => a * b, 1) > SMALL_CHUNKS) throw new Error("the image has no small version of itself");
+  const data = new Float32Array(w * h * channels);
+  let all = [[]];
+  for (const k of n) all = all.flatMap((p) => Array.from({ length: k }, (_, i) => [...p, i]));
+  await Promise.all(
+    all.map(
+      (p) => source.fetchChunk(
+        Float32Array.from(p),
+        (q) => {
+          if (!q.data) return;
+          const dims = Array.from(q.chunkDataSize);
+          const stride = dims.map((_, d) => dims.slice(0, d).reduce((a, b) => a * b, 1));
+          const [x0, y0] = [p[x] * g.chunk[x], p[y] * g.chunk[y]];
+          for (let k = 0; k < (c < 0 ? 1 : dims[c]); k++) {
+            const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k;
+            if (ch >= channels) break;
+            for (let j = 0; j < Math.min(dims[y], h - y0); j++)
+              for (let i = 0; i < Math.min(dims[x], w - x0); i++)
+                data[(ch * h + y0 + j) * w + x0 + i] = Number(q.data[i * stride[x] + j * stride[y] + (c < 0 ? 0 : k * stride[c])]);
+          }
+        },
+        {}
+      )
+    )
+  );
+  return { data, w, h, channels, factor };
+}
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var COLOR_RANGE = {
+  black: [0, 1, 2e-3],
+  white: [0, 1, 2e-3],
+  brightness: [-0.5, 0.5, 0.01],
+  contrast: [0.2, 4, 0.05],
+  gamma: [0.2, 3, 0.05],
+  saturation: [0, 3, 0.05],
+  gray: [0, 4, 1],
+  invert: [0, 1, 1]
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+var COLOR_GRAYS = ["Color", "Red", "Green", "Blue", "Luminance"];
+var COLOR_SETS = 4;
+var TAG = "// allineate color image v1";
+var name = (k, set) => set ? `${k}_${set}` : k;
+var LUMINANCE = [0.2126, 0.7152, 0.0722];
+function colorShader(stack) {
+  const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
+  const float = (v) => Number.isInteger(v) ? v.toFixed(1) : String(v);
+  const value = (k) => sets.slice(0, -1).map((i) => `set == ${i} ? ${name(k, i)} : `).join("") + name(k, sets.length - 1);
+  return [
+    TAG,
+    ...stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : [],
+    ...sets.flatMap(
+      (s) => KEYS.map((k) => {
+        const [lo, hi, step2] = COLOR_RANGE[k];
+        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step2}, default=${COLOR_DEFAULT[k]})`;
+      })
+    ),
+    `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
+    "vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {",
+    "  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));",
+    "  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are",
+    "  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);",
+    "  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;",
+    "  v = clamp(v, 0.0, 1.0);",
+    "  float m = max(v.r, max(v.g, v.b));",
+    "  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;",
+    "  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);",
+    "  return gray > 0 && invert > 0 ? 1.0 - v : v;",
+    "}",
+    "void main() {",
+    "  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));",
+    `  emitRGB(tone(v, ${KEYS.map(value).join(", ")}));`,
+    "}"
+  ].join("\n");
+}
+var isColorShader = (shader) => typeof shader === "string" && shader.startsWith(TAG);
+var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
+var KIND = /_(BF|DF|PC|DIC|FLUO|CONF|PLI)(?:\.[A-Za-z0-9]+)*$/;
+var KIND_WORD = /^(brightfield|darkfield|phase contrast|interference contrast|fluorescence|confocal|polarized light)$/;
+function contrastOf(p) {
+  const said = p?.contrast?.trim() ?? "";
+  const kind = KIND_WORD.test(said) ? void 0 : KIND.exec(p?.name ?? "")?.[1];
+  return [said, kind].filter(Boolean).join(" ");
+}
+function contrastsOf(v) {
+  if (!isColorStack(v)) return [""];
+  return [...new Set(Array.from({ length: v.size[0] }, (_, z) => contrastOf(v.planes?.[z])))];
+}
+var colorSetOf = (v, z) => Math.min(COLOR_SETS - 1, Math.max(0, contrastsOf(v).indexOf(isColorStack(v) ? contrastOf(v.planes?.[z]) : "")));
+function colorSetName(v, set) {
+  const all = contrastsOf(v);
+  if (all.length < 2) return "";
+  const mine = set === COLOR_SETS - 1 ? all.slice(set) : all.slice(set, set + 1);
+  return mine.map((c) => c || "no contrast given").join(", ");
+}
+function colorDisplay(controls, set = 0) {
+  const out = { ...COLOR_DEFAULT };
+  for (const k of KEYS) {
+    const v = controls?.[name(k, set)];
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], v));
+  }
+  return out;
+}
+function withColorDisplay(controls, change, set = 0) {
+  const now = change ? { ...colorDisplay(controls, set), ...change } : COLOR_DEFAULT;
+  const out = { ...controls };
+  for (const k of KEYS) {
+    const v = Math.round(Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], now[k])) * 1e3) / 1e3;
+    if (v === COLOR_DEFAULT[k]) delete out[name(k, set)];
+    else out[name(k, set)] = v;
+  }
+  return out;
+}
+var isAsStored = (d) => KEYS.every((k) => k === "invert" || d[k] === COLOR_DEFAULT[k]);
+var BINS = 512;
+var Histogram = class {
+  n = new Float64Array(BINS);
+  total = 0;
+  add(v) {
+    this.n[Math.min(BINS - 1, Math.max(0, Math.floor(v * BINS)))]++;
+    this.total++;
+  }
+  /** the value that this part of all values is below */
+  at(part) {
+    let sum = 0;
+    for (let b = 0; b < BINS; b++) if ((sum += this.n[b]) >= part * this.total) return b / (BINS - 1);
+    return 1;
+  }
+  /** the most common value; light and dark parts of an image are told apart with it */
+  mode() {
+    let best = 0;
+    for (let b = 1; b < BINS; b++) if (this.n[b] > this.n[best]) best = b;
+    return best / (BINS - 1);
+  }
+};
+var DARK = 0.35;
+var BLANK = 0.98;
+function colorLook(data, n, most, gray = 0) {
+  const [low, all, high] = [new Histogram(), new Histogram(), new Histogram()];
+  let [some, blank] = [0, 0];
+  for (let i = 0; i < n; i++) {
+    const [r, g, b] = [data[i] / most, data[n + i] / most, data[2 * n + i] / most];
+    const l = LUMINANCE[0] * r + LUMINANCE[1] * g + LUMINANCE[2] * b;
+    const one = gray ? [r, g, b, l][gray - 1] : null;
+    all.add(one ?? l);
+    if (r === 0 && g === 0 && b === 0) continue;
+    some++;
+    if (Math.min(r, g, b) >= BLANK) {
+      blank++;
+      continue;
+    }
+    low.add(one ?? l);
+    high.add(one ?? Math.max(r, g, b));
+  }
+  if (some < 100) return null;
+  if (some - blank < 1e-3 * some) return { black: 0, white: 1, gamma: 1, dark: false };
+  const back = low.mode();
+  if (back > 0.5) {
+    const white2 = low.at(0.98);
+    return { black: Math.max(0, Math.min(low.at(2e-3), white2 - 0.05)), white: white2, gamma: 1, dark: false };
+  }
+  const black = all.at(5e-3);
+  const white = Math.min(1, Math.max(high.at(0.998), black + 0.01));
+  return { black, white, gamma: 1, dark: high.at(0.95) < DARK };
+}
+var own = /* @__PURE__ */ new WeakMap();
+function contrastPerPart(l, volumes, setOf) {
+  for (const r of l?.layer?.renderLayers ?? []) {
+    const part = r.multiscaleSource ? volumes.indexOf(r.multiscaleSource) : -1;
+    const now = r.shaderControlState;
+    if (part < 0 || !now) continue;
+    const mine = own.get(now);
+    const set = setOf(part);
+    if (mine?.set === set) continue;
+    const from = mine?.from ?? now;
+    const state = Object.create(from, {
+      state: {
+        get: () => {
+          const all = new Map(from.state);
+          const s = all.get("set");
+          return s ? all.set("set", { ...s, trackable: { value: set } }) : all;
+        }
+      }
+    });
+    own.set(state, { from, set });
+    r.shaderControlState = state;
+    r.redrawNeeded?.dispatch();
   }
 }
 
@@ -717,10 +2106,10 @@ var SegmentationStore = class _SegmentationStore {
     } catch {
       return { rank: CLAIM.none };
     }
-    const own = this.backend.sessionLabels?.(P) ?? null;
-    if (own !== null) {
-      if (sourceUrlsHave(urls, "seg", idFull, true)) return { rank: own ? CLAIM.holds : CLAIM.inLayers };
-      return { rank: own ? CLAIM.canCompute : CLAIM.none };
+    const own2 = this.backend.sessionLabels?.(P) ?? null;
+    if (own2 !== null) {
+      if (sourceUrlsHave(urls, "seg", idFull, true)) return { rank: own2 ? CLAIM.holds : CLAIM.inLayers };
+      return { rank: own2 ? CLAIM.canCompute : CLAIM.none };
     }
     if (this.holds(idFull)) return { rank: CLAIM.holds };
     if (!sourceUrlsHave(urls, "seg", idFull)) return { rank: CLAIM.none };
@@ -773,16 +2162,151 @@ var SegmentationStore = class _SegmentationStore {
     const { id } = splitSegId(idFull);
     return {
       info: async () => segInfo(await this.geometry(id, this.params(id))),
-      chunk: async (_scale, box) => {
+      chunk: async (_scale, box2) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
-        if (own) return own;
-        return assembleLabels(await this.blocks(id, P), box, g.vo);
+        const own2 = this.backend.render ? await this.backend.render(P, box2, g, id) : null;
+        if (own2) return own2;
+        return assembleLabels(await this.blocks(id, P), box2, g.vo);
       }
     };
   }
 };
+
+// packages/core/src/whole-slabs.ts
+function withWholeSlabs(state, whole) {
+  const walk = (v) => {
+    if (typeof v === "string") return ofUrl(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const o = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (o.virtual === true && Array.isArray(o.ids) && o.ids.every((id) => typeof id === "string")) o.ids = [...whole(o.ids) ?? o.ids];
+    return o;
+  };
+  const ofUrl = (url) => {
+    const v = volumeIdOf(url);
+    if (v?.which === "slab") {
+      const [strips = "", values] = v.id.split("~");
+      const all = whole(strips.split("+"));
+      return all ? url.replace(v.id, all.join("+") + (values === void 0 ? "" : "~" + values)) : url;
+    }
+    if (v?.which === "seg") {
+      const { id, stamp } = splitSegId(v.id);
+      try {
+        const next = SegmentationStore.idOf(walk(SegmentationStore.paramsOf(id)));
+        return next === id ? url : url.replace(v.id, next + (stamp === null ? "" : "." + stamp));
+      } catch {
+        return url;
+      }
+    }
+    return url;
+  };
+  return walk(state);
+}
+
+// packages/core/src/panels.ts
+var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
+var sameTurn = (a, b) => near(a, b, 1e-6) || near(
+  a,
+  Array.from(b, (v) => -v),
+  1e-6
+);
+var samePlace = (a, b) => near(a, b, 1e-3, 2e-7);
+function cameraOf(nav) {
+  const p = Array.from(nav.position.value ?? []);
+  const names = nav.position.coordinateSpace.value.names;
+  const zoom = nav.zoomFactor.value;
+  if (!p.length || p.length !== names.length || !p.every(Number.isFinite) || !(zoom > 0)) return null;
+  return { position: p, orientation: Array.from(nav.pose.orientation.orientation), zoom };
+}
+function lookFrom(nav, c) {
+  if (!sameTurn(nav.pose.orientation.orientation, c.orientation)) nav.pose.orientation.restoreState(c.orientation);
+  if (!(Math.abs(nav.zoomFactor.value - c.zoom) <= 1e-7 * c.zoom)) nav.zoomFactor.value = c.zoom;
+  if (!samePlace(nav.position.value, c.position)) nav.position.value = Float32Array.from(c.position);
+}
+function slicePanels(viewer) {
+  const at4 = (p) => p.element.getBoundingClientRect();
+  return [...viewer.display.panels].filter((p) => p.sliceView && p.element).sort((a, b) => {
+    const [r, s] = [at4(a), at4(b)];
+    return Math.abs(r.top - s.top) > 4 ? r.top - s.top : r.left - s.left;
+  });
+}
+function viewsLayout(n, layers, tall = false) {
+  if (n < 2) return "xy";
+  const free = (value) => ({ link: "unlinked", value });
+  const view = () => ({
+    type: "viewer",
+    layers: [...layers],
+    layout: "xy",
+    position: { link: "unlinked" },
+    crossSectionOrientation: free([0, 0, 0, 1]),
+    crossSectionScale: { link: "unlinked" }
+  });
+  const line = (k, type = "row") => ({ type, children: Array.from({ length: k }, view) });
+  return n === 4 ? { type: "column", children: [line(2), line(2)] } : line(n, tall ? "column" : "row");
+}
+function imageReady(slice, isImage) {
+  slice.isReady();
+  const all = slice.visibleLayers;
+  const images2 = new Map([...all].filter(([layer, l]) => isImage(layer) && l.visibleSources.length > 0));
+  if (!images2.size) return false;
+  slice.visibleLayers = images2;
+  try {
+    return slice.isReady();
+  } finally {
+    slice.visibleLayers = all;
+  }
+}
+var AheadView = class {
+  constructor(panel, isImage) {
+    this.panel = panel;
+    this.isImage = isImage;
+    const of = (x) => x.constructor;
+    const s = panel.sliceView;
+    const n = s.navigationState;
+    const dims = n.pose.displayDimensionRenderInfo;
+    const position = new (of(n.position))(n.position.coordinateSpace);
+    const turn = new (of(n.pose.orientation))();
+    const zoom = new (of(n.zoomFactor))(dims.addRef());
+    const pose = new (of(n.pose))(position, dims.addRef(), turn);
+    this.nav = new (of(n))(pose, zoom, n.depthRange.addRef());
+    this.slice = new (of(s))(s.chunkManager, s.layerManager, this.nav, s.wireFrame);
+    this.stop = this.slice.visibility.add({ value: 0, changed: { add: () => () => true, remove: () => true } });
+  }
+  panel;
+  isImage;
+  nav;
+  slice;
+  stop;
+  look(c) {
+    lookFrom(this.nav, c);
+    this.slice.projectionParameters.setViewport(this.panel.renderViewport);
+    this.slice.flushBackendProjectionParameters();
+  }
+  /** the image is there whole, as this view would show it */
+  ready() {
+    return imageReady(this.slice, this.isImage);
+  }
+  dispose() {
+    this.stop();
+    this.slice.dispose();
+  }
+};
+function refillGroups(spec, layers) {
+  for (const s of spec.subsets ?? []) {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== layers.length || has.some((l, i) => l !== layers[i])) s.restoreState(layers.map((l) => l.name));
+  }
+}
+function fillGroups(spec, groups, layers) {
+  const all = [...spec.subsets ?? []];
+  if (all.length !== groups.length) return;
+  const now = new Map(layers.map((l) => [l.name, l]));
+  all.forEach((s, i) => {
+    const has = s.layerManager.managedLayers;
+    if (has.length !== groups[i].length || groups[i].some((n, k) => has[k] !== now.get(n))) s.restoreState(groups[i]);
+  });
+}
 
 // packages/core/src/viewer.ts
 function permuteSpace(cs, newToOld) {
@@ -832,7 +2356,32 @@ function createViewerCore(viewer) {
     } catch {
     }
   };
-  const state = () => viewer.state.toJSON();
+  let made = [];
+  let own2 = /* @__PURE__ */ new Map();
+  const state = () => {
+    const st = viewer.state.toJSON();
+    for (const l of st.layers ?? []) if (l.type === "image") namePadding(l.source);
+    if (!st.layers || !(made.length + own2.size)) return st;
+    const extra = new Set(made.map((l) => l.name));
+    const layers2 = st.layers.filter((l) => !extra.has(l.name)).map((l) => {
+      if (!own2.has(l.name)) return l;
+      const out = { ...l, visible: false };
+      if (own2.get(l.name)) delete out.visible;
+      return out;
+    });
+    return { ...st, layers: layers2 };
+  };
+  function forViews(list) {
+    const taken = new Set(list.map((l) => l.name));
+    return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
+  }
+  function withViews(list) {
+    made = forViews(list);
+    own2 = new Map(api.viewLayers ? list.filter((l) => l.type === "image").map((l) => [l.name, l.visible !== false]) : []);
+    const at4 = list.reduce((k, l, i) => l.type === "image" ? i + 1 : k, 0);
+    const all = list.map((l) => own2.has(l.name) ? { ...l, visible: false } : l);
+    return [...all.slice(0, at4), ...made, ...all.slice(at4)];
+  }
   const layers = () => cloneState(state().layers ?? []);
   let urls = null;
   disposers.push(viewer.state.changed.add(() => urls = null));
@@ -844,20 +2393,54 @@ function createViewerCore(viewer) {
     const had = new Set(cur.map((l) => l.name));
     const edited = typeof next === "function" ? next(cur) ?? cur : next;
     const out = edited.map((l) => had.has(l.name) ? l : inViewerSpace(l, st.dimensions));
-    const text = JSON.stringify(out);
-    if (text === before) return false;
+    if (JSON.stringify(out) === before) return false;
+    restoreLayers(out, st);
+    return true;
+  }
+  function restoreLayers(list, st) {
+    const all = withViews(list);
+    const text = JSON.stringify(all);
     patch();
     quietMouse();
     const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
     try {
       viewer.layerSpecification.restoreState(JSON.parse(text));
+      if (api.viewLayers) fillGroups(viewer.layerSpecification, api.viewLayers.groups(all), viewer.layerManager.managedLayers);
+      else if (api.allLayersInGroups) refillGroups(viewer.layerSpecification, viewer.layerManager.managedLayers);
     } finally {
       release?.();
     }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
-    return true;
+  }
+  function refreshViews() {
+    const st = state();
+    const list = st.layers ?? [];
+    const next = forViews(list);
+    const what = (l) => JSON.stringify([l.name, l.type, l.source]);
+    const images2 = list.filter((l) => l.type === "image");
+    const same = !!api.viewLayers && next.map(what).join() === made.map(what).join() && images2.length === own2.size && images2.every((l) => own2.has(l.name));
+    if (!same) {
+      if (next.length + made.length + own2.size) restoreLayers(cloneState(list), st);
+      return;
+    }
+    for (const [i, l] of next.entries()) {
+      const was = made[i];
+      const p = {};
+      if (l.shader !== was.shader) p.shader = l.shader;
+      if (p.shader !== void 0 || JSON.stringify(l.shaderControls) !== JSON.stringify(was.shaderControls))
+        p.shaderControls = l.shaderControls ?? {};
+      if (l.opacity !== was.opacity) p.opacity = Number(l.opacity ?? 1);
+      if (l.blend !== was.blend) p.blend = l.blend;
+      if (l.visible !== false !== (was.visible !== false)) p.visible = l.visible !== false;
+      if (!Object.keys(p).length) continue;
+      const ml = liveLayer(l.name, p);
+      if (!ml) return restoreLayers(cloneState(list), st);
+      patchLive(ml, p);
+    }
+    made = next;
+    fillGroups(viewer.layerSpecification, api.viewLayers.groups([...list, ...next]), viewer.layerManager.managedLayers);
   }
   const KEEP_VIEW_MS = 3e4;
   let ddWatch = null;
@@ -923,7 +2506,7 @@ function createViewerCore(viewer) {
     const size = { width: r.width, height: r.height };
     const f = fovFromState(state(), size);
     if (f) return f;
-    const at2 = async (fx, fy) => {
+    const at4 = async (fx, fy) => {
       patch();
       p.element.dispatchEvent?.(
         new MouseEvent("mousemove", { clientX: r.left + fx * r.width, clientY: r.top + fy * r.height, bubbles: true })
@@ -932,9 +2515,9 @@ function createViewerCore(viewer) {
       return Array.from(viewer.mouseState.position);
     };
     try {
-      const c = await at2(0.5, 0.5);
-      const a = await at2(0.02, 0.02);
-      const b = await at2(0.98, 0.98);
+      const c = await at4(0.5, 0.5);
+      const a = await at4(0.02, 0.02);
+      const b = await at4(0.98, 0.98);
       return fovFromProbes(c, a, b, size, 0.02);
     } finally {
       quietMouse();
@@ -966,26 +2549,36 @@ function createViewerCore(viewer) {
     disposers.push(h.dispose);
     return h;
   }
-  function liveLayer(name, p) {
-    const ml = viewer.layerManager.managedLayers.find((m) => m.name === name);
+  function liveLayer(name2, p) {
+    const ml = viewer.layerManager.managedLayers.find((m) => m.name === name2);
     const u = ml?.layer;
     if (!ml || !u) return null;
     const ok = (p.visible === void 0 || typeof ml.setVisible === "function") && (p.opacity === void 0 || !!u.opacity) && (p.blend === void 0 || !!u.blendMode) && (p.shader === void 0 || !!u.fragmentMain) && (p.shaderControls === void 0 || !!u.shaderControlState) && (p.selectedAlpha === void 0 || !!u.displayState?.selectedAlpha);
     return ok ? ml : null;
   }
-  function patchLayer(name, p) {
-    const ml = liveLayer(name, p);
+  function patchLayer(name2, given) {
+    let p = given;
+    if (own2.has(name2) && p.visible !== void 0) {
+      const { visible, ...rest } = p;
+      own2.set(name2, visible);
+      p = rest;
+    }
+    const ml = liveLayer(name2, p);
     if (!ml) {
       let found = false;
       setLayers(
         (cur) => cur.map((l) => {
-          if (l.name !== name) return l;
+          if (l.name !== name2) return l;
           found = true;
           return patchLayerSpec(l, p);
         })
       );
       return found ? "rebuilt" : "none";
     }
+    patchLive(ml, p);
+    return "live";
+  }
+  function patchLive(ml, p) {
     const u = ml.layer;
     const unit = (v) => Math.max(0, Math.min(1, +v));
     if (p.shader !== void 0 && u.fragmentMain.value !== p.shader) u.fragmentMain.value = p.shader;
@@ -994,10 +2587,13 @@ function createViewerCore(viewer) {
     if (p.blend !== void 0) u.blendMode.restoreState(p.blend);
     if (p.selectedAlpha !== void 0) u.displayState.selectedAlpha.value = unit(p.selectedAlpha);
     if (p.visible !== void 0 && ml.visible !== p.visible) ml.setVisible(p.visible);
-    return "live";
   }
-  return {
+  const position = () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []);
+  const api = {
     viewer,
+    allLayersInGroups: false,
+    viewLayers: null,
+    refreshViews,
     state,
     layers,
     layerSourceUrls,
@@ -1027,7 +2623,7 @@ function createViewerCore(viewer) {
     },
     getFov,
     onViewSettled,
-    position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    position,
     moveTo(coords) {
       const pos = viewer.navigationState?.position;
       const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
@@ -1053,7 +2649,8 @@ function createViewerCore(viewer) {
             const pp = sv.projectionParameters.value;
             const { logicalWidth, logicalHeight, invViewMatrix } = pp;
             return { logicalWidth, logicalHeight, invViewMatrix, viewportNormal: pp.viewportNormalInGlobalCoordinates };
-          }
+          },
+          position: () => sv.navigationState ? Array.from(sv.navigationState.position.value) : position()
         };
       }
       return null;
@@ -1063,6 +2660,7 @@ function createViewerCore(viewer) {
       for (const d of disposers.splice(0)) d();
     }
   };
+  return api;
 }
 async function waitForViewer(w = globalThis, intervalMs = 100) {
   while (!w.viewer) await sleep(intervalMs);
@@ -1091,32 +2689,34 @@ void main() {
   u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);
   emitGrayscale(pow(u, gamma));
 }`;
-var ZARR_URL = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
-var um = (v) => v * 1e-6;
-var at = (a, i) => a?.[i] ?? 0;
+var ZARR_URL2 = (id) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
+var BACKGROUND = { crossSectionBackgroundColor: "#000000" };
+var um2 = (v) => v * 1e-6;
+var at2 = (a, i) => a?.[i] ?? 0;
 function ngState(ids, L0, view, exposure = null) {
   const sp = L0.sp;
   const off = L0.off;
-  const name = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
+  const name2 = ids.length > 1 ? `slab (${ids.length} strips)` : "strip";
   return {
-    dimensions: { t: [1, "s"], z: [um(at(sp, 0)), "m"], y: [um(at(sp, 1)), "m"], x: [um(at(sp, 2)), "m"] },
+    dimensions: { t: [1, "s"], z: [um2(at2(sp, 0)), "m"], y: [um2(at2(sp, 1)), "m"], x: [um2(at2(sp, 2)), "m"] },
     position: [
       0,
-      view.z + at(off, 0) / at(sp, 0),
-      view.cy / at(sp, 1) + at(off, 1) / at(sp, 1),
-      view.cx / at(sp, 2) + at(off, 2) / at(sp, 2)
+      view.z + at2(off, 0) / at2(sp, 0),
+      view.cy / at2(sp, 1) + at2(off, 1) / at2(sp, 1),
+      view.cx / at2(sp, 2) + at2(off, 2) / at2(sp, 2)
     ],
-    crossSectionScale: view.p / at(sp, 2),
+    crossSectionScale: view.p / at2(sp, 2),
     layout: "xy",
+    ...BACKGROUND,
     displayDimensions: ["x", "y", "z"],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name },
-    // opens the layer panel with the shader sliders (lo / hi / contrast / brightness / gamma)
+    // Neuroglancer's own panel (program code, a second set of sliders) starts closed: the page has a button for it
+    selectedLayer: { visible: false, layer: name2 },
     layers: [
       {
         type: "image",
-        name,
-        source: ids.length > 1 ? ids.map(ZARR_URL) : ZARR_URL(ids[0] ?? ""),
+        name: name2,
+        source: ids.length > 1 ? ids.map(ZARR_URL2) : ZARR_URL2(ids[0] ?? ""),
         tab: "rendering",
         shader: NG_SHADER,
         shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {}
@@ -1127,19 +2727,20 @@ function ngState(ids, L0, view, exposure = null) {
 var virtualUrl = (ids, values = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, values), base, token);
 function ngStateVirtual(ids, L0, view, values = false, base) {
   const sp = L0.sp;
-  const name = `slab (${ids.length} strips, stitched)`;
+  const name2 = `slab (${ids.length} strips, stitched)`;
   return {
-    dimensions: { x: [um(at(sp, 2)), "m"], y: [um(at(sp, 1)), "m"], z: [um(at(sp, 0)), "m"] },
-    position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
-    crossSectionScale: view.p / at(sp, 2),
+    dimensions: { x: [um2(at2(sp, 2)), "m"], y: [um2(at2(sp, 1)), "m"], z: [um2(at2(sp, 0)), "m"] },
+    position: [view.cx / at2(sp, 2), view.cy / at2(sp, 1), view.z],
+    crossSectionScale: view.p / at2(sp, 2),
     layout: "xy",
+    ...BACKGROUND,
     displayDimensions: ["x", "y", "z"],
     showDefaultAnnotations: false,
-    selectedLayer: { visible: true, layer: name },
+    selectedLayer: { visible: false, layer: name2 },
     layers: [
       {
         type: "image",
-        name,
+        name: name2,
         source: "precomputed://" + virtualUrl(ids, values, base),
         tab: "rendering",
         shader: NG_SHADER,
@@ -1148,6 +2749,124 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
+var FILE_CHANNELS_MAX = 8;
+function fileShader(channels, rgb, stack = false) {
+  if (rgb) return colorShader(stack);
+  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
+  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
+  return [
+    ...k.map(
+      (i) => `#uicontrol invlerp value${i}(channel=${i})
+#uicontrol vec3 color${i} color(default="#ffffff")
+#uicontrol bool show${i} checkbox(default=true)`
+    ),
+    "void main() {",
+    "  vec3 v = vec3(0.0);",
+    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
+    "  emitRGB(min(v, vec3(1.0)));",
+    "}"
+  ].join("\n");
+}
+var APART_SHADER = `#uicontrol invlerp value
+#uicontrol vec3 color color(default="#ffffff")
+void main() {
+  emitRGB(color * value());
+}`;
+var squashed = (s) => s.replace(/\s+/g, " ").trim();
+var ownFileShader = (s) => [
+  colorShader(false),
+  colorShader(true),
+  APART_SHADER,
+  ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
+].find((p) => squashed(p) === squashed(s)) ?? null;
+var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
+var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: name2(i),
+      source: at4.source,
+      ...at4.place?.(i),
+      tab: "rendering",
+      opacity,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    }));
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: "image",
+      name: name2(0),
+      source: at4.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...at4.place ? { ...at4.place(0), opacity } : {},
+      tab: "rendering",
+      shader: fileShader(n, v.rgb, stack),
+      ...Object.keys(controls).length ? { shaderControls: controls } : {}
+    }
+  ];
+}
+function fileNgState(v, url, panel, windows = null) {
+  const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
+  const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
+  const [nz, ny, nx] = v.size;
+  const n = v.channels.length;
+  const side = v.voxel.map((u) => dim(u)[0]);
+  const step2 = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
+  const extent = v.size.map((s, a) => s * side[a] / step2);
+  const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
+  return {
+    dimensions: dims,
+    // sections shown one at a time have no third axis on screen, and no scale bar for it
+    displayDimensions: v.shape === "volume" ? ["x", "y", "z"] : ["x", "y"],
+    position: [nx / 2, ny / 2, v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5],
+    // Neuroglancer's zoom counts the smallest voxel side on display
+    crossSectionScale: Math.max(extent[2] / Math.max(panel.width, 300), extent[1] / Math.max(panel.height, 300)) * 1.05,
+    // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
+    ...v.shape === "volume" && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {},
+    layout: "xy",
+    ...BACKGROUND,
+    showDefaultAnnotations: false,
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName,
+        1,
+        isColorStack(v)
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap(
+        (b, i) => imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1
+        )
+      )
+    ]
+  };
+}
+var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
+var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
+var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -1187,10 +2906,10 @@ var WORKER = {
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
-  return Object.entries(policy).map(([directive, sources]) => {
+  return Object.entries(policy).map(([directive, sources2]) => {
     if (!/^[a-z-]+$/.test(directive)) throw new Error(`csp: bad directive name ${directive}`);
-    for (const s of sources) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
-    return [directive, ...sources].join(" ");
+    for (const s of sources2) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
+    return [directive, ...sources2].join(" ");
   }).join("; ");
 }
 function metaPolicy(policy) {
@@ -1329,6 +3048,8 @@ var STATE_LIMITS = {
   layers: 100,
   nameChars: 200,
   sourcesPerLayer: 16,
+  /** slides of one stack (OME-Zarr) */
+  slides: 500,
   urlChars: 131072,
   annotationsPerLayer: 5e4,
   /** annotations of all layers together */
@@ -1383,8 +3104,8 @@ var COMMON_LAYER_KEYS = `
   type name source visible archived tab panels tool toolBindings localDimensions localPosition localVelocity pick accordions
   annotationColor annotationsExpanded relatedSegmentsExpanded spacingExpanded
 `;
-function layerKeys(own) {
-  return Object.fromEntries(Object.entries(own).map(([type, keys]) => [type, new Set(words(COMMON_LAYER_KEYS + keys))]));
+function layerKeys(own2) {
+  return Object.fromEntries(Object.entries(own2).map(([type, keys]) => [type, new Set(words(COMMON_LAYER_KEYS + keys))]));
 }
 var LAYER_KEYS = /* @__PURE__ */ layerKeys({
   image: `
@@ -1417,7 +3138,7 @@ var SOURCE_KEYS = /* @__PURE__ */ new Set(["url", "transform", "subsources", "en
 var ANNOTATION_TYPES = /* @__PURE__ */ new Set(["point", "line", "axis_aligned_bounding_box", "ellipsoid", "polyline"]);
 var POINT_KEYS = ["point", "pointA", "pointB", "center", "radii"];
 var SOURCES_OF = {
-  image: ["zarr", "slab", "host"],
+  image: ["zarr", "slab", "file", "host"],
   segmentation: ["seg", "host"],
   annotation: ["local", "host"]
 };
@@ -1429,11 +3150,12 @@ var TRACE_OUTLINE_SHADER = `void main() {
   if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
     vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
     float na = dot(n, uSubspaceMatrix[a]);
-    if (na * na < 0.98 * dot(n, n)) discard;
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
     float d = uModelClipBounds[a] - prop_trace_plane();
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
 }`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
@@ -1450,15 +3172,18 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var squash = (s) => s.replace(/\s+/g, " ").trim();
-function isPresetShader(type, shader) {
-  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
-  return presets.some((p) => squash(p) === squash(shader));
+function presetShader(type, shader) {
+  const file = type === "image" ? ownFileShader(shader) : null;
+  if (file) return file;
+  const lines = [LINE_SHADER, TRACE_OUTLINE_SHADER, TRACE_OUTLINE_SHADER_BEFORE];
+  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? lines : [];
+  return presets.find((p) => squash(p) === squash(shader)) ?? null;
 }
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x);
 var isInt = (x) => Number.isInteger(x);
 var json = (x) => JSON.stringify(x);
-var short = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
+var short2 = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
 function runSource(p) {
   if (!isObj(p)) return void 0;
   return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
@@ -1470,12 +3195,12 @@ function checkSlabId(id, zarrIds) {
 }
 function int(e, v, where, lo, hi) {
   if (isInt(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function num(e, v, where, lo, hi) {
   if (isNum(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function checkSrc(e, v, where, ctx) {
@@ -1484,15 +3209,21 @@ function checkSrc(e, v, where, ctx) {
     return false;
   }
   const ok0 = e.length;
-  for (const k of Object.keys(v)) if (!["ids", "virtual", "seams"].includes(k)) e.push(`${where}.${k}: unexpected`);
+  for (const k of Object.keys(v)) if (!["ids", "virtual", "seams", "joined"].includes(k)) e.push(`${where}.${k}: unexpected`);
   if (!Array.isArray(v.ids) || !v.ids.length || v.ids.length > RUN_LIMITS.slabIds)
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
     for (const id of v.ids)
-      if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
+      if (typeof id === "string" && FILE_VOLUME_ID.test(id)) {
+        if (!ctx.fileIds?.has(id)) e.push(`${where}.ids: an image from a file that is not open here`);
+        else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
+          e.push(`${where}: an image from a file is read alone, as stored`);
+      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short2(json(id) ?? "", 60)} is not a zarr id`);
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
+  if (v.joined !== void 0 && (v.joined !== true || v.virtual !== true || v.seams !== false))
+    e.push(`${where}.joined: only true, for a stitched slab without the former seam correction`);
   return e.length === ok0;
 }
 function checkLevel(e, v, where, levels) {
@@ -1540,14 +3271,14 @@ function checkTile(e, v, rule, what) {
     e.push("tile: {core, halo, align} required");
     return;
   }
-  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short(k, 40)}: unexpected`);
+  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short2(k, 40)}: unexpected`);
   if (!TILE_ALIGNS.includes(v.align)) e.push(`tile.align: one of ${TILE_ALIGNS.join(", ")} required`);
   if (!rule) {
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
   int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
-  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
+  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short2(json(v.halo) ?? String(v.halo), 40)})`);
 }
 var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
@@ -1556,12 +3287,12 @@ function checkRunParams(p, ctx, levels = null) {
   const ref = ctx.refKinds.has(kind);
   const okey = ref ? "ref" : kind;
   const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
-  if (!spec || !ref && okey === "ref") return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  if (!spec || !ref && okey === "ref") return [`kind ${short2(json(kind), 40)} is neither a built-in kind nor a reference model`];
   if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
   const e = [];
   if (p.v !== void 0) {
     if (!isInt(p.v) || p.v < 1)
-      return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? "", 20)})`];
+      return [`v: a run schema version (an integer from 1) required (got ${short2(json(p.v) ?? "", 20)})`];
     if (p.v > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
     if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
@@ -1582,7 +3313,9 @@ function checkRunParams(p, ctx, levels = null) {
     const v = p.view;
     if (!isObj(v)) return [...e, "view: an object required"];
     for (const k of Object.keys(v))
-      if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+      if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx", "stain"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+    if (v.stain !== void 0 && !(typeof v.stain === "string" && ctx.stains?.has(v.stain)))
+      e.push(`view.stain: ${short2(json(v.stain) ?? "", 40)} is not a stain this site lists`);
     checkSrc(e, v.src, "view.src", ctx);
     const L2 = checkLevel(e, v.level, "view.level", levels);
     checkBox(e, v.box, "view.box", L2);
@@ -1606,18 +3339,18 @@ function checkRunParams(p, ctx, levels = null) {
   const reg = ctx.registry;
   if (kind === "cells" || kind === "vessels") {
     for (const k of ["family", "model"])
-      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short(json(p[k]) ?? "", 40)} is not a known model`);
+      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short2(json(p[k]) ?? "", 40)} is not a known model`);
     const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
+    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short2(fam.backend, 40)}, not on a WGSL program`);
     if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
+      e.push(`family: ${fam.id} is a ${short2(String(fam.task), 40)} model, not ${kind}`);
     if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
     if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
   }
   if (ref) {
     if (p.model !== kind) e.push("model: must equal kind for a reference model");
     const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
+    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short2(ent.backend, 40)}, not as a reference model`);
     num(e, p.diamUm, "diamUm", 0.1, 1e3);
     if (p.norm !== null) {
       if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
@@ -1633,13 +3366,13 @@ function checkRunParams(p, ctx, levels = null) {
   if (kind === "onnx") {
     const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
-      e.push(`model: ${short(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
+      e.push(`model: ${short2(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;
     }
     const precision = p.precision === void 0 ? "fp32" : p.precision;
     const have = precisionsOf(ent);
     if (typeof precision !== "string" || !PRECISION.test(precision) || !have.includes(precision))
-      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short(json(precision) ?? "", 20)})`);
+      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short2(json(precision) ?? "", 20)})`);
     if (p.tile !== void 0) checkTile(e, p.tile, onnxTileRule(ent), `the exported network ${ent.id}`);
     const hi = ent.input?.spacing_um?.[1];
     const sp = L?.sp[2];
@@ -1648,6 +3381,7 @@ function checkRunParams(p, ctx, levels = null) {
   }
   return e;
 }
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 var refused = (reason) => ({ kind: "refused", reason });
 function isLocalV4(a, b, c) {
   return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 && c === 0 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19) || a >= 224;
@@ -1700,7 +3434,7 @@ function classifySource(url, ctx) {
   if (url === "local://annotations") return { kind: "local", url };
   if (/[\s|\\\u0000-\u001f]/.test(url)) return refused("spaces, pipes or control characters in the source URL");
   const chain = url.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)+)/);
-  if (!chain) return refused(`not a URL: ${short(url, 60)}`);
+  if (!chain) return refused(`not a URL: ${short2(url, 60)}`);
   const schemes = chain[1].split("://").slice(0, -1).map((s) => s.toLowerCase());
   const rest = url.slice(chain[1].length);
   const login = schemes.find((s) => LOGIN_SCHEME.test(s));
@@ -1717,22 +3451,32 @@ function classifySource(url, ctx) {
   try {
     u = new URL(`${transport}://${rest}`);
   } catch {
-    return refused(`not a valid URL: ${short(url, 60)}`);
+    return refused(`not a valid URL: ${short2(url, 60)}`);
   }
   if (u.username || u.password) return refused("credentials in the source URL");
   const fmt = formats[0] ?? null;
-  const v = fmt === "precomputed" ? u.pathname.match(/\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/?$/) : null;
-  if (v && !u.search && !u.hash) {
+  const form = fmt === "precomputed" || fmt === "zarr" ? fmt : null;
+  const v = form ? u.pathname.match(VIRTUAL_VOLUME_PATH) : null;
+  if (v && !u.search && !u.hash && !(form === "zarr" && v[2] === "slab")) {
     const id = v[3];
-    const at2 = (kind) => "precomputed://" + new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
+    const at4 = (kind) => {
+      const p = new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
+      return form === "zarr" ? `zarr://${p}/` : `precomputed://${p}`;
+    };
+    if (v[2] === "vol") {
+      const file = parseFileVolumeAddress(id);
+      if (!file) return refused("a malformed image id");
+      if (!ctx.fileIds?.has(file.id)) return refused("an image from a file on someone's computer that is not open here");
+      return { kind: "file", id: file.id, url: at4("vol") };
+    }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
-      if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, url: at2("slab") };
+      if (!s) return refused(`the stitched slab ${short2(id, 80)} names ids that are not DANDI zarrs this site lists`);
+      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, ...s.joined ? { joined: s.joined } : {}, url: at4("slab") };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
-    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short(stamp, 40)} is malformed`);
+    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short2(stamp, 40)} is malformed`);
     let params;
     try {
       params = decodeParams(pid);
@@ -1742,11 +3486,12 @@ function classifySource(url, ctx) {
     const src = runSource(params);
     const errs = checkRunParams(params, ctx, isObj(src) && Array.isArray(src.ids) ? ctx.levelsOf?.(src) : null);
     if (errs.length) return refused(`run parameters refused: ${errs.slice(0, 4).join("; ")}${errs.length > 4 ? "; ..." : ""}`);
-    return { kind: "seg", id: pid, stamp, params, url: at2("seg") };
+    return { kind: "seg", id: pid, stamp, params, url: at4("seg") };
   }
   if (u.hostname === DANDI_HOST && transport === "https" && (fmt === null || ZARR_FORMATS.has(fmt))) {
     const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
-    if (z && UUID.test(z[1]) && ctx.zarrIds.has(z[1]) && !u.search && !u.hash) return { kind: "zarr", id: z[1], url };
+    if (z && UUID.test(z[1]) && (ctx.zarrIds.has(z[1]) || ctx.openZarrs?.has(z[1])) && !u.search && !u.hash)
+      return { kind: "zarr", id: z[1], url };
     return { kind: "host", host: u.host, url, note: "not a DANDI zarr this site lists" };
   }
   if (isLocalNetworkHost(u.hostname) && !isLocalNetworkHost(new URL(ctx.site).hostname))
@@ -1756,12 +3501,12 @@ function classifySource(url, ctx) {
 function cleanControls(c, kind, limits) {
   if (!isObj(c)) return void 0;
   const out = {};
-  const loose = kind === "custom";
+  const loose = kind === "custom" || kind === "file";
   for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
     if (isNum(v)) out[k] = v;
     else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
-    else if (kind === "channel" && typeof v === "boolean") out[k] = v;
+    else if ((kind === "channel" || kind === "file") && typeof v === "boolean") out[k] = v;
     else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
       out[k] = v;
   }
@@ -1797,7 +3542,7 @@ function sanitizeState(state, ctx) {
   for (const k of Object.keys(out))
     if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
       delete out[k];
-      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
+      res.notes.push({ layer: null, reason: `${short2(k, 40)} ignored (not a view setting this page takes from a shared state)` });
     }
   const raw = out.layers === void 0 ? [] : Array.isArray(out.layers) ? out.layers : [];
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
@@ -1807,8 +3552,8 @@ function sanitizeState(state, ctx) {
   const kept = [];
   let annotations = 0;
   for (const l of raw.slice(0, limits.layers)) {
-    const name = isObj(l) && typeof l.name === "string" ? short(l.name, 80) : null;
-    const refuse = (reason) => res.refused.push({ layer: name, reason });
+    const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
+    const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
       refuse("a layer that is not an object");
       continue;
@@ -1819,24 +3564,25 @@ function sanitizeState(state, ctx) {
     }
     const type = l.type;
     if (typeof type !== "string" || !LAYER_TYPES.has(type)) {
-      refuse(`layer type ${short(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
+      refuse(`layer type ${short2(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
       continue;
     }
     const list = l.source === void 0 ? [] : Array.isArray(l.source) ? l.source : [l.source];
-    if (list.length > limits.sourcesPerLayer) {
+    const slides = type === "image" && !!ctx.openZarrs && list.length <= limits.slides && !!zarrIdsOf(list)?.every((id) => ctx.openZarrs.has(id));
+    if (list.length > limits.sourcesPerLayer && !slides) {
       refuse(`${list.length} sources (limit ${limits.sourcesPerLayer})`);
       continue;
     }
     const why = [];
     const need = [];
     const runs = [];
-    const sources = list.map((s) => {
+    const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
       if (obj) {
         for (const k of Object.keys(obj))
           if (!SOURCE_KEYS.has(k)) {
             delete obj[k];
-            res.notes.push({ layer: l.name, reason: `source key ${short(k, 40)} ignored` });
+            res.notes.push({ layer: l.name, reason: `source key ${short2(k, 40)} ignored` });
           }
         if (obj.transform !== void 0 && (!isObj(obj.transform) || json(obj.transform).length > limits.transformChars))
           why.push("a malformed source transform");
@@ -1846,10 +3592,10 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : "") });
+        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
         if (!hosts.has(c.host)) need.push(c.host);
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
-      if (c.kind === "seg" || c.kind === "slab") {
+      if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
         if (before !== c.url) res.notes.push({ layer: l.name, reason: "virtual volume pointed at this site" });
         return obj ? { ...obj, url: c.url } : c.url;
@@ -1866,7 +3612,7 @@ function sanitizeState(state, ctx) {
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
     for (const k of dropped) delete layer[k];
     if (dropped.length)
-      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short2(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
     for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
       const v = layer[k];
       if (v === void 0) continue;
@@ -1875,7 +3621,7 @@ function sanitizeState(state, ctx) {
       else continue;
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
-    if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources : sources[0];
+    if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -1910,7 +3656,11 @@ function sanitizeState(state, ctx) {
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      if (s.where === "shader" && s.text && isPresetShader(type, s.text)) continue;
+      const own2 = s.where === "shader" && s.text ? presetShader(type, s.text) : null;
+      if (own2) {
+        layer.shader = own2;
+        continue;
+      }
       if (!s.text || s.text.length > limits.shaderChars) {
         res.refused.push({
           layer: layer.name,
@@ -1927,7 +3677,8 @@ function sanitizeState(state, ctx) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
     } else if (layer.shaderControls !== void 0) {
       const channel = type === "image" && typeof layer.shader === "string" && squash(layer.shader) === squash(CHANNEL_SHADER);
-      const c = cleanControls(layer.shaderControls, custom ? "custom" : channel ? "channel" : "preset", limits);
+      const file = type === "image" && !!ownFileShader(str(layer.shader));
+      const c = cleanControls(layer.shaderControls, custom ? "custom" : file ? "file" : channel ? "channel" : "preset", limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
@@ -2013,12 +3764,28 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
 export {
+  APART_SHADER,
+  AheadView,
+  BLEND_UM,
   BUILTIN_KINDS,
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
+  COLOR_DEFAULT,
+  COLOR_GRAYS,
+  COLOR_RANGE,
+  COLOR_SETS,
+  CONTENT,
+  EVEN_FROM,
+  FADE_UM,
+  FILE_CHANNELS_MAX,
+  FILE_VOLUME_ID,
+  FINGERPRINT,
+  HAND_POINTS,
   HEADER_ONLY,
   HW_PREFIX,
+  Joins,
+  KINDS,
   LEGACY_HW_PREFIX,
   LINE_SHADER,
   Lru,
@@ -2040,9 +3807,12 @@ export {
   RUN_OPTIONAL,
   RUN_SCHEMA_VERSION,
   RunBudget,
+  SAME,
   SHELL,
+  SPREAD,
   STATE_LIMITS,
   SegmentationStore,
+  StripJoin,
   TILE_ALIGNS,
   TILE_RULES,
   TRACE_OUTLINE_SHADER,
@@ -2052,11 +3822,20 @@ export {
   VolumeError,
   VolumeHost,
   WORKER,
-  ZARR_URL,
+  Wanted,
+  ZARR_BASE,
+  ZARR_URL2 as ZARR_URL,
+  apartName,
+  applied,
   assembleLabels,
   axisIndex,
+  besideName,
+  besideOf,
+  besideSource,
   boxVoxels,
   bytesPerVoxel,
+  cameraOf,
+  checkJoins,
   checkReply,
   checkRunParams,
   checkSlabId,
@@ -2065,16 +3844,36 @@ export {
   classifySource,
   clipToScale,
   cloneState,
+  colorDisplay,
+  colorLook,
+  colorSetName,
+  colorSetOf,
+  colorShader,
+  commonSpace,
+  compose,
+  contentChange,
+  contentOf,
+  contrastPerPart,
+  contrastsOf,
+  copiesIn,
   countsFromLog,
   createViewerCore,
   crossOriginFramed,
+  cutAxis,
   decodeParams,
   documentHeaders,
   encodeParams,
   ensureSelectionStates,
   errorReply,
   expectedBytes,
+  fileNgState,
   filePrecision,
+  fileShader,
+  fileVolumeAddress,
+  filesIn,
+  fillGroups,
+  fitByHand,
+  formerTexts,
   fovFromProbes,
   fovFromState,
   fovRange,
@@ -2082,32 +3881,63 @@ export {
   hashWithPageToken,
   headerPolicy,
   headersFor,
+  identityText,
+  imageLevels,
+  imageReady,
   imageSource,
   inViewerSpace,
+  inverse,
+  isAsStored,
   isClaimRank,
   isClaimReply,
+  isColorShader,
+  isColorStack,
   isHwLayer,
   isImageLayer,
   isLocalNetworkHost,
-  isPresetShader,
+  isMetaPath,
   isSegmentationLayer,
+  joinOf,
   jsonReply,
+  laidAgain,
+  laidText,
+  layByHand,
+  layTogether,
   layerSourceUrl,
+  levelFactor,
+  lookFrom,
   metaPolicy,
   metaTags,
+  namePadding,
+  needed,
   newPageToken,
   ngState,
   ngStateVirtual,
   onnxTileRule,
+  openParts,
+  ownFileShader,
   padRange,
   parseChunkPath,
+  parseFileVolumeAddress,
   parseNgHash,
   parseSlabId,
   parseVirtualPath,
+  parseZarrPath,
+  partLoading,
+  partVolumes,
   patchLayerSpec,
   permuteSpace,
   pickOwner,
+  pickValues,
+  pixelSize,
+  pixelsIn,
+  planeLevels,
+  planeOf,
   precisionsOf,
+  presetShader,
+  readHand,
+  readsImage,
+  refillGroups,
   registerVolumeWorker,
   registryMap,
   reloadAddress,
@@ -2118,31 +3948,55 @@ export {
   runSource,
   runWaitText,
   runWeights,
+  samePlace,
+  sampleRanges,
   sanitizePeerState,
   sanitizeState,
   scopedPath,
   segInfo,
   segLayer,
   serialize,
+  share,
   slabInfo,
   slabProvider,
   slabVolumeId,
+  slicePanels,
+  sourceProblem,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
+  spreadChunks,
   upsertLayer,
+  valueWindow,
+  valueWindows,
   viewKey,
+  viewsLayout,
   virtualRequestOf,
   virtualUrl,
   volumeIdOf,
+  volumeInfoJson,
   volumeKey,
   volumeSourceUrl,
   volumeUrl,
   waitForViewer,
   weightsUrl,
+  wholeChunk,
+  withColorDisplay,
   withExposure,
   withHeaders,
   withPageToken,
   withSlabValues,
-  workerHeaders
+  withWholeSlabs,
+  workerHeaders,
+  xPerPixel,
+  zarrArray,
+  zarrAttrs,
+  zarrChunkBox,
+  zarrChunkBytes,
+  zarrIdOf,
+  zarrIdsOf,
+  zarrLayerSource,
+  zarrPlace,
+  zarrSourceUrl,
+  zarrsIn
 };

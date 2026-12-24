@@ -30,9 +30,15 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
     }
   }
   if (best < 0 || Math.abs(bestAbs / Math.sqrt(norm) - 1) > tol) return null;
-  const name = names[displayIdx[best] ?? -1];
+  const d = displayIdx[best] ?? -1;
+  let name = d >= 0 ? names[d] : void 0;
+  if (d < 0) {
+    const rest = names.filter((n, i) => /^[xyz]$/.test(n) && !Array.from(displayIdx).includes(i));
+    if (rest.length === 1) name = rest[0];
+  }
   return name === "x" || name === "y" || name === "z" ? name : null;
 }
+var factorAt = (f, axis) => typeof f === "number" ? f : f[AXIS_INDEX[axis]];
 var toLevelCoord = (g, off, f) => (g - off) / f - 0.5;
 var toLevelIndex = (g, off, f) => Math.floor((g - off) / f);
 var fromLevelCoord = (v, off, f) => (v + 0.5) * f + off;
@@ -43,7 +49,7 @@ var planeSlab = (index, off, f) => ({
 var inSlab = (g, { plane, half }) => g - plane >= -half && g - plane < half;
 function fractionalTransform(off, f, spUm) {
   const fr = [2, 1, 0].map((a) => {
-    const q = (off[a] ?? 0) / f;
+    const q = (off[a] ?? 0) / (typeof f === "number" ? f : f[a]);
     return q - Math.round(q);
   });
   if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
@@ -68,10 +74,13 @@ function pathToPlane(points, axis, dimIdx, off, f) {
   if (!points.length) return { index: 0, vertices: [] };
   const [pa, pb] = inPlaneAxes(axis);
   const ga = (p, ax) => p[dimIdx[ax]] ?? 0;
-  const index = toLevelIndex(ga(points[0], axis), off[AXIS_INDEX[axis]], f);
+  const index = toLevelIndex(ga(points[0], axis), off[AXIS_INDEX[axis]], factorAt(f, axis));
   const vertices = [];
   for (const p of points) {
-    const v = [toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], f), toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], f)];
+    const v = [
+      toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], factorAt(f, pa)),
+      toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], factorAt(f, pb))
+    ];
     const last = vertices[vertices.length - 1];
     if (!last || Math.abs(last[0] - v[0]) > 1e-6 || Math.abs(last[1] - v[1]) > 1e-6) vertices.push(v);
   }
@@ -221,7 +230,7 @@ function axisIndices(names) {
 }
 function outlinePoints(s, names, off, f, rest) {
   const [pa, pb] = inPlaneAxes(s.axis);
-  const at = (ax, v) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const at = (ax, v) => fromLevelCoord(v, off[AXIS_INDEX[ax]], factorAt(f, ax));
   const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]] : s.vertices;
   return vs.map(([a, b]) => names.map((k) => k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k)));
 }
@@ -339,8 +348,8 @@ function shapeGlobal(s, position, dimIdx, off, f) {
   const [pa, pb] = inPlaneAxes(s.axis);
   return s.vertices.map(([a, b]) => {
     const g = Array.from(position);
-    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
-    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], factorAt(f, pa));
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], factorAt(f, pb));
     return g;
   });
 }
@@ -351,14 +360,17 @@ function shapeCentre(s, off, f) {
     return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
   };
   const out = { z: 0, y: 0, x: 0 };
-  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
-  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
-  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], factorAt(f, s.axis));
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], factorAt(f, pa));
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], factorAt(f, pb));
   return out;
 }
 function globalToPlane(g, axis, dimIdx, off, f) {
   const [pa, pb] = inPlaneAxes(axis);
-  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+  return [
+    toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], factorAt(f, pa)),
+    toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb))
+  ];
 }
 function nearestVertex(pts, p) {
   let i = -1;
@@ -499,6 +511,12 @@ var TraceStore = class {
   add(...edits) {
     if (edits.length) this.commit([...this.edits, ...edits]);
   }
+  /** Edits that are there from the start of the history, as those of a loaded file: undo never takes them off. Redo stays. */
+  addBase(...edits) {
+    if (!edits.length) return;
+    this.history = this.history.map((h) => [...h, ...edits]);
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id, next) {
     const i = this.edits.findIndex((e) => e.id === id);
@@ -517,6 +535,16 @@ var TraceStore = class {
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid) {
     return this.edits.find((e) => e.shape?.id === sid);
+  }
+  /** Change edits in every step of the history (a name given later, say): undo does not take it back. `f` returns an unchanged edit as it is. */
+  rewrite(f) {
+    const seen = /* @__PURE__ */ new Map();
+    const now = (e) => {
+      if (!seen.has(e)) seen.set(e, f(e));
+      return seen.get(e);
+    };
+    this.history = this.history.map((h) => h.map(now));
+    this.rev++;
   }
   clear(task) {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
@@ -550,6 +578,34 @@ var TraceStore = class {
     return countLabels(this.edits, task);
   }
 };
+function rescaleLabels(text, from, to, pixelAxes = []) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  const k = [0, 1, 2].map((a) => to[a] / from[a]);
+  const zyx = (p) => Array.isArray(p) && p.length === 3 ? p.map((v, a) => v * k[a]) : p;
+  const vol = lab.volume;
+  vol.voxel_size_um = zyx(vol.voxel_size_um);
+  vol.origin_um = zyx(vol.origin_um);
+  if (pixelAxes.length) vol.pixel_axes = [...pixelAxes];
+  else delete vol.pixel_axes;
+  for (const an of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const g = an.geometry;
+    if (!g || typeof g !== "object") continue;
+    const plane = g.plane;
+    if (plane && plane.axis !== void 0 && typeof plane.position_um === "number") {
+      const [pa, pb] = inPlaneAxes(plane.axis);
+      plane.position_um *= k[AXIS_INDEX[plane.axis]];
+      if (Array.isArray(g.vertices_um))
+        g.vertices_um = g.vertices_um.map(([a, b]) => [a * k[AXIS_INDEX[pa]], b * k[AXIS_INDEX[pb]]]);
+    }
+    if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
+    for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
+    if (typeof g.radius_um === "number") g.radius_um *= k[2];
+  }
+  delete lab.version;
+  delete lab.history;
+  return JSON.stringify(doc);
+}
 export {
   AXIS_INDEX,
   CURIE_RE,
@@ -564,6 +620,7 @@ export {
   displayToGlobal,
   displayToViewport,
   draftKey,
+  factorAt,
   fallbackLabel,
   fractionalTransform,
   fromLevelCoord,
@@ -583,6 +640,7 @@ export {
   pointInPolygon,
   polygonArea,
   renderBox,
+  rescaleLabels,
   roundVertices,
   sanitizeLabel,
   shapeCentre,

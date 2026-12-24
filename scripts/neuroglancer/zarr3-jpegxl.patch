@@ -1,0 +1,404 @@
+JPEG XL in Zarr v3 (allineate issue #242). scripts/build_neuroglancer.sh applies this patch to the Neuroglancer commit it
+pins and stops if it does not apply. The pinned source reads JPEG XL in precomputed volumes only.
+  * src/datasource/zarr/codec/jpegxl/ and three imports: the array -> bytes codec, for uint8 chunks of shape [h, w] or
+    [h, w, 3] (a transpose codec before it moves the channel axis; axes of length 1 may come first), alone or inside
+    sharding_indexed, under two names: "jpegxl", proposed for the registry (github.com/zarr-developers/zarr-extensions,
+    pull request 70), and "imagecodecs_jpegxl", which the imagecodecs-zarr package writes;
+  * src/sliceview/jxl/header.ts: reads size, colors, bits and extra channels from the first bytes of an image. A chunk whose
+    image is not what its array says is refused before anything is decoded;
+  * src/async_computation/decode_jxl.ts: an RGB image is decoded by the browser when it can (ImageDecoder with
+    image/jxl), else by the WebAssembly decoder Neuroglancer already ships. This holds for precomputed volumes too;
+  * src/datasource/zarr/codec/crc32c/decode.ts: the checksum is compared (the pinned source only removes it), so damage is
+    found where the WebAssembly decoder does not notice it, and in the index of a shard.
+Upstream work on the same codec: github.com/google/neuroglancer, pull request 1082. When the pin has it, keep what is not
+in it. demo/test/jpegxl_test.mjs checks the values each decoder gives and what is refused, under the site's policy.
+
+diff --git a/src/async_computation/decode_jxl.ts b/src/async_computation/decode_jxl.ts
+index 916e956..a2b9fb5 100644
+--- a/src/async_computation/decode_jxl.ts
++++ b/src/async_computation/decode_jxl.ts
+@@ -16,8 +16,53 @@
+ 
+ import { decodeJxl } from "#src/async_computation/decode_jxl_request.js";
+ import { registerAsyncComputation } from "#src/async_computation/handler.js";
++import type { JxlHeader } from "#src/sliceview/jxl/header.js";
++import { readJxlHeader } from "#src/sliceview/jxl/header.js";
+ import { decompressJxl } from "#src/sliceview/jxl/index.js";
+ 
++// A browser that has JPEG XL decodes an RGB image several times faster than the WebAssembly decoder. It gets opaque 8-bit
++// RGB images only; the others go to the WebAssembly decoder. An image it refuses is an error: the WebAssembly decoder
++// returns arbitrary values for an image that is cut off. The values are not converted to another color space.
++let nativeSupport: Promise<boolean> | undefined;
++
++async function decodeNative(data: Uint8Array, header: JxlHeader) {
++  const { ImageDecoder } = globalThis as any;
++  if (ImageDecoder === undefined) return undefined;
++  nativeSupport ??= ImageDecoder.isTypeSupported("image/jxl").catch(
++    () => false,
++  );
++  if (!(await nativeSupport)) return undefined;
++  const { width, height } = header;
++  let decoder: any;
++  let image: any;
++  try {
++    decoder = new ImageDecoder({
++      data,
++      type: "image/jxl",
++      colorSpaceConversion: "none",
++    });
++    ({ image } = await decoder.decode());
++    if (image.codedWidth !== width || image.codedHeight !== height) {
++      throw new Error(`${image.codedWidth} x ${image.codedHeight} pixels`);
++    }
++    const area = width * height;
++    const rgba = new Uint8Array(area * 4);
++    await image.copyTo(rgba, { format: "RGBA" });
++    const rgb = new Uint8Array(area * 3);
++    for (let i = 0, j = 0; j < rgb.length; i += 4) {
++      rgb[j++] = rgba[i];
++      rgb[j++] = rgba[i + 1];
++      rgb[j++] = rgba[i + 2];
++    }
++    return { width, height, numComponents: 3, uint8Array: rgb };
++  } catch (e) {
++    throw new Error(`jxl: the browser cannot decode the image: ${e}`);
++  } finally {
++    image?.close();
++    decoder?.close();
++  }
++}
++
+ registerAsyncComputation(
+   decodeJxl,
+   async (
+@@ -26,12 +71,24 @@ registerAsyncComputation(
+     numComponents: number | undefined,
+     bytesPerPixel: number,
+   ) => {
+-    const result = await decompressJxl(
+-      data,
+-      area,
+-      numComponents,
+-      bytesPerPixel,
+-    );
++    // Before anything is decoded: a few bytes can declare an image of gigabytes.
++    const header = readJxlHeader(data);
++    if (area !== undefined && header.width * header.height !== area) {
++      throw new Error(
++        `jxl: the image has ${header.width} x ${header.height} pixels, expected ${area} in all`,
++      );
++    }
++    const native =
++      numComponents === 3 &&
++      bytesPerPixel === 1 &&
++      header.colors === 3 &&
++      header.bits === 8 &&
++      header.extraChannels === 0 &&
++      !header.turned &&
++      !header.animated;
++    const result =
++      (native ? await decodeNative(data, header) : undefined) ??
++      (await decompressJxl(data, area, numComponents, bytesPerPixel));
+     return { value: result, transfer: [result.uint8Array.buffer] };
+   },
+ );
+diff --git a/src/datasource/zarr/async_computation.ts b/src/datasource/zarr/async_computation.ts
+index 678e1d6..5f3ee92 100644
+--- a/src/datasource/zarr/async_computation.ts
++++ b/src/datasource/zarr/async_computation.ts
+@@ -1,3 +1,4 @@
+ import "#src/async_computation/decode_blosc.js";
++import "#src/async_computation/decode_jxl.js";
+ import "#src/async_computation/decode_zstd.js";
+ import "#src/async_computation/encode_blosc.js";
+diff --git a/src/datasource/zarr/backend.ts b/src/datasource/zarr/backend.ts
+index a4880cb..8785bee 100644
+--- a/src/datasource/zarr/backend.ts
++++ b/src/datasource/zarr/backend.ts
+@@ -15,6 +15,7 @@
+  */
+ 
+ import "#src/datasource/zarr/codec/blosc/decode.js";
++import "#src/datasource/zarr/codec/jpegxl/decode.js";
+ import "#src/datasource/zarr/codec/zstd/decode.js";
+ import "#src/datasource/zarr/codec/bytes/decode.js";
+ import "#src/datasource/zarr/codec/crc32c/decode.js";
+diff --git a/src/datasource/zarr/codec/crc32c/decode.ts b/src/datasource/zarr/codec/crc32c/decode.ts
+index 6cf60c8..c9a9616 100644
+--- a/src/datasource/zarr/codec/crc32c/decode.ts
++++ b/src/datasource/zarr/codec/crc32c/decode.ts
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++import { buf as crc32c } from "crc-32/crc32c.js";
+ import type { Configuration } from "#src/datasource/zarr/codec/crc32c/resolve.js";
+ import { registerCodec } from "#src/datasource/zarr/codec/decode.js";
+ import { CodecKind } from "#src/datasource/zarr/codec/index.js";
+@@ -31,7 +32,18 @@ registerCodec({
+         `Expected buffer of size at least ${checksumSize} bytes but received: ${encoded.length} bytes`,
+       );
+     }
+-    // TODO(jbms): Actually verify checksum.
+-    return encoded.subarray(0, encoded.length - checksumSize);
++    const size = encoded.length - checksumSize;
++    const content = encoded.subarray(0, size);
++    const expected = new DataView(
++      encoded.buffer,
++      encoded.byteOffset + size,
++    ).getUint32(0, /*littleEndian=*/ true);
++    const actual = crc32c(content) >>> 0;
++    if (actual !== expected) {
++      throw new Error(
++        `Expected CRC32c checksum of ${expected}, but received ${actual}`,
++      );
++    }
++    return content;
+   },
+ });
+diff --git a/src/datasource/zarr/codec/jpegxl/decode.ts b/src/datasource/zarr/codec/jpegxl/decode.ts
+new file mode 100644
+index 0000000..16ac0dc
+--- /dev/null
++++ b/src/datasource/zarr/codec/jpegxl/decode.ts
+@@ -0,0 +1,57 @@
++// See resolve.ts. The image decoder is the one Neuroglancer has for precomputed volumes.
++import { decodeJxl } from "#src/async_computation/decode_jxl_request.js";
++import { requestAsyncComputation } from "#src/async_computation/request.js";
++import { registerCodec } from "#src/datasource/zarr/codec/decode.js";
++import type { CodecArrayInfo } from "#src/datasource/zarr/codec/index.js";
++import { CodecKind } from "#src/datasource/zarr/codec/index.js";
++import { getImageShape } from "#src/datasource/zarr/codec/jpegxl/resolve.js";
++import type { JxlHeader } from "#src/sliceview/jxl/header.js";
++import { readJxlHeader } from "#src/sliceview/jxl/header.js";
++
++// Why the image cannot be the chunk [h, w] or [h, w, c], or undefined.
++function mismatch(image: JxlHeader, h: number, w: number, c: number) {
++  if (image.width !== w || image.height !== h) {
++    return `the image is ${image.width} x ${image.height} pixels, the chunk ${w} x ${h}`;
++  }
++  if (image.animated) return "images with several frames are not read";
++  if (image.turned) return "images stored turned or mirrored are not read";
++  if (image.extraChannels !== 0) {
++    return "images with alpha or another extra channel are not read";
++  }
++  if (image.colors !== c) {
++    return c === 3
++      ? "the image is gray, the chunk has 3 colors"
++      : "the image has 3 colors, the chunk is gray";
++  }
++  if (image.bits !== 8) {
++    return `the image has ${image.bits ?? "floating-point"} bits per sample, the array 8`;
++  }
++  return undefined;
++}
++
++for (const name of ["jpegxl", "imagecodecs_jpegxl"]) {
++  registerCodec({
++    name,
++    kind: CodecKind.arrayToBytes,
++    async decode(
++      _: unknown,
++      info: CodecArrayInfo,
++      encoded: Uint8Array<ArrayBuffer>,
++      signal: AbortSignal,
++    ) {
++      const [h, w, c] = getImageShape(info.chunkShape)!;
++      const problem = mismatch(readJxlHeader(encoded), h, w, c);
++      if (problem !== undefined) throw new Error(`jpegxl: ${problem}`);
++      const { uint8Array } = await requestAsyncComputation(
++        decodeJxl,
++        signal,
++        [encoded.buffer],
++        encoded,
++        h * w,
++        c,
++        1,
++      );
++      return uint8Array;
++    },
++  });
++}
+diff --git a/src/datasource/zarr/codec/jpegxl/resolve.ts b/src/datasource/zarr/codec/jpegxl/resolve.ts
+new file mode 100644
+index 0000000..7f517a0
+--- /dev/null
++++ b/src/datasource/zarr/codec/jpegxl/resolve.ts
+@@ -0,0 +1,47 @@
++// `jpegxl` as proposed for the zarr-extensions registry (pull request 70), and the name imagecodecs registers: array ->
++// bytes, uint8 [h, w] or [h, w, 3] (put a transpose codec before it when the channel axis is not the last). Axes of
++// length 1 before them (time, depth) are allowed, as imagecodecs writes them. The decoder takes everything it needs from
++// the image itself, so the configuration is not used.
++import type { CodecArrayInfo } from "#src/datasource/zarr/codec/index.js";
++import { CodecKind } from "#src/datasource/zarr/codec/index.js";
++import { registerCodec } from "#src/datasource/zarr/codec/resolve.js";
++import { DataType } from "#src/util/data_type.js";
++import { verifyObject } from "#src/util/json.js";
++
++// [height, width, 1 or 3] of a chunk, or undefined when it is not one image.
++export function getImageShape(
++  chunkShape: readonly number[],
++): [number, number, number] | undefined {
++  const rank = chunkShape.length;
++  const colors = rank > 2 && chunkShape[rank - 1] === 3 ? 3 : 1;
++  const first = rank - (colors === 3 ? 3 : 2);
++  if (first < 0 || chunkShape.slice(0, first).some((n) => n !== 1)) {
++    return undefined;
++  }
++  return [chunkShape[first], chunkShape[first + 1], colors];
++}
++
++for (const name of ["jpegxl", "imagecodecs_jpegxl"]) {
++  registerCodec({
++    name,
++    kind: CodecKind.arrayToBytes,
++    resolve(configuration: unknown, info: CodecArrayInfo) {
++      if (configuration !== undefined) verifyObject(configuration);
++      if (
++        info.dataType !== DataType.UINT8 ||
++        getImageShape(info.chunkShape) === undefined
++      ) {
++        throw new Error(
++          `jpegxl: expected uint8 chunks [h, w] or [h, w, 3], got ${DataType[info.dataType].toLowerCase()} ${JSON.stringify(Array.from(info.chunkShape))}`,
++        );
++      }
++      return { configuration: {}, encodedSize: undefined };
++    },
++    getDecodedArrayLayoutInfo(_: unknown, info: CodecArrayInfo) {
++      return {
++        physicalToLogicalDimension: Array.from(info.chunkShape, (_, i) => i),
++        readChunkShape: info.chunkShape,
++      };
++    },
++  });
++}
+diff --git a/src/datasource/zarr/frontend.ts b/src/datasource/zarr/frontend.ts
+index 87e2959..e0cf3c5 100644
+--- a/src/datasource/zarr/frontend.ts
++++ b/src/datasource/zarr/frontend.ts
+@@ -15,6 +15,7 @@
+  */
+ 
+ import "#src/datasource/zarr/codec/blosc/resolve.js";
++import "#src/datasource/zarr/codec/jpegxl/resolve.js";
+ import "#src/datasource/zarr/codec/zstd/resolve.js";
+ 
+ import { makeDataBoundsBoundingBoxAnnotationSet } from "#src/annotation/index.js";
+diff --git a/src/sliceview/jxl/header.ts b/src/sliceview/jxl/header.ts
+new file mode 100644
+index 0000000..719d224
+--- /dev/null
++++ b/src/sliceview/jxl/header.ts
+@@ -0,0 +1,112 @@
++// The first fields of a JPEG XL image (ISO/IEC 18181-1, SizeHeader and ImageMetadata), read before anything is decoded: a
++// chunk of a few bytes can declare an image of gigabytes, and the decoders do not say what they found.
++
++export interface JxlHeader {
++  width: number;
++  height: number;
++  // 1 (gray) or 3; undefined: not read, because the image has frames or a preview.
++  colors: number | undefined;
++  // Bits of an integer sample; undefined: not read, or floating point.
++  bits: number | undefined;
++  // Alpha, depth and other channels beside the colors.
++  extraChannels: number;
++  // The image is to be turned or mirrored before it is shown.
++  turned: boolean;
++  // Several frames, or a preview image.
++  animated: boolean;
++}
++
++// The codestream itself, without the boxes of the container around it.
++function findCodestream(data: Uint8Array): Uint8Array {
++  if (data[0] === 0xff && data[1] === 0x0a) return data;
++  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
++  for (let at = 0; at + 8 <= data.length; ) {
++    let size = view.getUint32(at);
++    const type = String.fromCharCode(...data.subarray(at + 4, at + 8));
++    let start = at + 8;
++    if (at === 0 && type !== "JXL ") break;
++    if (size === 1 && at + 16 <= data.length) {
++      size = Number(view.getBigUint64(start));
++      start += 8;
++    }
++    if (type === "jxlc" || type === "jxlp") {
++      const stream = data.subarray(type === "jxlp" ? start + 4 : start);
++      if (stream[0] === 0xff && stream[1] === 0x0a) return stream;
++      break;
++    }
++    if (size < start - at) break;
++    at += size;
++  }
++  throw new Error("jxl: not a JPEG XL image");
++}
++
++export function readJxlHeader(data: Uint8Array): JxlHeader {
++  const stream = findCodestream(data);
++  let position = 16;
++  const bits = (count: number) => {
++    let value = 0;
++    for (let i = 0; i < count; ++i, ++position) {
++      const byte = stream[position >> 3];
++      if (byte === undefined) throw new Error("jxl: the image is cut off");
++      value += ((byte >> (position & 7)) & 1) * 2 ** i;
++    }
++    return value;
++  };
++  const flag = () => bits(1) === 1;
++  // One of four [number of bits, offset], chosen by two bits.
++  const choose = (...options: [number, number][]) => {
++    const [count, offset] = options[bits(2)];
++    return bits(count) + offset;
++  };
++  const length = (small: boolean) =>
++    small ? (bits(5) + 1) * 8 : choose([9, 1], [13, 1], [18, 1], [30, 1]);
++  const size = () => {
++    const small = flag();
++    const height = length(small);
++    const ratio = bits(3);
++    if (ratio === 0) return { width: length(small), height };
++    const [a, b] = [
++      [1, 1],
++      [12, 10],
++      [4, 3],
++      [3, 2],
++      [16, 9],
++      [5, 4],
++      [2, 1],
++    ][ratio - 1];
++    return { width: Math.floor((height * a) / b), height };
++  };
++  const header: JxlHeader = {
++    ...size(),
++    colors: 3,
++    bits: 8,
++    extraChannels: 0,
++    turned: false,
++    animated: false,
++  };
++  if (flag()) return header; // everything else has its default: 8-bit sRGB
++  if (flag()) {
++    header.turned = bits(3) !== 0;
++    if (flag()) size(); // the size to show it at
++    if (flag() || flag()) {
++      return { ...header, colors: undefined, bits: undefined, animated: true };
++    }
++  }
++  if (flag()) {
++    header.bits = undefined;
++    choose([0, 32], [0, 16], [0, 24], [6, 1]);
++    bits(4);
++  } else {
++    header.bits = choose([0, 8], [0, 10], [0, 12], [6, 1]);
++  }
++  flag(); // whether 16-bit buffers are enough
++  header.extraChannels = choose([0, 0], [0, 1], [4, 2], [12, 1]);
++  // Their descriptions come before the color encoding and are not read.
++  if (header.extraChannels !== 0) return header;
++  flag(); // whether the colors are stored as XYB
++  if (!flag()) {
++    flag(); // whether there is a color profile
++    if (choose([0, 0], [0, 1], [4, 2], [6, 18]) === 1) header.colors = 1;
++  }
++  return header;
++}

@@ -373,6 +373,17 @@ def test_shapes_export_and_load_identically(ng):
         assert o["vertices"] == s["vertices"] if s["kind"] != "freehand" else np.allclose(o["vertices"], s["vertices"])
 
 
+@pytest.mark.parametrize("dz", [0.0043, 0.0002, 1.0])
+def test_a_line_lies_on_its_plane_however_thin(ng, dz):
+    vol = {**VOLUME, "voxel_size_um": [dz, 0.0043, 0.0043], "origin_um": [dz / 2, 0.00215, 0.00215]}
+    for axis in ("z", "x"):
+        doc = ng.trace.document(vol, [shape(ng, "regions", 5, "line", [[2, 3], [4, 9]], index=3, axis=axis)], annotator="t")
+        d = json.loads(L.canonical_json(doc.to_dict()))
+        assert L.validate(d) == []
+        _, _, (o,) = ng.trace.load(d)
+        assert o["index"] == 3 and np.allclose(o["vertices"], [[2, 3], [4, 9]], atol=0.05 if dz > 0.004 else 0.5)
+
+
 def test_older_documents_and_strokes_still_load(ng):
     # an edit with the first slice's `stroke` exports as a filled freehand polygon; a 1.0.0 document without kind, label,
     # author or created loads with defaults (filled freehand region, label from the class and the label set's list)

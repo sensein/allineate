@@ -2,9 +2,11 @@
 // (sw.js) under `virtual/<page token>/<kind>/<id>/...`. This module holds the pure parts: URLs, page tokens and ids, the
 // `info` JSON, chunk paths, label assembly, replies and their validation, and the cache policy. No DOM, no network.
 
-/** Kinds of virtual volume: the stitched slab image, and segmentations computed from run parameters. */
-export type VolumeKind = 'slab' | 'seg';
-export const VOLUME_KINDS: readonly VolumeKind[] = ['slab', 'seg'];
+/** Kinds of virtual volume: the stitched slab image, segmentations computed from run parameters, and images opened from files (#269). */
+export type VolumeKind = 'slab' | 'seg' | 'vol';
+export const VOLUME_KINDS: readonly VolumeKind[] = ['slab', 'seg', 'vol'];
+/** the kinds, for the patterns below */
+export const KINDS = VOLUME_KINDS.join('|');
 
 /**
  * A request for part of a virtual volume: `path` is `info` or a chunk path `<scale>/<x0>-<x1>_<y0>-<y1>_<z0>-<z1>`; `token`
@@ -56,7 +58,7 @@ export function newPageToken(random: (a: Uint8Array<ArrayBuffer>) => Uint8Array 
   return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+const VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
 const toRequest = (m: RegExpMatchArray): VolumeRequest | null => {
   try {
     return { which: m[2] as VolumeKind, id: decodeURIComponent(m[3] ?? ''), path: decodeURIComponent(m[4] ?? ''), token: m[1] ?? null };
@@ -88,7 +90,7 @@ export function virtualRequestOf(url: string, scope: string): VolumeRequest | nu
   return m ? toRequest(m) : null;
 }
 
-const VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, 'g');
 /**
  * Point the virtual volume URLs in a text (a Neuroglancer state as JSON) at this site and this page's token, whatever
  * host and token they name (a link made in another tab, on another host, or before tokens existed).
@@ -131,24 +133,38 @@ export function volumeUrl(which: VolumeKind, id: string, base: string, token: st
  * service worker routes it to that page; `volumeIdOf` parses both forms back.
  */
 export function volumeSourceUrl(which: VolumeKind, id: string, base: string, token: string | null = null): string {
-  return 'precomputed://' + volumeUrl(which, id, base, token);
+  return which === 'vol' ? zarrSourceUrl(which, id, base, token) : 'precomputed://' + volumeUrl(which, id, base, token);
 }
+/** The same volume in its OME-Zarr form (zarrface.ts), for images that have an axis without a unit, and labels on them. */
+export const zarrSourceUrl = (which: VolumeKind, id: string, base: string, token: string | null = null): string =>
+  'zarr://' + volumeUrl(which, id, base, token) + '/';
 
 /**
- * What a stitched slab's voxels hold: the stored counts (false), the counts with even illumination ('even', issue #236), or the
- * counts of the former seam correction (true). The page no longer offers the last one; links made with it still open.
+ * What a stitched slab's voxels hold: the stored counts (false), even illumination (issue #236) with the strips at corrected places
+ * and the sharper one where two overlap ('joined', issue #295, join.ts), or the counts of the former seam correction (true), which
+ * the page no longer offers.
  */
-export type SlabValues = boolean | 'even';
+export type SlabValues = boolean | 'joined';
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~e` (even) or `~s` (seams). */
+/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~j` (joined) or `~s` (seams). */
 export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
-  return ids.join('+') + (values === 'even' ? '~e' : values ? '~s' : '');
+  return ids.join('+') + (values === 'joined' ? '~j' : values ? '~s' : '');
+}
+
+/** The strips and values of a stitched slab's volume id; `joined` (always with `even`) only where it holds */
+export interface SlabId {
+  ids: string[];
+  seams: boolean;
+  even: boolean;
+  joined?: true;
 }
 
 /** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
-export function parseSlabId(id: string): { ids: string[]; seams: boolean; even: boolean } | null {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
-  return m ? { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: m[2] === '~e' } : null;
+export function parseSlabId(id: string): SlabId | null {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[sj])?$/);
+  if (!m) return null;
+  const joined = m[2] === '~j';
+  return { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: joined, ...(joined ? { joined } : {}) };
 }
 
 /** The URL of a stitched slab with other values; URLs that are not a stitched slab stay as they are. */
@@ -164,12 +180,13 @@ export function splitSegId(idFull: string): { id: string; stamp: string | null }
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 
+const VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 /**
  * The volume id (and page token) of a virtual source URL, in either form: `.../virtual/<token>/<kind>/<id>` (issue #73) or
  * `.../virtual/<kind>/<id>` (links made before page tokens; token null). Null when it is not a virtual volume URL.
  */
 export function volumeIdOf(url: string): { which: VolumeKind; id: string; token: string | null } | null {
-  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  const m = url.match(VOLUME_URL);
   return m ? { which: m[2] as VolumeKind, id: m[3] ?? '', token: m[1] ?? null } : null;
 }
 
@@ -206,8 +223,8 @@ export function decodeParams<T = unknown>(id: string): T {
 
 // ---- precomputed info
 
-export type DataType = 'uint8' | 'uint16' | 'uint32' | 'uint64' | 'float32';
-const BYTES: Record<DataType, number> = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
+export type DataType = 'uint8' | 'int8' | 'uint16' | 'int16' | 'uint32' | 'int32' | 'uint64' | 'float32';
+const BYTES: Record<DataType, number> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 export const bytesPerVoxel = (t: DataType): number => BYTES[t];
 
 export interface ScaleInfo {
@@ -224,6 +241,8 @@ export interface PrecomputedInfo {
   data_type: DataType;
   num_channels: number;
   scales: ScaleInfo[];
+  /** ours, not Neuroglancer's: axes (x, y, z) whose voxel size is not known; `resolution` then counts 1000 per pixel (zarrface.ts) */
+  pixelAxes?: [boolean, boolean, boolean];
 }
 
 /** A pyramid level as the zarr readers describe it: voxel spacing (um) and shape (voxels), both z, y, x. */
@@ -250,6 +269,8 @@ export interface SegGeometry {
   size: [number, number, number];
   res: [number, number, number];
   vo: [number, number, number];
+  /** as in PrecomputedInfo, for labels on an image that has an axis without a known size */
+  pixelAxes?: [boolean, boolean, boolean];
 }
 
 /** `info` of a segmentation volume: one scale, uint32 labels. */
@@ -259,6 +280,7 @@ export function segInfo(g: SegGeometry): PrecomputedInfo {
     type: 'segmentation',
     data_type: 'uint32',
     num_channels: 1,
+    ...(g.pixelAxes ? { pixelAxes: g.pixelAxes } : {}),
     scales: [{ key: '0', size: g.size, resolution: g.res, chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: g.vo }],
   };
 }
@@ -370,6 +392,9 @@ export function errorReply(status: number, message: string): VolumeReply {
 
 export const replyText = (r: VolumeReply): string => new TextDecoder().decode(r.body);
 
+/** Whether a path asks for a volume's description (JSON), not for voxels. */
+export const isMetaPath = (path: string): boolean => path === 'info' || path === '.zattrs' || /^\d+\/\.zarray$/.test(path);
+
 /**
  * Check a reply before it reaches Neuroglancer: it must be an object with a numeric status and an ArrayBuffer body; a 2xx
  * chunk must be binary and, when the expected size is known, exactly that many bytes. Anything else becomes an error reply,
@@ -382,8 +407,8 @@ export function checkReply(r: unknown, req: VolumeRequest, expected: number | nu
   const st = typeof status === 'number' && status >= 100 && status < 600 ? status : 200;
   const ty = typeof type === 'string' ? type : 'application/octet-stream';
   if (st < 200 || st >= 300) return { status: st, type: /^text\//.test(ty) ? ty : 'text/plain; charset=utf-8', body };
-  if (req.path === 'info') {
-    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: info is not JSON (${ty})`);
+  if (isMetaPath(req.path)) {
+    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: ${req.path} is not JSON (${ty})`);
     return { status: st, type: ty, body };
   }
   if (/^text\/|json/.test(ty)) return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk reply is ${ty}, not binary`);

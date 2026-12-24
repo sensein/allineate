@@ -6,7 +6,7 @@ def one(a):
     if os.path.exists(OUT+tag+'.npz'): return tag,'have'
     try:
         if s in D and sub=='sub-MITU01': q=D[s]; d=slab(s,st,ses,np.array(q['slab']['matrix']),np.array(q['mri']['matrix'])); f,L=d['fld'],d['L']; ref=np.array(q['slab']['origin_um'])
-        else: L=EV.load(B+'data/evalcache2',sub,s,st,session=ses); f=IL.estimate(EV.strips_of(L),L[0]['scale']); ref=np.array(f.origin_um)
+        else: L=EV.load(B+'data/evalcache3',sub,s,st,session=ses); f=IL.estimate(EV.strips_of(L),L[0]['scale']); ref=np.array(f.origin_um)
         sp=np.array(L[0]['scale']); mos=IL.stitch(EV.with_model(f,L),[x['tr'] for x in L],sp); sh=np.array([IL.sheet(mos,f,sp,float(x)) for x in F]).astype(np.float32)
         np.savez_compressed(OUT+tag+'.npz',sh=sh,f=F,sp=sp/1000,off=(np.array(f.origin_um)-ref)/1000,tissue=f.tissue,bg=f.background,signal=f.record['signal'],T=f.record['thickness_um']/1000,sub=sub); return tag,'ok %.2f'%(f.record['thickness_um']/1000)
     except (SystemExit,ValueError) as e: return tag,str(e)[:120]

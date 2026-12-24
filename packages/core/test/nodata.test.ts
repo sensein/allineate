@@ -2,7 +2,7 @@
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Slab, Zarr, lacking } from '@legacy/zarr.js';
+import { LINE, Slab, Zarr, lacking } from '@legacy/zarr.js';
 import { fovNorm } from '@legacy/nd/nd-seg.js';
 
 /** a zarr id of the right form (zarr.js takes DANDI zarr ids only, issue #69): `u('a')` -> 00000000-0000-0000-0000-00000000000a */
@@ -171,7 +171,7 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
       ctl = new AbortController();
     const p = z.chunk(0, 0, 0, 0, ctl.signal);
     await new Promise((r) => setTimeout(r, 20));
-    expect(z.lim.run).toBe(0); // sleeping outside the limiter
+    expect(LINE.run).toBe(0); // sleeping outside the limiter
     ctl.abort();
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
     expect(z.inflight.size).toBe(0);
@@ -301,6 +301,29 @@ describe('strips the archive does not hold completely', () => {
     expect(['a', 'c', 'd'].map((k) => lacking.get(u(k)))).toEqual(['data', 'data', 'place']);
     expect((s.levels[0]!.offs as number[][]).map((o) => o[1])).toEqual([0, 300]);
   });
+  it('where a slab lies is known from the finest and the coarsest level: the others are not read', async () => {
+    const read: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const [, id, file] = url.match(/0([ab])\/(.*)$/)!;
+      read.push(`${id}/${file}`);
+      const l = Number(file![0]);
+      if (file !== '.zattrs') return Response.json({ shape: [1, 1, 8 >> l, 120 >> l, 40 >> l], chunks: [1, 1, 8, 64, 40] });
+      const at = (f: number) => [
+        { type: 'scale', scale: [1, 1, f, f, f] },
+        { type: 'translation', translation: [0, 0, 0, id === 'a' ? 0 : 100, 0] },
+      ];
+      return Response.json({
+        multiscales: [{ datasets: [0, 1, 2].map((k) => ({ path: String(k), coordinateTransformations: at(2 ** k) })) }],
+      });
+    });
+    const [part, whole] = [new Slab(['b', 'a'].map(u)), new Slab(['b', 'a'].map(u))];
+    await part.init(true);
+    expect(read.sort()).toEqual(['a/.zattrs', 'a/0/.zarray', 'a/2/.zarray', 'b/.zattrs', 'b/0/.zarray', 'b/2/.zarray']);
+    await whole.init();
+    expect(part.ids).toEqual(whole.ids);
+    expect(part.top).toBe(2);
+    expect(part.levels).toEqual([whole.levels[0], null, whole.levels[2]]);
+  });
   it('a passing 403, 500 or 503 is asked again and does not leave the strip out; a lasting 403 is a missing file', async () => {
     const delays = Zarr.retryDelays;
     Zarr.retryDelays = [1, 1, 1];
@@ -326,15 +349,42 @@ describe('strips the archive does not hold completely', () => {
     await expect(new Zarr(u('a')).init()).rejects.toThrow(/does not hold all files/);
     await expect(new Slab(['a', 'c', 'e'].map(u)).init()).rejects.toThrow(/HTTP 500/);
   });
-  it('a strip with metadata and no image data is empty; one chunk is enough, and a failed read tells nothing', async () => {
+  it('tells a whole strip from one with missing parts and one without any image; a failed listing tells nothing', async () => {
     const z = strip(u('f'), 0, 1, []);
-    for (const [here, status, want] of [
-      ['none', 404, true],
-      ['0/0/1/1', 404, false],
-      ['none', 500, false],
-    ] as const) {
-      vi.stubGlobal('fetch', async (url: string) => new Response(null, { status: url.endsWith(here) ? 200 : status }));
-      expect(await z.empty()).toBe(want);
-    }
+    const chunks = (l: { path: string; shape: number[]; chunks: number[] }) => {
+      const [nz, ny, nx] = l.shape.map((v, a) => Math.ceil(v / l.chunks[a]!)) as [number, number, number];
+      const out: string[] = [`${l.path}/.zarray`];
+      for (let a = 0; a < nz; a++) for (let b = 0; b < ny; b++) for (let c = 0; c < nx; c++) out.push(`${l.path}/0/0/${a}/${b}/${c}`);
+      return out;
+    };
+    z.levels = Array.from({ length: 5 }, (_, l) => ({ ...z.levels[0]!, path: String(l), shape: [128, 256, 256], chunks: [64, 64, 64] }));
+    const whole = z.levels.flatMap((l) => chunks(l as never));
+    const at = (keys: string[], fail = false) =>
+      vi.stubGlobal('fetch', async (url: string) => {
+        const q = new URL(url).searchParams;
+        const root = q.get('prefix')!.match(/^zarr\/[^/]+\//)![0];
+        const hit = keys
+          .map((k) => root + k)
+          .sort()
+          .filter((k) => k.startsWith(q.get('prefix')!) && k > (q.get('start-after') ?? ''));
+        const page = hit.slice(0, Number(q.get('max-keys') ?? 1000));
+        const more = page.length < hit.length;
+        const rows = page.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('');
+        return fail
+          ? new Response(null, { status: 503 })
+          : new Response(
+              `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${rows}</ListBucketResult>`,
+            );
+      });
+    at(whole);
+    expect(await z.held()).toBe('all');
+    at(whole.filter((k) => k !== '3/0/0/1/2/1')); // one chunk of a coarse level
+    expect(await z.held()).toBe('part');
+    at(whole.filter((k) => /zarray|^0\/0\/0\/0\/0\/0$/.test(k))); // one chunk of the finest level is all there is
+    expect(await z.held()).toBe('part');
+    at(whole.filter((k) => k.endsWith('.zarray')));
+    expect(await z.held()).toBe('none');
+    at(whole, true);
+    expect(await z.held()).toBeNull();
   });
 });

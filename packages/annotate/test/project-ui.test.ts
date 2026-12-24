@@ -92,6 +92,8 @@ let bodyClasses: Set<string>;
 /** the modes UI as project-ui.js drives it: the modes it was asked to show */
 let modesAsked: string[];
 let withModes: boolean;
+/** code for the Python editor that a load offered to the review panel (shell.js) */
+let offered: { code: string; source: string }[];
 
 beforeEach(() => {
   els = {};
@@ -102,6 +104,7 @@ beforeEach(() => {
   bodyClasses = new Set();
   modesAsked = [];
   withModes = true;
+  offered = [];
   const el = (id: string): El =>
     (els[id] ??= { textContent: '', style: { color: '' }, checked: false, value: '', disabled: false, open: false, files: [] });
   el('proj-names').checked = true;
@@ -136,6 +139,7 @@ beforeEach(() => {
     restore: async () => {},
     banner: { log: () => {} },
     assets: [],
+    offerEditorCode: (code: string, source: string) => offered.push({ code, source }),
     modes: () =>
       withModes
         ? {
@@ -304,13 +308,13 @@ describe('project file in the modes UI', () => {
     expect(trace().loaded).toBeNull();
   });
 
-  it('a loaded project opens in the mode it was saved in, Annotate instead of Explore, Workbench when its code was placed', async () => {
-    expect(modeAfterLoad({ app: 'review' }, false)).toBe('review');
-    expect(modeAfterLoad({ app: 'workbench' }, false)).toBe('workbench');
-    expect(modeAfterLoad({ app: 'explore' }, false)).toBe('annotate');
-    expect(modeAfterLoad({}, false)).toBe('annotate');
-    expect(modeAfterLoad({ app: 'nonsense' }, false)).toBe('annotate');
-    expect(modeAfterLoad({ app: 'compare' }, true)).toBe('workbench');
+  it('a loaded project opens in the mode it was saved in, Annotate instead of Explore', async () => {
+    expect(modeAfterLoad({ app: 'review' })).toBe('review');
+    expect(modeAfterLoad({ app: 'workbench' })).toBe('workbench');
+    expect(modeAfterLoad({ app: 'compare' })).toBe('compare');
+    expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
+    expect(modeAfterLoad({})).toBe('annotate');
+    expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');
     const order: string[] = [];
     const t = trace();
     const loadJson = t.loadJson.bind(t);
@@ -326,5 +330,20 @@ describe('project file in the modes UI', () => {
     await project.load(await file([{ name: 'trace', text: FIRST }]));
     expect(project.last?.ok, project.last?.msg).toBe(true);
     expect(modesAsked).toEqual(['annotate']);
+  });
+  it('code for the Python editor waits in the review panel: no prompt, and the editor is not touched (#67)', async () => {
+    const code = 'print("from the file")\n';
+    const { bytes } = await writeProject({
+      ng: { layers: [] },
+      labels: [{ name: 'trace', text: FIRST }],
+      editorCode: code,
+      created: '2026-12-19T00:00:00Z',
+    });
+    await project.load(new File([bytes as Uint8Array<ArrayBuffer>], 'with-code.allineate.zip', { type: 'application/zip' }));
+    expect(project.last?.ok, project.last?.msg).toBe(true);
+    expect(offered).toEqual([{ code, source: 'the project file with-code.allineate.zip' }]);
+    expect(dialogs.filter((d) => !/^Load the project file/.test(d))).toEqual([]);
+    expect(els.pycode?.value ?? '').toBe('');
+    expect(modesAsked).toEqual(['annotate']); // Workbench comes when the person puts the code in the editor (shell.js)
   });
 });

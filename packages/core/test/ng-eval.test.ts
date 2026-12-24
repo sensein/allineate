@@ -153,27 +153,24 @@ describe('the patched Neuroglancer build', () => {
     expect(added.filter((l) => /(?<![\w$])Function(?![\w$])|(?<![\w$])eval\s*[()]/.test(l))).toEqual([]);
     expect(added.filter((l) => l.includes('var rv = invoker(fn, ...wired);'))).toHaveLength(2);
   });
-  it('build_neuroglancer.sh applies the three patches (or stops), runs the equivalence test, and checks its output', () => {
+  it('build_neuroglancer.sh applies the patches (or stops), runs the equivalence test, and checks its output', () => {
     const sh = read('scripts/build_neuroglancer.sh');
     expect(sh).toContain('ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"');
     expect(sh).toContain('PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"');
     expect(sh).toContain('DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"');
-    for (const v of ['ANNOTATION_PATCH', 'PATCH', 'DEPS_PATCH']) {
-      const apply = `git -C "$SRC" apply "$${v}"\n`;
-      expect(sh).toContain(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
-      const check = sh.indexOf(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
-      expect(sh.slice(check).split('\n').slice(1, 4).join('\n') + '\n', v).toMatch(/exit 1\nfi\ngit -C "\$SRC" apply "\$\w+"\n$/);
-      expect(sh.slice(check)).toContain(apply);
-    }
+    // one function applies them all: the check, or the script stops (`die`), then the patch
+    expect(sh).toMatch(/^die\(\) \{.*exit 1; \}$/m);
+    expect(sh).toMatch(/\n {2}git -C "\$SRC" apply --check "\$1" \|\| die ".*"\n {2}git -C "\$SRC" apply "\$1"\n\}\n/);
+    for (const v of ['ANNOTATION_PATCH', 'PATCH', 'JXL_PATCH', 'DEPS_PATCH']) expect(sh).toContain(`\napply_patch "$${v}" `);
     const at = (cmd: string) => {
       expect(sh, cmd).toContain(cmd);
       return sh.indexOf(cmd);
     };
-    expect(at('apply "$ANNOTATION_PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
-    expect(at('apply "$PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
-    expect(at('apply --check "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --ignore-scripts'));
+    expect(at('apply_patch "$ANNOTATION_PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
+    expect(at('apply_patch "$PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
+    expect(at('apply_patch "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --ignore-scripts'));
     const test = at('node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"');
-    expect(test).toBeGreaterThan(at('apply "$DEPS_PATCH"'));
+    expect(test).toBeGreaterThan(at('apply_patch "$DEPS_PATCH"'));
     expect(test).toBeLessThan(at('npm run build -- --output "$OUT"'));
     expect(at('node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"')).toBeGreaterThan(at('npm run build -- --output "$OUT"'));
   });

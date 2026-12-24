@@ -80,7 +80,7 @@ downloads the locked distributions afresh (about 300 MB, most of it CPU torch) a
 `scripts/build_neuroglancer.sh` fetches exactly the pinned commit and checks it out over the build checkout
 (`checkout --force`, then `git clean`, so an earlier run's patches and untracked files go). It checks
 `git rev-parse HEAD` against the full SHA and that no tracked file is modified, and only then patches, installs and
-builds: `annotation-to-json.patch` and `no-eval.patch` to the source, `npm ci --ignore-scripts`,
+builds: `annotation-to-json.patch`, `no-eval.patch`, `zarr3-jpegxl.patch` and `scale-bar.patch` to the source, `npm ci --ignore-scripts`,
 `numcodecs-no-eval.patch` to the installed numcodecs, `no_eval_test.mjs`, `npm run build`, `check_ng_eval.mjs`
 (`docs/dev/ARCHITECTURE.md`, "Neuroglancer without code from strings"). It refuses a short SHA, a tag or a branch name.
 `--fetch-only` stops after the checks; the CI `build` job uses it to key the build cache on the commit, Neuroglancer's
@@ -101,6 +101,34 @@ The build stops if a patch in `scripts/neuroglancer/` does not apply to the new 
 (`git apply -3`, resolve, and write `git diff <pin>` back under the note at the top of the patch). If the build and the
 tests pass, change the one `NG_COMMIT=` line in the script and open a pull request; CI rebuilds, since the key
 changes.
+
+### Weekly test
+
+`.github/workflows/upstream.yml` does this once a week (Monday, 03:23 UTC) with Neuroglancer's newest commit, and by hand
+(**Actions**, **Newest Neuroglancer**, **Run workflow**). It applies the patches, runs the byte checks, builds the site and runs every
+browser test of CI against it. The live site is not touched, and nothing is written to Neuroglancer's repository.
+
+- **Something fails:** the issue "Weekly test: allineate with the newest Neuroglancer" says which patch, check or browser test, and
+  links the Neuroglancer commits since the last good run. There is one such issue. It gets a new text each week, and is closed when
+  all is well.
+- **All is well:** a pull request from the branch `neuroglancer-pin` proposes the new pin. Close and reopen it to start CI, read what
+  is new in Neuroglancer, then merge it. The workflow never merges. Once somebody has pushed to that branch, the workflow leaves it alone.
+- **An upstream pull request we depend on:** run it by hand with `pull/<number>`, and name our patch that does the same under "Patches to
+  leave out", for example `pull/1082` and `zarr3-jpegxl.patch`. The result is in the summary of the run only.
+
+The jobs that build and test run code nobody here has read yet. They have a read-only token, no secrets and no cache, and run no install
+scripts. The job that writes the issue only reads their results: names of steps it knows, and test names reduced to plain words. The job
+that proposes the pin is the only one in this repository that may write to it. It checks out nothing.
+
+A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: a link, or the reason it stays with us.
+
+| Patch | State upstream |
+| --- | --- |
+| `annotation-to-json.patch` | not proposed yet (#311) |
+| `no-eval.patch` | not proposed yet (#311) |
+| `numcodecs-no-eval.patch` | not proposed yet; it belongs to numcodecs.js, not to Neuroglancer (#108) |
+| `zarr3-jpegxl.patch` | the codec itself is in [pull request 1082](https://github.com/google/neuroglancer/pull/1082); the checks of damaged and wrong images are ours |
+| `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
 
 ### Building without install scripts
 
@@ -132,8 +160,8 @@ In the CI runs of December 21, 2026, `runs-on: ubuntu-latest` gave the `ubuntu-2
 - **Runner image.** Option: name the image (`runs-on: ubuntu-26.04`, which is what `ubuntu-latest` runs now) in every
   job of the three workflows, and bump it by hand; a test would check that the jobs agree and that none says `-latest`.
   - For: a move of `ubuntu-latest` to the next Ubuntu release then happens in a pull request of its own. That move
-    changes the system libraries and the apt packages that `npx playwright install --with-deps` installs for the locked
-    Playwright, and the software WebGPU renderer the e2e tests use.
+    changes the system libraries that the locked Playwright's Chromium uses, and the software WebGPU renderer the e2e
+    tests use.
   - Against: one more pin, which Dependabot does not bump. GitHub retires old images on a published schedule, and a
     pinned job then fails with a clear message. The image's own packages still change weekly either way.
 - **Python.** Option: keep `"3.12"` (the newest patch).
@@ -147,8 +175,7 @@ Recommendation: name the image, and keep the Python patch floating. Either chang
 
 ## Not pinned here
 
-- The runner image (`ubuntu-latest`) and the apt packages that `npx playwright install --with-deps` installs (see the
-  decision above).
+- The runner image (`ubuntu-latest`) and its system libraries, which Chromium uses (see the decision above).
 - The Python interpreter: `actions/setup-python` gives the newest 3.12 patch release (see the decision above).
 - The Chromium that Playwright downloads: its version follows the locked `playwright` package, from Microsoft's CDN.
 - A Neuroglancer build passed to `scripts/e2e.sh` with `--ng-dist` / `NG_DIST` is trusted to be the pinned commit.

@@ -11,6 +11,7 @@ deployed site is the same set of plain ES modules under `demo/`, and every exist
 | `@hwseg/core`    | zarr + pyramid access, virtual volumes (service worker), view state, field of view, layer list | any other package  |
 | `@hwseg/runtime` | segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends               | annotate, collab, app |
 | `@hwseg/models`  | model registry, cards, acceptance-gate logic; menu rule (only `stable` listed)                 | annotate, collab, app |
+| `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
 | `@hwseg/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
 | `@hwseg/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
 | `@hwseg/app`     | the shell: UI modes, channel manager, sidebar, Python workbench                                | (top of the graph) |
@@ -27,16 +28,26 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its page glue is the pilot module `project-ui.js` |
+| `review.js` (new: review panel for Python code from links and files; issue #67) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
+| `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
-| `zarr.js`, `blosc.js`                        | `core`                    | pilot |
+| `zarr.js`, `unpack.js`, `blosc.js`           | `core`                    | pilot |
 | `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
 | `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
 | UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
 | `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) and in Workbench |
+
+**Front page** (issue #289): `app/src/front/start.ts` -> `demo/start.js` decides in the head: the bare address shows the front page
+(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. The datasets are data,
+`demo/collections/index.json`, the list that Explore
+reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
+WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
+after `#s=`. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
+width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -75,6 +86,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `volumes.ts` | virtual-volume URLs and ids (with the page token), `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
+| `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
@@ -152,8 +164,9 @@ Rules the core keeps:
   page has the URL's token, its page did not finish starting, or too many requests are waiting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw (504) is sent to the page that owns
-  the volume, and to no other. A 403 is not reported per chunk: the page asks the person for approval once (421: not
-  this page, used only between the worker and the pages).
+  the volume, and to no other. A 403 is not reported per chunk: the page notes the layer for the review panel once
+  (`ApprovalRecord` in `app/src/review.ts`, keyed by the SHA-256 of the code, per page load; 421: not this page, used
+  only between the worker and the pages).
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
   its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps the segmentation results of
   every layer in its view, plus its last 5 others, and 4 stitched slabs (least recently used dropped), and regenerates a
@@ -186,7 +199,7 @@ Rules the core keeps:
 
 Not done yet: adding or removing a layer still rebuilds the whole layer list (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
-export. `zarr.js` and `blosc.js` have not moved.
+export. `zarr.js`, `unpack.js` and `blosc.js` have not moved.
 
 ## Segmentation runtime (issue #4)
 
@@ -293,7 +306,7 @@ A link, a project file and (later) a peer message carry a Neuroglancer state tha
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
 
 - **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
-  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~e]` of listed zarrs, `~e` being even illumination, #236; `virtual/seg/<id>` whose run parameters pass
+  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~j]` of listed zarrs, `~j` being even illumination with joined strips, #236, #295; `virtual/seg/<id>` whose run parameters pass
   `checkRunParams`), pointed at this site whatever host the link names (a page token in the path, `virtual/<token>/...`, is
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an
@@ -386,6 +399,20 @@ Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip
 `CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
 (`packages/core/test/chunk-cache.test.ts`).
 
+**Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
+wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
+also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps
+loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
+view needs, and reads on when a view comes back. What Neuroglancer gives up itself reaches the page through the service
+worker (`hw-cancel`) and is not read either.
+
+**Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
+answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
+wants any more leaves. While 16 wait, no more of that level or a finer one are read. Without workers the page unpacks them itself;
+it also does so once a worker fails, or has work and says nothing for 20 seconds. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
+(`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
+the image on screen has all it shows, but not longer than a minute.
+
 Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
@@ -398,7 +425,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
@@ -688,6 +715,40 @@ Moving to a new pin: apply `no-eval.patch` there (`git apply -3`), resolve, writ
 at the top of the file, and run the build; if the pin moves numcodecs, edit its two glue files the same way and write
 that diff under the note of `numcodecs-no-eval.patch`. The equivalence test and the check say whether the new pin added
 code from strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
+
+## JPEG XL in Zarr v3
+
+The pinned Neuroglancer reads JPEG XL in precomputed volumes, not in Zarr. `scripts/neuroglancer/zarr3-jpegxl.patch`
+(#242) adds the array-to-bytes codec for `uint8` chunks of shape `[h, w]` or `[h, w, 3]`, alone or inside
+`sharding_indexed`, with the shard index at the start or the end. An OME-Zarr image has its color axis first, so its
+chunks have a `transpose` codec before the image codec. Axes of length 1 may come first, so a five-axis image (t, c, z, y, x)
+with one time and one plane per chunk is read when its `transpose` moves the color axis to the end. Two names are read:
+`jpegxl`, proposed for the [zarr-extensions registry](https://github.com/zarr-developers/zarr-extensions/pull/70), and
+`imagecodecs_jpegxl`, which the Python package `imagecodecs-zarr` writes. The configuration is not used: the image says how
+it was made.
+
+- **What is refused.** The first bytes of an image say its size, colors, bits per sample and extra channels. They are read
+  before anything is decoded (`src/sliceview/jxl/header.ts` in the patch), because a few kilobytes can declare an image of
+  gigabytes. A chunk is reported as an error and not shown when its image has another width or height than the chunk, is gray
+  in an RGB array or RGB in a gray one, has alpha or another extra channel, more than 8 bits, several frames, or an
+  orientation other than upright.
+- **Which decoder.** An RGB image is decoded by the browser if it has JPEG XL (`ImageDecoder` with `image/jxl`; Chrome has
+  it since version 155). Gray images, and all images in a browser without it, go to the WebAssembly decoder that
+  Neuroglancer already ships for precomputed volumes (jxl-oxide, 1.7 MB, fetched on first use from the site itself). The same
+  choice now applies to precomputed volumes. The policy needs no change: the computation worker's has `'wasm-unsafe-eval'`,
+  and the file comes from `'self'`.
+- **Colors.** Values are not converted, and no color space is checked: Chromium does not report the one of a JPEG XL image.
+  Lossless images give the stored values with both decoders. Lossy ones can differ by a gray level or two, because each
+  decoder rounds in its own way. A lossy image tagged as Display P3 differs far more: the browser gives its stored values, the
+  WebAssembly decoder does not. Write lossy images as sRGB.
+- **Damage.** A chunk the browser refuses is reported as an error. The WebAssembly decoder does not notice an image that is
+  cut off and gives arbitrary values for it (upstream behavior), so in a browser without JPEG XL such a chunk can show as
+  noise. Put the `crc32c` codec after the image codec to have damage found in every browser. The patch makes Neuroglancer
+  compare that checksum, which the pinned source only removes, and with it the checksum of a shard's index.
+- `demo/test/jpegxl_test.mjs` opens small made-up stores (`demo/test/jpegxl/`) in the assembled site under its policy and
+  compares every value it reads, with the browser's decoder and with the WebAssembly one, and checks what is refused.
+
+When the pin has the codec (google/neuroglancer pull request 1082), keep only what is missing there.
 
 ## Dev loop
 
