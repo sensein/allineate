@@ -52,7 +52,12 @@ const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 export function colorShader(stack: boolean): string {
   const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
   const float = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
-  const call = (s: number) => `tone(v, ${KEYS.map((k) => name(k, s)).join(', ')})`;
+  // the set is chosen first, and the colors are computed once: where the page is drawn without a graphics card, every step counts
+  const value = (k: keyof ColorDisplay) =>
+    sets
+      .slice(0, -1)
+      .map((i) => `set == ${i} ? ${name(k, i)} : `)
+      .join('') + name(k, sets.length - 1);
   return [
     TAG,
     ...(stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : []),
@@ -78,14 +83,7 @@ export function colorShader(stack: boolean): string {
     '}',
     'void main() {',
     '  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));',
-    ...(stack
-      ? [
-          `  emitRGB(${sets
-            .slice(0, -1)
-            .map((s) => `set == ${s} ? ${call(s)} : `)
-            .join('')}${call(COLOR_SETS - 1)});`,
-        ]
-      : [`  emitRGB(${call(0)});`]),
+    `  emitRGB(tone(v, ${KEYS.map(value).join(', ')}));`,
     '}',
   ].join('\n');
 }
