@@ -127,8 +127,8 @@ the panel.
 ### Annotate's settings
 
 Since 1.1.0 a project file keeps Annotate's settings in `view.ui.annotate`, so loading the file brings back the tracing
-tools as they were. Shared links keep only the first four keys. Every key is optional, and a 1.0 file without them loads
-with the page's defaults for the missing ones.
+tools as they were. Shared links keep only the first four keys: the page applies the others from a project file only,
+never from a link. Every key is optional, and a 1.0 file without them loads with the page's defaults for the missing ones.
 
 | Key | Value |
 | --- | --- |

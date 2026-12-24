@@ -998,7 +998,7 @@ function annotateSettings() {
     simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, edit_tol: +$('trace-edit-tol').value, label: picked ? { ...picked } : null,
     ontologies: $('trace-label-ont').value, hidden };
 }
-/** a project file's `ui`: a link's, plus Annotate's settings */
+/** a project file's `ui`: a link's, plus Annotate's settings (links never carry or apply those: applyUi runs for links too) */
 const projectUi = () => { const u = uiState(); return { ...u, annotate: { ...(u.annotate || {}), ...annotateSettings() } }; };
 function applyAnnotateSettings(raw) {
   const an = readAnnotateSettings(raw).settings;
@@ -1142,7 +1142,6 @@ function applyUi(ui, pick = {}) {
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
   $('even').checked = pick.even ?? !!ui.even; linkPlaces = typeof ui.places === 'string' ? ui.places.slice(0, 20) : ''; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
-  applyAnnotateSettings(ui.annotate);                                            // a project file's (links carry the modes UI's part: modes.js reads it)
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
@@ -1218,7 +1217,7 @@ function openedSlab() {
 }
 window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState: projectUi, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
