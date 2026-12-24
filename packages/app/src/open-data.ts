@@ -40,6 +40,8 @@ export { filesIn } from '@hwseg/core';
 export { besideLayers, installLayerList } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { installCompareBar } from './compare/bar.js';
+export { installAlign3dBar } from './compare/align3d-bar.js';
+export { alignFile } from './align-file.js';
 
 export interface ShownImage {
   info: VolumeInfo;

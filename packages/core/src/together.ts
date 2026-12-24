@@ -25,7 +25,10 @@ export interface Layable {
   /** in the file's own space, when the file gives units */
   own?: Affine;
 }
-/** `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle. `hand`: a person aligned it. */
+/**
+ * `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle.
+ * `hand`: a person aligned it.
+ */
 export type HowLaid = 'space' | 'own' | 'center' | 'hand';
 export interface Laid {
   matrix: Affine;
@@ -192,7 +195,8 @@ const laidOf = ({ matrix, how, space, about }: Laid): Laid => ({
 type First = Pick<VolumeInfo, 'size' | 'voxel'>;
 /** An image beside `v` where a person laid it, or (null) back where the files say; in words why the marked places give no fit. */
 export function layByHand(b: BesideImage, hand: HandAlign | null, v: First): BesideImage | string {
-  const { hand: _, stated, about: __, space: ___, ...rest } = b;
+  const { stated, ...rest } = b;
+  for (const k of ['hand', 'about', 'space'] as const) delete rest[k];
   const file = stated ?? laidOf(b);
   if (!hand) return { ...rest, ...file };
   const f = fitByHand(hand, b, v);

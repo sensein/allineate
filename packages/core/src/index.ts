@@ -13,6 +13,7 @@ export * from './zarrimage.js';
 export * from './align3d.js';
 export * from './together.js';
 export * from './chunkvalues.js';
+export * from './color.js';
 export * from './collection.js';
 export * from './protocol.js';
 export * from './host.js';
