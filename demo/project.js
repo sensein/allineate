@@ -903,6 +903,23 @@ async function labelContentHash(tree) {
   if (tree.t !== "obj") throw new ProjectError("a label document must be an object");
   return sha256Hex(canonicalJsonText({ t: "obj", e: tree.e.filter(([k]) => k !== "version" && k !== "history") }));
 }
+var REREAD_AUTHOR = LABELS_SCHEMA;
+var REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+async function labelVersionHolds(tree) {
+  const ver = member(tree, "version");
+  const hist = member(tree, "history") ?? { t: "arr", e: [] };
+  if (ver?.t !== "obj" || hist.t !== "arr" || !hist.e.every((v) => v.t === "obj")) return false;
+  if (await labelContentHash(tree) !== strOf(member(ver, "content_hash"))) return false;
+  const value = (n) => n === void 0 || n.t === "lit" && n.v === null ? null : n.t === "str" ? n.v : `\0${canonicalJsonText(n)}`;
+  const count = (v) => {
+    const n = member(v, "number");
+    return n?.t === "num" && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return value(member(chain[0], "parent")) === null && chain.every(
+    (v, i) => !i || value(member(v, "parent")) === value(member(chain[i - 1], "content_hash")) && count(v) === count(chain[i - 1]) + 1
+  );
+}
 var ANON = "anonymous";
 var ANONYMIZED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
 var NAME_PARAMS = ["identity", "exported_annotator"];
@@ -933,8 +950,9 @@ async function anonymize(tree, date) {
     else p.e = p.e.filter(([k]) => k !== "params");
   }
   for (const a of list(member(tree, "annotations"))) changed = anon(a, "author") || changed;
-  anon(ver, "author");
-  for (const h of list(member(tree, "history"))) anon(h, "author");
+  const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
+  anonVersion(ver);
+  for (const h of list(member(tree, "history"))) anonVersion(h);
   const n = Number(number?.t === "num" ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, "history");
@@ -945,13 +963,15 @@ async function anonymize(tree, date) {
 }
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
-  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
+  const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
 function keptIdentifiers(doc) {
   const prov = doc.provenance ?? [];
   const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
+  const byLibrary = (v) => v?.author === REREAD_AUTHOR && typeof v.message === "string" && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === "text" && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {}).map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP)).filter((id) => id && id !== CANDIDATE_SET)
@@ -1377,6 +1397,7 @@ export {
   PROJECT_SUFFIX,
   PROJECT_VERSION,
   ProjectError,
+  REREAD_AUTHOR,
   SET_NAME_MAX,
   SIGNING_PARAMS,
   TRACE,
@@ -1391,6 +1412,7 @@ export {
   keptIdentifiers,
   labelContentHash,
   labelDocBytes,
+  labelVersionHolds,
   listProject,
   migrateProject,
   parseVersion,
