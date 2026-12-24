@@ -172,6 +172,12 @@ var labelName = (l) => {
   const t = l.source === "list" ? l.text.replace(/_/g, " ") : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+function fillText(r) {
+  const cut = r.mode === "subtract";
+  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+}
 function chipText(s) {
   const said = toolText(s);
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
@@ -180,7 +186,7 @@ function toolText(s) {
   if (s.tool === "edit")
     return s.selected ? {
       title: `${labelName(s.selected.label)} selected`,
-      text: "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
@@ -6672,8 +6678,9 @@ async function installModes(o) {
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = !shape.closed ? "Close and fill" : shape.fill ? "Remove fill" : "Fill";
-      selFill.disabled = !!shape.loaded || !!shape.filling;
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
     }
     const cut = byId("trace-mode")?.value === "subtract";
     const said = chipText({
@@ -6705,7 +6712,7 @@ async function installModes(o) {
     const m = c.viewer.mouseState;
     const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text3) posBtn.textContent = text3;
-    drawScale(scale, umPerPixel(c.viewer));
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
   }
   let planeNames = [];
   async function copyPlace() {
@@ -7363,8 +7370,7 @@ async function installModes(o) {
         setStroke(k === "a" ? "add" : "subtract");
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
-      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.())
-        byId(t.selection().vertex === null || e.shiftKey ? "trace-del-shape" : "trace-del-vertex")?.click();
+      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
       else if (k === "m") flashReference();
       else used = false;

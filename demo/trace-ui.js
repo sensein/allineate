@@ -331,7 +331,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   /** what the shape is when it ends now: a line, as long as nothing closes it */
   const kindNow = (d, shut = false) => (opt.fill || shut ? d.kind : 'line');
   function finish(shut = false) {
-    const d = drawing; drawing = null; d.hover = null; d.fill = opt.fill; d.spec.mode = opt.mode; if (!d.fill && !d.clicks) shut = endsAtStart(d.pts.length, Math.hypot(...[0, 1].map((k) => d.scr[0].split(',')[k] - d.scr.at(-1).split(',')[k])), reach);
+    const d = drawing; drawing = null; d.hover = null; d.fill = opt.fill; d.spec.mode = d.fill ? opt.mode : 'add'; if (!d.fill && !d.clicks) shut = endsAtStart(d.scr.map((q) => q.split(',').map(Number)), reach);
     d.simplify = d.clicks ? 0 : opt.simplify; d.kind = kindNow(d, shut); paint(d.ov, d.kind); render(d); d.id = shapeId(); d.created = new Date().toISOString(); d.label = labelFor(d.spec); d.author = opt.annotator || 'anonymous';
     making.push(d); if (!sel) pick(d.id, true); else heard(); if (!d.clicks) requestAnimationFrame(() => follow(d));   // its outline stays until the filled shape is there
     const slow = setTimeout(() => note('trace: filling the shape (the first one loads Python and takes some seconds)', 'Filling the shape. The first one takes a few seconds.', 'hint'), 700);
@@ -342,7 +342,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // Space held, or the middle button: the image moves, with any tool, also while a shape is being placed. The drag is Neuroglancer's own; the
   // middle button is given to it as the left one.
   let hand = false, lent = false;
-  const handStyle = document.createElement('style'); handStyle.textContent = '.trace-hand * { cursor:grab !important; } .hw-plain :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; } .hw-plain .neuroglancer-panel:only-child { border-color:#000; }'; document.head.append(handStyle);
+  const handStyle = document.createElement('style'); handStyle.textContent = '.trace-hand * { cursor:grab !important; } .hw-plain :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; } .hw-plain .neuroglancer-panel:only-child { border-color:#000; } .hw-plain .hwv-scale { bottom:54px; } @media (pointer:coarse) { .hw-plain .hwv-scale { bottom:116px; } }'; document.head.append(handStyle);
   const setHand = (on) => { hand = on; document.body.classList.toggle('trace-hand', on); };
   window.addEventListener('keyup', (ev) => { if (ev.key === ' ' && hand) { stop(ev); setHand(false); } }, true);
   window.addEventListener('blur', () => setHand(false));
@@ -407,9 +407,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected', 'Nothing is selected.'); return; }
       if (ev.key === 'Delete' || ev.key === 'Backspace') {                       // the chosen point, else the shape (with Shift always the shape)
-        stop(ev); const id = sel.id, v = sel.vertex;
-        editShape(id, ev.shiftKey || v === null ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
-        return;
+        stop(ev); deleteKey(ev); return;
       }
     }
     if (!typing(ev) && draftPress(ev.key)) { stop(ev); return; }                 // keys typed in a form field are the field's
@@ -457,7 +455,18 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     return best;
   }
+  // Delete and Backspace: the chosen point, else the shape (with Shift always the shape). A key that is held or pressed twice for a point must
+  // not take the shape too: that needs a pause, or a new choice.
+  let pointGone = 0;
+  function deleteKey(ev) {
+    if (!sel || ev.repeat) return;
+    const { id, vertex: v } = sel, whole = ev.shiftKey || v === null;
+    if (whole && !ev.shiftKey && Date.now() - pointGone < 1000) return;
+    if (!whole) pointGone = Date.now();
+    editShape(id, whole ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e), undefined, 'error'));
+  }
   function select(id, panel = sel && sel.panel) {
+    pointGone = 0;
     sel = id ? { id, panel: panel || null, vertex: null } : null; drag = null; pick(id);
   }
   function pick(id, isNew = false) {
@@ -576,7 +585,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
     if (r0.vertices.length > MAX_VERTICES) throw new Error(`the shape would have more than ${MAX_VERTICES} vertices`);
     const [pa, pb] = inPlaneAxes(s.axis), shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
-    const next = { ...s, kind: r0.kind, closed: r0.closed, fill: r0.fill, mode: r0.fill ? s.mode : 'add' };
+    const next = { ...s, kind: r0.kind, closed: r0.closed, fill: r0.fill };   // a cut-out without its fill is still one: Fill cuts again
     let edit, n = 0, r = null;
     if (next.closed && next.fill) {
       let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of r0.vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
@@ -594,7 +603,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     store.replace(e.id, edit); refreshLayers();
     if (sel && sel.id === id && sel.vertex !== null && sel.vertex >= edit.shape.vertices.length) sel.vertex = null;
     last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
-    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, op.op === 'close' ? `Closed with a straight line of ${gapText(s, g)}${next.fill ? ', and filled' : ''}.` : op.op === 'fill' ? (next.fill ? 'Filled.' : 'Fill removed.') : sentence(what), op.op === 'close' || op.op === 'fill' ? 'undo' : '');
+    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on plane ${s.axis} ${planeOf(s)}${next.fill ? ` (${n} voxels inside)` : ''}`, op.op === 'close' ? `Closed with a straight line of ${gapText(s, g)}${next.fill ? (s.mode === 'subtract' ? ', and cut out' : ', and filled') : ''}.` : op.op === 'fill' ? (s.mode === 'subtract' ? (next.fill ? 'Cut out again.' : 'It no longer cuts out.') : next.fill ? 'Filled.' : 'Fill removed.') : sentence(what), op.op === 'close' || op.op === 'fill' ? 'undo' : '');
     return last;
   }
 
@@ -826,7 +835,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
     selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
-    edit: (id, op) => editShape(id, op),
+    edit: (id, op) => editShape(id, op), deleteKey,
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position
     regions() {
       const pos = core.position(), gi = dimIdx();

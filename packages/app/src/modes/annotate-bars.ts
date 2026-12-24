@@ -35,6 +35,8 @@ export interface Region {
   hidden: boolean;
   chosen: boolean;
   loaded?: boolean;
+  /** subtract: it cuts out of the other shapes */
+  mode?: string;
   /** still being filled */
   filling?: boolean;
 }
@@ -42,6 +44,16 @@ export const labelName = (l: { text: string; source?: string }): string => {
   const t = l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+
+/** why a shape cannot be changed, or '' */
+export const lockedText = (r: Region): string =>
+  r.loaded ? 'Loaded from a file: it cannot be changed yet.' : r.filling ? 'It is still being filled.' : '';
+/** what the button for the fill of the selected shape says */
+export function fillText(r: Region): string {
+  const cut = r.mode === 'subtract';
+  if (!r.closed) return cut ? 'Close and cut out' : 'Close and fill';
+  return r.fill ? (cut ? 'Remove cut' : 'Remove fill') : cut ? 'Cut out' : 'Fill';
+}
 
 export interface ChipState {
   tool: string;
@@ -63,7 +75,9 @@ function toolText(s: ChipState): { title: string; text: string } {
     return s.selected
       ? {
           title: `${labelName(s.selected.label)} selected`,
-          text: 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
+          text: s.selected.loaded
+            ? lockedText(s.selected)
+            : 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
         }
       : { title: 'Select', text: 'Click a shape to select it. Drag to move the image.' };
   const how =
