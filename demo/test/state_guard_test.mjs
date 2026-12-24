@@ -144,12 +144,13 @@ async function answer(t, names = []) {
   await t.page.waitForFunction(() => !document.getElementById('rv-allow').disabled, null, { timeout: 5000 });
   await t.page.click('#rv-allow');
 }
-/** the panel at desktop and at phone width, for a person to look at */
+/** what is on screen at desktop and at phone width, for a person to look at; whether the panel fits the phone */
 async function shots(t, name) {
   await t.page.screenshot({ path: `${OUT}/${name}.png` });
   await t.page.setViewportSize({ width: 390, height: 844 }); await sleep(500);
   await t.page.screenshot({ path: `${OUT}/${name}_phone.png` });
-  const wide = await t.page.evaluate(() => { const d = document.getElementById('rv-dialog'); return d.scrollWidth > d.clientWidth + 1 || d.getBoundingClientRect().right > innerWidth + 1; });
+  const wide = await t.page.evaluate(() => { const d = document.getElementById('rv-dialog'); const r = d.getBoundingClientRect(), a = d.querySelector('.rv-actions');
+    return !d.open || d.scrollWidth > d.clientWidth + 1 || r.right > innerWidth + 1 || !a || a.getBoundingClientRect().bottom > r.bottom + 1; });
   await t.page.setViewportSize({ width: 1400, height: 850 }); await sleep(500);
   return !wide;
 }
@@ -299,6 +300,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
 }
 
 // ---------------------------------------------------------------- M: one layer allowed, the others not (issue #119)
+// The other site is allowed at the end: the policy refuses the connection then, as in C.
 {
   const HIDDEN = '\u202e', ZERO = '\u200b';                                       // reorders the text after it; takes no room
   const marked = `// looks like a comment${HIDDEN} ;)0.0(rgb${ZERO}\nvoid main() { setColor(vec3(0.0, 1.0, 0.0)); }`;
@@ -315,6 +317,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const tried = () => t.refusedOther.filter((m) => m.includes(`localhost:${OTHER}`)).length;
     await until(async () => (await barOf(t)).state === 'pending', 15000);
     const bar0 = await barOf(t);
+    await shots(t, 'state_guard_M_banner');
     await openPanel(t).catch(() => {});
     const off = await t.page.evaluate(() => { const b = document.getElementById('rv-allow'); return !b || b.disabled; });
     const L = await listed(t).catch(() => []), by = (n) => L.find((l) => l.name === n) || { url: [], code: [], marks: [], warn: [], says: [] };
@@ -589,7 +592,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t2.ctx.close();
 }
 
-// refusals of the tampered link's hosts belong to C and M (the other site, allowed) and G (Neuroglancer restored the direct link before the
+// refusals of the tampered link's hosts belong to C (the other site, allowed) and G (Neuroglancer restored the direct link before the
 // hook cleaned it): the policy kept them from sending anything; B, C and H were checked above. Nothing else may be refused.
 const otherV = csp.violations.filter((v) => !OUTSIDE.test(v));
 check('no Content Security Policy violations besides those of the tampered link\'s hosts', otherV.length === 0, otherV.slice(0, 4).join(' ; '));

@@ -110,8 +110,8 @@ const STYLE = `
 #rv-dialog mark.rv-mark { background:#d33; color:#fff; border-radius:3px; padding:0 2px; margin:0 1px; font-size:10.5px; }
 #rv-dialog mark.rv-space, #rv-dialog mark.rv-linebreak { background:#d9822b; }
 #rv-dialog .rv-na { text-decoration:underline dotted #d33; text-underline-offset:2px; }
-#rv-dialog h3 label { display:flex; gap:8px; align-items:baseline; cursor:pointer; } #rv-dialog h3 input { width:auto; margin:0; flex:none; }
-#rv-dialog .rv-all { margin:10px 0 0; } #rv-dialog .rv-all label { display:inline-flex; gap:8px; align-items:baseline; cursor:pointer; }
+#rv-dialog h3 label { display:flex; gap:8px; align-items:baseline; cursor:pointer; color:inherit; font:inherit; } #rv-dialog h3 input { width:auto; margin:0; flex:none; }
+#rv-dialog .rv-all { margin:10px 0 0; } #rv-dialog .rv-all label { display:inline-flex; gap:8px; align-items:baseline; cursor:pointer; color:inherit; }
 #rv-dialog .rv-all input { width:auto; margin:0; }
 #rv-dialog .rv-part { margin:6px 0 2px; font-size:13px; overflow-wrap:anywhere; }
 #rv-dialog .rv-url { font:12px/1.45 ui-monospace,monospace; margin:2px 0; padding:4px 8px; max-height:30vh; overflow:auto; overflow-wrap:anywhere;
@@ -394,6 +394,15 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       }
       out.push(sec);
     });
+    out.push(
+      el(
+        'p',
+        'rv-ok',
+        'Allow adds the ticked layers to the view, until you reload the page or open another view; layers you did not tick are not ' +
+          'allowed. Ignore allows none. Layers that are not allowed are left out (or keep the default shader), also in copied links and ' +
+          'saved projects. Close decides nothing.',
+      ),
+    );
     sync();
     return out;
   }
@@ -529,16 +538,6 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     if (cs.some((c) => c.decision !== 'approved')) act.append(allow);
     if (es.length || !cs.length) act.append(run);
     act.append(ign, cls, stale);
-    if (cs.length)
-      act.append(
-        el(
-          'p',
-          'rv-note',
-          'Allow adds the ticked layers to the view, until you reload the page or open another view; layers you did not tick are not ' +
-            'allowed. Ignore allows none. Layers that are not allowed are left out (or keep the default shader), also in copied links and ' +
-            'saved projects. Close decides nothing.',
-        ),
-      );
     if (es.length || !cs.length)
       act.append(
         el(

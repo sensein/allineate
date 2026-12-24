@@ -48,9 +48,9 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
    the current view.
 3. Checks the view like a shared link (see "Security notes"). Parts it refuses are left out and named in the log. If the
    view loads data from other sites (anything other than DANDI 000108 zarrs this site lists and this site's own virtual
-   volumes) or uses custom shaders, it lists them and asks. If you cancel, those layers are left out and custom shaders
-   are replaced by the default. If you agree, the site's Content Security Policy (issue #71) still keeps the browser from
-   loading data from a host it does not list.
+   volumes) or uses custom shaders, it opens without those layers and with the default shader, and a banner says what waits.
+   In the review panel you allow the layers you want ([SHARING.md](SHARING.md#when-you-open-a-link)). The site's Content
+   Security Policy (issue #71) still keeps the browser from loading data from a host it does not list.
 4. Shows the mode the file was saved in (Annotate if it was saved in Explore), opens the view in a fresh Neuroglancer frame
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
@@ -103,8 +103,8 @@ security-review branch):
   ...". Nothing verifies it.
 - The view is checked like a shared link before it loads (issue #69; docs/dev/ARCHITECTURE.md, "Shared state"):
   login-flow schemes, `python://`, local-network addresses, malformed or out-of-range run parameters and oversized
-  lists are left out (the log names them); layers from other sites and custom shaders are kept only if you agree (the
-  site's Content Security Policy still blocks data from hosts it does not list). At most
+  lists are left out (the log names them); layers from other sites and custom shaders load only once you allow them in the
+  review panel (the site's Content Security Policy still blocks data from hosts it does not list). At most
   3 segmentation layers are recomputed without asking; more, model weights to download, or many traced outlines are
   asked about first. Up to 20 traced outlines are redrawn without asking, and drawing them first downloads Pyodide and
   numpy (tens of MB from the jsDelivr CDN).
