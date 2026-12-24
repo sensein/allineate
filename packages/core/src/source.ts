@@ -20,8 +20,9 @@ export interface FileRef {
   name: string;
   size: number;
   /**
-   * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive states it, `sha256:...`, or `sha256-samples:...` for a large
-   * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr
+   * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive gives it, `sha256:...`, or `sha256-samples:...` for a large
+   * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr.
+   * `dandi-blob:...`, `dandi-zarr-id:...`: the id of the content, while the archive has no checksum
    */
   digest: string;
   /** a file of the DANDI archive: where it is listed, and its address */
@@ -105,6 +106,8 @@ export interface VolumeInfo {
    * still opens, and the page can say that the file is another one than it was
    */
   content?: string;
+  /** ids that this image had in earlier states of the site (formerTexts) */
+  former?: string[];
   /** one per plane, in the order shown; left out when nothing is known */
   planes?: PlaneInfo[];
   /** plain sentences for the person: what was assumed or left out */
@@ -146,17 +149,31 @@ export function sampleRanges(size: number): [number, number][] {
   });
 }
 
+const BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
 /**
- * What the id is the hash of: the files' contents in reading order (not their names) and the options that move pixels. An OME-Zarr stays
- * the same image when its description is changed in the archive (issue #320): it counts by its Zarr id, and by the axes and sizes of its
- * levels, which say where each pixel is.
+ * What the id is the hash of: the files in reading order (not their names) and the options that move pixels. A file of the archive counts by
+ * the archive's lasting id of it, never by its checksum or size, which a background task computes after an upload. An OME-Zarr also counts by
+ * the axes and sizes of its levels, which say where each pixel is: it stays the same image when its description is changed (issue #320).
  */
 export const identityText = (files: readonly FileRef[], options: ReadOptions, zarr?: readonly ZarrPart[]): string =>
   JSON.stringify([
     'allineate.image/2',
-    files.map((f, i) => (zarr?.[i] ? ['zarr', zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest])),
-    [!!options.reverse, options.series ?? 0, options.time ?? 0],
+    files.map((f, i) => {
+      if (zarr?.[i]) return ['zarr', zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+      const blob = BLOB.exec(f.url ?? '')?.[1];
+      return blob ? ['blob', blob] : [f.size, f.digest];
+    }),
+    orderOf(options),
   ]);
+const orderOf = (o: ReadOptions) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+/**
+ * The same for the ids that files of the archive had before: from size and checksum, and from the Zarr id while the archive had none.
+ * Labels that were saved with such an id find their image again. To be removed before a release.
+ */
+export const formerTexts = (files: readonly FileRef[], options: ReadOptions, zarr?: readonly ZarrPart[]): string[] =>
+  [files.map((f) => [f.size, f.digest]), ...(zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : [])].map((l) =>
+    JSON.stringify(['allineate.image/1', l, orderOf(options)]),
+  );
 /** What `content` is the start of the hash of. */
 export const contentText = (files: readonly FileRef[]): string => JSON.stringify(files.map((f) => f.digest));
 

@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab, lacking, statedPlace } from './zarr.js';
+import { Zarr, Slab, lacking, resized, statedPlace } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
@@ -232,6 +232,10 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     if (!rows.length) throw new Error('the list of the app has no strips for it');
     if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
+    if (at.mode !== 'slab' && src.levels[0].sp.every((v) => v === 1)) {            // one strip is shown as its file says
+      await new Slab(rows.map((a) => a.zarr)).init().catch(() => {}); if (!latest()) return replaced(bt); const r = resized.get(at.strip);
+      if (r) nameNote = [note, `The file of this strip states a voxel size of ${sizeText(r.said)}, but all other strips of the slab state ${sizeText(r.used)}. Sizes and the scale bar are wrong here. The whole slab shows it at the right size.`].filter(Boolean).join(' ');
+    }
     const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
@@ -311,7 +315,8 @@ function noImage(dataset) {
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null) {
   const n = clearView('Opening the image…', 'Opening the image…');
-  try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); return n === opens ? await showImage(im, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
+  try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
+    return n === opens ? await showImage(im, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
     $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
   }
@@ -443,12 +448,14 @@ async function updateLacking(on) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
+    for (const q of rows.filter((x) => s.ids.includes(x.zarr) && resized.has(x.zarr))) { const { said, used } = resized.get(q.zarr); lines.push(`The file of strip ${q.chunk} of this slab (${a.stain}) states a voxel size of ${sizeText(said)}. All other strips state ${sizeText(used)}, so the page uses that for it too.`); }
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
   }
   return lines.join(' ');
 }
+const sizeText = (s) => `${[2, 1, 0].map((a) => +s[a].toFixed(3)).join(' x ')} µm`;
 
 function legend() {                                                             // color swatches and their names, built as elements (#74)
   const m = MODELS.find((x) => x.key === $('model').value), sw = (bg, text) => { const s = document.createElement('span'); s.style.background = bg; return [s, text]; };
@@ -978,7 +985,7 @@ function offerEditorCode(code, source) {
   editorOffers.set(sha256Hex(code), { code, source, decision: 'pending' }); viewSource = source[0].toUpperCase() + source.slice(1); review.refresh();
 }
 
-// deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
+// deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
 let shared = null; try { if (H.get('s')) shared = JSON.parse(H.get('s')); } catch (e) { banner.log('could not read the shared view in the link', 'error'); }
 const rebase = (ng) => {                                                         // the link may come from another host: point our virtual volumes at this site
@@ -987,7 +994,7 @@ const rebase = (ng) => {                                                        
 };
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
-  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
   if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;

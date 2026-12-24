@@ -33,7 +33,8 @@ export interface SpecLocal {
   digest: string;
 }
 export interface ImageSpec {
-  v: 1;
+  /** 1: before ids were made from the archive's lasting ids; its id says nothing about the files then */
+  v: 1 | 2;
   id: string;
   /** files of the archive, or of a folder on the computer (then a project file only: a link never holds them) */
   files: SpecAsset[] | SpecLocal[];
@@ -72,7 +73,7 @@ export function specOf(v: VolumeInfo): ImageSpec {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
     ...(v.files[0]?.local
       ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder }
@@ -117,7 +118,7 @@ export function readSpec(given: unknown): ImageSpec {
   const bad = (why: string): never => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(given) || given.v !== 1) return bad('version');
+  if (!isObj(given) || (given.v !== 1 && given.v !== 2)) return bad('version');
   const x = lengthen(given);
   // files that are named by their paths have no asset id
   const byPath = new Set<unknown>(
@@ -165,7 +166,7 @@ export function readSpec(given: unknown): ImageSpec {
       })
     : undefined;
   return {
-    v: 1,
+    v: given.v,
     id: x.id,
     files: own ?? assets,
     ...(beside.length ? { beside } : {}),

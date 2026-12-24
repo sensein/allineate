@@ -11,11 +11,20 @@ function sampleRanges(size2) {
     return [at, at + b];
   });
 }
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
 var identityText = (files, options, zarr) => JSON.stringify([
   "allineate.image/2",
-  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
-  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
 ]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
 function planeLevels(size2, voxel, target = 1024) {
   const [nz, ny, nx] = size2;
   const out = [];
@@ -1061,7 +1070,9 @@ async function fingerprint(f) {
   }
   return { name: f.name, size: f.size, digest: "sha256-samples:" + hex(await crypto.subtle.digest("SHA-256", all)) };
 }
-var volumeIdOfFiles = async (files, options) => "f" + hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identityText(files, options))));
+var idOf = async (text2) => "f" + hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
+var volumeIdOfFiles = (files, options) => idOf(identityText(files, options));
+var formerIdsOfFiles = (files, options) => Promise.all(formerTexts(files, options).map(idOf));
 function halve(p, channels) {
   const { width: w, height: h, data } = p;
   const W = Math.ceil(w / 2);
@@ -1133,6 +1144,7 @@ var OpenedImage = class _OpenedImage {
     const info = {
       ...d,
       id: await volumeIdOfFiles(refs, opts),
+      ...refs.some((f) => f.url) ? { former: await formerIdsOfFiles(refs, opts) } : {},
       name: files.length > 1 ? `${files[0].name} and ${files.length - 1} more` : files[0].name,
       range: null,
       files: refs,
@@ -1263,6 +1275,12 @@ var BLOCK = 1 << 20;
 var KEEP = 256;
 var DANDI_BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var WAIT = [300, 1e3, 3e3];
+async function withSize(ref, get = (...a) => fetch(...a)) {
+  if (ref.size > 0 || !DANDI_BLOB.test(ref.url)) return ref;
+  const r = await get(ref.url, { method: "HEAD" }).catch(() => null);
+  if (r?.status === 404) throw new ReadError(`${ref.name}: the archive does not hold this file`);
+  return { ...ref, size: r?.ok ? Number(r.headers.get("content-length")) : 0 };
+}
 var RemoteFile = class {
   constructor(ref, get = (...a) => fetch(...a), wait = WAIT) {
     this.get = get;
@@ -1359,7 +1377,7 @@ var need = (i) => {
 };
 async function answer(m) {
   if (m.op === "open") {
-    const files = m.files.map((f) => "url" in f ? new RemoteFile(f) : f);
+    const files = await Promise.all(m.files.map(async (f) => "url" in f ? new RemoteFile(await withSize(f)) : f));
     const im = await OpenedImage.open(files, m.options);
     images.set(next, im);
     return { value: { image: next++, opened: im.opened, levels: im.levels } };

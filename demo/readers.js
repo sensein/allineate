@@ -11,11 +11,20 @@ function parseFileVolumeAddress(text2) {
   return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
 }
 var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/([0-9a-f-]{36})$/;
 var identityText = (files, options, zarr) => JSON.stringify([
   "allineate.image/2",
-  files.map((f, i) => zarr?.[i] ? ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)] : [f.size, f.digest]),
-  [!!options.reverse, options.series ?? 0, options.time ?? 0]
+  files.map((f, i) => {
+    if (zarr?.[i]) return ["zarr", zarr[i].zarr, zarr[i].axes, zarr[i].levels.map((l) => l.shape)];
+    const blob = BLOB.exec(f.url ?? "")?.[1];
+    return blob ? ["blob", blob] : [f.size, f.digest];
+  }),
+  orderOf(options)
 ]);
+var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
+var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
+  (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
+);
 var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
@@ -1080,13 +1089,14 @@ async function openOmeZarrs(files, get, id = sha256, how) {
       }
     ]
   );
-  const { info } = base.opened;
+  const info = { ...base.opened.info };
+  delete info.content;
   const order = [files[first], ...beside.map((b) => b.file)];
   return {
     opened: {
       info: {
         ...info,
-        content: (await id(contentText(order))).slice(1, 17),
+        ...await contentOf(order, id),
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
@@ -1121,7 +1131,8 @@ async function stackOf(files, all, id) {
   const zarr = all.map((q) => q.part);
   const info = {
     id: await id(identityText(files, {}, zarr)),
-    content: (await id(contentText(files))).slice(1, 17),
+    former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
+    ...await contentOf(files, id),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size[0] === 1 ? "plane" : one ? "volume" : "sections",
@@ -1146,6 +1157,7 @@ async function stackOf(files, all, id) {
     heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
   };
 }
+var contentOf = async (files, id) => files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) };
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
