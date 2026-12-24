@@ -2964,8 +2964,9 @@ function joinAnswer(a2, b) {
   const unsaid = said === a2 ? b : a2;
   chain.delete(JSON.stringify([said.comment]));
   for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
-  if (unsaid.comment && !stillOpen(unsaid, said.commented) && unsaid.comment !== said.comment && !steppedTo(unsaid, said) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
-    chain.set(JSON.stringify([unsaid.comment]), commentOf(unsaid));
+  for (const q of [unsaid, ...a2.earlier ?? [], ...b.earlier ?? []])
+    if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => p.comment === q.comment || steppedTo(q, p)))
+      chain.set(JSON.stringify([q.comment]), commentOf(q));
   const when = (q) => q.judged || q.commented;
   const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
@@ -3031,7 +3032,7 @@ function exportAnswers(set, sha256, a2, saved, page = { app: "allineate", images
       saved,
       app: page.app,
       images: page.images,
-      answers: order.filter((id) => a2.by[id] && (isDone(a2.by[id]) || a2.by[id].comment || a2.by[id].name || a2.by[id].outline)).map((id) => a2.by[id]),
+      answers: order.filter((id) => a2.by[id] && (said_(a2.by[id]) || a2.by[id].comment || a2.by[id].earlier?.length)).map((id) => a2.by[id]),
       open: order.filter((id) => !isDone(a2.by[id])),
       notes_seen: a2.notesSeen
     },

@@ -707,15 +707,15 @@ function joinAnswer(a: Answer, b: Answer): Answer {
   chain.delete(JSON.stringify([said.comment]));
   // what a window wrote on the way to its later text
   for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
-  if (
-    unsaid.comment &&
-    !stillOpen(unsaid, said.commented) &&
-    unsaid.comment !== said.comment &&
-    !steppedTo(unsaid, said) &&
-    (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) &&
-    ![...chain.values()].some((q) => q.comment === unsaid.comment)
-  )
-    chain.set(JSON.stringify([unsaid.comment]), commentOf(unsaid));
+  // a finished comment stays, also when the judgment that it stood beside does not
+  for (const q of [unsaid, ...(a.earlier ?? []), ...(b.earlier ?? [])])
+    if (
+      q.comment &&
+      !stillOpen(q, said.commented) &&
+      (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) &&
+      ![said, ...chain.values()].some((p) => p.comment === q.comment || steppedTo(q, p))
+    )
+      chain.set(JSON.stringify([q.comment]), commentOf(q));
   const when = (q: Answer) => q.judged || q.commented;
   const earlier = lastOf([...chain.values()].sort((p, q) => (when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0)));
   return {
@@ -817,7 +817,7 @@ export function exportAnswers(
         app: page.app,
         images: page.images,
         answers: order
-          .filter((id) => a.by[id] && (isDone(a.by[id]) || a.by[id]!.comment || a.by[id]!.name || a.by[id]!.outline))
+          .filter((id) => a.by[id] && (said_(a.by[id]!) || a.by[id]!.comment || a.by[id]!.earlier?.length))
           .map((id) => a.by[id]),
         open: order.filter((id) => !isDone(a.by[id])),
         notes_seen: a.notesSeen,

@@ -467,6 +467,40 @@ describe('answers', () => {
       expect([...said.keys()].filter((q) => !there.includes(q))).toEqual([]);
     }
   });
+  it('no finished comment is lost when judgments change beside it, in three windows at random', () => {
+    let seed = 5;
+    const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+    const patches = [{ name: 'right' }, { name: 'wrong' }, { outline: 'right' }, { outline: 'off' }] as const;
+    for (let round = 0; round < 2000; round++) {
+      const w = ['a', 'b', 'c'].map((id) => ({ id, m: newAnswers('t0') }));
+      const said = new Set<string>();
+      for (let t = 100; t < 112; t++) {
+        const one = w[dice(3)]!;
+        const now = { ...at(`t${t}`), window: one.id };
+        const what = dice(5);
+        if (what === 0) {
+          const was = one.m.by.granule;
+          if (was?.comment && was.comment_in === one.id) said.delete(was.comment); // its own: the person changed it
+          one.m = answer(one.m, s0, { comment: `note ${t}` }, now);
+          said.add(`note ${t}`);
+        } else one.m = what < 3 ? answer(one.m, s0, patches[dice(4)]!, now) : mergeAnswers(one.m, w[dice(3)]!.m);
+      }
+      const all = mergeAnswers(mergeAnswers(w[0]!.m, w[1]!.m), w[2]!.m);
+      for (const m of [all, mergeAnswers(all, all)]) {
+        const there = [m.by.granule, ...(m.by.granule?.earlier ?? [])].map((q) => q?.comment);
+        expect([round, [...said].filter((q) => !there.includes(q))]).toEqual([round, []]);
+      }
+    }
+  });
+  it('a comment that was cleared leaves the one of another window in the file', async () => {
+    const sha = await sha256Of(EXAMPLE);
+    const say = (base: ReturnType<typeof newAnswers>, comment: string, day: number, window: string) =>
+      answer(base, s0, { comment }, { ...at(`2026-01-0${day}T00:00:00.000Z`), window });
+    const m = say(say(say(newAnswers('2026-01-01T00:00:00.000Z'), 'the border is too wide', 2, 'a'), 'looks good', 3, 'b'), '', 4, 'b');
+    const again = readAnswers(exportAnswers(set, sha, m, '2026-01-05T00:00:00.000Z'), set, sha).by.granule;
+    expect([again?.comment, again?.earlier?.map((q) => q.comment)]).toEqual(['', ['the border is too wide']]);
+    expect(JSON.parse(exportAnswers(set, sha, m, '')).open).toContain('granule');
+  });
   it('comments never push a judgment out of `earlier`, however many there are', () => {
     let m = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t0001'));
     m = answer(m, s0, { outline: 'off' }, at('t0002'));
