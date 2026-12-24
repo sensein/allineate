@@ -16,6 +16,9 @@ next time):
 A project file's code is named after the file ("The project file x.allineate.zip carries Python ..."), also when you load
 one into a page whose view already had code approved: a loaded project opens a new view, and its code waits for review.
 
+The same banner and panel also ask about layers with data from other sites, custom shaders or a lot to compute
+([SHARING.md](SHARING.md#when-you-open-a-link)). Those are allowed with their own button, not with the one for Python.
+
 It never opens a dialog by itself. Until you decide, those layers stay empty (their volumes answer "waiting for approval"),
 and your editor keeps your own code.
 
