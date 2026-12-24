@@ -119,7 +119,7 @@ export function installChannels(o) {
     if (!rows) throw new Error(`${stain} was not imaged in this acquisition`);
     let source, name;
     if (g.mode === 'slab' && g.swOk) {                                         // our stitched slab of this stain, on the first channel's grid
-      const z = new Slab(rows.map((r) => r.zarr)); await z.init();
+      const z = new Slab(rows.map((r) => r.zarr)); await z.init(true);
       const L0 = z.levels[0];
       if (!sameSpacing(L0.sp, g.sp, SP_TOL)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
       const h = live ? o.hook() : null;
