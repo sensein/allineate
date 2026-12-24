@@ -212,7 +212,7 @@ function misplacedBy(moved) {
   const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
   return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
-var TRUST = "The MRI was placed automatically. In four slabs checked, half of the outline lies within 0.7 to 1.9 mm of the MRI; some places are off by more than 4 mm.";
+var trust = (stain, off) => "The MRI was placed automatically. " + (off ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. ` : `For ${stain} of this slab the error is not known. `) + "In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.";
 function mriFor(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return null;
@@ -233,11 +233,13 @@ function mriFor(p, at) {
     const why = own?.no ?? Object.values(stains)[0]?.no ?? "its place is not known";
     return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
-  const { slab_from_mri_um: m, off_mm: off, strips_elsewhere: out, voxel_height_um: high } = stains[by];
+  const { slab_from_mri_um: m, strips_elsewhere: out, voxel_height_um: high } = stains[by];
   if (!at.corrected && high && Math.abs(at.sp[1] / high - 1) > 0.05)
     return {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
     };
+  const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by].off_mm, by];
+  const error = off ? `about ${off} mm off${of === by ? "" : ` in ${of}`}` : "error not known";
   const down = fixed?.down_um ?? 0;
   const moved = !fixed && own?.moved_mm || [];
   const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
@@ -245,7 +247,7 @@ function mriFor(p, at) {
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     "MRI, cut in this plane.",
-    `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${off ? `about ${off} mm off` : "error not known"}, not checked.`,
+    `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
     ...doubt ? [`This slab ${doubt}.`] : [],
     ...away.length ? [`${list2(away)} elsewhere.`] : [],
@@ -263,7 +265,7 @@ void main() { emitGrayscale(normalized()); }`,
       blend: "default"
     },
     text,
-    trust: TRUST,
+    trust: trust(of, off),
     ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
   };
 }
@@ -291,6 +293,11 @@ function installSetBar(o) {
     o.pick(has && defaultSets(has, has.first).find((s) => s.set === id) || null);
   };
   const button = (label, id, title, onclick) => h("button", { type: "button", id, title, onclick }, label);
+  const lacks = (b) => {
+    b.className = "vs-no";
+    b.setAttribute("aria-disabled", "true");
+    return b;
+  };
   function layoutMenu(at) {
     const v = api();
     if (!v) return;
@@ -319,12 +326,23 @@ function installSetBar(o) {
     const i = api()?.info();
     const set2 = i?.set ?? null;
     const now = set2?.set ?? "";
-    o.bar.hidden = !offered.length && !text;
+    const no = offered.some((s) => s.set === "mri") ? "" : has?.missing?.mri;
+    o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
-    const key = JSON.stringify([offered.map((s) => s.set), now, !!set2?.changed, set2?.views.length, text, wide, has?.stains, has?.others]);
+    const key = JSON.stringify([
+      offered.map((s) => s.set),
+      now,
+      !!set2?.changed,
+      set2?.views.length,
+      text,
+      wide,
+      has?.stains,
+      has?.others,
+      has?.missing?.mri
+    ]);
     if (key === drawn) return;
     drawn = key;
-    const ids = offered.length ? ["", ...offered.map((s) => s.set)] : [];
+    const ids = offered.length || no ? ["", ...offered.map((s) => s.set)] : [];
     const name = (id) => id ? SET_NAMES[id] : CHANNELS;
     const sets = wide ? h(
       "span",
@@ -333,16 +351,16 @@ function installSetBar(o) {
         const b = button(name(id), `set-${id || "channels"}`, TIPS[id], () => choose(id));
         b.setAttribute("aria-pressed", String(id === now));
         return b;
-      })
+      }),
+      ...no ? [lacks(button(SET_NAMES.mri, "set-no-mri", no, () => say(no)))] : []
     ) : button(
       `Views: ${name(now)} ▾`,
       "set-menu",
       "",
-      (e) => openMenu(
-        e.currentTarget,
-        "Views",
-        ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) }))
-      )
+      (e) => openMenu(e.currentTarget, "Views", [
+        ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+        ...no ? [{ text: SET_NAMES.mri, note: "not for this slab: why", onclick: () => say(no) }] : []
+      ])
     );
     const add = button("+ View", "set-add", "One more view", (e) => has && addMenu(e.currentTarget, has));
     add.disabled = (set2?.views.length ?? 0) >= MAX_VIEWS;

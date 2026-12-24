@@ -2137,6 +2137,7 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 // packages/app/src/compare/set-views.ts
 var WAIT = 3e4;
 var SAY = 250;
+var LONG = 15e3;
 var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
 var alone = (stain) => `view: ${stain}`;
@@ -2379,9 +2380,9 @@ function installSetViews(o) {
     core.refreshViews();
     chrome(false);
     const before = new Set(old);
-    const late = performance.now() + 1e3;
+    const late2 = performance.now() + 1e3;
     const again = () => {
-      if (set || !fits || performance.now() > late) return;
+      if (set || !fits || performance.now() > late2) return;
       const p = slicePanels(viewer)[0];
       if (p && !before.has(p) && p.element.clientWidth) fit2();
       else requestAnimationFrame(again);
@@ -2637,8 +2638,10 @@ function installSetViews(o) {
       const wait = going?.slow && going.view === i || empty(set.views[i].show);
       const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
-      h2.say.style.display = wait || here || lost ? "" : "none";
-      h2.say.textContent = lost ? lost : here ? "Draw in a view of a stain" : wait ? `Loading ${viewText(set.views[i].show)}…` : "";
+      const slow = late(set.views[i].show);
+      const name = viewText(set.views[i].show);
+      h2.say.style.display = wait || here || lost || slow ? "" : "none";
+      h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `The ${name} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -2663,6 +2666,16 @@ function installSetViews(o) {
     if (!b) return "";
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
     return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : "";
+  }
+  const askedAt = /* @__PURE__ */ new Map();
+  function late(show_) {
+    const b = besideIn(show_);
+    if (!b || asks(show_)) return null;
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    if (drawn) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
   function empty(show_) {
     const names = new Set(namesOf(show_));
@@ -2790,6 +2803,16 @@ function installSetViews(o) {
     },
     onChange(cb) {
       told = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began */
+    offer(others) {
+      if (set && !beside.length) beside = [...others];
+      told();
+    },
+    /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
+    noStain(target) {
+      const k = set ? viewAt(target) : -1;
+      return k >= 0 && !!besideIn(set.views[seen()[k]].show);
     },
     start,
     stop,

@@ -66,6 +66,8 @@ interface Progress {
 /** a flip keeps the image before on screen until the next one is loaded, for this long at most; it says so after a moment */
 const WAIT = 30_000;
 const SAY = 250;
+/** after this long without a part of a picture beside the stains, the page says that the archive does not answer */
+const LONG = 15_000;
 /** colors that stay apart where stains lie over each other */
 const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4aa8ff' };
 /** below this width of an image, one view is shown at a time */
@@ -643,8 +645,17 @@ export function installSetViews(o: SetViewsOptions) {
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
       const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
       const lost = failed(set!.views[i]!.show);
-      h.say.style.display = wait || here || lost ? '' : 'none';
-      h.say.textContent = lost ? lost : here ? 'Draw in a view of a stain' : wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
+      const slow = late(set!.views[i]!.show);
+      const name = viewText(set!.views[i]!.show);
+      h.say.style.display = wait || here || lost || slow ? '' : 'none';
+      h.say.textContent = here
+        ? 'Draw in a view of a stain'
+        : lost ||
+          (slow === 'long'
+            ? `The ${name} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
+            : wait || slow
+              ? `Loading ${name}…`
+              : '');
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -671,6 +682,18 @@ export function installSetViews(o: SetViewsOptions) {
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { dataSources?: readonly { loadState?: { error?: unknown } }[] } | null } | undefined;
     return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : '';
+  }
+  /** a picture beside the stains that has not come: since when; the archive is asked again and again, without a word */
+  const askedAt = new Map<string, number>();
+  function late(show_: readonly Role[]): 'soon' | 'long' | null {
+    const b = besideIn(show_);
+    if (!b || asks(show_)) return null;
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
+      { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
+    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    if (drawn) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    return drawn ? null : performance.now() - askedAt.get(b.role)! > LONG ? 'long' : 'soon';
   }
   /** no part of an image has come yet */
   function empty(show_: readonly Role[]): boolean {
@@ -806,6 +829,16 @@ export function installSetViews(o: SetViewsOptions) {
     },
     onChange(cb: () => void) {
       told = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began */
+    offer(others: readonly Beside[]) {
+      if (set && !beside.length) beside = [...others];
+      told();
+    },
+    /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
+    noStain(target: EventTarget | null): boolean {
+      const k = set ? viewAt(target) : -1;
+      return k >= 0 && !!besideIn(set!.views[seen()[k]!]!.show);
     },
     start,
     stop,

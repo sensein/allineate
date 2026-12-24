@@ -44,6 +44,11 @@ export function installSetBar(o: SetBarOptions) {
   };
   const button = (label: string, id: string, title: string, onclick: (e: Event) => void) =>
     h('button', { type: 'button', id, title, onclick }, label);
+  const lacks = (b: HTMLElement) => {
+    b.className = 'vs-no';
+    b.setAttribute('aria-disabled', 'true');
+    return b;
+  };
   function layoutMenu(at: HTMLElement): void {
     const v = api();
     if (!v) return;
@@ -72,12 +77,24 @@ export function installSetBar(o: SetBarOptions) {
     const i = api()?.info();
     const set = i?.set ?? null;
     const now = set?.set ?? '';
-    o.bar.hidden = !offered.length && !text;
+    // the button stays where the slab has no MRI, and says why
+    const no = offered.some((s) => s.set === 'mri') ? '' : has?.missing?.mri;
+    o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
-    const key = JSON.stringify([offered.map((s) => s.set), now, !!set?.changed, set?.views.length, text, wide, has?.stains, has?.others]);
+    const key = JSON.stringify([
+      offered.map((s) => s.set),
+      now,
+      !!set?.changed,
+      set?.views.length,
+      text,
+      wide,
+      has?.stains,
+      has?.others,
+      has?.missing?.mri,
+    ]);
     if (key === drawn) return;
     drawn = key;
-    const ids: (SetId | '')[] = offered.length ? ['', ...offered.map((s) => s.set)] : [];
+    const ids: (SetId | '')[] = offered.length || no ? ['', ...offered.map((s) => s.set)] : [];
     const name = (id: SetId | '') => (id ? SET_NAMES[id] : CHANNELS);
     const sets = wide
       ? h(
@@ -88,13 +105,13 @@ export function installSetBar(o: SetBarOptions) {
             b.setAttribute('aria-pressed', String(id === now));
             return b;
           }),
+          ...(no ? [lacks(button(SET_NAMES.mri, 'set-no-mri', no, () => say(no)))] : []),
         )
       : button(`Views: ${name(now)} ▾`, 'set-menu', '', (e) =>
-          openMenu(
-            e.currentTarget as HTMLElement,
-            'Views',
-            ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
-          ),
+          openMenu(e.currentTarget as HTMLElement, 'Views', [
+            ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+            ...(no ? [{ text: SET_NAMES.mri, note: 'not for this slab: why', onclick: () => say(no) }] : []),
+          ]),
         );
     const add = button('+ View', 'set-add', 'One more view', (e) => has && addMenu(e.currentTarget as HTMLElement, has));
     add.disabled = (set?.views.length ?? 0) >= MAX_VIEWS;

@@ -38,6 +38,9 @@ const on = (page, n = null) => page.waitForFunction((k) => { const i = window.__
 const ng = (page) => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 /** what stands on the page: for every name, the images drawn in the panel right below it, and the bar in it */
 const views = async (page) => {
+  for (let i = 0; ; i++) { const l = await look(page); if (l) return l; if (i > 20) throw new Error('a view has no bar'); }   // the layout moved again just before it was read: once more
+};
+const look = async (page) => {
   await page.waitForFunction(() => { const h = window.__shell.hook(), d = document.getElementById('ng').contentDocument; return h.sets.on && d.querySelectorAll('.hwv-head').length === h.sets.info().seen.length; }, null, { timeout: 30000 });
   await page.waitForTimeout(500);
   // after the page's layout has moved, names and bars follow within half a second; a slow machine needs longer
@@ -49,14 +52,16 @@ const views = async (page) => {
   return ng(page).evaluate(() => {
     const v = window.__hwNg.core.viewer, panels = [...v.display.panels].filter((p) => p.sliceView).map((p) => ({ p, r: p.element.getBoundingClientRect() }));
     const cs = v.coordinateSpace.value, um = Math.min(...['x', 'y', 'z'].map((k) => cs.scales[cs.names.indexOf(k)])) * 1e6;
-    return [...document.querySelectorAll('.hwv-head')].map((h) => {
+    const l = [...document.querySelectorAll('.hwv-head')].map((h) => {
       const r = h.getBoundingClientRect(), at = panels.find((q) => Math.abs(q.r.left - r.left) < 3 && Math.abs(q.r.top - r.bottom) < 3);
       const bar = [...document.querySelectorAll('.hwv')].find((b) => at && Math.abs(b.getBoundingClientRect().left - at.r.left) < 1 && Math.abs(b.getBoundingClientRect().top - at.r.top) < 1)?.querySelector('.hwv-scale');
+      if (!bar) return null;
       const [, n, u] = bar.textContent.match(/([\d.]+) (\S+)/), said = +n * { mm: 1000, 'µm': 1, nm: 0.001 }[u], long = bar.querySelector('i').getBoundingClientRect().width * at.p.sliceView.navigationState.zoomFactor.value * um;
       const nav = at.p.sliceView.navigationState;
       return { name: [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join(), drawn: at.p.sliceView.layerManager.managedLayers.filter((l) => l.visible && l.name.startsWith('view: ')).map((l) => l.name.slice(6)),
         others: at.p.sliceView.layerManager.managedLayers.filter((l) => l.visible && !l.name.startsWith('view: ')).map((l) => l.name), bar: said / long, place: [...nav.position.value].map((q) => +q.toFixed(1)), zoom: nav.zoomFactor.value };
     });
+    return l.every(Boolean) ? l : null;
   });
 };
 const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : of); });
