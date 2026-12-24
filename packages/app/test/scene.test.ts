@@ -1,7 +1,8 @@
 // Scene files (issue #242): what is taken from a made-up one, what is refused, and that the images lie where the viewer would put them.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applied, fileNgState, inverse, presetShader, type FileRef, type VolumeInfo } from '@hwseg/core';
 import { openOmeZarrs, type GetJson } from '@hwseg/readers';
+import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
 import { besideLayers, pixelsAt } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';
 import { dressed, PLACES, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
@@ -172,7 +173,7 @@ const arr = (shape: number[]) => ({
   chunk_grid: { name: 'regular', configuration: { chunk_shape: shape.map((n) => Math.min(n, 64)) } },
   codecs: [{ name: 'bytes' }],
 });
-const store = (order: string, shape: number[], um: number, t: number[]) => ({
+const store = (order: string, shape: number[], um: number, t: number[], unit: object = { unit: 'micrometer' }) => ({
   'zarr.json': {
     zarr_format: 3,
     node_type: 'group',
@@ -181,12 +182,12 @@ const store = (order: string, shape: number[], um: number, t: number[]) => ({
         version: '0.5',
         multiscales: [
           {
-            axes: [...order].map((name) => ({ name, type: 'space', unit: 'micrometer' })),
+            axes: [...order].map((name) => (name === 'c' ? { name, type: 'channel' } : { name, type: 'space', ...unit })),
             datasets: [
               {
                 path: '0',
                 coordinateTransformations: [
-                  { type: 'scale', scale: [um, um, um] },
+                  { type: 'scale', scale: shape.map(() => um) },
                   { type: 'translation', translation: t },
                 ],
               },
@@ -202,9 +203,13 @@ const stores: Record<string, Record<string, unknown>> = {
   [ID('a')]: store('zyx', [100, 100, 100], 20, [0, 0, 0]),
   // stored as x, y, z, and its file says that it begins at 8 um in x
   [ID('b')]: store('xyz', [50, 60, 70], 4, [8, 0, 0]),
+  // two that a scene cannot show: with channels, and without the size of a voxel
+  [ID('d')]: store('czyx', [2, 50, 60, 70], 4, [0, 0, 0, 0]),
+  [ID('e')]: store('zyx', [50, 60, 70], 4, [0, 0, 0], {}),
 };
 const get: GetJson = async (url) => {
   const [id, ...rest] = url.slice(BASE.length).split('/');
+  if (id === ID('f')) throw new Error('the archive did not answer (HTTP 503); try again');
   return stores[id!]?.[rest.join('/')] ?? null;
 };
 const file = (c: string): FileRef => ({
@@ -284,6 +289,88 @@ describe('the images of a scene', () => {
     expect(readSpec(JSON.parse(JSON.stringify(s))).scene).toEqual(s.scene);
     expect(() => readSpec({ ...s, beside: undefined })).toThrow(/the scene/);
     expect(() => readSpec({ ...s, scene: { asset: 'https://example.org' } })).toThrow(/an asset id/);
+  });
+  it('one that cannot be shown is left out, and said; a link needs all of its images', async () => {
+    const s = readScene(made({}, [layer('c'), layer('d'), layer('e'), layer('f')]));
+    const all = ['c', 'b', 'd', 'a', 'e', 'f'].map(file);
+    const left: string[] = [];
+    const how = { scene: placesOf(s), leave: (f: FileRef, why: string) => void left.push(`${f.name}: ${why}`) };
+    const z = await openOmeZarrs(all, get, undefined, how);
+    expect([z.opened.info.name, ...z.opened.info.beside!.map((b) => b.name)]).toEqual(['a.ome.zarr', 'b.ome.zarr']);
+    expect(z.opened.info.beside![0]!.matrix).toEqual((await opened()).v.beside![0]!.matrix);
+    expect(left).toEqual([
+      'c.ome.zarr: it has no Zarr metadata at its top',
+      'd.ome.zarr: it is not a volume with the axes x, y and z alone',
+      'e.ome.zarr: it does not give the size of its voxels',
+      'f.ome.zarr: the archive did not answer (HTTP 503); try again',
+    ]);
+    await expect(openOmeZarrs(all, get, undefined, { ...how, scene: placesOf(readScene(made())) })).resolves.toBeTruthy();
+    await expect(openOmeZarrs(['a', 'c'].map(file), get, undefined, how)).rejects.toThrow(/fewer than two images/);
+    await expect(openOmeZarrs([], get, undefined, how)).rejects.toThrow(/fewer than two images/);
+    await expect(openOmeZarrs(['a', 'b', 'd'].map(file), get, undefined, { scene: placesOf(s), first: 0 })).rejects.toThrow(
+      /d\.ome\.zarr: it is not a volume/,
+    );
+  });
+  it('its images are found in the dataset; one that is not there, or not read, is left out', async () => {
+    const row = (c: string) => ({ asset_id: ID(c), zarr: ID(c), blob: null, path: `sub-A/${c}.ome.zarr`, size: 10 });
+    const asked: string[] = [];
+    const archive: Get = async (url) => {
+      const u = new URL(url);
+      const p = u.pathname.replace('/api', '');
+      asked.push(p);
+      const [, id = ''] = /^\/(?:assets|zarr)\/([0-9a-f-]+)\//.exec(p) ?? [];
+      if (p.startsWith('/assets/')) {
+        // the list has it, but the archive says nothing about it
+        if (id === ID('b')) throw new DandiError('the DANDI archive did not answer (HTTP 503); try again');
+        return row(id[0]!);
+      }
+      if (p.startsWith('/zarr/')) {
+        if (id === ID('e')) throw new DandiError('the archive does not have it');
+        return { dandiset: id === ID('d') ? '000002' : '000001', name: `sub-A/${id[0]}.ome.zarr` };
+      }
+      if (/^\/dandisets\/\d+\/$/.test(p)) return { embargo_status: 'OPEN', draft_version: { version: 'draft' } };
+      if (p.endsWith('/versions/draft/')) return { name: 'x' };
+      const path = u.searchParams.get('path');
+      return { count: path ? 1 : 0, next: null, results: path ? [row(path.slice(6, 7))] : [] };
+    };
+    const c = new DandiCollection(await dandisetInfo('000001', undefined, archive), '', archive);
+    const item = (q: string): DandiItem => ({ id: ID(q), kind: 'zarr', name: q, path: q, props: {}, url: `${BASE}${ID(q)}/`, size: 10 });
+    const listed = new Map(['a', 'b'].map((q) => [ID(q), item(q)]));
+    const left: string[] = [];
+    const images = ['a', 'b', 'c', 'd', 'e'].map((q) => ({ zarr: ID(q), name: `scan ${q}` }));
+    const files = await filesOfScene(images, c, listed, archive, (name, why) => void left.push(`${name}: ${why}`));
+    expect(files.map((f) => [f.url, f.dandi!.dandiset])).toEqual([
+      [`${BASE}${ID('a')}/`, '000001'],
+      [`${BASE}${ID('c')}/`, '000001'],
+    ]);
+    expect(left).toEqual([
+      'scan b: the DANDI archive did not answer (HTTP 503); try again',
+      'scan d: its image is not in dandiset 000001',
+      'scan e: the archive does not have it',
+    ]);
+    const stop = new AbortController();
+    stop.abort();
+    await expect(filesOfScene(images, c, listed, archive, () => {}, stop.signal)).rejects.toThrow();
+  });
+  it('the file is read up to its limit, whatever size is stated', async () => {
+    let sent = 0;
+    let gone = false;
+    const part = new Uint8Array(100_000).fill(32);
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (q) => void ((sent += part.length), q.enqueue(part)),
+      cancel: () => void (gone = true),
+    });
+    const answer = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(endless));
+    await expect(getJson('https://dandiarchive.s3.amazonaws.com/blobs/x', undefined, SCENE.bytes)).rejects.toThrow(/larger than 2 MB/);
+    expect(gone).toBe(true);
+    expect(sent).toBeLessThan(SCENE.bytes + 5 * part.length);
+    expect(answer).toHaveBeenCalledTimes(1);
+    answer.mockImplementation(async () => new Response('{"layers": ['));
+    await expect(getJson('https://dandiarchive.s3.amazonaws.com/blobs/x', undefined, SCENE.bytes)).rejects.toThrow(/not JSON/);
+    expect(answer).toHaveBeenCalledTimes(2);
+    answer.mockImplementation(async () => new Response(JSON.stringify(made())));
+    expect(readScene(await getJson('https://dandiarchive.s3.amazonaws.com/blobs/x', undefined, SCENE.bytes)).images).toHaveLength(2);
+    answer.mockRestore();
   });
   it('an image that the scene does not name is refused', async () => {
     const { s } = await opened();

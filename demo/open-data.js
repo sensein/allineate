@@ -60,6 +60,25 @@ function imageLevels(v) {
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
 }
 
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
 var needed = (kind, flat2) => kind === "affine" && !flat2 ? 4 : 3;
@@ -1211,10 +1230,11 @@ var systemOf = (q) => {
 };
 var XYZ = ["x", "y", "z"];
 function sceneMatrix(q, p, name) {
+  if (!p) throw new ReadError(`the scene does not say where ${name} lies`);
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
-    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+    throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
   const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
   if (!p.matrix && q.own) return q.own;
   return ["z", "y", "x"].map((to) => {
@@ -1223,21 +1243,32 @@ function sceneMatrix(q, p, name) {
     return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row2[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
   });
 }
-async function openOmeZarrs(files, get, id = sha256, how) {
-  if (files.length > ZARR_LIMITS.slides)
-    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
-  const all = new Array(files.length);
+async function openOmeZarrs(given, get, id = sha256, how) {
+  if (given.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${given.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const scene = typeof how === "object" ? how : null;
+  const read = new Array(given.length).fill(null);
+  const why = [];
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, files.length) }, async () => {
-      while (next < files.length) {
+    Array.from({ length: Math.min(6, given.length) }, async () => {
+      while (next < given.length) {
         const i = next++;
-        all[i] = await readOmeZarr({ name: files[i].name, url: files[i].url ?? "" }, get);
+        const f = given[i];
+        try {
+          const q = await readOmeZarr({ name: f.name, url: f.url ?? "" }, get);
+          read[i] = scene ? { q, at: sceneMatrix(q, scene.scene.get(q.part.zarr), f.name) } : { q };
+        } catch (e) {
+          if (!scene?.leave) throw e;
+          why[i] = e.message.replace(`${f.name}: `, "");
+        }
       }
     })
   );
+  why.forEach((t, i) => scene?.leave?.(given[i], t));
+  const [files, all] = [given.filter((_, i) => read[i]), read.flatMap((r) => r ? [r.q] : [])];
+  if (scene && all.length < 2) throw new ReadError("the scene has fewer than two images that this page can show");
   if (all.length === 1) return stackOf(files, all, id);
-  const scene = typeof how === "object" ? how : null;
   const a = all[0];
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
@@ -1250,11 +1281,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
   }));
   const layable = scene ? placedBy(
     stated,
-    all.map((q, i) => {
-      const p = scene.scene.get(q.part.zarr);
-      if (!p) throw new ReadError(`the scene does not say where ${files[i].name} lies`);
-      return sceneMatrix(q, p, files[i].name);
-    })
+    read.flatMap((r) => r?.at ? [r.at] : [])
   ) : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
@@ -1369,23 +1396,6 @@ async function stackOf(files, all, id) {
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function textUpTo(r, most) {
-  const from = r.body?.getReader();
-  if (!from) return "";
-  const words = new TextDecoder();
-  let [out, n] = ["", 0];
-  for (; ; ) {
-    const { done, value } = await from.read();
-    if (done) return out + words.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {
-      });
-      return null;
-    }
-    out += words.decode(value, { stream: true });
-  }
 }
 var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (url) => {
   if (!zarrIdOf(url.slice(0, url.lastIndexOf("/") + 1))) throw new ReadError("only OME-Zarrs of the DANDI archive are read");
@@ -1714,12 +1724,21 @@ var IS_UUID = new RegExp(`^${UUID}$`);
 var DandiError = class extends Error {
 };
 var WAIT = [400, 1500];
-var getJson = async (url, signal) => {
+async function jsonUpTo(r, most) {
+  const s = await textUpTo(r, most);
+  if (s === null) throw new DandiError(`it is larger than ${+(most / 1e6).toPrecision(2)} MB`);
+  try {
+    return JSON.parse(s);
+  } catch {
+    throw new DandiError("it is not JSON, or it is damaged");
+  }
+}
+var getJson = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why;
     try {
       const r = await fetch(url, { headers: { accept: "application/json" }, ...signal ? { signal } : {} });
-      if (r.ok) return await r.json();
+      if (r.ok) return await (most === void 0 ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError("the archive does not have it");
       if (r.status === 401 || r.status === 403) throw new DandiError("it is not public (embargoed)");
       why = `HTTP ${r.status}`;
@@ -1932,6 +1951,26 @@ async function assetOfZarr(id, get) {
       for (const i of p.items) if (zarrIdOf(i.url) === id) return { asset: i.id, dandiset, version: c.info.version };
   }
   throw new DandiError(`dandiset ${dandiset} does not list this Zarr any more`);
+}
+async function filesOfScene(images, c, listed, get, leave, signal) {
+  const why = [];
+  const found = await inParts(images, 6, async ({ zarr }, i) => {
+    try {
+      let item2 = listed.get(zarr);
+      if (!item2) {
+        const t = await assetOfZarr(zarr, get);
+        if (t.dandiset !== c.info.id) throw new DandiError(`its image is not in dandiset ${c.info.id}`);
+        item2 = (await assetOf(t.asset, get, signal)).item;
+      }
+      return (await c.resolve([item2], signal)).files;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      why[i] = e.message;
+      return [];
+    }
+  });
+  why.forEach((t, i) => leave(images[i].name, t));
+  return found.flat();
 }
 async function openTarget(t, get = getJson, thumb) {
   if ("zarr" in t) return openTarget(await assetOfZarr(t.zarr, get), get, thumb);
@@ -3741,7 +3780,7 @@ function installOpenData(o) {
   async function openFiles(files, options = {}, how) {
     const zarrs = files.filter(isZarr2).length;
     refuseTooLarge(files);
-    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (!zarrs && typeof how !== "object") return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError("OME-Zarrs and other files cannot be open together yet: open them apart");
     const z = await openOmeZarrs(files, zarrJson, void 0, how);
     const { info } = z.opened;
@@ -4444,7 +4483,7 @@ function installOpenData(o) {
   }
   async function sceneIn(f, signal) {
     if ((f.size ?? 0) > SCENE2.bytes) throw new ReadError(`${f.name} is ${mb(f.size)}. That is too large for a scene file`);
-    return readScene(await get(f.url, signal));
+    return readScene(await get(f.url, signal, SCENE2.bytes));
   }
   function inScene(im, info, s, file) {
     const back2 = im.inScene && inverse(im.inScene);
@@ -4459,34 +4498,35 @@ function installOpenData(o) {
     const mine = busy = new AbortController();
     const late = () => mine.signal.aborted || !newest();
     tell(`Reading ${i.name}…`);
+    let left = [];
     try {
       const s = await sceneIn(i, mine.signal);
-      const of = new Map([...items, ...others].map((x) => [zarrIdOf(x.url ?? ""), x]));
-      const left = [...s.left];
-      const found = [];
-      for (const im2 of s.images) {
-        const here = of.get(im2.zarr);
-        const t = here ? null : await assetOfZarr(im2.zarr, get).catch(() => null);
-        if (here) found.push(here);
-        else if (t?.dandiset === c.info.id) found.push((await assetOf(t.asset, get, mine.signal)).item);
-        else left.push(`"${im2.name}": its image is not in dandiset ${c.info.id} any more`);
-      }
+      const of = new Map([...items, ...others].map((x) => [zarrIdOf(x.url ?? "") ?? "", x]));
+      left = [...s.left];
+      const leave = (name, why) => void left.push(`"${name}": ${why}`);
+      const names = new Map(s.images.map((q) => [q.zarr, q.name]));
+      const [files, own] = await Promise.all([filesOfScene(s.images, c, of, get, leave, mine.signal), c.resolve([i], mine.signal)]);
       if (late()) return;
-      if (found.length < 2)
-        throw new ReadError(`the scene has fewer than two images that this page can show. ${left.slice(0, 3).join("; ")}`);
-      const [r, file] = await Promise.all([c.resolve(found, mine.signal), c.resolve([i], mine.signal)]);
-      const im = await openFiles(r.files, {}, { scene: placesOf(s) });
+      const im = await openFiles(
+        files,
+        {},
+        {
+          scene: placesOf(s),
+          leave: (f, why) => leave(names.get(zarrIdOf(f.url ?? "") ?? "") ?? f.name, why)
+        }
+      );
       if (late()) return;
       if (im.cost && !await agreed(im.cost, "Open anyway")) return tell("");
       if (late()) return;
-      const { info, dress } = inScene(im, describe(im.info, {}), s, file.files[0]);
+      const { info, dress } = inScene(im, describe(im.info, {}), s, own.files[0]);
       handle?.close();
       handle = im;
       dlg.close();
       const say2 = left.length ? `Not shown from the scene: ${left.slice(0, 5).join("; ")}${left.length > 5 ? `; and ${left.length - 5} more` : ""}.` : "";
-      await o.show({ info, files: r.files, windows: [], dress, ...say2 ? { say: say2 } : {} });
+      await o.show({ info, files: filesIn(info), windows: [], dress, ...say2 ? { say: say2 } : {} });
     } catch (e) {
-      if (!late()) tell(`The scene cannot be opened: ${e.message}`, true);
+      const why = left.length ? `. ${left.slice(0, 3).join("; ")}` : "";
+      if (!late()) tell(`The scene cannot be opened: ${e.message}${why}`, true);
     }
   }
   async function put(info, files, local, late) {

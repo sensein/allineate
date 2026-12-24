@@ -140,7 +140,7 @@ Some datasets hold scene files: views in which their makers put several images t
 - The places that the scene names are buttons in the list. One moves the view there.
 - The list says "placed by the scene file". The page does not check whether the images fit.
 - The bar under the view gives the pixel size of the finest image in the middle of the view, and of the first image, both by name.
-- Only images of the same dataset are opened. The page says what it leaves out.
+- Only whole images of the same dataset are opened. One that cannot be shown does not stop the others. The page says what it leaves out, and why.
 - A link and a project file bring the scene back. They say so when the scene file has changed since.
 
 ##### Align them by hand

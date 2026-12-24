@@ -109,9 +109,11 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
   projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
 - **Scene files** (`packages/app/src/scene.ts`). A dandiset can hold views that were saved from Neuroglancer (`*scene.json`). The file is
-  untrusted, and it is never loaded as a view. The page takes from it: ids of Zarrs, a matrix for each (three axes, finite, with a way
-  back), brightness ranges, opacity, whether 0 is drawn, named points, position and zoom. A Zarr has to belong to the same dandiset. It takes
-  no address, shader or other setting. The matrix writes lengths over lengths and its shift in steps of the scene, and counts from the
+  untrusted, and it is never loaded as a view. The page takes from it: ids of Zarrs, a matrix for each (three axes, no direction stretched or
+  pressed more than 1000 times), brightness ranges, opacity, whether 0 is drawn, named points, position and zoom. It takes no address, shader
+  or other setting. It reads at most 2 MB, 200 layers and 200 points. A Zarr has to belong to the same dandiset, and the address has to name
+  the whole Zarr: a matrix for one level counts the voxels of that level. An image that cannot be used is left out with the reason, and the
+  others open. The matrix writes lengths over lengths and its shift in steps of the scene, and counts from the
   viewer's own zero of the file (`ZarrPart.shift`). `VolumeInfo.scene` names the file. Links and projects hold its asset and digest, not
   the matrices, so a link cannot claim a place that the dataset does not state.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same

@@ -3,6 +3,7 @@
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
 import {
   contentChange,
+  filesIn,
   inverse,
   zarrIdOf,
   type Collection,
@@ -14,17 +15,7 @@ import {
 } from '@hwseg/core';
 import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
 import { ordered } from './bids.js';
-import {
-  assetOf,
-  assetOfZarr,
-  DandiCollection,
-  dandisetInfo,
-  getJson,
-  openTarget,
-  parseTarget,
-  type DandiItem,
-  type Get,
-} from './dandi.js';
+import { DandiCollection, dandisetInfo, filesOfScene, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -57,7 +48,7 @@ import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
 import { dressed, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
-export { filesIn } from '@hwseg/core';
+export { filesIn };
 export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { installCompareBar } from './compare/bar.js';
@@ -169,7 +160,7 @@ export function installOpenData(o: OpenDataOptions) {
   ): Promise<Opened> {
     const zarrs = files.filter(isZarr).length;
     refuseTooLarge(files);
-    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (!zarrs && typeof how !== 'object') return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
     const z = await openOmeZarrs(files, zarrJson, undefined, how);
     const { info } = z.opened;
@@ -940,7 +931,8 @@ export function installOpenData(o: OpenDataOptions) {
   }
   async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
     if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
-    return readScene(await get(f.url!, signal));
+    // the archive may not state the size, or a wrong one
+    return readScene(await get(f.url!, signal, SCENE.bytes));
   }
   /** the opened images of a scene, with the places it names; `dress` shows them as it does */
   function inScene(im: Opened, info: VolumeInfo, s: Scene, file: FileRef): { info: VolumeInfo; dress: NonNullable<ShownImage['dress']> } {
@@ -957,37 +949,37 @@ export function installOpenData(o: OpenDataOptions) {
     const mine = (busy = new AbortController());
     const late = () => mine.signal.aborted || !newest();
     tell(`Reading ${i.name}…`);
+    let left: string[] = [];
     try {
       const s = await sceneIn(i, mine.signal);
-      const of = new Map([...items, ...others].map((x) => [zarrIdOf((x as DandiItem).url ?? ''), x]));
-      const left = [...s.left];
-      const found: CollectionItem[] = [];
-      for (const im of s.images) {
-        const here = of.get(im.zarr);
-        const t = here ? null : await assetOfZarr(im.zarr, get).catch(() => null);
-        if (here) found.push(here);
-        // only images of this dataset: a file of it may name any other
-        else if (t?.dandiset === c.info.id) found.push((await assetOf(t.asset, get, mine.signal)).item);
-        else left.push(`"${im.name}": its image is not in dandiset ${c.info.id} any more`);
-      }
+      const of = new Map([...items, ...others].map((x) => [zarrIdOf((x as DandiItem).url ?? '') ?? '', x as DandiItem]));
+      left = [...s.left];
+      const leave = (name: string, why: string) => void left.push(`"${name}": ${why}`);
+      const names = new Map(s.images.map((q) => [q.zarr, q.name]));
+      const [files, own] = await Promise.all([filesOfScene(s.images, c, of, get, leave, mine.signal), c.resolve([i], mine.signal)]);
       if (late()) return;
-      if (found.length < 2)
-        throw new ReadError(`the scene has fewer than two images that this page can show. ${left.slice(0, 3).join('; ')}`);
-      const [r, file] = await Promise.all([c.resolve(found, mine.signal), c.resolve([i], mine.signal)]);
-      const im = await openFiles(r.files, {}, { scene: placesOf(s) });
+      const im = await openFiles(
+        files,
+        {},
+        {
+          scene: placesOf(s),
+          leave: (f, why) => leave(names.get(zarrIdOf(f.url ?? '') ?? '') ?? f.name, why),
+        },
+      );
       if (late()) return;
       if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
       if (late()) return;
-      const { info, dress } = inScene(im, describe(im.info, {}), s, file.files[0]!);
+      const { info, dress } = inScene(im, describe(im.info, {}), s, own.files[0]!);
       handle?.close();
       handle = im;
       dlg.close();
       const say = left.length
         ? `Not shown from the scene: ${left.slice(0, 5).join('; ')}${left.length > 5 ? `; and ${left.length - 5} more` : ''}.`
         : '';
-      await o.show({ info, files: r.files, windows: [], dress, ...(say ? { say } : {}) });
+      await o.show({ info, files: filesIn(info), windows: [], dress, ...(say ? { say } : {}) });
     } catch (e) {
-      if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}`, true);
+      const why = left.length ? `. ${left.slice(0, 3).join('; ')}` : '';
+      if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}${why}`, true);
     }
   }
   async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
