@@ -125,14 +125,20 @@ interface Row {
   blob?: string;
   zarr?: string;
   path: string;
+  /** 0: not stated */
   size: number;
   date: string;
 }
+/**
+ * One asset of a list. DANDI computes size and checksum of a Zarr in a background task after the upload; its files can be read all the time.
+ * So whether an image opens never depends on them, only on whether its files can be read.
+ */
 function row(x: unknown): Row | null {
   const a = obj(x);
   const [asset, blob, zarr, path] = [str(a.asset_id, 40), str(a.blob, 40), str(a.zarr, 40), str(a.path, 1000)];
-  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path || !Number.isSafeInteger(a.size) || (a.size as number) <= 0) return null;
-  return { asset, ...(zarr ? { zarr } : { blob }), path, size: a.size as number, date: str(a.modified ?? a.created, 40).slice(0, 10) };
+  if (!IS_UUID.test(asset) || !IS_UUID.test(zarr || blob) || !path) return null;
+  const size = Number.isSafeInteger(a.size) && (a.size as number) > 0 ? (a.size as number) : 0;
+  return { asset, ...(zarr ? { zarr } : { blob }), path, size, date: str(a.modified ?? a.created, 40).slice(0, 10) };
 }
 export const blobUrl = (blob: string): string => `${BLOBS}/${blob.slice(0, 3)}/${blob.slice(3, 6)}/${blob}`;
 const item = (r: Row): DandiItem => ({
@@ -140,30 +146,30 @@ const item = (r: Row): DandiItem => ({
   kind: r.zarr ? 'zarr' : 'file',
   name: r.path.slice(r.path.lastIndexOf('/') + 1),
   path: r.path,
-  props: { ...bidsProperties(r.path), size: r.size, ...(r.date ? { date: r.date } : {}) },
+  props: { ...bidsProperties(r.path), ...(r.size ? { size: r.size } : {}), ...(r.date ? { date: r.date } : {}) },
   url: r.zarr ? `${ZARR_BASE}${r.zarr}/` : blobUrl(r.blob!),
   size: r.size,
 });
 export interface DandiItem extends CollectionItem {
   url: string;
+  /** bytes; 0 when the archive does not state it */
   size: number;
 }
 
-/** one asset by its id, with its content's digest as the archive states it */
+/** one asset by its id, with its content's digest: the archive's checksum, else the id of the content */
 export async function assetOf(id: string, get: Get = getJson, signal?: AbortSignal): Promise<{ item: DandiItem; digest: string }> {
   if (!IS_UUID.test(id)) throw new DandiError('not an asset id');
   const a = obj(await get(`${API}/assets/${id}/info/`, signal));
   const r = row(a);
   if (!r) throw new DandiError('the archive describes this asset in a way this page does not understand');
+  const said = obj(obj(a.metadata).digest);
   if (r.zarr) {
     // the checksum of all files of the Zarr: an image whose content changed is another one
-    const sum = str(obj(obj(a.metadata).digest)['dandi:dandi-zarr-checksum'], 100);
-    if (!/^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-    return { item: item(r), digest: `dandi-zarr:${sum}` };
+    const sum = str(said['dandi:dandi-zarr-checksum'], 100);
+    return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,9}--\d{1,16}$/.test(sum) ? `dandi-zarr:${sum}` : `dandi-zarr-id:${r.zarr}` };
   }
-  const etag = str(obj(obj(a.metadata).digest)['dandi:dandi-etag'], 80);
-  if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
-  return { item: item(r), digest: `dandi-etag:${etag}` };
+  const etag = str(said['dandi:dandi-etag'], 80);
+  return { item: item(r), digest: /^[0-9a-f]{32}-\d{1,6}$/.test(etag) ? `dandi-etag:${etag}` : `dandi-blob:${r.blob!}` };
 }
 
 const ADDRESS = new RegExp(`^(?:${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}|${ZARR_BASE}${UUID}/)$`);

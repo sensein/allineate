@@ -702,7 +702,7 @@ export function installOpenData(o: OpenDataOptions) {
       f.position !== undefined ? `at ${f.position} µm${f.from === 'assumed' ? ' (assumed)' : ''}` : '',
       i.props.acquisition,
       i.props.format,
-      i.size !== undefined ? mb(i.size) : '',
+      i.size ? mb(i.size) : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -1062,7 +1062,10 @@ export function installOpenData(o: OpenDataOptions) {
     const im: Opened = await (local
       ? reader.open([...local], { ...s.options, known: files })
       : openFiles(all, s.options, s.beside && 'together'));
-    if (im.info.id !== s.id) {
+    // before the ids were lasting, nobody can tell here whether the files are those: they are named, so they open
+    const old = s.v === 1 && im.info.id !== s.id;
+    if (old) im.info.former = [...(im.info.former ?? []), s.id];
+    else if (im.info.id !== s.id) {
       im.close();
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }

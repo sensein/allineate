@@ -14,7 +14,7 @@ const slides = Array.from({ length: 250 }, (_, i) => {
   return { name: i % 2 ? `sub-1_sample-${s}_stain-FS_DF.ome.zarr` : `sub-1_sample-${s}_stain-Nissl_BF.ome.zarr`, s, dark: i % 2 === 1 };
 });
 const spec = (o: Partial<ImageSpec> = {}): ImageSpec => ({
-  v: 1,
+  v: 2,
   id: `f${'0'.repeat(64)}`,
   files: slides.map((x, i) => at(`rawdata/sub-1/micr/${x.name}`, i)),
   options: {},
