@@ -642,8 +642,9 @@ export function installSetViews(o: SetViewsOptions) {
       words(h, set!.views[i]!.show);
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
       const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
-      h.say.style.display = wait || here ? '' : 'none';
-      h.say.textContent = here ? 'Draw in a view of a stain' : wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
+      const lost = failed(set!.views[i]!.show);
+      h.say.style.display = wait || here || lost ? '' : 'none';
+      h.say.textContent = lost ? lost : here ? 'Draw in a view of a stain' : wait ? `Loading ${viewText(set!.views[i]!.show)}…` : '';
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -662,6 +663,14 @@ export function installSetViews(o: SetViewsOptions) {
       changed();
     };
     h.what.replaceChildren(text, ...(ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []));
+  }
+  /** a picture beside the stains that cannot be read: why, for a person */
+  function failed(show_: readonly Role[]): string {
+    const b = besideIn(show_);
+    if (!b) return '';
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
+      { layer?: { dataSources?: readonly { loadState?: { error?: unknown } }[] } | null } | undefined;
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : '';
   }
   /** no part of an image has come yet */
   function empty(show_: readonly Role[]): boolean {

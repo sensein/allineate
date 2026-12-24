@@ -2422,8 +2422,9 @@ function installSetViews(o) {
       words(h2, set.views[i].show);
       const wait = going?.slow && going.view === i || empty(set.views[i].show);
       const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
-      h2.say.style.display = wait || here ? "" : "none";
-      h2.say.textContent = here ? "Draw in a view of a stain" : wait ? `Loading ${viewText(set.views[i].show)}…` : "";
+      const lost = failed(set.views[i].show);
+      h2.say.style.display = wait || here || lost ? "" : "none";
+      h2.say.textContent = lost ? lost : here ? "Draw in a view of a stain" : wait ? `Loading ${viewText(set.views[i].show)}…` : "";
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -2442,6 +2443,12 @@ function installSetViews(o) {
       changed();
     };
     h2.what.replaceChildren(text, ...ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []);
+  }
+  function failed(show_) {
+    const b = besideIn(show_);
+    if (!b) return "";
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : "";
   }
   function empty(show_) {
     const names = new Set(namesOf(show_));

@@ -8,6 +8,7 @@
 // - in Annotate one draws in the views of the stains only.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
+import { ctl, press } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -35,7 +36,7 @@ const srv = http.createServer((q, r) => {
   let b = fs.readFileSync(f); if (u.endsWith('/slab-places.json')) { const d = JSON.parse(b); d.mri = { ...d.mri, url: `http://127.0.0.1:${PORT}/made/|zarr3:`, origin_um: AT, range: [0, cells.length] }; b = JSON.stringify(d); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(b);
 }).listen(PORT, '127.0.0.1');
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser), errs = [];
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -104,7 +105,18 @@ try {
   const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
   check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
-  await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); await page.context().close();
+  await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
+  // labels and models keep to the slab while the view of the MRI is the active one
+  await page.click('#hw-coarse-ok'); await f().locator('.hwv-head').nth(0).click(); const active = () => page.evaluate(() => window.__shell.hook().sets.info().set.active); check('the view of the MRI is the active one', (await active()) === 0);
+  await page.evaluate(() => document.getElementById('trace-export').click()); await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#export-dialog-named')]), J = JSON.parse(fs.readFileSync(await file.path(), 'utf8')), g = await page.evaluate(() => window.__shell.current);
+  check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
+  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
+  const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
+  check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
+  await page.context().close();
 
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(OUT, 'slab_mri_fail.png') }).catch(() => {}); }
