@@ -45,7 +45,7 @@ The top bar is the same in every mode:
 
 - the **mode switch**: Explore, Annotate, Compare, Review and Workbench. Switching modes keeps the view, the layers and
   your drawings;
-- the **data line** (for example `MITU01 · YO · sample 90 · whole slab`), which goes back to the list of samples;
+- the **data line** (for example `MITU01 · YO · sample 98 · whole slab`), which goes back to the list of samples;
 - the **status** of the page. Click the arrow next to it to see the running tasks and the log;
 - **About**, **Copy link** and **Project**.
 

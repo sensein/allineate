@@ -964,7 +964,7 @@ function offerEditorCode(code, source) {
   editorOffers.set(sha256Hex(code), { code, source, decision: 'pending' }); viewSource = source[0].toUpperCase() + source.slice(1); review.refresh();
 }
 
-// deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
+// deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
 let shared = null; try { if (H.get('s')) shared = JSON.parse(H.get('s')); } catch (e) { banner.log('could not read the shared view in the link', 'error'); }
 const rebase = (ng) => {                                                         // the link may come from another host: point our virtual volumes at this site
@@ -973,7 +973,7 @@ const rebase = (ng) => {                                                        
 };
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
-  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
   if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;

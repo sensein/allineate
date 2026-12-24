@@ -100,6 +100,7 @@ const viewOf = (t) => t.frame.evaluate(() => { const s = window.__hwNg.core.stat
 const A = await openShell('A');
 const B = await openShell('B');
 await sleep(8000);
+const start = await A.frame.evaluate(() => Array.from(window.viewer.position.value));
 const vb = await addTestVolume(B, 'b', 7);
 const va = await addTestVolume(A, 'a', 3);
 await Promise.all([hover(A, 4000), hover(B, 4000)]);
@@ -226,6 +227,8 @@ const fetchTrace = (t, url, b) => t.frame.evaluate(async ([u, b]) => {
 }, [url, b]);
 const union = (a, b) => (a && b ? [0, 1, 2].map((i) => Math.min(a[i], b[i])).concat([3, 4, 5].map((i) => Math.max(a[i], b[i]))) : a || b);
 try {
+  // the pans above run by time, so a fast machine can leave the slab: back to where the page opened
+  await A.frame.evaluate((p) => { window.viewer.position.value = Float32Array.from(p); }, start);
   const a1 = await paint(A, 200, -260, 0, 5), urlA1 = await traceUrl(A);
   if (!a1.ok || !urlA1) throw new Error(`the first stroke in A failed: ${a1.status}`);
   const link = await A.page.evaluate(() => window.__shell.shareUrl());
