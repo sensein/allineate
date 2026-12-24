@@ -3491,10 +3491,18 @@ var keepReview = (sha256, merge) => run("readwrite", [REVIEWS], (t) => {
   return () => void 0;
 });
 var dropReview = (sha256) => run("readwrite", [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
+function mayGo(r) {
+  if (r.saved || r.done) return r.saved;
+  try {
+    return !JSON.parse(r.answers).answers?.length;
+  } catch {
+    return true;
+  }
+}
 async function tidyReviews() {
   const all = await keptReviews();
   for (const r of all.slice(KEEP))
-    if (r.saved || !r.done) {
+    if (mayGo(r)) {
       all.splice(all.indexOf(r), 1);
       const last = !all.some((q) => setOf(q) === setOf(r));
       await run("readwrite", [REVIEWS, SETS], (t) => {
@@ -3657,6 +3665,7 @@ function whereText(name, f, all) {
 
 // packages/app/src/structures/panel.ts
 var OPEN_KEY = "hw-review-set";
+var WHO_KEY = "hw-review-who";
 var GUEST_KEY = "hw-review-guest";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
@@ -3774,7 +3783,7 @@ function installStructures(o) {
     h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
     h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
     h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
-    h("button", { type: "button", id: "hw-set-close", onclick: () => close() }, "Close this review")
+    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review")
   );
   let answersSaid = "";
   const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
@@ -3797,7 +3806,7 @@ function installStructures(o) {
         ]);
       }
       if (!answers || how === null || how === "no") return;
-      if (how === "theirs") await become(theirs);
+      if (how === "theirs" && !await become(theirs)) return;
       const before = Object.keys(answers.by).length;
       const NONE = "not named";
       answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a2, reviewer: theirs || NONE }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
@@ -4051,10 +4060,8 @@ function installStructures(o) {
       const n = Object.keys(answers.by).length;
       const theirs = samePerson(was, to) || !to ? void 0 : await keptReview(reviewKey(sha, to));
       if (samePerson(was, to) || !was && !theirs) await rename(to);
-      else if (!n) {
-        await become(to);
-        moved_ = true;
-      } else {
+      else if (!n) moved_ = await become(to);
+      else {
         const how = !to ? "stay" : await ask(
           `${n === 1 ? "The answer" : `The ${n} answers`} here ${n === 1 ? "is" : "are"} ${was ? `of ${was}` : "without a name"}.`,
           [
@@ -4063,10 +4070,8 @@ function installStructures(o) {
             ["same", was ? `Same person: change the name to ${to}` : `They are of ${to}`]
           ]
         );
-        if (how === "new") {
-          await become(to);
-          moved_ = true;
-        } else if (how === "same") await rename(to);
+        if (how === "new") moved_ = await become(to);
+        else if (how === "same") await rename(to);
         else reviewer.value = answers?.reviewer ?? was;
       }
     }
@@ -4086,13 +4091,13 @@ function installStructures(o) {
     });
   }
   async function become(to) {
-    if (!set || !answers) return;
+    if (!set || !answers) return false;
     flush();
+    await keep();
     if (!mayDrop()) {
       reviewer.value = answers.reviewer;
-      return;
+      return false;
     }
-    await keep();
     const old = await keptReview(reviewKey(sha, to));
     let next_ = newAnswers(now(), to);
     let saved_ = true;
@@ -4113,6 +4118,7 @@ function installStructures(o) {
     } else startText();
     render2();
     void choose(firstId());
+    return true;
   }
   const cardBody = h("div", { className: "hw-card-body" });
   const card = h("div", { id: "hw-set-card", hidden: true, role: "dialog", "aria-label": "About this review" }, cardBody);
@@ -4231,7 +4237,9 @@ Cancel, and press "Save my answers" to keep them.`
     );
   };
   window.addEventListener("beforeunload", (e) => {
-    if (!set || !answers || kept2 || saved || !Object.keys(answers.by).length) return;
+    flush();
+    if (!set || !answers || saved || !Object.keys(answers.by).length) return;
+    if (kept2 && (noted || !pendingIds.size)) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -4265,10 +4273,16 @@ Cancel, and press "Save my answers" to keep them.`
     }
     flush();
     clearTerm();
-    if (!mayDrop()) return false;
     await writing;
+    if (!mayDrop()) return false;
     const hash = sum ?? await sha256Of(text3);
-    const old = who ? await keptReview(who) : await lastReview(hash);
+    let mine = who;
+    try {
+      const here = sessionStorage.getItem(WHO_KEY);
+      if (here?.startsWith(reviewKey(hash, ""))) mine ??= here;
+    } catch {
+    }
+    const old = (mine ? await keptReview(mine) : void 0) ?? (who ? void 0 : await lastReview(hash));
     goes++;
     card.hidden = true;
     [set, sha] = [read, hash];
@@ -4345,12 +4359,15 @@ Cancel, and press "Save my answers" to keep them.`
   const NOTE = "hw-review-note:";
   const tab = Math.random().toString(36).slice(2, 10);
   const pendingIds = /* @__PURE__ */ new Set();
+  let noted = true;
   function note() {
     if (!set || !answers) return;
     const by2 = Object.fromEntries([...pendingIds].filter((id) => answers.by[id]).map((id) => [id, answers.by[id]]));
     try {
       localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by: by2 }, now()));
+      noted = true;
     } catch {
+      noted = false;
     }
   }
   const dropNote = (k) => {
@@ -4391,6 +4408,10 @@ Cancel, and press "Save my answers" to keep them.`
     if (!set || !answers) return writing;
     const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
     const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
+    try {
+      sessionStorage.setItem(WHO_KEY, who);
+    } catch {
+    }
     busy = true;
     const write = async () => {
       do {
@@ -4439,10 +4460,12 @@ Cancel, and press "Save my answers" to keep them.`
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && set) void keep();
   });
-  function close() {
+  async function close() {
     flush();
     clearTerm();
-    if (!mayDrop()) return;
+    const it = set;
+    if (pendingIds.size) await writing;
+    if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -4453,6 +4476,7 @@ Cancel, and press "Save my answers" to keep them.`
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(WHO_KEY);
       sessionStorage.removeItem(GUEST_KEY);
     } catch {
     }
@@ -4658,6 +4682,14 @@ Cancel, and press "Save my answers" to keep them.`
       return false;
     }
   };
+  const stale = () => {
+    try {
+      const panels = [...o.core()?.viewer.display.panels ?? []];
+      return panels.some((p) => p.sliceView?.renderingStale === true);
+    } catch {
+      return true;
+    }
+  };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function choose(id, again2 = false) {
     const s = byIdOf(id);
@@ -4673,6 +4705,7 @@ Cancel, and press "Save my answers" to keep them.`
     late = nothing = false;
     failed = "";
     chosen = s.id;
+    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? "";
     const im = imageOf(s);
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false;
@@ -4754,7 +4787,7 @@ Cancel, and press "Save my answers" to keep them.`
       if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
       if (waited > 300 && !right.classList.contains("hw-wait")) render2();
-      const now_ = pictureNow(sharp() || waited > 5e3 ? void 0 : before);
+      const now_ = pictureNow(!stale() && (sharp() || waited > 5e3) ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
       late = !!coarse && performance.now() - coarse > PATIENCE;
@@ -4999,9 +5032,12 @@ Cancel, and press "Save my answers" to keep them.`
   function soon() {
     const at = chosen;
     (right.contains(document.activeElement) ? document.activeElement : null)?.blur();
-    setTimeout(() => {
-      if (chosen === at) goNext();
-    }, 260);
+    const go = () => {
+      if (chosen !== at) return;
+      if (pressed) return void setTimeout(go, 50);
+      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+    };
+    setTimeout(go, 260);
   }
   function step2(d) {
     const ids = showable();
@@ -5132,7 +5168,11 @@ Cancel, and press "Save my answers" to keep them.`
     pressed = false;
     if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
   };
-  document.addEventListener("pointerdown", (e) => pressed = !!set && !e.target.matches('input[type="range"]'), true);
+  document.addEventListener(
+    "pointerdown",
+    (e) => pressed = !!set && e.button === 0 && !e.target.matches('input[type="range"]'),
+    true
+  );
   for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, letGo, true);
   window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
   window.addEventListener("blur", letGo);
@@ -5284,7 +5324,7 @@ Cancel, and press "Save my answers" to keep them.`
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    comment.disabled = !can;
+    comment.disabled = !can && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     const hid = set.hidden[s.id];
     notes.hidden = !hid || !isDone(a2);
@@ -5456,7 +5496,9 @@ Cancel, and press "Save my answers" to keep them.`
         return;
       }
       const text3 = again ? await keptSet(again) : void 0;
-      if (text3 !== void 0) await openText(text3, again);
+      if (text3 !== void 0) return void await openText(text3, again);
+      o.onChange(false);
+      entrySay.textContent = "This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.";
     },
     openText,
     setActive(v) {

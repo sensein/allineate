@@ -127,6 +127,8 @@ export interface StructuresApi {
 }
 
 const OPEN_KEY = 'hw-review-set';
+/** whose answers this tab holds (reviewKey): a reload goes on with them, also when somebody else answered in another tab since */
+const WHO_KEY = 'hw-review-who';
 /** this tab was opened with a review link */
 const GUEST_KEY = 'hw-review-guest';
 const LAYOUT_OF: Record<Axis, string> = { z: 'xy', y: 'xz', x: 'yz' };
@@ -261,7 +263,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     h('button', { type: 'button', id: 'hw-set-about', onclick: () => showCard('start') }, 'About this review'),
     h('button', { type: 'button', id: 'hw-set-link', onclick: () => void copySet() }, 'Copy a link to this set'),
     h('button', { type: 'button', id: 'hw-set-load', onclick: () => answersFile.click() }, 'Load answers from a file'),
-    h('button', { type: 'button', id: 'hw-set-close', onclick: () => close() }, 'Close this review'),
+    h('button', { type: 'button', id: 'hw-set-close', onclick: () => void close() }, 'Close this review'),
   );
   let answersSaid = '';
   const answersFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'hw-set-answers' });
@@ -284,7 +286,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ] as [string, string][]);
       }
       if (!answers || how === null || how === 'no') return;
-      if (how === 'theirs') await become(theirs);
+      if (how === 'theirs' && !(await become(theirs))) return;
       const before = Object.keys(answers.by).length;
       const NONE = 'not named';
       answers =
@@ -557,10 +559,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const n = Object.keys(answers.by).length;
       const theirs = samePerson(was, to) || !to ? undefined : await keptReview(reviewKey(sha, to));
       if (samePerson(was, to) || (!was && !theirs)) await rename(to);
-      else if (!n) {
-        await become(to);
-        moved_ = true;
-      } else {
+      else if (!n) moved_ = await become(to);
+      else {
         const how = !to
           ? 'stay'
           : await ask(
@@ -571,10 +571,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
                 ['same', was ? `Same person: change the name to ${to}` : `They are of ${to}`],
               ],
             );
-        if (how === 'new') {
-          await become(to);
-          moved_ = true;
-        } else if (how === 'same') await rename(to);
+        if (how === 'new') moved_ = await become(to);
+        else if (how === 'same') await rename(to);
         else reviewer.value = answers?.reviewer ?? was;
       }
     }
@@ -594,15 +592,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     await keep();
     if (kept && old !== reviewKey(sha, to)) await dropReview(old).catch(() => {});
   }
-  /** on to the answers of another person; those of this one stay in this browser */
-  async function become(to: string) {
-    if (!set || !answers) return;
+  /** On to the answers of another person; those of this one stay in this browser. False: the person did not want to lose what is not kept. */
+  async function become(to: string): Promise<boolean> {
+    if (!set || !answers) return false;
     flush();
+    await keep();
     if (!mayDrop()) {
       reviewer.value = answers.reviewer;
-      return;
+      return false;
     }
-    await keep();
     const old = await keptReview(reviewKey(sha, to));
     let next_ = newAnswers(now(), to);
     let saved_ = true;
@@ -624,6 +622,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     } else startText();
     render();
     void choose(firstId());
+    return true;
   }
   const cardBody = h('div', { className: 'hw-card-body' });
   const card = h('div', { id: 'hw-set-card', hidden: true, role: 'dialog', 'aria-label': 'About this review' }, cardBody);
@@ -757,7 +756,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     );
   };
   window.addEventListener('beforeunload', (e) => {
-    if (!set || !answers || kept || saved || !Object.keys(answers.by).length) return;
+    flush();
+    if (!set || !answers || saved || !Object.keys(answers.by).length) return;
+    if (kept && (noted || !pendingIds.size)) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -791,10 +792,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     flush();
     clearTerm();
+    await writing; // the browser may have become full just now
     if (!mayDrop()) return false;
-    await writing;
     const hash = sum ?? (await sha256Of(text));
-    const old = who ? await keptReview(who) : await lastReview(hash);
+    let mine = who;
+    try {
+      const here = sessionStorage.getItem(WHO_KEY);
+      if (here?.startsWith(reviewKey(hash, ''))) mine ??= here;
+    } catch {
+      /* private mode */
+    }
+    const old = (mine ? await keptReview(mine) : undefined) ?? (who ? undefined : await lastReview(hash));
     goes++;
     card.hidden = true; // the first screen of the set before must not start this one
     [set, sha] = [read, hash];
@@ -878,13 +886,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const NOTE = 'hw-review-note:';
   const tab = Math.random().toString(36).slice(2, 10);
   const pendingIds = new Set<string>();
+  let noted = true; // the last note was written: a page that goes now loses nothing
   function note() {
     if (!set || !answers) return;
     const by = Object.fromEntries([...pendingIds].filter((id) => answers!.by[id]).map((id) => [id, answers!.by[id]!]));
     try {
       localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by }, now()));
+      noted = true;
     } catch {
-      /* private mode or full: the store is still there */
+      noted = false; // private mode or full: the store is still there
     }
   }
   const dropNote = (k: string) => {
@@ -930,6 +940,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!set || !answers) return writing;
     const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
     const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
+    try {
+      sessionStorage.setItem(WHO_KEY, who);
+    } catch {
+      /* private mode */
+    }
     busy = true;
     const write = async () => {
       do {
@@ -980,10 +995,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && set) void keep();
   });
-  function close() {
+  async function close() {
     flush();
     clearTerm();
-    if (!mayDrop()) return;
+    const it = set;
+    if (pendingIds.size) await writing; // the last words too
+    if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -994,6 +1011,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(WHO_KEY);
       sessionStorage.removeItem(GUEST_KEY);
     } catch {
       /* private mode */
@@ -1240,6 +1258,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return false;
     }
   };
+  /** the view was moved or changed, and the viewer has not drawn it yet: what is on the screen is still the view before */
+  const stale = (): boolean => {
+    try {
+      const panels = [...(o.core()?.viewer.display.panels ?? [])] as unknown as { sliceView?: { renderingStale?: boolean } }[];
+      return panels.some((p) => p.sliceView?.renderingStale === true);
+    } catch {
+      return true; // the frame is starting
+    }
+  };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function choose(id: string | null, again = false) {
@@ -1256,6 +1283,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     late = nothing = false;
     failed = '';
     chosen = s.id;
+    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? ''; // also when the cursor is still in it
     const im = imageOf(s);
     ready = ready && !again && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false; // opened again: what was on screen before says nothing
@@ -1345,7 +1373,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const waited = performance.now() - start;
       if (waited > 300 && !right.classList.contains('hw-wait')) render();
       // a view that is the one before is not drawn again
-      const now_ = pictureNow(sharp() || waited > 5000 ? undefined : before);
+      const now_ = pictureNow(!stale() && (sharp() || waited > 5000) ? undefined : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
       late = !!coarse && performance.now() - coarse > PATIENCE;
@@ -1607,14 +1635,20 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     });
     soon();
   }
-  /** to the next one, after the person has seen the answer appear */
+  /**
+   * To the next one, after the person has seen the answer appear. Not in the middle of a press, which is about this one, and not when the person
+   * has begun to write about this one.
+   */
   function soon() {
     const at = chosen;
     // a button that was pressed keeps no focus: Space or Enter on the next structure would press it again
     (right.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null)?.blur();
-    setTimeout(() => {
-      if (chosen === at) goNext();
-    }, 260);
+    const go = () => {
+      if (chosen !== at) return;
+      if (pressed) return void setTimeout(go, 50);
+      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+    };
+    setTimeout(go, 260);
   }
   function step(d: number) {
     const ids = showable();
@@ -1763,8 +1797,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     // the click comes right after this, and may choose another structure
     if (owed) setTimeout(() => !pressed && ((owed = false), set && render()));
   };
-  // (not while a slider is dragged: what it shows follows it)
-  document.addEventListener('pointerdown', (e) => (pressed = !!set && !(e.target as HTMLElement).matches('input[type="range"]')), true);
+  // (not while a slider is dragged: what it shows follows it; and not for the right button, which no click follows and whose release a menu can keep)
+  document.addEventListener(
+    'pointerdown',
+    (e) => (pressed = !!set && e.button === 0 && !(e.target as HTMLElement).matches('input[type="range"]')),
+    true,
+  );
   for (const k of ['pointerup', 'pointercancel']) window.addEventListener(k, letGo, true);
   window.addEventListener('pointermove', (e) => !e.buttons && letGo(), true); // the button was let go outside of the window
   window.addEventListener('blur', letGo);
@@ -1933,7 +1971,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a?.comment ?? '';
-    comment.disabled = !can;
+    comment.disabled = !can && document.activeElement !== comment; // not under the cursor: the letters that follow would be answers
     back.disabled = ids.indexOf(s.id) <= 0;
     // what the maker thought stays away until both questions are answered
     const hid = set.hidden[s.id];
@@ -2124,7 +2162,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         return;
       }
       const text = again ? await keptSet(again) : undefined;
-      if (text !== undefined) await openText(text, again!);
+      if (text !== undefined) return void (await openText(text, again!));
+      o.onChange(false); // the list of reviews, not an empty one
+      entrySay.textContent =
+        'This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.';
     },
     openText,
     setActive(v) {

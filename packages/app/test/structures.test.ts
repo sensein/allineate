@@ -28,6 +28,7 @@ import {
   upTurn,
   type SeenView,
 } from '../src/structures/set.js';
+import { mayGo } from '../src/structures/store.js';
 import { readTerms, searchTerms, typos } from '../src/structures/terms.js';
 import { direction, isMirrored, readFrames, sidesOf, whereText } from '../src/structures/where.js';
 
@@ -544,6 +545,23 @@ describe('answers', () => {
   it('does not put the notes of the maker into the answers', async () => {
     const text = exportAnswers(set, 'x', answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t1')), 't2');
     for (const h of Object.values(set.hidden)) expect(text).not.toContain(h.evidence!);
+  });
+});
+
+describe('what this browser keeps', () => {
+  it('only a review that is in a file, or that holds nothing, may go when there are many', () => {
+    const set = readReviewSet(EXAMPLE).set!;
+    const s0 = set.structures[0]!;
+    const kept = (a: ReturnType<typeof newAnswers>, saved = false, done = 0) => ({
+      saved,
+      done,
+      answers: exportAnswers(set, 'x', a, 't9'),
+    });
+    const none = newAnswers('t0');
+    const half = answer(none, s0, { name: 'right' }, at('t1'));
+    const comment = answer(none, s0, { comment: 'the border is too wide' }, at('t1'));
+    expect([kept(none), kept(half, true), kept(half, true, 1)].map(mayGo)).toEqual([true, true, true]);
+    expect([kept(half), kept(comment), kept(half, false, 1)].map(mayGo)).toEqual([false, false, false]);
   });
 });
 
