@@ -1591,6 +1591,37 @@ var SegmentationStore = class _SegmentationStore {
   }
 };
 
+// packages/core/src/whole-slabs.ts
+function withWholeSlabs(state, whole) {
+  const walk = (v) => {
+    if (typeof v === "string") return ofUrl(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const o = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (o.virtual === true && Array.isArray(o.ids) && o.ids.every((id) => typeof id === "string")) o.ids = [...whole(o.ids) ?? o.ids];
+    return o;
+  };
+  const ofUrl = (url) => {
+    const v = volumeIdOf(url);
+    if (v?.which === "slab") {
+      const [strips = "", values] = v.id.split("~");
+      const all = whole(strips.split("+"));
+      return all ? url.replace(v.id, all.join("+") + (values === void 0 ? "" : "~" + values)) : url;
+    }
+    if (v?.which === "seg") {
+      const { id, stamp } = splitSegId(v.id);
+      try {
+        const next = SegmentationStore.idOf(walk(SegmentationStore.paramsOf(id)));
+        return next === id ? url : url.replace(v.id, next + (stamp === null ? "" : "." + stamp));
+      } catch {
+        return url;
+      }
+    }
+    return url;
+  };
+  return walk(state);
+}
+
 // packages/core/src/panels.ts
 var near = (a, b, tol, part = 0) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= Math.max(tol, part * Math.abs(v)));
 var sameTurn = (a, b) => near(a, b, 1e-6) || near(
@@ -3297,6 +3328,7 @@ export {
   withHeaders,
   withPageToken,
   withSlabValues,
+  withWholeSlabs,
   workerHeaders,
   xPerPixel,
   zarrArray,

@@ -10,7 +10,7 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, Joins, parseSlabId, volumeIdOf, withSlabValues } from './core.js';
+import { cutAxis, Joins, parseSlabId, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl } from './image.js';
 import { installProject } from './project-ui.js';
@@ -222,6 +222,18 @@ async function openingPlane(src, join) {
   const um = await Promise.race([find, sleep(1500)]);
   return um == null ? mid : Math.floor(um / L.sp[0]) + 0.5;
 }
+/** the view of a link or project file with every slab named by all its strips: older ones name only some (#295). `ids`: those of the slab being opened, of `rows` */
+async function wholeSlabs(ng, ids, rows, skip) {
+  const known = new Map(), named = []; withWholeSlabs(ng, (some) => { named.push(some); return null; });
+  await Promise.all(named.map(async (some) => {
+    const a = assets.find((q) => q.zarr === some[0]); if (!a || some.length < 2) return;
+    const all = rows.includes(a) ? rows : assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain && !skip.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk);
+    if (!some.every((id) => all.some((q) => q.zarr === id)) || some.length === all.length) return;
+    const z = all === rows ? null : new Slab(all.map((q) => q.zarr)); if (z) await z.init().catch(() => {});
+    known.set(some.join(), z ? z.listed : ids);
+  }));
+  return withWholeSlabs(ng, (some) => { const all = known.get(some.join()); return all && all.length ? all : null; });
+}
 /**
  * Open what the pickers name; resolves to the slab on screen, or null when it could not be opened or a newer choice replaced it.
  * stains: other stains as hidden channels (Explore); skip: zarr ids to leave out
@@ -247,6 +259,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
+    if (ngOverride && virtual) ngOverride = await wholeSlabs(ngOverride, ids, rows, skip);
     if (ngOverride) Object.assign(state, admitView(ngOverride, what, whole, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
@@ -623,13 +636,13 @@ async function updatePlaces(h) {
 // what the note says about the places of the strips (#295, docs/models/STRIPS.md). `results`: the places that results and shapes on screen were made with
 let placesNow = '';                                                             // version of the corrected places on screen, for links
 function placesText(on, at, stain, results) {
-  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`), um = far(Math.max(0, ...known.flatMap((s) => s.um))), joined = known.filter((s) => s.joined);
+  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`), most = Math.max(0, ...known.flatMap((s) => s.um)), moves = Math.round(most) > 0, um = far(most), joined = known.filter((s) => s.joined);
   const list = (of, text) => of.map((s) => `${stain(s)} ${text(s)}`).join('; '), some = (key) => joined.filter((s) => s[key].length), misplaced = (s) => [...new Set([...s.back.map(chunkOf), ...s.far])].sort((a, b) => a - b);
   const why = all.map((s) => s.failed).find(Boolean); if (why) say.push(`The table with the places of the strips could not be used (${why}). The strips are shown where the archive states them, so they may not fit together. Reload the page to try again.`);
   const lost = all.filter((s) => s.joined && !s.known && !s.failed && s.strips > 1).map(stain); if (lost.length) say.push(`Not known where the strips fit together, shown where the archive states them: ${lost.join(', ')}.`);
   if (joined.length) {
     const tall = joined.filter((s) => Math.abs(s.height[1] / s.height[0] - 1) > 0.005), rows = joined.filter((s) => s.stretch > 0.01), turned = joined.filter((s) => s.turned).map(stain);
-    say.push(`The strips are shown where they fit together, and the sharper one where two overlap. ${joined.some((s) => misplaced(s).length) ? 'Other tissue' : 'Tissue'} lies up to ${um} from where the archive states it, and so do shapes drawn at the stated places.`);
+    say.push(`The strips are shown where they fit together, and the sharper one where two overlap.${moves ? ` ${joined.some((s) => misplaced(s).length) ? 'Other tissue' : 'Tissue'} lies up to ${um} from where the archive states it, and so do shapes drawn at the stated places.` : ''}`);
     if (tall.length) say.push(`The voxel height is corrected as well: ${list(tall, (s) => `${s.height[1].toFixed(2)} µm, the archive states ${s.height[0].toFixed(2)} µm`)}. This is our estimate from the images. In depth the voxels keep the stated size, so these stains fit together in the middle of the slab, and are up to 0.2 mm apart at its faces.`);
     if (rows.length) say.push(`To make them fit, rows are left out or shown twice. Sizes across the strips (y), measured on screen, change by up to: ${list(rows, (s) => `${Math.round(100 * s.stretch)} %`)}.`);
     if (turned.length) say.push(`${turned.join(', ')}: this image is turned by about half a degree against the other stains, so its strips cannot meet exactly. About 40 µm remain at each joint.`);
@@ -638,7 +651,7 @@ function placesText(on, at, stain, results) {
     const left = some('left'); if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${list(left, (s) => s.left.join(', '))}.`);
   } else if (known.length) {
     const wrong = known.filter((s) => misplaced(s).length); if (wrong.length) say.push(`The archive states these strips at wrong places, so they are not where they belong, or not shown where they lie on top of others: ${list(wrong, (s) => misplaced(s).join(', '))}. Switched on, the page shows them where they belong.`);
-    say.push(`Switched on, the page also shows the strips where they fit together, which moves ${wrong.length ? 'the other tissue' : 'tissue'} by up to ${um}. Shapes and results do not move.`);
+    say.push(`Switched on, the page also shows the strips where they fit together${moves ? `, which moves ${wrong.length ? 'the other tissue' : 'tissue'} by up to ${um}` : ''}. Shapes and results do not move.`);
   }
   // strips on top of others whose place is not known: imaged twice where another strip has the same number, else we cannot tell
   const over = (twice) => all.map((s) => [s, s.failed ? [] : s.over.filter((id) => !s.back.includes(id)).filter((id) => s.ids.some((q) => !s.over.includes(q) && chunkOf(q) === chunkOf(id)) === twice).map(chunkOf).filter((c) => twice || !(s.copies || []).some((q) => q[0] === c))]).filter(([, n]) => n.length).map(([s, n]) => `${stain(s)} ${n.join(', ')}`).join('; ');
@@ -646,7 +659,7 @@ function placesText(on, at, stain, results) {
   if (over(false)) say.push(`Not shown, because the archive states them on top of other strips, and their place is not known: ${over(false)}.`);
   for (const s of all) for (const of of new Set((s.copies || []).map((c) => c[1]))) { const n = s.copies.filter((c) => c[1] === of).map((c) => c[0]), one = n.length < 2; say.push(`${one ? 'Strip' : 'Strips'} ${n.join(', ')} of ${stain(s)} ${one ? 'is' : 'are'} missing in the archive: the ${one ? 'file is a copy' : 'files are copies'} of ${of}. ${s.joined && s.known ? 'Not shown here.' : `What you see there is ${of}.`}`); }
   const now = joined.length ? `corrected ${joined[0].version}` : 'stated', other = known.length ? results.filter((r) => r !== now) : [];
-  if (other.length) say.push(`Some results or shapes on screen were made with the strips at other places (${other.join(', ')}; now ${now}). They stay there, up to ${um} beside the tissue shown now.`);
+  if (other.length) say.push(`Some results or shapes on screen were made with the strips at other places (${other.join(', ')}; now ${now}). They stay there${moves ? `, up to ${um} beside the tissue shown now` : ''}.`);
   if (joined.length && linkPlaces && linkPlaces !== joined[0].version) say.push(`This view was made with version ${linkPlaces} of the corrected places, the page now has version ${joined[0].version}: what it points at can lie a little beside the tissue.`);
   return say.join(' ');
 }

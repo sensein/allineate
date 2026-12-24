@@ -16,6 +16,7 @@ export * from './collection.js';
 export * from './protocol.js';
 export * from './host.js';
 export * from './segstore.js';
+export * from './whole-slabs.js';
 export * from './viewer.js';
 export * from './panels.js';
 export * from './ng-state.js';

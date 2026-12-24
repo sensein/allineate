@@ -79,7 +79,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, unreadable = () => null }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
@@ -707,10 +707,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
     const src = imageSource(core.state());
+    // a slab was named by some of its strips before, and its grid was smaller (#295)
+    const named = vol.asset ? vol.asset.split('+') : [], inIt = (a, b) => a.every((id) => b.includes(id)), OLDER = 'These labels were made with an earlier version of this page and cannot be opened here. The file is unchanged.';
+    if (vol.asset && vol.asset !== src.ids.join('+') && src.virtual && named.length > 1 && (inIt(named, src.ids) || inIt(src.ids, named))) throw new Error(OLDER);
     if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
     if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
     if (!grid || !store.edits.length) { const was = grid; grid = await makeGrid(vol.level, src); if (was && was.level !== grid.level) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } }   // undo steps of another grid do not fit
+    if (String(grid.shape) !== String(vol.shape) && src.virtual && vol.asset && !grid.z.file) throw new Error(placesFailed(src.ids) ? 'The table with the places of the strips could not be read, so labels cannot be loaded. Reload the page and try again. The file is unchanged.' : OLDER);
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
     // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
     const px = pixelAxes(grid);   // 1 um and a pixel of unknown size are both stored as 1
