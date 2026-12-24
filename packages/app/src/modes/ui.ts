@@ -160,6 +160,11 @@ export interface ShellLike extends ExploreShell {
 export interface ModesApi {
   readonly mode: ModeName;
   setMode(m: ModeName): void;
+  /**
+   * An image was opened that Explore's list did not ask for (a link, Open data, a folder): the mode stays, and the list becomes that of
+   * its dataset (null: of none), closed beside a view or open (`list`). `keep`: the link says how the list stands.
+   */
+  follow(dataset: string | null, how?: { list?: boolean; keep?: boolean }): void;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
@@ -1603,7 +1608,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const at = cur?.at ?? { sub: val('sub'), stain: val('stain'), sample: val('sample'), mode: modeSel?.value ?? '' };
     const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
     const image = cur?.at?.mode === 'image' ? cur.at.name : undefined;
-    dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
+    const none = cur ? undefined : document.body.dataset.hwNone; // what is said while no slab is chosen (a link to other data)
+    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
     syncReview();
     renderSave();
     if (!c) return;
@@ -1643,13 +1649,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     tick++;
   }, 400);
 
-  // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
+  // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
   // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.
   const viewLink = /(^|[#&])s=/.test(location.hash);
   if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has('explore'))
     listWidth = viewLink ? 'thumbs' : 'list';
   applyListWidth();
-  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
+  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id|data)=/.test(o.search) ? 'view' : 'browse');
   render();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
@@ -1657,6 +1663,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return session.mode;
     },
     setMode,
+    follow: (dataset, { list = false, keep = false } = {}) => {
+      if (!keep) explore.follow(dataset);
+      explore.show(list ? 'browse' : 'view');
+    },
     showPythonPane,
     linkState: () => encodeModes(session),
     get session() {

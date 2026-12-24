@@ -665,7 +665,7 @@ export function installOpenData(o: OpenDataOptions) {
       f.position !== undefined ? `at ${f.position} µm` : '',
       i.props.acquisition,
       i.props.format,
-      i.size !== undefined ? mb(i.size) : '',
+      i.size ? mb(i.size) : '',
     ]
       .filter(Boolean)
       .join(' · ');
