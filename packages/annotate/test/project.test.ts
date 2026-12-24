@@ -557,6 +557,10 @@ describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", (
       dropped: [`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`],
     });
     expect(readAnnotateSettings('regions').dropped).toEqual(['view.ui.annotate: an object required']);
+    expect(readAnnotateSettings({ hidden: ['s0freehand1\n', 's0freehand1'] })).toEqual({
+      settings: { hidden: ['s0freehand1'] },
+      dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
+    }); // as hwseg.project reads it (fullmatch)
     const bytes = await rezip((await writeProject(input())).bytes, (files) => {
       const m = json(files.get('project.json')!) as unknown as ProjectManifest;
       m.view.ui.annotate = bad;

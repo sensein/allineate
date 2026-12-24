@@ -227,6 +227,12 @@ def test_a_broken_setting_is_left_out_with_a_warning():
     assert len(p.warnings) == 7 and p.warnings[0].startswith("a setting was left out (view.ui.annotate.cls: ")
 
 
+def test_a_shape_id_that_ends_in_a_line_break_is_not_one():
+    """The browser reader (project.ts) refuses it; ``$`` in a Python pattern also matches before a final line break."""
+    assert P.annotate_settings({"hidden": ["s0freehand1\n", "s0freehand1"]}) == (
+        {"hidden": ["s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
+
+
 def test_a_1_0_file_without_settings_still_loads():
     old = {"task": "layers", "cls": 9, "stroke": "subtract", "blind": True}
 

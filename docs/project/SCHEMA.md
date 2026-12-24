@@ -145,8 +145,8 @@ never from a link. Every key is optional, and a 1.0 file without them loads with
 
 Both readers check each key and leave out one that does not fit, with a warning such as
 `a setting was left out (view.ui.annotate.tool: one of freehand, polygon, line, edit)`. The rest of the file still
-loads. Keys neither reader knows are kept. The annotator name and the recent labels stay in the browser (local storage)
-and are not part of the file.
+loads. Keys neither reader knows are kept. The annotator name stays in the browser tab (session storage) and the recent
+labels in the browser (local storage); neither is part of the file.
 
 Rules a JSON Schema cannot express, which both readers check:
 
