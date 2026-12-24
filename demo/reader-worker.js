@@ -1259,6 +1259,12 @@ var BLOCK = 1 << 20;
 var KEEP = 256;
 var DANDI_BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var WAIT = [300, 1e3, 3e3];
+async function withSize(ref, get = (...a) => fetch(...a)) {
+  if (ref.size > 0 || !DANDI_BLOB.test(ref.url)) return ref;
+  const r = await get(ref.url, { method: "HEAD" }).catch(() => null);
+  if (r?.status === 404) throw new ReadError(`${ref.name}: the archive does not hold this file`);
+  return { ...ref, size: r?.ok ? Number(r.headers.get("content-length")) : 0 };
+}
 var RemoteFile = class {
   constructor(ref, get = (...a) => fetch(...a), wait = WAIT) {
     this.get = get;
@@ -1355,7 +1361,7 @@ var need = (i) => {
 };
 async function answer(m) {
   if (m.op === "open") {
-    const files = m.files.map((f) => "url" in f ? new RemoteFile(f) : f);
+    const files = await Promise.all(m.files.map(async (f) => "url" in f ? new RemoteFile(await withSize(f)) : f));
     const im = await OpenedImage.open(files, m.options);
     images.set(next, im);
     return { value: { image: next++, opened: im.opened, levels: im.levels } };
