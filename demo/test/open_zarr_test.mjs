@@ -49,6 +49,8 @@ const S = [
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
 for (const [i, name, bytes] of [[1, 'large.tif', 97e6], [2, 'huge.tif', 1.2e9]]) S.push({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `sub-A/micr/${name}`, size: bytes, modified: '2026-01-02T00:00:00Z' });
+// one that the archive has not checked yet: no size and no checksum, but its files are there
+S.find((f) => f.path.includes('old_SPIM')).size = 0;
 const stores = new Map(S.filter((f) => f.zarr).map((f) => [f.zarr, f.store])), find = (name) => S.find((f) => f.path.includes(name)), row = ({ store, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 let slow = '', answered = 0;   // an asset that the archive describes only after 2 seconds (it is asked for twice), and how often it did
@@ -59,7 +61,7 @@ async function archive(ctx) {
     if (p === '/dandisets/000001/') return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
     if (p === '/dandisets/000001/versions/0.1.2/') return json(r, { name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
     if (a && a[1] === 'zarr') { const f = S.find((q) => q.zarr === a[2]); return f ? json(r, { name: f.path, dandiset: '000001' }) : json(r, {}, 404); }
-    if (a) { if (a[2] === slow) { await sleep(2000); answered++; } const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
+    if (a) { if (a[2] === slow) { await sleep(2000); answered++; } const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: !f.size ? null : { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
     if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'), in_ = S.filter((f) => f.path.slice(0, f.path.lastIndexOf('/') + 1) === at); return json(r, { count: in_.length, next: null, results: in_.map((f) => ({ path: f.path, aggregate_size: f.size, asset: { asset_id: f.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${f.zarr}/` } })) }); }
     if (!p.startsWith('/dandisets/000001/')) return json(r, { count: 0, next: null, results: [] });
     const hit = S.filter((f) => (want ? f.path === want : f.path.endsWith((glob || '').replace(/^.*\*/, '')))); return json(r, { count: hit.length, next: null, results: hit.map(row) });
@@ -156,6 +158,18 @@ await A.evaluate(() => window.__shell.hook().trace.clear()); await lookUp(A, `za
 // short links for a dataset's own page
 { const B = await fresh(`${URL0}?data=000001/sub-A/micr/sub-A_old_SPIM.ome.zarr&evil=1`), u = await up(B, 'old_SPIM'); check('?data=<dandiset>/<path> opens the image', u.wait && !u.fail && !(await B.evaluate(() => document.getElementById('opendata').open)), JSON.stringify(u)); await B.context().close(); }
 { const B = await fresh(`${URL0}?data=000001`); await B.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); check('?data=<dandiset> lists its images', (await B.$$('#od-rows li')).length === 23 && await B.evaluate(() => !window.__shell.current)); await B.context().close(); }
+
+// ---- a link to other data opens in Explore, and nothing but these data is asked for: not the slabs, their list or their small pictures
+{ const target = find('old_SPIM'), zarrs = (l) => [...new Set(l.flatMap((u) => /\/zarr\/([0-9a-f-]{36})/.exec(u)?.[1] || []))].join(), foreign = (l) => l.filter((u) => /000108|blobs\/|\/(catalog|positions)\.json/.test(u)).join(' ');
+  const visit = async (at) => { const p = await fresh('about:blank'), asked = []; p.context().on('request', (r) => asked.push(r.url())); await p.goto(at); return [p, asked]; }, now = (p) => p.evaluate(() => `${document.body.dataset.hwMode} ${document.body.dataset.hwExplore}`);
+  const [B, asked] = await visit(`${URL0}?data=000001/${target.path}`), u = await up(B, 'old_SPIM'); await sleep(4000);
+  check('a link that names no mode opens its image in Explore', u.wait && !u.fail && (await now(B)) === 'explore view', JSON.stringify([u, await now(B)])); check('   and asks for no other store, and nothing of the slabs', zarrs(asked) === target.zarr && !foreign(asked), zarrs(asked) + foreign(asked)); await shot(B, 'link_explore');
+  const l = new URL(await B.evaluate(() => window.__shell.shareUrl())), s = JSON.parse(new URLSearchParams(l.hash.slice(1)).get('s')); check('   a copied link keeps mode and dataset', s.ui.app === 'explore' && s.ui.explore.filter.dataset === '000001', JSON.stringify(s.ui.explore)); delete s.ui.app; delete s.ui.explore; l.hash = 's=' + encodeURIComponent(JSON.stringify(s));
+  await B.click('button:has-text("All samples")'); await sleep(1500); check('   its list is that of the dataset, which has none here', /DANDI 000001/.test(await B.textContent('#hw-ex-heading')) && /no list of this dataset/.test(await B.textContent('#hw-ex-dataset')) && !foreign(asked), await B.textContent('#hw-ex-heading') + foreign(asked)); await shot(B, 'link_no_list'); await B.context().close();
+  { const [C, a2] = await visit(l.href), v = await up(C, 'old_SPIM'); await sleep(4000); check('so does a link with a view that names no mode', v.wait && !v.fail && (await now(C)) === 'explore view' && zarrs(a2) === target.zarr && !foreign(a2), JSON.stringify([v, await now(C), zarrs(a2), foreign(a2)])); await C.context().close(); }
+  { const [C, a3] = await visit(`${URL0}?data=000001`); await C.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); await C.click('#od-close'); await sleep(3000);
+    check('a dataset closed without an image: no slab opens, and the page says so', (await now(C)) === 'explore browse' && !zarrs(a3) && !foreign(a3) && await C.evaluate(() => !window.__shell.current) && /No image is open/.test(await C.textContent('#openwait')) && (await C.textContent('#hw-dataline')) === 'No image', JSON.stringify([await now(C), zarrs(a3), foreign(a3)])); await shot(C, 'link_closed');
+    await C.click('#hw-ex-clear'); await C.waitForFunction(() => document.querySelectorAll('#hw-ex-list > li').length > 100, null, { timeout: 60000 }).catch(() => {}); check('   the slabs are listed when the person asks for them', (await C.$$('#hw-ex-list > li')).length > 100 && /catalog\.json/.test(foreign(a3)), String((await C.$$('#hw-ex-list > li')).length)); await C.context().close(); } }
 
 // ---- slides: a stack of three in color, one with another pixel size
 const size = async (p, px) => { if (await p.isVisible('#od-ok')) { if (px !== undefined) await p.fill('#od-px', px); await p.click('#od-ok'); } };

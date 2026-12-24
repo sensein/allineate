@@ -22,6 +22,18 @@ export const LINE = new Line(8);
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
 export const lacking = new Map();
+// Strips whose file states no real voxel size: id -> { said, used }, um (z, y, x). The first strip of six slabs says 1 x 1 x 1 um, and
+// all the others agree on another size. Only then is it replaced, in the strip itself, so everything that reads the slab gets it. Other
+// differences stay as the files state them (76 LEC: two strips of another height). Rounding differs by 0.03 % between strips.
+export const resized = new Map();
+const SIZE_TOL = 1e-3;
+/** the voxel size for the one strip that says 1 um: what most of the others say, when all of them agree; else null. `sizes`: um (z, y, x) of each strip */
+export function agreedSize(sizes) {
+  const one = sizes.flatMap((s, i) => (s.every((v) => v === 1) ? [i] : [])), others = sizes.filter((_, i) => !one.includes(i));
+  if (one.length !== 1 || others.length < 2 || !others.every((s) => s.every((v, a) => Math.abs(v / others[0][a] - 1) < SIZE_TOL))) return null;
+  const count = (s) => others.filter((q) => String(q) === String(s)).length;
+  return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
+}
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
 async function meta(url) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
@@ -211,6 +223,8 @@ export class Slab {
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
+    const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
