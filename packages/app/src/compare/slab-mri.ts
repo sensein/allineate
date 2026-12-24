@@ -82,7 +82,7 @@ function misfit(moved: readonly [number, number][]) {
   const [least, most] = [Math.min(...mm), Math.max(...mm)];
   const size = least === most ? `${most}` : `${least} to ${most}`;
   const many = moved.length > 1;
-  return `The MRI does not fit strip${many ? 's' : ''} ${names(moved.map((q) => q[0]))}, whose stated places are wrong: off by ${size} mm.`;
+  return `The MRI does not fit strip${many ? 's' : ''} ${names(moved.map((q) => q[0]))}, whose stated ${many ? 'places are' : 'place is'} wrong: off by ${size} mm.`;
 }
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
