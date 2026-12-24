@@ -1,7 +1,7 @@
 """Label versions across schema versions (issue #261).
 
 A version's ``content_hash`` covers the document as it was written, with its own ``schema_version``. When hwseg.labels
-reads a document whose stored version held and holds it in another form (an older schema it migrates, a newer minor
+reads a document whose stored version held and holds it in another form (an older schema it migrates, a newer patch
 version, a schema bump), it records that change as a version: number + 1, parent the stored hash. So a document saved by
 an older library verifies with this one, what this one writes of it verifies in both readers, and a later bump needs no
 fixture regenerated.
@@ -22,12 +22,18 @@ from hwseg import labels as L
 from hwseg import project as P
 
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures"
-OLD = ["1.0", "1.1", "1.2"]
+OLD = ["1.0", "1.1", "1.2"]                                    # written by older commits
 ALL = [*OLD, "1.3"]
+MAJOR, MINOR, PATCH = map(int, L.SCHEMA_VERSION.split("."))
+NEXT = f"{MAJOR}.{MINOR + 1}.0"                                   # a simulated schema bump
 
 
 def stored(v: str) -> dict:
     return json.loads((FIX / "labels" / f"legacy-{v}.json").read_text())
+
+
+# the fixtures of an older schema version than this library's: legacy-1.3 too, once the schema is past 1.3.0
+OLDER = [v for v in ALL if stored(v)["schema_version"] != L.SCHEMA_VERSION]
 
 
 def read(d: dict) -> L.LabelDocument:
@@ -47,7 +53,7 @@ def test_each_fixture_is_an_older_document_as_its_library_wrote_it(v):
     assert [h["author"] for h in [*d["history"], d["version"]]] == ["annotator-a", "annotator-b"]
 
 
-@pytest.mark.parametrize("v", OLD)
+@pytest.mark.parametrize("v", OLDER)
 def test_a_document_saved_by_an_older_library_verifies_with_this_one(v):
     d = stored(v)
     doc = read(d)
@@ -55,15 +61,15 @@ def test_a_document_saved_by_an_older_library_verifies_with_this_one(v):
     old = d["version"]
     assert doc.content_hash() != old["content_hash"]            # read in this library's form: migrated, so it differs
     assert doc.history == [*d["history"], old]
-    assert doc.version == {"number": 3, "content_hash": doc.content_hash(), "parent": old["content_hash"],
+    assert doc.version == {"number": old["number"] + 1, "content_hash": doc.content_hash(), "parent": old["content_hash"],
                            "author": L.REREAD_AUTHOR, "date": old["date"],
-                           "message": f"read as label schema {L.SCHEMA_VERSION} (written as {v}.0); the version held as "
-                                      "written"}
+                           "message": f"read as label schema {L.SCHEMA_VERSION} (written as {d['schema_version']}); the "
+                                      "version held as written"}
     assert read(d).to_dict() == doc.to_dict()                    # reading the same file twice gives the same document
     assert doc.equals(read(written(doc)))                        # equals, diff and the merge compare this form
 
 
-@pytest.mark.parametrize("v", OLD)
+@pytest.mark.parametrize("v", OLDER)
 def test_written_back_it_verifies_as_stored_and_reads_without_a_new_version(v):
     doc = read(stored(v))
     out = written(doc)
@@ -72,7 +78,8 @@ def test_written_back_it_verifies_as_stored_and_reads_without_a_new_version(v):
     again = read(out)
     assert again.version == doc.version and again.history == doc.history and L.verify_version(again)
     L.commit(again, "annotator-c", "after the bump", date="2026-12-23")
-    assert L.verify_version(again) and again.version["number"] == 4 and again.version["parent"] == doc.version["content_hash"]
+    assert L.verify_version(again) and again.version["number"] == doc.version["number"] + 1
+    assert again.version["parent"] == doc.version["content_hash"]
     assert L.verify_stored(written(again))
 
 
@@ -132,10 +139,10 @@ def test_an_edit_after_reading_fails_until_committed():
     assert L.verify_version(doc) and L.verify_stored(written(doc))
 
 
-def test_a_newer_minor_version_read_here_keeps_verifying():
-    """A document from a newer minor version (unknown top-level keys, which this library keeps under ``extra``)."""
+def test_a_newer_patch_version_read_here_keeps_verifying():
+    """A document from a newer patch version, with a top-level key this library does not know (kept under ``extra``)."""
     d = json.loads((FIX / "project" / "labels-small.json").read_text())
-    d["schema_version"], d["future"] = "1.7.0", {"x": 1}
+    d["schema_version"], d["future"] = f"{MAJOR}.{MINOR}.{PATCH + 9}", {"x": 1}
     d["version"]["content_hash"] = L.stored_hash(d)               # as the newer library would have committed it
     doc = read(d)
     assert L.verify_version(doc) and doc.version["parent"] == d["version"]["content_hash"]
@@ -160,7 +167,8 @@ def _fixture_docs() -> dict[str, dict]:
 
 
 def test_a_future_schema_bump_needs_no_new_fixtures(monkeypatch):
-    """Every committed fixture verifies as it is after a simulated bump to 1.4.0, and so does what 1.4.0 writes of it."""
+    """Every committed fixture verifies as it is after a simulated bump to the next minor version, and so does what that
+    version writes of it."""
     docs = _fixture_docs()
     assert {f"labels/legacy-{v}.json" for v in ALL} | {"project/labels-small.json", "project/merged-names.json",
                                                          "project/ts-anon-v1.allineate.zip:trace",
@@ -168,18 +176,18 @@ def test_a_future_schema_bump_needs_no_new_fixtures(monkeypatch):
                                                          "project/ts-anon-legacy-v1.allineate.zip:legacy_1_0"} <= set(docs)
     before = {k: read(d) for k, d in docs.items()}
     assert [k for k, doc in before.items() if not L.verify_version(doc)] == []
-    monkeypatch.setattr(L, "SCHEMA_VERSION", "1.4.0")
+    monkeypatch.setattr(L, "SCHEMA_VERSION", NEXT)
     for k, d in docs.items():
         doc = read(d)
         assert L.verify_version(doc), k
-        assert doc.version["author"] == L.REREAD_AUTHOR and "as label schema 1.4.0" in doc.version["message"], k
+        assert doc.version["author"] == L.REREAD_AUTHOR and f"as label schema {NEXT} " in doc.version["message"], k
         assert doc.version["parent"] == d["version"]["content_hash"] and doc.history == [*d["history"], d["version"]], k
         out = written(doc)
-        assert out["schema_version"] == "1.4.0" and L.verify_stored(out), k
+        assert out["schema_version"] == NEXT and L.verify_stored(out), k
         dd = L.diff(before[k], doc)                              # the form changed, the labels did not
         assert all(s["status"] == "same" for s in dd["label_sets"].values()), k
         assert not any(dd["annotations"].values()) and not any(dd["provenance"].values()), k
-    two = read(stored("1.3"))                                    # 1.0 -> 1.3.0 -> 1.4.0: one version per rewrite
+    two = read(stored("1.3"))                                    # 1.0 -> 1.3.0 -> NEXT: one version per rewrite
     assert [v["author"] for v in [*two.history, two.version]][-2:] == [L.REREAD_AUTHOR, L.REREAD_AUTHOR]
     assert L.verify_version(two)
 
