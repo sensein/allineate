@@ -1,0 +1,28 @@
+[
+  {
+    "id": "homba",
+    "title": "HOMBA, the harmonized ontology of mammalian brain anatomy",
+    "prefix": "HOMBA",
+    "iri": "https://purl.brain-bican.org/ontology/HOMBA_",
+    "version": "2025 (1.2.0)",
+    "license": "CC BY 4.0",
+    "credit": "Allen Institute for Brain Science (Ding and colleagues)",
+    "format": "allen-csv",
+    "url": "https://allen-atlas-assets.s3.amazonaws.com/terminologies/hmba-mammalian-homba-terminology/2025/terminology.csv",
+    "sha256": "f0131888ef69cdf81de6199101d36684eaffe056864761af3059513dd08fa43f"
+  },
+  {
+    "id": "uberon",
+    "title": "Uberon, the parts of the nervous system and its vessels",
+    "prefix": "UBERON",
+    "iri": "http://purl.obolibrary.org/obo/UBERON_",
+    "version": "2026-11-05",
+    "license": "CC BY 3.0",
+    "credit": "Uberon (Mungall and colleagues)",
+    "format": "obo",
+    "url": "http://purl.obolibrary.org/obo/uberon/releases/2026-11-05/uberon-basic.obo",
+    "sha256": "1f119822dc2dfd7acf973fa1534e692d971064caecae6b7701d3221f1810a397",
+    "roots": ["UBERON:0001016", "UBERON:0002360"],
+    "add": ["UBERON:0001981", "UBERON:0001637", "UBERON:0001638", "UBERON:0001982", "UBERON:0000479"]
+  }
+]

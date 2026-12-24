@@ -156,11 +156,11 @@ const tri = st.shapes[0];
 // a triangle cannot lose another vertex
 await page.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'delete', i: 0 }).catch((e) => e.message), ID).then((m) => check('a triangle refuses to lose a vertex (delete the shape instead)', /at least 3/.test(m || ''), m));
 
-// ---------------------------------------------------------------- drag inside: move the whole shape
+// ---------------------------------------------------------------- drag inside with Shift: move the whole shape
 pts = await pagePts(ID); rev = st.rev;
 const cen = [(pts[0][0] + pts[1][0] + pts[2][0]) / 3, (pts[0][1] + pts[1][1] + pts[2][1]) / 3];
-await drag([cen, [cen[0] + 12, cen[1] + 8]]);
-await stepDone('drag inside moves the whole shape on its plane', rev, (s, L) => {
+await page.keyboard.down('Shift'); await drag([cen, [cen[0] + 12, cen[1] + 8]]); await page.keyboard.up('Shift');
+await stepDone('drag inside with Shift moves the whole shape on its plane', rev, (s, L) => {
   const v = s.shapes[0].vertices, d = [v[0][0] - tri.vertices[0][0], v[0][1] - tri.vertices[0][1]];
   return L.op === 'translate' && v.length === 3 && Math.hypot(...d) > 3 && v.every((q, i) => Math.abs(q[0] - tri.vertices[i][0] - d[0]) < 0.11 && Math.abs(q[1] - tri.vertices[i][1] - d[1]) < 0.11) && sameElse(s.shapes[0], sq0);
 });
