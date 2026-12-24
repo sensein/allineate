@@ -244,27 +244,27 @@ function segInfo(g) {
 function parseChunkPath(path) {
   const m = path.match(/^([^/]+)\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/);
   if (!m) return null;
-  const box = m.slice(2).map(Number);
-  if (box[1] <= box[0] || box[3] <= box[2] || box[5] <= box[4]) return null;
-  return { scale: m[1] ?? "", box };
+  const box2 = m.slice(2).map(Number);
+  if (box2[1] <= box2[0] || box2[3] <= box2[2] || box2[5] <= box2[4]) return null;
+  return { scale: m[1] ?? "", box: box2 };
 }
-function clipToScale(box, s) {
-  const out = box.slice();
+function clipToScale(box2, s) {
+  const out = box2.slice();
   for (let a = 0; a < 3; a++) {
     const lo = s.voxel_offset[a] ?? 0;
     const hi = lo + (s.size[a] ?? 0);
-    out[2 * a] = Math.max(lo, box[2 * a] ?? 0);
-    out[2 * a + 1] = Math.min(hi, box[2 * a + 1] ?? 0);
+    out[2 * a] = Math.max(lo, box2[2 * a] ?? 0);
+    out[2 * a + 1] = Math.min(hi, box2[2 * a + 1] ?? 0);
     if (out[2 * a + 1] <= out[2 * a]) return null;
   }
   return out;
 }
 var boxVoxels = (b) => (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
-function expectedBytes(box, info) {
-  return boxVoxels(box) * bytesPerVoxel(info.data_type) * info.num_channels;
+function expectedBytes(box2, info) {
+  return boxVoxels(box2) * bytesPerVoxel(info.data_type) * info.num_channels;
 }
-function assembleLabels(blocks, box, vo) {
-  const [x0, x1, y0, y1, z0, z1] = box;
+function assembleLabels(blocks, box2, vo) {
+  const [x0, x1, y0, y1, z0, z1] = box2;
   const W = x1 - x0;
   const H = y1 - y0;
   const out = new Uint32Array(W * H * (z1 - z0));
@@ -799,7 +799,7 @@ var AXES = ["x", "y", "z"];
 var chunkOf = (s) => s.chunk_sizes[0];
 function zarrAttrs(info) {
   const many = info.num_channels > 1;
-  const place = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
+  const place2 = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
   const unit = (a) => info.pixelAxes?.[a] ? 1e3 : 1;
   return {
     multiscales: [
@@ -813,7 +813,7 @@ function zarrAttrs(info) {
           path: s.key,
           coordinateTransformations: [
             { type: "scale", scale: [...[0, 1, 2].map((a) => s.resolution[a] / unit(a)), ...many ? [1] : []] },
-            { type: "translation", translation: [...[0, 1, 2].map((a) => place(s, a) / unit(a)), ...many ? [0] : []] }
+            { type: "translation", translation: [...[0, 1, 2].map((a) => place2(s, a) / unit(a)), ...many ? [0] : []] }
           ]
         }))
       }
@@ -850,14 +850,14 @@ function zarrChunkBox(s, at4) {
   return clipToScale([lo(0), lo(0) + c[0], lo(1), lo(1) + c[1], lo(2), lo(2) + c[2]], s);
 }
 var zarrChunkBytes = (info, s) => chunkOf(s).reduce((a, b) => a * b, 1) * info.num_channels * bytesPerVoxel(info.data_type);
-function wholeChunk(info, s, box, data) {
+function wholeChunk(info, s, box2, data) {
   const total = zarrChunkBytes(info, s);
   if (data.byteLength === total) return data;
   const b = bytesPerVoxel(info.data_type);
   const [cx, cy, cz] = chunkOf(s);
-  const w = box[1] - box[0];
-  const h = box[3] - box[2];
-  const d = box[5] - box[4];
+  const w = box2[1] - box2[0];
+  const h = box2[3] - box2[2];
+  const d = box2[5] - box2[4];
   const src = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   if (src.length !== w * h * d * info.num_channels * b)
     throw new Error(`chunk has ${src.length} bytes, expected ${w * h * d * info.num_channels * b}`);
@@ -1018,10 +1018,10 @@ var VolumeHost = class {
         if (!scale) throw new VolumeError(404, `no scale ${z.scale} in this volume`);
         if (z.kind === "array") r = jsonReply(zarrArray(info, scale));
         else {
-          const box = zarrChunkBox(scale, z.at);
-          if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+          const box2 = zarrChunkBox(scale, z.at);
+          if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
           expected = zarrChunkBytes(info, scale);
-          r = chunkReply(wholeChunk(info, scale, box, await p.chunk(scale, box, info, signal)));
+          r = chunkReply(wholeChunk(info, scale, box2, await p.chunk(scale, box2, info, signal)));
         }
       } else if (req.which !== "slab" && ZARR_PROBE.test(req.path)) {
         return errorReply(404, `no ${req.path}`);
@@ -1030,10 +1030,10 @@ var VolumeHost = class {
         if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
         const scale = info.scales.find((s) => s.key === ch.scale);
         if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
-        const box = clipToScale(ch.box, scale);
-        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
-        expected = expectedBytes(box, info);
-        r = chunkReply(await p.chunk(scale, box, info, signal));
+        const box2 = clipToScale(ch.box, scale);
+        if (!box2) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+        expected = expectedBytes(box2, info);
+        r = chunkReply(await p.chunk(scale, box2, info, signal));
       }
       r = checkReply(r, req, expected);
     } catch (e) {
@@ -1107,9 +1107,9 @@ function claimRank(which, id, o) {
 function slabProvider(open) {
   return {
     info: async () => slabInfo((await open()).levels),
-    async chunk(scale, box, _info, signal) {
+    async chunk(scale, box2, _info, signal) {
       const z = await open();
-      const [x0, x1, y0, y1, z0, z1] = box;
+      const [x0, x1, y0, y1, z0, z1] = box2;
       const l = Number(scale.key);
       return z.counts ? z.counts(l, z0, z1, y0, y1, x0, x1, signal) : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, void 0, signal));
     }
@@ -1236,7 +1236,7 @@ var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
 var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(url)?.[1] ?? null;
 var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
-function partSource(p, voxel, z, apart) {
+function partSource(p, voxel, z, apart, on) {
   const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
   const input = [];
   const output = [];
@@ -1254,11 +1254,13 @@ function partSource(p, voxel, z, apart) {
     shift.push(z);
   }
   const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
   return {
     url: `zarr://${p.url}`,
     transform: {
       ...flat ? { sourceRank: n - 1 } : {},
-      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j))),
+      matrix,
       outputDimensions: Object.fromEntries(output),
       inputDimensions: Object.fromEntries(input)
     },
@@ -1266,6 +1268,27 @@ function partSource(p, voxel, z, apart) {
     subsources: { default: true }
   };
 }
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own2 = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own2[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
 var PAD = "plane";
 var CHANNEL = "c'";
 function zarrLayerSource(v) {
@@ -1306,7 +1329,137 @@ function zarrIdsOf(source) {
   });
   return ids.length && ids.every((x) => x !== null) ? ids : null;
 }
+var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
+
+// packages/core/src/together.ts
+var SAME = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0]
+];
+var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
+function inverse(m) {
+  const [a, b, c] = m;
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+var step = (of, on) => of !== null && on !== null ? of / on : 1;
+function centered(a, b) {
+  const measured = [1, 2].every((k) => a.voxel[k] !== null && b.voxel[k] !== null);
+  return [0, 1, 2].map((k) => {
+    const s = measured ? step(b.voxel[k], a.voxel[k]) : 1;
+    const from = b.size[k] / 2;
+    const to = k === 0 && b.size[0] === 1 ? Math.floor(a.size[0] / 2) + 0.5 : a.size[k] / 2;
+    const r = [0, 0, 0, to - s * from];
+    r[k] = s;
+    return r;
+  });
+}
+var place = (x, space) => x.places.find((p) => p.space === space)?.matrix;
+var box = (m, size) => {
+  const all = Array.from({ length: 8 }, (_, i) => applied(m, [i & 1 ? size[0] : 0, i & 2 ? size[1] : 0, i & 4 ? size[2] : 0]));
+  return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
+};
+var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function groupsOf(all) {
+  const left = new Set(all.keys());
+  const out = [];
+  for (; ; ) {
+    let best = null;
+    for (const s of new Set([...left].flatMap((i) => all[i].places.map((p) => p.space))))
+      for (const flat of [false, true]) {
+        const members = [...left].filter((i) => all[i].flat === flat && place(all[i], s));
+        if (members.length > 1 && members.length > (best?.members.length ?? 0)) best = { space: s, members };
+      }
+    if (!best) return out;
+    out.push(best);
+    best.members.forEach((i) => left.delete(i));
+  }
+}
+function commonSpace(all) {
+  const g = groupsOf(all)[0];
+  return g ? { space: g.space, n: g.members.length } : null;
+}
+var share = (all) => groupsOf(all)[0]?.members.length === all.length;
+function firstOf(all, groups) {
+  const slide = (x) => x.size[0] === 1;
+  const extent = (x) => Math.hypot(...x.size.map((n, k) => k === 0 && slide(x) ? 0 : n * (x.voxel[k] ?? 0)));
+  const voxel = (x) => (x.voxel[1] ?? 1) * (x.voxel[2] ?? 1) * (slide(x) ? 1 : x.voxel[0] ?? 1);
+  const turned = (i) => {
+    const g = groups.find((q) => q.members.includes(i));
+    const m = g && place(all[i], g.space);
+    if (!m) return 0;
+    const parts = m.flatMap((r, k) => r.slice(0, 3).map((v, j) => ({ v: Math.abs(v), off: j !== k })));
+    return parts.reduce((s, q) => s + (q.off ? q.v : 0), 0) / Math.max(...parts.map((q) => q.v));
+  };
+  const nearly = (p, q, by) => Math.abs(p - q) <= by * Math.max(p, q);
+  return [...all.keys()].reduce((a, b) => {
+    const [p, q] = [all[a], all[b]];
+    if (slide(p) !== slide(q)) return slide(p) ? b : a;
+    if (!nearly(extent(p), extent(q), 0.1)) return extent(q) > extent(p) ? b : a;
+    if (!nearly(voxel(p), voxel(q), 0.01)) return voxel(q) < voxel(p) ? b : a;
+    return turned(b) < turned(a) - 1e-6 ? b : a;
+  });
+}
+function layTogether(all, first) {
+  const groups = groupsOf(all);
+  const a = first ?? firstOf(all, groups);
+  const base = all[a];
+  const laid = all.map(() => ({ matrix: SAME, how: "space" }));
+  const center = (i, lead, rel) => {
+    const about = { size: [...lead.size], voxel: lead.voxel, rel };
+    laid[i] = { matrix: compose(centered(base, about), rel), how: "center", about };
+  };
+  const done = /* @__PURE__ */ new Set([a]);
+  for (const { space, members } of groups) {
+    const lead = members.includes(a) ? a : members[0];
+    const back2 = inverse(place(all[lead], space));
+    if (!back2) continue;
+    for (const i of members) {
+      if (done.has(i)) continue;
+      const rel = compose(back2, place(all[i], space));
+      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      else center(i, all[lead], rel);
+      done.add(i);
+    }
+  }
+  const back = base.own && inverse(base.own);
+  all.forEach((x, i) => {
+    if (done.has(i)) return;
+    if (back && x.own && x.flat === base.flat && (says(x) || says(base))) {
+      const matrix = compose(back, x.own);
+      const [lo, hi] = box(matrix, x.size);
+      if (lo.every((v, k) => v < base.size[k] && hi[k] > 0)) return void (laid[i] = { matrix, how: "own" });
+    }
+    center(i, x, SAME);
+  });
+  return { first: a, laid };
+}
+var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
+var count = (n) => n === 1 ? "One image" : `${n} images`;
+var be = (n) => n === 1 ? "is" : "are";
+function laidText(beside, first) {
+  if (!beside?.length) return "";
+  const of = (how) => beside.filter((b) => b.how === how);
+  const spaces = [...new Set(of("space").map((b) => b.space))];
+  const [shared, own2, center] = ["space", "own", "center"].map((h) => of(h).length);
+  return [
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
+    center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
+    beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
+  ].filter(Boolean).join(" ");
+}
+var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
+var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
 
 // packages/core/src/chunkvalues.ts
 function spreadChunks(g, most) {
@@ -1314,11 +1467,11 @@ function spreadChunks(g, most) {
   let all = [[]];
   g.axes.forEach((a, d) => {
     const at4 = a === "x" || a === "y" ? Array.from({ length: n[d] }, (_, i) => i) : a === "z" ? [Math.floor(g.size[d] / 2 / g.chunk[d])] : [0];
-    const step2 = Math.max(1, Math.ceil(at4.length / (4 * most)));
-    all = all.flatMap((p) => at4.filter((_, i) => i % step2 === step2 >> 1 || at4.length === 1).map((i) => [...p, i]));
+    const step3 = Math.max(1, Math.ceil(at4.length / (4 * most)));
+    all = all.flatMap((p) => at4.filter((_, i) => i % step3 === step3 >> 1 || at4.length === 1).map((i) => [...p, i]));
   });
-  const step = Math.max(1, all.length / most);
-  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step)]);
+  const step2 = Math.max(1, all.length / most);
+  return Array.from({ length: Math.min(all.length, most) }, (_, i) => all[Math.floor((i + 0.5) * step2)]);
 }
 function pickValues(data, dims, at4, g, channels, most = 4096) {
   const rank = g.axes.length;
@@ -1328,10 +1481,10 @@ function pickValues(data, dims, at4, g, channels, most = 4096) {
   const c = g.axes.indexOf("c");
   const space = g.axes.flatMap((a, d) => a === "c" || a === "rest" ? [] : [d]);
   const total = space.reduce((n, d) => n * Math.max(0, inside[d]), 1);
-  const step = Math.max(1, Math.floor(total / most)) | 1;
+  const step2 = Math.max(1, Math.floor(total / most)) | 1;
   return Array.from({ length: channels }, (_, ch) => {
     const out = [];
-    for (let i = 0; i < total; i += step) {
+    for (let i = 0; i < total; i += step2) {
       let rest = i;
       let q = c < 0 ? 0 : ch * stride[c];
       for (const d of space) {
@@ -1577,8 +1730,8 @@ function colorShader(stack) {
     ...stack ? [`#uicontrol int set slider(min=0, max=${COLOR_SETS - 1}, default=0)`] : [],
     ...sets.flatMap(
       (s) => KEYS.map((k) => {
-        const [lo, hi, step] = COLOR_RANGE[k];
-        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
+        const [lo, hi, step2] = COLOR_RANGE[k];
+        return k === "gray" || k === "invert" ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})` : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step2}, default=${COLOR_DEFAULT[k]})`;
       })
     ),
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(", ")});`,
@@ -1850,12 +2003,12 @@ var SegmentationStore = class _SegmentationStore {
     const { id } = splitSegId(idFull);
     return {
       info: async () => segInfo(await this.geometry(id, this.params(id))),
-      chunk: async (_scale, box) => {
+      chunk: async (_scale, box2) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own2 = this.backend.render ? await this.backend.render(P, box, g, id) : null;
+        const own2 = this.backend.render ? await this.backend.render(P, box2, g, id) : null;
         if (own2) return own2;
-        return assembleLabels(await this.blocks(id, P), box, g.vo);
+        return assembleLabels(await this.blocks(id, P), box2, g.vo);
       }
     };
   }
@@ -2467,24 +2620,56 @@ var ownFileShader = (s) => [
   APART_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
+var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
+var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  if (v.apart)
+    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
+      type: "image",
+      name: name2(i),
+      source: at4.source,
+      ...at4.place?.(i),
+      tab: "rendering",
+      opacity,
+      ...i ? { blend: "additive" } : {},
+      shader: APART_SHADER,
+      shaderControls: {
+        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
+        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
+      }
+    }));
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
+    });
+  return [
+    {
+      type: "image",
+      name: name2(0),
+      source: at4.source,
+      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+      ...at4.place ? { ...at4.place(0), opacity } : {},
+      tab: "rendering",
+      shader: fileShader(n, v.rgb, stack),
+      ...Object.keys(controls).length ? { shaderControls: controls } : {}
+    }
+  ];
+}
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
   const side = v.voxel.map((u) => dim(u)[0]);
-  const step = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
-  const extent = v.size.map((s, a) => s * side[a] / step);
+  const step2 = Math.min(...side.slice(v.shape === "volume" ? 0 : 1));
+  const extent = v.size.map((s, a) => s * side[a] / step2);
   const measured = extent.filter((_, a) => v.voxel[a] !== null || v.voxel.every((u) => u === null));
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
   return {
     dimensions: dims,
     // sections shown one at a time have no third axis on screen, and no scale bar for it
@@ -2497,34 +2682,30 @@ function fileNgState(v, url, panel, windows = null) {
     layout: "xy",
     ...BACKGROUND,
     showDefaultAnnotations: false,
-    layers: v.apart ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: apartName(i),
-      source: zarrLayerSource(v),
-      ...zarrPlace(v, i),
-      tab: "rendering",
-      opacity: 1,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    })) : [
-      {
-        type: "image",
-        name: "image",
-        source: v.zarr ? zarrLayerSource(v) : n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
-        // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-        ...v.zarr ? { ...zarrPlace(v), opacity: 1 } : {},
-        tab: "rendering",
-        shader: fileShader(n, v.rgb, isColorStack(v)),
-        ...Object.keys(controls).length ? { shaderControls: controls } : {}
-      }
+    layers: [
+      ...imageLayers(
+        v,
+        v.zarr ? { source: zarrLayerSource(v), place: (c) => zarrPlace(v, c) } : { source: fromPage(url, dims, n) },
+        windows,
+        apartName,
+        1,
+        isColorStack(v)
+      ),
+      // over the first image: half of each where they show the same, and a small one in full
+      ...(v.beside ?? []).flatMap(
+        (b, i) => imageLayers(
+          b,
+          { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
+          null,
+          (c) => besideName(i, c),
+          covers(b, v) ? 0.5 : 1
+        )
+      )
     ]
   };
 }
 var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
+var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 
@@ -2843,7 +3024,7 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x);
 var isInt = (x) => Number.isInteger(x);
 var json = (x) => JSON.stringify(x);
-var short = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
+var short2 = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
 function runSource(p) {
   if (!isObj(p)) return void 0;
   return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
@@ -2855,12 +3036,12 @@ function checkSlabId(id, zarrIds) {
 }
 function int(e, v, where, lo, hi) {
   if (isInt(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function num(e, v, where, lo, hi) {
   if (isNum(v) && v >= lo && v <= hi) return true;
-  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short2(json(v) ?? String(v), 40)})`);
   return false;
 }
 function checkSrc(e, v, where, ctx) {
@@ -2878,7 +3059,7 @@ function checkSrc(e, v, where, ctx) {
         if (!ctx.fileIds?.has(id)) e.push(`${where}.ids: an image from a file that is not open here`);
         else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
           e.push(`${where}: an image from a file is read alone, as stored`);
-      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
+      } else if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short2(json(id) ?? "", 60)} is not a zarr id`);
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
@@ -2931,14 +3112,14 @@ function checkTile(e, v, rule, what) {
     e.push("tile: {core, halo, align} required");
     return;
   }
-  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short(k, 40)}: unexpected`);
+  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short2(k, 40)}: unexpected`);
   if (!TILE_ALIGNS.includes(v.align)) e.push(`tile.align: one of ${TILE_ALIGNS.join(", ")} required`);
   if (!rule) {
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
   int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
-  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
+  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short2(json(v.halo) ?? String(v.halo), 40)})`);
 }
 var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
@@ -2947,12 +3128,12 @@ function checkRunParams(p, ctx, levels = null) {
   const ref = ctx.refKinds.has(kind);
   const okey = ref ? "ref" : kind;
   const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
-  if (!spec || !ref && okey === "ref") return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  if (!spec || !ref && okey === "ref") return [`kind ${short2(json(kind), 40)} is neither a built-in kind nor a reference model`];
   if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
   const e = [];
   if (p.v !== void 0) {
     if (!isInt(p.v) || p.v < 1)
-      return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? "", 20)})`];
+      return [`v: a run schema version (an integer from 1) required (got ${short2(json(p.v) ?? "", 20)})`];
     if (p.v > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
     if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
@@ -2975,7 +3156,7 @@ function checkRunParams(p, ctx, levels = null) {
     for (const k of Object.keys(v))
       if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx", "stain"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
     if (v.stain !== void 0 && !(typeof v.stain === "string" && ctx.stains?.has(v.stain)))
-      e.push(`view.stain: ${short(json(v.stain) ?? "", 40)} is not a stain this site lists`);
+      e.push(`view.stain: ${short2(json(v.stain) ?? "", 40)} is not a stain this site lists`);
     checkSrc(e, v.src, "view.src", ctx);
     const L2 = checkLevel(e, v.level, "view.level", levels);
     checkBox(e, v.box, "view.box", L2);
@@ -2999,18 +3180,18 @@ function checkRunParams(p, ctx, levels = null) {
   const reg = ctx.registry;
   if (kind === "cells" || kind === "vessels") {
     for (const k of ["family", "model"])
-      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short(json(p[k]) ?? "", 40)} is not a known model`);
+      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short2(json(p[k]) ?? "", 40)} is not a known model`);
     const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
+    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short2(fam.backend, 40)}, not on a WGSL program`);
     if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
+      e.push(`family: ${fam.id} is a ${short2(String(fam.task), 40)} model, not ${kind}`);
     if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
     if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
   }
   if (ref) {
     if (p.model !== kind) e.push("model: must equal kind for a reference model");
     const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
+    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short2(ent.backend, 40)}, not as a reference model`);
     num(e, p.diamUm, "diamUm", 0.1, 1e3);
     if (p.norm !== null) {
       if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
@@ -3026,13 +3207,13 @@ function checkRunParams(p, ctx, levels = null) {
   if (kind === "onnx") {
     const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
-      e.push(`model: ${short(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
+      e.push(`model: ${short2(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;
     }
     const precision = p.precision === void 0 ? "fp32" : p.precision;
     const have = precisionsOf(ent);
     if (typeof precision !== "string" || !PRECISION.test(precision) || !have.includes(precision))
-      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short(json(precision) ?? "", 20)})`);
+      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short2(json(precision) ?? "", 20)})`);
     if (p.tile !== void 0) checkTile(e, p.tile, onnxTileRule(ent), `the exported network ${ent.id}`);
     const hi = ent.input?.spacing_um?.[1];
     const sp = L?.sp[2];
@@ -3094,7 +3275,7 @@ function classifySource(url, ctx) {
   if (url === "local://annotations") return { kind: "local", url };
   if (/[\s|\\\u0000-\u001f]/.test(url)) return refused("spaces, pipes or control characters in the source URL");
   const chain = url.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)+)/);
-  if (!chain) return refused(`not a URL: ${short(url, 60)}`);
+  if (!chain) return refused(`not a URL: ${short2(url, 60)}`);
   const schemes = chain[1].split("://").slice(0, -1).map((s) => s.toLowerCase());
   const rest = url.slice(chain[1].length);
   const login = schemes.find((s) => LOGIN_SCHEME.test(s));
@@ -3111,7 +3292,7 @@ function classifySource(url, ctx) {
   try {
     u = new URL(`${transport}://${rest}`);
   } catch {
-    return refused(`not a valid URL: ${short(url, 60)}`);
+    return refused(`not a valid URL: ${short2(url, 60)}`);
   }
   if (u.username || u.password) return refused("credentials in the source URL");
   const fmt = formats[0] ?? null;
@@ -3131,12 +3312,12 @@ function classifySource(url, ctx) {
     }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
-      if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
+      if (!s) return refused(`the stitched slab ${short2(id, 80)} names ids that are not DANDI zarrs this site lists`);
       return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, ...s.joined ? { joined: s.joined } : {}, url: at4("slab") };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
-    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short(stamp, 40)} is malformed`);
+    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short2(stamp, 40)} is malformed`);
     let params;
     try {
       params = decodeParams(pid);
@@ -3202,7 +3383,7 @@ function sanitizeState(state, ctx) {
   for (const k of Object.keys(out))
     if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
       delete out[k];
-      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
+      res.notes.push({ layer: null, reason: `${short2(k, 40)} ignored (not a view setting this page takes from a shared state)` });
     }
   const raw = out.layers === void 0 ? [] : Array.isArray(out.layers) ? out.layers : [];
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
@@ -3212,7 +3393,7 @@ function sanitizeState(state, ctx) {
   const kept = [];
   let annotations = 0;
   for (const l of raw.slice(0, limits.layers)) {
-    const name2 = isObj(l) && typeof l.name === "string" ? short(l.name, 80) : null;
+    const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
       refuse("a layer that is not an object");
@@ -3224,7 +3405,7 @@ function sanitizeState(state, ctx) {
     }
     const type = l.type;
     if (typeof type !== "string" || !LAYER_TYPES.has(type)) {
-      refuse(`layer type ${short(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
+      refuse(`layer type ${short2(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
       continue;
     }
     const list = l.source === void 0 ? [] : Array.isArray(l.source) ? l.source : [l.source];
@@ -3242,7 +3423,7 @@ function sanitizeState(state, ctx) {
         for (const k of Object.keys(obj))
           if (!SOURCE_KEYS.has(k)) {
             delete obj[k];
-            res.notes.push({ layer: l.name, reason: `source key ${short(k, 40)} ignored` });
+            res.notes.push({ layer: l.name, reason: `source key ${short2(k, 40)} ignored` });
           }
         if (obj.transform !== void 0 && (!isObj(obj.transform) || json(obj.transform).length > limits.transformChars))
           why.push("a malformed source transform");
@@ -3252,7 +3433,7 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : "") });
+        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
         if (!hosts.has(c.host)) need.push(c.host);
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
@@ -3272,7 +3453,7 @@ function sanitizeState(state, ctx) {
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
     for (const k of dropped) delete layer[k];
     if (dropped.length)
-      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short2(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
     for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
       const v = layer[k];
       if (v === void 0) continue;
@@ -3466,6 +3647,7 @@ export {
   RUN_OPTIONAL,
   RUN_SCHEMA_VERSION,
   RunBudget,
+  SAME,
   SHELL,
   SPREAD,
   STATE_LIMITS,
@@ -3484,8 +3666,12 @@ export {
   ZARR_BASE,
   ZARR_URL2 as ZARR_URL,
   apartName,
+  applied,
   assembleLabels,
   axisIndex,
+  besideName,
+  besideOf,
+  besideSource,
   boxVoxels,
   bytesPerVoxel,
   cameraOf,
@@ -3503,6 +3689,8 @@ export {
   colorSetName,
   colorSetOf,
   colorShader,
+  commonSpace,
+  compose,
   contentChange,
   contentOf,
   contrastPerPart,
@@ -3522,6 +3710,7 @@ export {
   filePrecision,
   fileShader,
   fileVolumeAddress,
+  filesIn,
   fillGroups,
   formerTexts,
   fovFromProbes,
@@ -3536,6 +3725,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  inverse,
   isAsStored,
   isClaimRank,
   isClaimReply,
@@ -3548,6 +3738,9 @@ export {
   isSegmentationLayer,
   joinOf,
   jsonReply,
+  laidAgain,
+  laidText,
+  layTogether,
   layerSourceUrl,
   levelFactor,
   lookFrom,
@@ -3599,6 +3792,7 @@ export {
   segInfo,
   segLayer,
   serialize,
+  share,
   slabInfo,
   slabProvider,
   slabVolumeId,
@@ -3639,5 +3833,6 @@ export {
   zarrIdsOf,
   zarrLayerSource,
   zarrPlace,
-  zarrSourceUrl
+  zarrSourceUrl,
+  zarrsIn
 };

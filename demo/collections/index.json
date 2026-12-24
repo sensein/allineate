@@ -624,7 +624,7 @@
    "license": "CC-BY-4.0",
    "citation": "Celestine, Marina Rita; Ghosh, Satrajit; Gunalan, Kabilar; Haber, Suzanne; Lehman, Julia; Maffei, Chiara (2026) Haber Lab Connectome - Public data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001762/draft",
    "front": {
-    "text": "One area of a macaque brain in thirds: tracer section in bright field (A), the neighboring Nissl section (B), and the tracer section in dark field (C). Contrast is enhanced for display.",
+    "text": "One area of a macaque brain: tracer section in bright field (A), its Nissl neighbor (B), and the tracer section in dark field (C). Contrast is enhanced.",
     "picture": {
      "src": "featured/macaque-sections.webp",
      "alt": "One area of a macaque brain in three strips: brown bright field at the left, violet Nissl in the middle, and dark field at the right with a patch of bright yellow fibers",
