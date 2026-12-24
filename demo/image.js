@@ -645,7 +645,7 @@ function specOf(v) {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
       files: v.files.map((f) => ({

@@ -130,8 +130,8 @@ interface Row {
   date: string;
 }
 /**
- * One asset of a list. The archive states size and checksum only after it has checked a file, which can take an hour, while the file can be
- * read all the time. So whether an image opens never depends on them, only on whether its files can be read.
+ * One asset of a list. DANDI computes size and checksum of a Zarr in a background task after the upload; its files can be read all the time.
+ * So whether an image opens never depends on them, only on whether its files can be read.
  */
 function row(x: unknown): Row | null {
   const a = obj(x);

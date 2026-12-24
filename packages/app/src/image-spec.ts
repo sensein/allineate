@@ -30,7 +30,8 @@ export interface SpecLocal {
   digest: string;
 }
 export interface ImageSpec {
-  v: 1;
+  /** 1: before ids were made from the archive's lasting ids; its id says nothing about the files then */
+  v: 1 | 2;
   id: string;
   /** files of the archive, or of a folder on the computer (then a project file only: a link never holds them) */
   files: SpecAsset[] | SpecLocal[];
@@ -60,7 +61,7 @@ export function specOf(v: VolumeInfo): ImageSpec {
   const first = JSON.stringify(all?.[0]);
   const planes = all && v.files.length === 1 && all.every((p) => JSON.stringify(p) === first) ? all.slice(0, 1) : all;
   return {
-    v: 1,
+    v: 2,
     id: v.id,
     ...(v.files[0]?.local
       ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder }
@@ -111,7 +112,7 @@ export function readSpec(x: unknown): ImageSpec {
   const bad = (why: string): never => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
   };
-  if (!isObj(x) || x.v !== 1) return bad('version');
+  if (!isObj(x) || (x.v !== 1 && x.v !== 2)) return bad('version');
   if (typeof x.id !== 'string' || !FILE_VOLUME_ID.test(x.id)) return bad('id');
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad('files');
   const local = isObj(x.files[0]) && !('asset' in x.files[0]);
@@ -148,7 +149,7 @@ export function readSpec(x: unknown): ImageSpec {
       })
     : undefined;
   return {
-    v: 1,
+    v: x.v,
     id: x.id,
     files: own ?? assets,
     ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),

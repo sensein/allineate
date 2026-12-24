@@ -232,7 +232,7 @@ describe('an image in a link or a project', () => {
   it('is not trusted', async () => {
     const s = JSON.parse(JSON.stringify(specOf(info))) as Record<string, unknown>;
     const with_ = (o: object) => () => readSpec({ ...s, ...o });
-    expect(with_({ v: 2 })).toThrow(/version/);
+    expect(with_({ v: 3 })).toThrow(/version/);
     expect(with_({ id: 'f1' })).toThrow(/id/);
     expect(with_({ files: [{ asset: '../../etc' }] })).toThrow(/asset id/);
     expect(readSpec({ ...s, voxel: [1e99, 'x', -1], shape: 'cube', options: { series: -3 } })).toMatchObject({
@@ -402,7 +402,7 @@ describe('OME-Zarr of the archive', () => {
     });
     expect(digest).toBe(`dandi-zarr:${sum}`);
   });
-  it('is listed and opened while the archive states no size and no checksum', async () => {
+  it('is listed and opened while the archive has no size and no checksum', async () => {
     for (const size of [0, null, -1, 'x'])
       for (const metadata of [undefined, null, {}, { digest: { 'dandi:dandi-zarr-checksum': 'x' } }]) {
         const raw = { ...zarr, size };
