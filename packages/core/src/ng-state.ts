@@ -2,6 +2,7 @@
 // program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
+import { colorShader, isColorStack } from './color.js';
 import { zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { Exposure, ImageLayerSpec } from './layers.js';
 import type { ViewState } from './view.js';
@@ -34,6 +35,8 @@ export interface InitialView {
 }
 
 type NgState = ViewState & { layers: ImageLayerSpec[] };
+/** around the image; the hook makes it the default of the viewer (demo/ng-hook.js), here it is there from the first frame */
+const BACKGROUND = { crossSectionBackgroundColor: '#000000' };
 const um = (v: number) => v * 1e-6;
 const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;
 
@@ -55,6 +58,7 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
     ],
     crossSectionScale: view.p / at(sp, 2),
     layout: 'xy',
+    ...BACKGROUND,
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
     // Neuroglancer's own panel (program code, a second set of sliders) starts closed: the page has a button for it
@@ -96,6 +100,7 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
     crossSectionScale: view.p / at(sp, 2),
     layout: 'xy',
+    ...BACKGROUND,
     displayDimensions: ['x', 'y', 'z'],
     showDefaultAnnotations: false,
     selectedLayer: { visible: false, layer: name },
@@ -114,13 +119,10 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
 
 // ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
 
-const FILE_RGB_SHADER = `void main() {
-  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
-}`;
 export const FILE_CHANNELS_MAX = 8;
 /** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */
-export function fileShader(channels: number, rgb: boolean): string {
-  if (rgb) return FILE_RGB_SHADER;
+export function fileShader(channels: number, rgb: boolean, stack = false): string {
+  if (rgb) return colorShader(stack);
   if (channels === 1) return '#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}';
   const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
   return [
@@ -142,11 +144,14 @@ void main() {
   emitRGB(color * value());
 }`;
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
-/** Whether a shader is one that fileShader() writes. */
-export const isFileShader = (s: string): boolean =>
-  [FILE_RGB_SHADER, APART_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
-    (p) => squashed(p) === squashed(s),
-  );
+/** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
+export const ownFileShader = (s: string): string | null =>
+  [
+    colorShader(false),
+    colorShader(true),
+    APART_SHADER,
+    ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
+  ].find((p) => squashed(p) === squashed(s)) ?? null;
 
 /**
  * The Neuroglancer state that shows an opened image: axes x, y, z (without a unit where the size is not known), the whole first or
@@ -189,6 +194,7 @@ export function fileNgState(
     // the 3-D view starts with the whole volume in it (in voxels of the finest axis)
     ...(v.shape === 'volume' && v.zarr ? { projectionScale: Math.max(...measured) * 1.3 } : {}),
     layout: 'xy',
+    ...BACKGROUND,
     showDefaultAnnotations: false,
     layers: v.apart
       ? v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
@@ -213,7 +219,7 @@ export function fileNgState(
             // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
             ...(v.zarr ? { ...zarrPlace(v), opacity: 1 } : {}),
             tab: 'rendering',
-            shader: fileShader(n, v.rgb),
+            shader: fileShader(n, v.rgb, isColorStack(v)),
             ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
           },
         ],

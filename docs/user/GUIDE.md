@@ -105,6 +105,8 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together as one stack, also when their pixel sizes differ. You can then [compare them](#compare-stains-and-sections).
 - The brightness comes from the data in the middle of the image. You can change it in the panel of the layer.
+- **Color images** open as stored. Black and white point, contrast, one color as gray and more are in the
+  [Channels panel](CHANNELS.md#color-images). An image that is very dark offers **Brighten it**.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
