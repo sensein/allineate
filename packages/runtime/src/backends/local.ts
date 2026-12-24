@@ -35,7 +35,7 @@ export interface DeviceInfo {
  * Run one call of the legacy segmentation code (segVolume, segRegion, recommendExposure) around its GPU work: a cancelled
  * request stops when its crop has been read, before any work reaches the device (submitted GPU work cannot be interrupted,
  * and terminating the worker then stalls the browser's GPU process: issue #141), and ctx.gpu is told while the work runs on
- * `engine` (never when there is none). Work submitted in steps (hier programs: `between`, issue #163) reports the device
+ * `engine` (never when there is none). Work submitted in steps (programs: `between`, issue #163) reports the device
  * idle between two steps and stops there when the request was cancelled, so a cancel waits for one step, not the whole slab.
  */
 export async function onDevice<T>(
