@@ -58,6 +58,20 @@ await p.setViewportSize({ width: 1440, height: 790 }); await p.waitForTimeout(50
 { const um = [...f.front.zoom.steps.map((s) => s.um), ...shown.map((id) => f.datasets.find((d) => d.id === id).front.picture.um)];   // the bar against the picture as it is drawn
   const off = await p.$$eval('.f-shot', (l, um) => l.map((s, i) => { const g = s.querySelector('img'), m = /^([\d.]+) (cm|mm|µm)$/.exec(s.querySelector('.f-bar span').textContent); if (!m) return 'none'; const k = Math.max(s.clientWidth / g.naturalWidth, s.clientHeight / g.naturalHeight), long = m[1] * { cm: 1e4, mm: 1e3, 'µm': 1 }[m[2]]; return Math.abs(s.querySelector('.f-bar i').getBoundingClientRect().width * um[i] / (g.naturalWidth * k) / long - 1) < 0.03 ? '' : m[0]; }).filter(Boolean), um);
   check('every picture has a scale bar of the right length', !off.length, off.join()); }
+{ const steps = f.front.zoom.steps.map((s) => ({ src: s.src, um: s.um }));   // the white frame of a picture against the next picture itself: find the frame, then the place where the next picture fits best
+  const off = await p.evaluate(async (steps) => {
+    const gray = async (src, w, h) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = w || i.naturalWidth; c.height = h || i.naturalHeight; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height); const d = g.getImageData(0, 0, c.width, c.height).data, a = new Float32Array(c.width * c.height); for (let k = 0; k < a.length; k++) a[k] = (d[4 * k] + d[4 * k + 1] + d[4 * k + 2]) / 3; return { a, w: c.width, h: c.height }; };
+    const out = [];
+    for (let n = 0; n + 1 < steps.length; n++) {
+      const A = await gray(steps[n].src), s = steps[n + 1].um / steps[n].um, w = Math.round(A.w * s), h = Math.round(A.h * s), B = await gray(steps[n + 1].src, w, h), at = (x, y) => A.a[y * A.w + x];
+      let frame = { v: 0 };
+      for (let y = 0; y + h < A.h; y++) for (let x = 0; x + w < A.w; x++) { if (at(x, y) < 180 || at(x + w, y + h) < 180) continue; let v = 0; for (let i = 0; i <= w; i++) v += at(x + i, y) + at(x + i, y + h); for (let i = 0; i <= h; i++) v += at(x, y + i) + at(x + w, y + i); v /= 2 * (w + h + 2); if (v > frame.v) frame = { v, x, y }; }
+      const m = 5, fit = (x0, y0) => { let N = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0; for (let y = m; y < h - m; y++) for (let x = m; x < w - m; x++) { const p = at(x0 + x, y0 + y), q = B.a[y * w + x]; N++; a += p; b += q; aa += p * p; bb += q * q; ab += p * q; } return (N * ab - a * b) / Math.sqrt((N * aa - a * a) * (N * bb - b * b)); };
+      let best = { r: -1 }; const R = 12;
+      if (frame.v) for (let y = Math.max(0, frame.y - R); y <= Math.min(A.h - h, frame.y + R); y++) for (let x = Math.max(0, frame.x - R); x <= Math.min(A.w - w, frame.x + R); x++) { const inside = Math.abs(x - frame.x) <= 2 && Math.abs(y - frame.y) <= 2, r = fit(x, y); if (r > best.r) best = { r, dx: x - frame.x, dy: y - frame.y, inside }; }
+      out.push({ src: steps[n].src, white: Math.round(frame.v), r: +best.r.toFixed(2), dx: best.dx, dy: best.dy, ok: frame.v > 200 && best.r > 0.5 && !!best.inside });
+    } return out; }, steps);
+  check('each white frame marks the place of the next picture', off.length === steps.length - 1 && off.every((o) => o.ok), JSON.stringify(off)); }
 check('the three strips are named by their stains', JSON.stringify(await p.$$eval('.f-card[data-dataset="000108"] .f-mark', (l) => l.map((e) => e.textContent))) === '["YO","NN","LEC"]');
 for (const id of shown) { await p.click(`.f-card[data-dataset="${id}"] .f-link`); const t = await p.innerText('dialog.f-more[open]'), d = f.datasets.find((q) => q.id === id);
   check(`"Details" of ${id} has license, archive, size and citation`, t.includes(d.license) && t.includes(d.front.archive.name) && t.includes(d.front.samples) && t.includes(d.citation.slice(0, 40))); if (id === shown[0]) await p.screenshot({ path: path.join(OUT, 'front-details.png') });

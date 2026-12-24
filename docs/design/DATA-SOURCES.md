@@ -90,7 +90,8 @@ virtual volume of the whole-file images, would decode every chunk twice and need
 - **The image's own pixels.** `packages/core/src/zarrimage.ts` writes the source of the layer with a transform that takes the stated place
   away: the view counts voxels of level 0, and voxel *i* covers *i* to *i + 1*, as for every opened image. Outlines, label grids and fills
   therefore need no change. Labels use the levels of the file, whose factors need not be whole numbers.
-- **Identity.** The id is made from the archive's checksum of the whole Zarr. A link or project file names the asset. The layer source in
+- **Identity.** The id is made from the archive's checksum of the whole Zarr. The archive states size and checksum only after its own
+  check of a changed file; until then the id of the Zarr stands in. Whether an image opens depends only on whether its files can be read. A link or project file names the asset. The layer source in
   it is never used: the page writes its own.
 - **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
   comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a

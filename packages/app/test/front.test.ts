@@ -16,7 +16,7 @@ describe('which addresses show the front page', () => {
     for (const s of ['', 'index.html', '#', '?utm_source=x&utm_medium=y', '?fbclid=1']) expect(at(s), s).toBe(true);
   });
   it('an address that names something goes to the app', () => {
-    const links = ['#s=%7B%22v%22%3A1%7D', '?stain=YO&sample=90', '?channels=NN', '?app=annotate', '?data=000108'];
+    const links = ['#s=%7B%22v%22%3A1%7D', '?stain=YO&sample=98', '?channels=NN', '?app=annotate', '?data=000108'];
     for (const s of [...links, '?utm_source=x&app=explore', 'index.html#s=x']) expect(at(s), s).toBe(false);
   });
 });
