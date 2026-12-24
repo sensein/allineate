@@ -123,6 +123,9 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ![Annotate mockup](img/mode-annotate.jpg)
 
+The layout has changed since: all tools stand in one bar over the image, sorted by draw, edit, look and align, and the labels and
+the list of annotations are always on screen. See section 4 of docs/user/GUIDE.md.
+
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
   what was drawn on this plane, save with provenance.

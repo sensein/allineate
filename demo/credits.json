@@ -992,8 +992,27 @@
    "used_for": "oct_vesselseg, the synthspline-based vessel synthesis and training design that the lectin vessel work follows (issue #225)"
   }
  ],
- "ontologies": [],
- "ontologies_note": "None used yet. UBERON and the Cell Ontology (CL), with a lookup service, will be credited here once labels use them (issue #148).",
+ "ontologies": [
+  {
+   "id": "homba",
+   "name": "HOMBA, the harmonized ontology of mammalian brain anatomy",
+   "version": "2025 (1.2.0)",
+   "licence": "CC-BY-4.0",
+   "url": "https://allen-atlas-assets.s3.amazonaws.com/terminologies/hmba-mammalian-homba-terminology/2025/terminology.csv",
+   "citation": null,
+   "used_for": "Names of structures in Review: the search for the right name (list made by scripts/build_terms.py, Allen Institute for Brain Science)"
+  },
+  {
+   "id": "uberon",
+   "name": "Uberon",
+   "version": "2026-11-05",
+   "licence": "CC-BY-3.0",
+   "url": "https://uberon.github.io",
+   "citation": null,
+   "used_for": "Names of structures: the search in Review (the nervous-system part, list made by scripts/build_terms.py) and in Annotate (through the EBI Ontology Lookup Service)"
+  }
+ ],
+ "ontologies_note": "Annotate also looks up terms of the Cell Ontology (CL) in the EBI Ontology Lookup Service. No ontology is kept in the repository.",
  "design_references": [
   {
    "id": "microdraw",
