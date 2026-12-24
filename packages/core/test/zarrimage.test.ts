@@ -4,6 +4,7 @@ import {
   classifySource,
   imageSource,
   partLoading,
+  pixelsIn,
   planeOf,
   namePadding,
   pickValues,
@@ -137,6 +138,20 @@ describe('a slide, small, from the viewer’s own chunks', () => {
     const p = await planeOf(layer(n), axes, 0, 3);
     expect(p).toMatchObject({ w: 70, h: 65, channels: 3, factor: 2 });
     expect(p.data.every((v, i) => v === (i % 70) + 100 * (Math.floor(i / 70) % 65) + 10000 * Math.floor(i / 4550))).toBe(true);
+  });
+  it('the pixels of a part of it, also when the transform has 1e-19 for a zero', async () => {
+    const l = layer(1) as {
+      layer: { dataSources: { loadState: { subsources: { subsourceEntry: { subsource: { volume: Volume } } }[] } }[] };
+    };
+    type Volume = { getSources(): { chunkToMultiscaleTransform: number[] }[][] };
+    for (const s of l.layer.dataSources[0]!.loadState.subsources[0]!.subsourceEntry.subsource.volume.getSources()[0]!) {
+      s.chunkToMultiscaleTransform[1] = -2e-19;
+      s.chunkToMultiscaleTransform[4] = 3e-19;
+    }
+    const p = await pixelsIn(l as never, axes, 0, 3, { x: [30, 40], y: [60, 80] });
+    expect(p.n).toBe(50); // the image ends at 65
+    expect(Array.from(p.data.slice(0, 11))).toEqual([...Array.from({ length: 10 }, (_, i) => 6030 + i), 6130]);
+    expect(p.data[p.n]).toBe(16030);
   });
   it('is loading while nothing of it is there', () => {
     expect(partLoading(layer(3), 0)).toBe(true);

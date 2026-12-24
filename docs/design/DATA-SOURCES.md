@@ -100,6 +100,13 @@ virtual volume of the whole-file images, would decode every chunk twice and need
 - **Several slides** are the sources of one layer, each one voxel thick at its own plane. So they are a stack like any other, and
   comparing them (#280) works. When their pixel sizes differ, the stack counts pixels. A file with its channels in separate chunks has a
   layer per channel, added up on the screen, because Neuroglancer needs all channels of a layer in one chunk.
+- **Images together** (`packages/core/src/together.ts`). One image is the first: a volume before a slide, then the largest, then the finest,
+  then one that is not turned. The view, the labels, tracing and the id are those of this image, so its labels fit it alone too. Each
+  other one (`VolumeInfo.beside`) is a layer of its own with a matrix from its voxels to those of the first. The matrix comes from a space
+  that both files name (0.6: a further coordinate system; the name of a file's own system counts only when another file has a transform
+  into it). Else it comes from the places in the files' own spaces, when they state some and the images meet there. Else middle lies on
+  middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
+  page says which space it used. Slides of one kind that do not all name one space become a stack.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not
