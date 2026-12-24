@@ -25,7 +25,8 @@ var orderOf = (o) => [!!o.reverse, o.series ?? 0, o.time ?? 0];
 var formerTexts = (files, options, zarr) => [files.map((f) => [f.size, f.digest]), ...zarr ? [zarr.map((z) => [0, `dandi-zarr-id:${z.zarr}`])] : []].map(
   (l) => JSON.stringify(["allineate.image/1", l, orderOf(options)])
 );
-var contentText = (files) => JSON.stringify(files.map((f) => f.digest));
+var UNKNOWN = "......";
+var contentOf = async (files, hash) => (await Promise.all(files.map(async (f) => f.digest.startsWith("dandi-zarr:") ? (await hash(f.digest)).slice(1, 7) : UNKNOWN))).join("");
 function planeLevels(size, voxel, target = 1024) {
   const [nz, ny, nx] = size;
   const out = [];
@@ -912,8 +913,7 @@ async function openOmeZarrs(files, get, id = sha256) {
   const info = {
     id: await id(identityText(files, {}, zarr)),
     former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
-    // nothing to compare while the archive has no checksum
-    ...files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) },
+    content: await contentOf(files, id),
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size[0] === 1 ? "plane" : one ? "volume" : "sections",

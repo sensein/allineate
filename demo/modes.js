@@ -606,6 +606,13 @@ function rowsOf(samples, positions) {
   return { slabs, photos, photoSections };
 }
 
+// packages/app/src/compare/together.ts
+function tellApart(name, names) {
+  const parts = (n) => n.replace(/\.[A-Za-z0-9]{1,5}$/, "").split(/[_\s]+/);
+  const all = names.map((n) => new Set(parts(n)));
+  return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
+}
+
 // packages/core/src/source.ts
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
@@ -1403,6 +1410,10 @@ function buildExplore(d) {
   const nameOf = (s) => s.stains[0]?.entry?.name || `${s.sub} · sample ${s.sample}`;
   const notesOf = (s) => [...new Set(s.stains.flatMap((x) => x.entry?.note || []))].join(" ");
   const elsewhere = (e, content) => e && "neuroglancer" in e.open ? h("a", { href: e.open.neuroglancer, target: "_blank", rel: "noopener noreferrer", title: e.open.why }, content) : null;
+  const named = (s, x) => {
+    const twins = s.stains.filter((q) => q.stain === x.stain).map((q) => q.entry?.path.split("/").pop() ?? "");
+    return twins.length > 1 && x.entry ? `${x.stain} ${tellApart(x.entry.path.split("/").pop(), twins)}`.trim() : x.stain;
+  };
   const chips = (s, primary) => s.stains.filter((x) => x.stain).map(
     (x) => elsewhere(x.entry, `${x.stain} ↗`) ?? h(
       "button",
@@ -1414,7 +1425,7 @@ function buildExplore(d) {
         "aria-pressed": String(x === primary),
         onclick: () => void openNow(s, x)
       },
-      x.stain
+      named(s, x)
     )
   );
   function card({ s, primary, gap }) {

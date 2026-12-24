@@ -225,8 +225,9 @@
       "imageId": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
       "name": "sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
       "image": {
-       "v": 1,
+       "v": 2,
        "id": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
+       "content": "d7044b",
        "files": [
         {
          "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
@@ -387,8 +388,9 @@
       "imageId": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
       "name": "sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
       "image": {
-       "v": 1,
+       "v": 2,
        "id": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
+       "content": "22baa9",
        "files": [
         {
          "asset": "ead846ff-77d2-4984-be40-6259148527ed",

@@ -3,7 +3,7 @@
 // pinned commit (src/datasource/zarr/ome.ts): a file it would refuse is refused here in words. Everything in the files is untrusted:
 // numbers are checked, names are cut. `get` is injected, so tests need no network.
 import {
-  contentText,
+  contentOf,
   formerTexts,
   identityText,
   zarrIdOf,
@@ -571,8 +571,7 @@ export async function openOmeZarrs(
   const info: VolumeInfo = {
     id: await id(identityText(files, {}, zarr)),
     former: await Promise.all(formerTexts(files, {}, zarr).map(id)),
-    // nothing to compare while the archive has no checksum
-    ...(files.some((f) => f.digest.startsWith('dandi-zarr-id:')) ? {} : { content: (await id(contentText(files))).slice(1, 17) }),
+    content: await contentOf(files, id),
     name: one ? files[0]!.name : `${files[0]!.name} and ${files.length - 1} more`,
     format: formats.join(', '),
     shape: size[0] === 1 ? 'plane' : one ? 'volume' : 'sections',
