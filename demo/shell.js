@@ -316,7 +316,7 @@ function noImage(dataset, keep = false) {
 async function openList({ dataset, all }) {
   const n = clearView('Opening an image of the list…', 'No image'), rows = all ? await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []) : [];
   if (n !== opens) return; const card = (rows || []).find((d) => d.id === dataset), view = card && card.front && card.front.view;
-  if (view && view.ui && view.ui.image) { const mine = listed = { files: view.ui.image.files }; try { await openSpec(view.ui.image, view.ng, 'link'); } finally { if (listed === mine) listed = null; } return; }
+  if (view && view.ui && view.ui.image) { const mine = listed = { files: view.ui.image.files }; const at = opens; let ok; try { ok = await openSpec(view.ui.image, view.ng, 'link'); } finally { if (listed === mine) listed = null; } if (ok || opens !== at + 1) return; }   // it cannot be opened, and nothing else was opened meanwhile: the first of the list
   if (!await window.__modes.openFirst() && !current) noImage(dataset, true);
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
