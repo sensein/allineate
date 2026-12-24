@@ -25,7 +25,7 @@ async function open(url, answer) {
     let q = null; for (let i = 0; i < 6; i++) { q = await r.fetch().catch(() => null); if (!q || q.ok()) break; await new Promise((w) => setTimeout(w, 1000 * 2 ** i)); }
     if (!q) return;                                                                                       // the page was closed meanwhile
     if (!q.ok()) { console.log(`the archive answers a listing with ${q.status()}`); return r.fulfill({ response: q }).catch(() => {}); }   // passed on: no keys in an error does not mean no data
-    const text = await q.text();
+    const text = await q.text().catch(() => null); if (text === null) return;                                // closed while the answer was read
     const keys = [...text.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).filter((k) => { const [, id, file] = k.match(/^zarr\/([0-9a-f-]{36})\/(.*)$/); return !answer(id, file); });
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
   });
