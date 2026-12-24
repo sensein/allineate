@@ -14,7 +14,7 @@ import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
-  besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -23,7 +23,7 @@ import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
-import { installViews, installSetViews } from './views.js';
+import { installViews, installSetViews, installAlign3d } from './views.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -497,6 +497,7 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // the views of a slab's stains (#306)
+const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
 { const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
@@ -504,8 +505,8 @@ const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!trace
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
-  const aligning = () => { const v = views.on && views.info(); return !!(v && v.align); };
-  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
+  const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
+  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
@@ -764,7 +765,7 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
-window.__hwNg.viewState = () => (views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
+window.__hwNg.viewState = () => (align3d.on ? { ...core.state(), layout: align3d.layout() } : views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
 // sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
@@ -884,8 +885,17 @@ window.__hwNg.imageState = () => {
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
 // ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
 const LOOK_PIXELS = 512 * 512;
+/** the same for image `i` beside the first one: the part of it under the view, from the corners of the view in its own pixels */
+async function lookBeside(i, gray, whole) {
+  const info = ownZarr(), b = info && info.beside && info.beside[i], back = b && inverse(b.matrix); if (!back || !b.rgb || b.apart) return null;
+  const n = core.dimensionNames(), p = core.position(), r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, half = Math.hypot(r.width, r.height) / 2 * xPerPixel(core.state()), [z, y, x] = ['z', 'y', 'x'].map((k) => p[n.indexOf(k)]);
+  const at = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [z, y + v * half, x + u * half])), box = (k) => (at ? [Math.max(0, Math.min(...at.map((q) => q[k]))), Math.min(b.size[k], Math.max(...at.map((q) => q[k])))] : [0, b.size[k]]);
+  const [ys, xs] = [box(1), box(2)]; if (!(ys[1] > ys[0] && xs[1] > xs[0])) return null;
+  const got = await pixelsIn(zarrLayer(besideName(i))?.live, [b.zarr.axes], 0, 3, { x: xs, y: ys, z: at ? applied(back, [z, y, x])[0] : b.size[0] / 2 }); return colorLook(got.data, got.n, /16/.test(b.dtype) ? 65535 : 255, gray);
+}
 /** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false } = {}) => {
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
+  if (beside >= 0) return lookBeside(beside, gray, whole);
   const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
   const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
   const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
