@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab, lacking, statedPlace } from './zarr.js';
+import { Zarr, Slab, lacking, resized, statedPlace } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
@@ -232,6 +232,10 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     if (!rows.length) throw new Error('the list of the app has no strips for it');
     if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
     const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
+    if (at.mode !== 'slab' && src.levels[0].sp.every((v) => v === 1)) {            // one strip is shown as its file says
+      await new Slab(rows.map((a) => a.zarr)).init().catch(() => {}); if (!latest()) return replaced(bt); const r = resized.get(at.strip);
+      if (r) nameNote = [note, `The file of this strip states a voxel size of ${sizeText(r.said)}, but all other strips of the slab state ${sizeText(r.used)}. Sizes and the scale bar are wrong here. The whole slab shows it at the right size.`].filter(Boolean).join(' ');
+    }
     const z0 = ngOverride ? src.levels[0].shape[0] / 2 : await openingPlane(src); if (!latest()) return replaced(bt);
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
@@ -439,12 +443,14 @@ async function updateLacking(on) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
       if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
+    for (const q of rows.filter((x) => s.ids.includes(x.zarr) && resized.has(x.zarr))) { const { said, used } = resized.get(q.zarr); lines.push(`The file of strip ${q.chunk} of this slab (${a.stain}) states a voxel size of ${sizeText(said)}. All other strips state ${sizeText(used)}, so the page uses that for it too.`); }
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
   }
   return lines.join(' ');
 }
+const sizeText = (s) => `${[2, 1, 0].map((a) => +s[a].toFixed(3)).join(' x ')} µm`;
 
 function legend() {                                                             // color swatches and their names, built as elements (#74)
   const m = MODELS.find((x) => x.key === $('model').value), sw = (bg, text) => { const s = document.createElement('span'); s.style.background = bg; return [s, text]; };
@@ -1069,14 +1075,23 @@ async function openEntry({ assets: files, facts, opening, same = false }) {
 }
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
-window.__shell = { toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+/** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */
+function openedSlab() {
+  const h = hook(), c = current; if (!c || !h || !h.ready || c.at.mode !== 'slab') return null;
+  const layers = h.core.layers(), { sub, sample, session } = c.at, strips = {}, leftOut = [];
+  for (const { stain, layer } of c.channels) { const l = layers.find((q) => q.name === layer); if (l) strips[stain] = [...new Set(JSON.stringify(l.source).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || [])]; }
+  for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
+  return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
+}
+window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && 'path' in spec.files[0] ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
-if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) {
+if (window.__modes && window.__modes.structures.pending && !shared) await window.__modes.structures.start();   // a review set (#288): it opens its own images
+else if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views); else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(location.search)[1]); } catch (e) { /* as the browser reads it */ }
   clearView('', 'Open data'); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null); }, 1000); }, { once: true }); p.open(text.slice(0, 1200));

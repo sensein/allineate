@@ -50,6 +50,8 @@ const S = [
 ].map(([name, o], i) => { const id = (k) => `${k}${(i + 16).toString(16)}00000-0000-4000-8000-${(i + 1).toString(16).padStart(12, '0')}`; return { asset_id: id('a'), zarr: id('b'), blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store: o instanceof Map ? o : makeZarr(o) }; });
 // two whole files that are only listed, by the size that the archive states
 for (const [i, name, bytes] of [[1, 'large.tif', 97e6], [2, 'huge.tif', 1.2e9]]) S.push({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `sub-A/micr/${name}`, size: bytes, modified: '2026-01-02T00:00:00Z' });
+// one that the archive has not checked yet: no size and no checksum, but its files are there
+S.find((f) => f.path.includes('old_SPIM')).size = 0;
 const stores = new Map(S.filter((f) => f.zarr).map((f) => [f.zarr, f.store])), find = (name) => S.find((f) => f.path.includes(name)), row = ({ store, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 let slow = '', answered = 0;   // an asset that the archive describes only after 2 seconds (it is asked for twice), and how often it did
@@ -60,7 +62,7 @@ async function archive(ctx) {
     if (p === '/dandisets/000001/') return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
     if (p === '/dandisets/000001/versions/0.1.2/') return json(r, { name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
     if (a && a[1] === 'zarr') { const f = S.find((q) => q.zarr === a[2]); return f ? json(r, { name: f.path, dandiset: '000001' }) : json(r, {}, 404); }
-    if (a) { if (a[2] === slow) { await sleep(2000); answered++; } const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
+    if (a) { if (a[2] === slow) { await sleep(2000); answered++; } const f = S.find((q) => q.asset_id === a[2]); return f ? json(r, { ...row(f), metadata: !f.size ? null : { digest: { 'dandi:dandi-etag': `${'0'.repeat(32)}-1`, 'dandi:dandi-zarr-checksum': `${(S.indexOf(f) % 16).toString(16).repeat(32)}-11--${f.size}` } } }) : json(r, {}, 404); }
     if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'), in_ = S.filter((f) => f.path.slice(0, f.path.lastIndexOf('/') + 1) === at); return json(r, { count: in_.length, next: null, results: in_.map((f) => ({ path: f.path, aggregate_size: f.size, asset: { asset_id: f.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${f.zarr}/` } })) }); }
     if (!p.startsWith('/dandisets/000001/')) return json(r, { count: 0, next: null, results: [] });
     const hit = S.filter((f) => (want ? f.path === want : f.path.endsWith((glob || '').replace(/^.*\*/, '')))); return json(r, { count: hit.length, next: null, results: hit.map(row) });
