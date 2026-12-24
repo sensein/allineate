@@ -106,6 +106,10 @@ await pick(A, 'loose_XPCT', 'coarse_XPCT'); U = await up(A, 'coarse'); check('a 
 await pick(A, 'dark_DF', 'coarse_XPCT'); U = await up(A, 'coarse'); check('a slide and a volume are open together', !U.fail && U.how.join() === 'center' && U.rows.length === 2, JSON.stringify(U)); { const [v] = await held(A, 'image 2', [[40, 30, 20.5]], 0.02); check('   the slide is on the plane in the middle', near(v, photo([75, 100]), 2), JSON.stringify(v)); }
 await pick(A, 'damaged_XPCT', 'coarse_XPCT'); U = await up(A, 'coarse'); const bad = await A.waitForSelector('#layerlist .ll-bad:not([hidden])', { timeout: 30000 }).then((e) => e.textContent(), () => ''); check('an image that cannot be read says so in the list, and the other is shown', !U.fail && /Cannot be shown: its data could not be decoded/.test(bad), JSON.stringify([U.fail, bad]));
 
+// ---- a layer that was deleted in the viewer's own panel
+await pick(A, 'loose_XPCT', 'coarse_XPCT'); U = await up(A, 'coarse'); check('no row is said to be gone', !/removed/.test(U.rows.join()), U.rows.join(' / ')); await frame(A).evaluate(() => { const m = window.viewer.layerManager; m.removeManagedLayer(m.managedLayers.find((l) => l.name === 'image 2')); });
+check('a layer that was deleted is "removed from the view"', await A.waitForFunction(() => /removed from the view/.test(document.querySelector('#layerlist li:nth-child(2)').innerText) && !/removed/.test(document.querySelector('#layerlist li:nth-child(1)').innerText), null, { timeout: 15000 }).then(() => true, () => false), await A.innerText('#layerlist')); await shot(A, 'removed');
+
 // ---- two slides of one section, one of them stored turned by 90 degrees
 await pick(A, 'bright_BF', 'dark_DF'); U = await up(A, 'dark_DF'); check('two slides that name one space lie on each other', !U.fail && U.shape === 'plane' && U.how.join() === 'space' && U.voxel.slice(1).join() === '0.5,0.5', JSON.stringify(U)); await shot(A, 'slides');
 await A.evaluate(() => { const r = document.querySelector('#layerlist li:nth-child(2) input[type=range]'); r.value = '1'; r.dispatchEvent(new Event('input')); });

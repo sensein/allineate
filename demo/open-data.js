@@ -171,6 +171,7 @@ function layTogether(all, first) {
   return { first: a, laid };
 }
 var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
 var count = (n) => n === 1 ? "One image" : `${n} images`;
 var be = (n) => n === 1 ? "is" : "are";
 function laidText(beside, first) {
@@ -179,7 +180,7 @@ function laidText(beside, first) {
   const spaces = [...new Set(of("space").map((b) => b.space))];
   const [shared, own, center] = ["space", "own", "center"].map((h2) => of(h2).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${spaces[0]}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -837,7 +838,7 @@ async function readOmeZarr(ref, get) {
   const sets = list(ms.datasets).map(obj);
   if (!sets.length || sets.length > ZARR_LIMITS.levels)
     return bad(`it has ${sets.length} levels (this page reads 1 to ${ZARR_LIMITS.levels})`);
-  const nameOf = (x2) => typeof x2 === "string" ? x2 : text(obj(x2).name);
+  const nameOf = (x2) => [x2, obj(x2).name].find((s) => typeof s === "string") ?? "";
   let then = ms.coordinateTransformations;
   let axesJson = ms.axes;
   let ownJson = null;
@@ -1039,13 +1040,13 @@ async function openOmeZarrs(files, get, id = sha256, how) {
   );
   if (all.length === 1) return stackOf(files, all, id);
   const a = all[0];
-  const own = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix === q.own).map((p) => p.space)));
-  const goal = new Set(all.flatMap((q) => q.places.filter((p) => p.matrix !== q.own).map((p) => p.space)));
+  const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
+  const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
   const layable = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
-    places: q.places.filter((p) => !own.has(p.space) || goal.has(p.space)),
+    places: q.places.filter((p) => !twice.has(p.space)),
     ...q.own ? { own: q.own } : {}
   }));
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
@@ -1083,6 +1084,7 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     ]
   );
   const info = { ...base.opened.info };
+  const bytes2 = all.reduce((n, q) => n + q.cost.bytes, 0);
   const order = [files[first], ...beside.map((b) => b.file)];
   return {
     opened: {
@@ -1099,8 +1101,12 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? "",
-    heavy: all.reduce((n, q) => n + q.cost.bytes, 0) > VIEW_COST.ask.bytes
+    // each is in memory at the same time
+    cost: [
+      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
+      bytes2 > VIEW_COST.ask.bytes ? `One view of these ${all.length} images together can need ${gb(bytes2)} of memory. They open slowly.` : ""
+    ].filter(Boolean).join(" "),
+    heavy: bytes2 > VIEW_COST.ask.bytes
   };
 }
 async function stackOf(files, all, id) {
@@ -2661,11 +2667,11 @@ function parseEntries(json, dataset) {
   const seen = /* @__PURE__ */ new Set();
   const entries = rows.map(obj3).flatMap((e) => {
     const [p, f] = [obj3(e.props), obj3(e.facts)];
-    const [id, subject, path, name] = [text3(e.id, 200), text3(p.subject, 80), text3(e.path, 1e3), text3(e.name, 120)];
+    const [id, subject2, path, name] = [text3(e.id, 200), text3(p.subject, 80), text3(e.path, 1e3), text3(e.name, 120)];
     const [section, contrast] = [text3(f.section, 80), text3(f.contrast, 80)];
     const sample = text3(p.sample, 80) || section || name || path.slice(path.lastIndexOf("/") + 1);
     const open2 = parseOpen(e.open, dataset, version, path);
-    if (!id || seen.has(id) || !subject || !sample || !open2) return [];
+    if (!id || seen.has(id) || !subject2 || !sample || !open2) return [];
     seen.add(id);
     const [date, thumb] = [text3(p.date, 40), text3(e.thumb, 300)];
     const from = f.from === "measured" || f.from === "stated" || f.from === "assumed" ? f.from : void 0;
@@ -2677,7 +2683,7 @@ function parseEntries(json, dataset) {
     };
     return [
       {
-        ...{ dataset, id, name, path, subject, sample, facts, open: open2 },
+        ...{ dataset, id, name, path, subject: subject2, sample, facts, open: open2 },
         region: text3(p.region, 80) || null,
         note: text3(e.note, 400),
         date: /^\d{4}(-\d{2}(-\d{2})?)?$/.test(date) ? date : "",
@@ -2745,16 +2751,21 @@ function knownPixel(k, assets, planes) {
 }
 
 // packages/app/src/layer-list.ts
+var subject = (path) => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
 function besideLayers(v) {
-  const of = (x, zarr, aligned, layer) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
+  const whose = (f) => subject(f?.dandi?.path ?? f?.name ?? "");
+  const mine = whose(v.files[0]);
+  const other = (b) => b.how === "space" && !!mine && !!whose(b.file) && whose(b.file) !== mine;
+  const of = (x, zarr, aligned, layer, unchecked = false) => (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
     id: x.apart ? `${zarr}:${i}` : zarr,
     name: x.apart ? `${x.name}, ${c.name}` : x.name,
     layer: layer(i),
-    aligned
+    aligned,
+    ...unchecked ? { unchecked } : {}
   }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? "", true, apartName),
-    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === "space", (c) => besideName(i, c)))
+    ...(v.beside ?? []).flatMap((b, i) => of(b, b.zarr.zarr, b.how === "space", (c) => besideName(i, c), other(b)))
   ];
 }
 function shortNames(names) {
@@ -2787,6 +2798,7 @@ function installLayerList(o) {
         bad: o.problem(i.layer)
       };
     });
+    const up = now.some((q) => q.there);
     const s = JSON.stringify(now);
     if (s === sig) return;
     sig = s;
@@ -2797,8 +2809,8 @@ function installLayerList(o) {
       r.on.disabled = r.opacity.disabled = !there;
       if (r.opacity.ownerDocument.activeElement !== r.opacity) r.opacity.value = String(opacity);
       r.li.classList.toggle("off", !on);
-      r.bad.textContent = bad ? `Cannot be shown: ${bad}` : "";
-      r.bad.hidden = !bad;
+      r.bad.textContent = up && !there ? "removed from the view" : bad ? `Cannot be shown: ${bad}` : "";
+      r.bad.hidden = !r.bad.textContent;
     });
   }
   return {
@@ -2843,7 +2855,14 @@ function installLayerList(o) {
               },
               "Adjust"
             ),
-            i.aligned ? null : h("span", { className: "ll-loose", title: "It is not known where this image lies on the first one" }, "not aligned"),
+            i.aligned ? i.unchecked ? h(
+              "span",
+              {
+                className: "ll-loose",
+                title: "Both files name the same space, but they are of different subjects: look whether they fit"
+              },
+              "not checked"
+            ) : null : h("span", { className: "ll-loose", title: "It is not known where this image lies on the first one" }, "not aligned"),
             bad
           );
           made.set(i.layer, { li, on, opacity, bad });
