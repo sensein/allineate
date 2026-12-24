@@ -12,7 +12,7 @@ NIfTI does, so every level has its own translation. The original affine is also 
 
 Levels: means of 2 x 2 x 2 voxels; at an odd end, of the voxels that exist.
 
-Needs nibabel and zarr 3 (the package itself is pinned to zarr 2): uv run --with "zarr>=3.1" --with nibabel."""
+Needs nibabel, which is not a dependency of the package: uv run --with nibabel."""
 import argparse
 import hashlib
 import json
