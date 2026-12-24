@@ -124,9 +124,9 @@ export function installChannels(o) {
       if (!sameSpacing(L0.sp, g.sp, SP_TOL)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
       const h = live ? o.hook() : null;
       if (live && !(h && h.volumes && h.volumes.slabUrl)) throw new Error('the viewer has not started');
-      const url = live ? h.volumes.slabUrl(z.ids, g.values) : 'precomputed://' + virtualUrl(z.ids, g.values, location.href);
+      const url = live ? h.volumes.slabUrl(z.listed, g.values) : 'precomputed://' + virtualUrl(z.listed, g.values, location.href);
       const t = offsetTransform(g.origin, L0.origin, g.sp);
-      source = t ? { url, transform: t } : url; name = `${stain} slab (${z.ids.length} strips, stitched)`;
+      source = t ? { url, transform: t } : url; name = `${stain} slab (${z.listed.length} strips, stitched)`;
     } else if (g.mode === 'slab') {                                            // no service worker: Neuroglancer's own multi-source layer
       source = rows.map((r) => ZARR_URL(r.zarr)); name = `${stain} slab (${rows.length} strips)`;
     } else {                                                                   // one strip: the same strip (chunk) of this stain

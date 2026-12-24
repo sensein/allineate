@@ -66,7 +66,15 @@ interface EvenValues {
   corrected(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
   correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array;
 }
-/** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
+/** What Slab.joined asks of a StripJoin (packages/core/src/join.ts) */
+export interface StripPlaces {
+  /** the strips with a known place, from top to bottom */
+  order: readonly number[];
+  stripAt(level: number, y: number): number;
+  shift(i: number, level: number, y: number): [number, number, number];
+  share(i: number, level: number, y: number): number;
+  gain(i: number, level: number, y: number, even: boolean): number;
+}
 /** The line all strips wait in for the archive: the coarsest level first, then who came first; an aborted read leaves it. */
 export class Line {
   /** `wait`: whether no read of this level may start now; call `next` when that changes */
@@ -79,6 +87,7 @@ export class Line {
 }
 export const LINE: Line;
 
+/** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
@@ -90,8 +99,18 @@ export class Slab implements VolumeLike {
   ids: string[];
   /** the ids left out because the archive does not hold them completely (after init) */
   lacks: string[];
+  /** the ids for a volume id: `ids` and `dropped`, in the order given (after init) */
+  listed: string[];
+  /** ids and strips left out because the archive states them on top of others; joined() shows them again where they belong (after init) */
+  dropped?: string[];
+  spare?: Zarr[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
+  /** makes the grid large enough for the strips at corrected places too */
+  widen(join: StripPlaces): Slab;
+  /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even().
+   *  `own`: every voxel as stored in one strip, not mixed and without the change of brightness (models and Python) */
+  joined(join: StripPlaces, own?: boolean): Slab;
   /** the box as 16-bit counts, what the viewer shows */
   counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
   /** the whole coarsest level at its planes [z0, z1), read into the chunk cache */
