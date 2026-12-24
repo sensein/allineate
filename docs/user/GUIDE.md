@@ -155,7 +155,7 @@ volume, and for two slides or slabs.
 3. Mark three pairs or more, far apart. The bar says how far they are off, for each pair too. Click a pair to see it in both views. Drag a
    point to correct it.
 4. **See the fit** shows the same place in both views. **Done** keeps the alignment. "Save project" or a link keeps it for later: the page
-   asks before you leave marked pairs or an alignment that is not saved.
+   asks before you leave marked pairs or an alignment that is not saved. A project that you save before **Done** does not hold the marked pairs.
 
 **Turn and move** keeps shape and size. **Also change the size** stretches all directions alike. **Stretch each way** is a full affine, and
 needs four pairs that are not in one plane. **Mirrored** is for an image that shows the other side.
