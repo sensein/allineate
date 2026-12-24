@@ -991,6 +991,18 @@ async function listAll(glob, signal) {
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
+var THUMB_WAIT_MS = 6e4;
+var imageLoading = () => false;
+var waitsSince = 0;
+var look;
+function imageFirst() {
+  if (!imageLoading()) {
+    waitsSince = 0;
+    return false;
+  }
+  waitsSince ||= Date.now();
+  return Date.now() - waitsSince < THUMB_WAIT_MS;
+}
 var running = 0;
 var queue = [];
 var cardOf = /* @__PURE__ */ new Map();
@@ -1008,10 +1020,15 @@ function inSight(key) {
   return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
 }
 function pump() {
+  if (listShown && queue.length && imageFirst()) {
+    clearTimeout(look);
+    look = setTimeout(pump, 300);
+    return;
+  }
   for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      if (!listShown || !queue.length) return void 0;
+      if (!listShown || !queue.length || imageFirst()) return void 0;
       return queue.splice(
         Math.max(
           0,
@@ -1043,7 +1060,7 @@ function thumbnail(slab, card) {
       ).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
-      await src.init();
+      await src.init(true);
       const L = src.levels[src.top];
       const [nz, ny, nx] = L.shape;
       if (ny * nx > 4e6) return null;
@@ -1100,6 +1117,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
+  imageLoading = d.loading;
   let samples = [];
   let shown = [];
   let opened = null;
@@ -2297,6 +2315,12 @@ async function installModes(o) {
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
     viewSetOn: () => !!shell.viewSetOn,
+    loading: () => {
+      if (document.body.dataset.hwExploreOpening) return true;
+      if (!shell.current) return false;
+      const h2 = shell.hook();
+      return !h2?.ready || h2.core?.viewer.display?.isReady() === false;
+    },
     onScreen: () => {
       const cur = shell.current;
       if (!cur?.at) return null;
