@@ -1,5 +1,4 @@
-import { bloscDecode } from './blosc.js';
-import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by scripts/build.mjs (no CDN: issue #70)
+import { UNPACK } from './unpack.js';
 
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
@@ -7,18 +6,21 @@ export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 // The archive answers over HTTP/1.1, so a browser has six connections to it, whatever is asked at once. All strips wait in this one
 // line: the coarsest level goes first (it covers the most of the view with the fewest bytes), then who came first. A read that nobody
 // waits for any more leaves the line at once.
-export class Line { constructor(n) { this.n = n; this.q = []; this.run = 0; }
+export class Line { constructor(n, wait = () => false) { this.n = n; this.wait = wait; this.q = []; this.run = 0; }   // wait(level): no read of this level now
   async go(level, fn, signal) {
-    if (this.run < this.n) this.run++;
-    else await new Promise((start, reject) => {
+    await new Promise((start, reject) => {
+      if (signal && signal.aborted) return reject(abortError(signal));
       const me = { level, start: () => { signal && signal.removeEventListener('abort', leave); start(); } };
       const leave = () => { this.q.splice(this.q.indexOf(me), 1); reject(abortError(signal)); };
-      if (signal) { if (signal.aborted) return reject(abortError(signal)); signal.addEventListener('abort', leave, { once: true }); }
-      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me);
+      if (signal) signal.addEventListener('abort', leave, { once: true });
+      const at = this.q.findIndex((o) => o.level < level); this.q.splice(at < 0 ? this.q.length : at, 0, me); this.next();
     });
-    try { return await fn(); } finally { const next = this.q.shift(); if (next) next.start(); else this.run--; }   // the place goes on to the next one
-  } }
-export const LINE = new Line(8);
+    try { return await fn(); } finally { this.run--; this.next(); }
+  }
+  next() { while (this.run < this.n && this.q.length && !this.wait(this.q[0].level)) { this.run++; this.q.shift().start(); } }
+}
+export const LINE = new Line(8, (level) => UNPACK.full(level));                    // no more is read while many chunks wait to be unpacked
+UNPACK.onroom = () => LINE.next();
 
 // Strips the archive lists but does not hold completely, found so far on this page: zarr id -> 'data' (metadata or a level is
 // missing) or 'place' (no voxel size and position). A Slab leaves them out; the shell names them, and those with no image data ('image').
@@ -36,12 +38,12 @@ export function agreedSize(sizes) {
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
-async function meta(url) {
+async function meta(url, later = false) {   // later: after the other reads that wait for a connection
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, later ? { priority: 'low' } : undefined);
       if (r.ok) return await r.json();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
@@ -82,15 +84,17 @@ export class Zarr {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
-  async init() {
-    try { await this._init(); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
+  /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies and for a small picture; the levels between stay empty */
+  async init(ends = false, later = false) {
+    try { await this._init(ends, later); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
-  async _init() {
-    const attrs = await meta(this.base + '/.zattrs');
+  async _init(ends, later) {
+    const attrs = await meta(this.base + '/.zattrs', later);
     const ds = attrs.multiscales[0].datasets;
     if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
-    this.levels = await Promise.all(ds.map(async (d) => {
-      const za = await meta(`${this.base}/${d.path}/.zarray`), ct = d.coordinateTransformations;
+    this.levels = await Promise.all(ds.map(async (d, l) => {
+      if (ends && l > 0 && l < ds.length - 1) return null;
+      const za = await meta(`${this.base}/${d.path}/.zarray`, later), ct = d.coordinateTransformations;
       const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
       const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
       return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
@@ -157,14 +161,13 @@ export class Zarr {
           if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
-          const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
-          const a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
-          if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
-          return a;
+          return buf;
         }, signal);
+        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
       } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
     this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;
@@ -217,15 +220,15 @@ export class Slab {
   get stat() { const t = { inflight: 0, chunks: 0, bytes: 0 }; for (const m of this.members) { t.inflight += m.stat.inflight; t.chunks += m.stat.chunks; t.bytes += m.stat.bytes; } return t; }
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
-  async init() {
+  async init(ends = false, later = false) {   // as for Zarr.init
     // a strip the archive does not hold completely is left out; any other failure fails the slab
-    const got = await Promise.allSettled(this.members.map((m) => m.init())), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
+    const got = await Promise.allSettled(this.members.map((m) => m.init(ends, later))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
     if (bad) throw bad.reason;
     const has = (_, i) => got[i].status === 'fulfilled';
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
     const size = agreedSize(this.members.map((m) => m.levels[0].sp));   // places (tr) are stated in um and hold
-    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) L.sp = L.sp.map((v, a) => v * size.used[a]); }
+    if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: m.levels[0].sp, used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
     // averaging two scans with different illumination makes a band, so keep the first and list the rest as dropped.
     const top0 = this.members[0].levels[this.members[0].levels.length - 1], yr = (m) => { const L = m.levels[m.levels.length - 1]; return [L.tr[1], L.tr[1] + L.shape[1] * L.sp[1]]; };
@@ -238,6 +241,7 @@ export class Slab {
     this.dropped = dropped.map((i) => this.ids[i]); this.members = keep.map((i) => this.members[i]); this.ids = keep.map((i) => this.ids[i]); void top0;
     const nl = Math.min(...this.members.map((m) => m.levels.length)); this.top = nl - 1; this.levels = [];
     for (let l = 0; l < nl; l++) {
+      if (this.members.some((m) => !m.levels[l])) { this.levels.push(null); continue; }
       const sp = this.members[0].levels[l].sp, org = [0, 1, 2].map((a) => Math.min(...this.members.map((m) => m.levels[l].tr[a])));
       const end = [0, 1, 2].map((a) => Math.max(...this.members.map((m) => m.levels[l].tr[a] + m.levels[l].shape[a] * sp[a])));
       const offs = this.members.map((m) => [0, 1, 2].map((a) => Math.round((m.levels[l].tr[a] - org[a]) / sp[a])));
