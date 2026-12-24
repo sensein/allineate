@@ -1,6 +1,6 @@
 // Images aligned by hand (issue #242): a person marks the same places in two images, and this finds the matrix that lays one on the other.
 // Places are z, y, x in the voxels of each image. A slide has one plane, so its places lie in a plane: that is enough to turn and move it,
-// also into a volume. Distances are in um where both images give the size of their pixels. Pure.
+// also into a volume. Distances are in um where the first image gives the size of its voxels. Pure.
 import type { VolumeInfo } from './source.js';
 import type { Affine } from './together.js';
 
@@ -18,7 +18,7 @@ export interface HandAlign {
 export type Sized = Pick<VolumeInfo, 'size' | 'voxel'>;
 export interface HandFit {
   matrix: Affine;
-  /** how far each place lies from its partner after the fit: um, or voxels of the first image when `um` is false */
+  /** how far each place lies from its partner after the fit: um, or voxels of the first image when it does not give their size */
   off: number[];
   um: boolean;
   /** the root of the mean square of `off`; 0 says nothing when there are only as many pairs as the fit needs (`spare` is 0) */
@@ -97,12 +97,18 @@ function fit(h: HandAlign, b: Sized, a: Sized, lookMirrored: boolean): HandFit |
   const min = needed(h.kind, flat);
   if (n < min)
     return `Mark ${min - n} more ${n ? '' : 'pairs of '}place${min - n === 1 ? '' : 's'}: this fit needs ${min}.`.replace('  ', ' ');
-  // um only when both say it in the plane
-  const um = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
-  const sizeOf = (v: Sized, other: number): number[] => (um ? [v.voxel[0] ?? other, v.voxel[1]!, v.voxel[2]!] : [1, 1, 1]);
-  const ua = sizeOf(a, Math.max(a.voxel[1] ?? 1, a.voxel[2] ?? 1));
+  // Distances are um when the first image gives its voxels, else its voxels. The shape of a voxel counts also when only one image gives it:
+  // taken for cubes, voxels of 20 x 2 x 2 um fit no turned slide
+  const sizeOf = ({ voxel: [z, y, x] }: Sized) => (y !== null && x !== null ? [z, y, x] : null);
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1]!, sa[2]!), sa[1]!, sa[2]!] : [1, 1, 1];
   // a slide of unknown thickness is as thick as a voxel of the first image, so that a view through the volume meets it
-  const ub = sizeOf(b, Math.max(...ua));
+  const thick = Math.max(...ua);
+  // where only one image gives a size, a pixel starts as large as one of the first image
+  const by = sb ? (sa ? 1 : 1 / sb[2]!) : ua[2]!;
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || (flat && !sa) ? thick : z! * by, y! * by, x! * by];
   const from = h.points.map(([p]) => p.map((v, k) => v * ub[k]! * (h.mirror && k === 2 ? -1 : 1)));
   const to = h.points.map(([, q]) => q.map((v, k) => v * ua[k]!));
   const mean = (l: M3) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k]!, 0) / n);

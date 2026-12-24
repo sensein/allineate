@@ -43,6 +43,43 @@ const CORNERS: Place3[] = [
   [60, 150, 280],
 ];
 
+describe('images of which one does not give the size of its pixels', () => {
+  const uneven = { size: [100, 1000, 1000], voxel: [20, 2, 2] } as unknown as V;
+  const loose = (size: number[]) => ({ size, voxel: [null, null, null] }) as unknown as V;
+  // a slide with pixels of 0.5 um, tilted in a volume whose voxels are ten times as long along z
+  const tilt = (p: Place3): Place3 => {
+    const [y, x] = [p[1] * 0.5, p[2] * 0.5];
+    return [(600 + y * Math.sin(0.6)) / 20, (300 + y * Math.cos(0.6)) / 2, (400 + x) / 2];
+  };
+  const on: Place3[] = [
+    [0.5, 0, 0],
+    [0.5, 900, 50],
+    [0.5, 100, 1000],
+    [0.5, 800, 900],
+  ];
+  it('a slide in a volume with uneven voxels', () => {
+    const f = ok(fitByHand({ kind: 'similar', points: on.map((p) => [p, tilt(p)] as const) }, loose([1, 1000, 1200]), uneven));
+    expect(f.um).toBe(true);
+    expect(f.rms).toBeLessThan(1e-6);
+    applied(f.matrix, [0.5, 333, 444]).forEach((v, k) => expect(v).toBeCloseTo(tilt([0.5, 333, 444])[k]!, 6));
+  });
+  it('a volume with uneven voxels on an image without sizes', () => {
+    // the first image has cubes of 4 um, but does not say so
+    const at = (p: Place3): Place3 => [(p[1] * 2) / 4 + 7, (-p[0] * 20) / 4 + 90, (p[2] * 2) / 4 + 3];
+    const l: Place3[] = [
+      [0, 0, 0],
+      [10, 5, 90],
+      [3, 80, 20],
+      [15, 60, 70],
+      [7, 30, 10],
+    ];
+    const f = ok(fitByHand({ kind: 'similar', points: l.map((p) => [p, at(p)] as const) }, uneven, loose([100, 100, 100])));
+    expect(f.um).toBe(false);
+    expect(f.rms).toBeLessThan(1e-6);
+    applied(f.matrix, [2, 44, 33]).forEach((v, k) => expect(v).toBeCloseTo(at([2, 44, 33])[k]!, 6));
+  });
+});
+
 describe('images aligned by hand', () => {
   it('finds the turn and the move of a volume from three places, also a large turn', () => {
     for (const turn of [
@@ -115,7 +152,7 @@ describe('images aligned by hand', () => {
     expect(fit('rigid', pairs(m, [line[1]!, line[1]!, line[1]!]))).toMatch(/are the same/);
     expect(fit('rigid', [])).toBe('Mark 3 more pairs of places: this fit needs 3.');
   });
-  it('without pixel sizes it counts in voxels', () => {
+  it('without a pixel size a pixel starts as large as one of the first image', () => {
     const none = { size: [80, 200, 300], voxel: [null, null, null] } as unknown as V;
     const m: Affine = [
       [2, 0, 0, 5],
@@ -124,7 +161,11 @@ describe('images aligned by hand', () => {
     ];
     const f = ok(fit('similar', pairs(m, CORNERS), none));
     near(f.matrix, m);
-    expect(f.um).toBe(false);
+    // the first image says how large its voxels are, so distances are um; and voxels when it does not
+    expect(f.um).toBe(true);
+    const g = ok(fitByHand({ kind: 'similar', points: pairs(m, CORNERS) }, none, none));
+    near(g.matrix, m);
+    expect(g.um).toBe(false);
   });
   it('reads what a link holds, and nothing else', () => {
     const h = { kind: 'rigid', points: pairs(made(B, [0, 0, 0], 1, [0, 0, 0]), CORNERS) };
