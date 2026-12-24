@@ -344,6 +344,8 @@ Where it runs:
   (#71, `csp.ts`) still lets the browser connect only to the hosts it lists, so data from any other host does not load; the panel
   says so for each such host (`mayConnect`). Run boxes are checked against the pyramid of the volume the page just opened.
   Project files no longer use their own allow list (`unknownSources`, removed).
+  A view of opened images (#269, #242) goes the same way: `ui.image` names files on DANDI only (`readSpec`), `ownImage` first leaves
+  out every image layer that is not one of them, and what remains is checked once, here (`open_together_test.mjs`).
 - **At request time, in the hook** (`ng-hook.js`): every segmentation request is checked again against the schema and
   the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
   example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
