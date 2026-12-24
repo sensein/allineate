@@ -65,10 +65,11 @@ export function installColor(o) {
   let dragging = false;
   const kept = () => { try { const c = sessionStorage.getItem(GROUND_KEY); return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null; } catch (e) { return null; } };
   const hook = () => { const h = o.hook(); return h && h.ready && h.core && h.colorLook ? h : null; };
-  let chosen = { id: '', beside: -1 };                                          // of images that are open together: the one that the person adjusts; -1: the first
+  const openOf = (im) => [im.id, ...(im.beside || []).map((b) => b.zarr.zarr)].join();   // the same first image with others beside it is another view
+  let chosen = { open: '', beside: -1 };                                          // of images that are open together: the one that the person adjusts; -1: the first
   /** the image that the panel is about: { im, layer (its name; '': the first color image) } */
   function aim() {
-    const im = o.image(), b = im && im.beside && chosen.id === im.id ? im.beside[chosen.beside] : null;
+    const im = o.image(), b = im && im.beside && chosen.open === openOf(im) ? im.beside[chosen.beside] : null;
     return b ? { im: { ...b, id: `${im.id}+${chosen.beside}`, shape: 'plane' }, beside: chosen.beside, layer: besideName(chosen.beside) } : { im, beside: -1, layer: '' };
   }
   const layerIn = (h, name) => h.core.layers().find((l) => l.type === 'image' && isColorShader(l.shader) && (!name || l.name === name));
@@ -151,5 +152,5 @@ export function installColor(o) {
   o.root.addEventListener('pointerdown', () => { dragging = true; });
   for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { dragging = false; });
   setInterval(() => { if (document.visibilityState === 'visible') tick(); }, 400);
-  return { /** the background chosen in this tab, for the state of the next image */ ground() { const c = kept(); return c ? { crossSectionBackgroundColor: c, projectionBackgroundColor: c } : {}; }, get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, /** the image that the panel acts on, by the name of its layer */ choose(layer) { const im = o.image(); if (im) chosen = { id: im.id, beside: (im.beside || []).findIndex((b, i) => layer === besideName(i) || layer.startsWith(`${besideName(i)}, `)) }; tick(); }, refresh: tick };
+  return { /** the background chosen in this tab, for the state of the next image */ ground() { const c = kept(); return c ? { crossSectionBackgroundColor: c, projectionBackgroundColor: c } : {}; }, get view() { return view && { plane: view.z, set: view.set, display: colorDisplay(view.controls, view.set) }; }, /** the image that the panel acts on, by the name of its layer */ choose(layer) { const im = o.image(); if (im) chosen = { open: openOf(im), beside: (im.beside || []).findIndex((b, i) => layer === besideName(i) || layer.startsWith(`${besideName(i)}, `)) }; tick(); }, refresh: tick };
 }
