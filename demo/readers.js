@@ -902,7 +902,8 @@ async function openOmeZarrs(files, get, id = sha256) {
   const zarr = all.map((q) => q.part);
   const info = {
     id: await id(identityText(files, {}, zarr)),
-    content: (await id(contentText(files))).slice(1, 17),
+    // nothing to compare while the archive states no checksum
+    ...files.some((f) => f.digest.startsWith("dandi-zarr-id:")) ? {} : { content: (await id(contentText(files))).slice(1, 17) },
     name: one ? files[0].name : `${files[0].name} and ${files.length - 1} more`,
     format: formats.join(", "),
     shape: size[0] === 1 ? "plane" : one ? "volume" : "sections",

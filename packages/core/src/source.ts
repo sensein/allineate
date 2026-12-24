@@ -20,7 +20,8 @@ export interface FileRef {
   size: number;
   /**
    * what its content is, `<kind>:<value>`: `dandi-etag:...` as the archive states it, `sha256:...`, or `sha256-samples:...` for a large
-   * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr
+   * file from the computer (of its size and FINGERPRINT.samples parts). `dandi-zarr:...`: the archive's checksum of a whole Zarr.
+   * `dandi-blob:...`, `dandi-zarr-id:...`: the id of the content, while the archive states no checksum
    */
   digest: string;
   /** a file of the DANDI archive: where it is listed, and its address */
