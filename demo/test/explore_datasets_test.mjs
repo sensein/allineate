@@ -64,6 +64,7 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 async function fresh(at) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await archive(ctx); const p = await ctx.newPage();
+  p.asked = []; ctx.on('request', (r) => p.asked.push(r.url()));
   p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p;
 }
 const listLink = (o) => `${URL0}?explore=${encodeURIComponent(JSON.stringify(o))}`;
@@ -79,6 +80,14 @@ const p = await fresh(listLink({ group: ['contrast'], filter: { dataset: '000001
 check('a link with a dataset opens the list of that dataset', await until(p, () => document.querySelectorAll('#hw-ex-list > li').length === 7) && (await cards(p)).filter((k) => k[0] !== '#').every((k) => k.startsWith('000001:')) && await p.inputValue('#hw-ex-set') === '000001' && await visible(p, '#hw-ex-list'), (await cards(p)).join(' | '));
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
 check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
+// nothing of the built-in dataset is read beside another dataset's list; its first image opens, and the list stays open
+const SLABS = new Set(JSON.parse(fs.readFileSync(new URL('../assets.json', import.meta.url), 'utf8')).map((a) => a.zarr)), ofSlabs = (p) => p.asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
+check('its first image that can be opened stands beside the list', await shows(p, 1) && await visible(p, '#hw-ex-list') && await p.evaluate(() => document.body.dataset.hwExplore === 'browse')); await p.waitForTimeout(2000);
+check('... and nothing of the built-in dataset was asked for', !ofSlabs(p).length, ofSlabs(p).slice(0, 3).join(' '));
+{ const e = await fresh(listLink({ filter: { dataset: '000009' } })); check('a dataset without a list: no image, and the page says how to choose one', await until(e, () => !document.getElementById('openwait').hidden && /^No image is open\. Choose one/.test(document.getElementById('openwait').textContent), null, 40000) && await e.evaluate(() => !window.__shell.current), await e.textContent('#openwait')); await e.waitForTimeout(2000); check('... and nothing of the built-in dataset either', !ofSlabs(e).length, ofSlabs(e).slice(0, 3).join(' ')); await e.context().close(); }
+{ const made = sets['index.json'].datasets[1].front; made.view = { ui: { image: { v: 2, id: 'f' + '9'.repeat(64), files: [{ asset: id(9), dandiset: '000001', version: '0.1.0', path: 'sub-M1/9' }], options: {}, voxel: [null, 1, 1], shape: 'plane' } }, ng: { layers: [] } };
+  const e = await fresh(listLink({ filter: { dataset: '000001' } })); check('the image of the card is gone: the first of the list opens', await shows(e, 1), await e.textContent('#openfail')); check('... and the page asked for the one of the card first', e.asked.some((u) => u.includes(id(9)))); delete made.view; await e.context().close(); }
+{ const e = await fresh(listLink({ filter: {} })); check('without a dataset in the link the built-in one opens (so the two checks above can fail)', await until(e, () => { const c = window.__shell.current; return !!c && !c.image; }) && await e.waitForTimeout(3000).then(() => ofSlabs(e).length > 0)); await e.context().close(); }
 const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw-ex-dataset')).whiteSpace), short = await line(); await p.click('#hw-ex-dataset'); check('a click unfolds it', short === 'nowrap' && (await line()) === 'normal' && (await p.getAttribute('#hw-ex-dataset', 'aria-expanded')) === 'true', `${short} -> ${await line()}`); await p.click('#hw-ex-dataset');
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
@@ -98,7 +107,7 @@ await p.selectOption('#hw-ex-group', ''); await p.selectOption('#hw-ex-set', '00
 
 // 4. open one, and step on
 await p.click('#hw-ex-list .hw-ex-card[data-sample="1"] .hw-ex-open');
-check('Open shows the image, and Explore stays', await shows(p, 1) && await p.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'view'), await p.evaluate(() => JSON.stringify([window.__shell.current?.image?.name, document.body.dataset.hwMode, document.body.dataset.hwExplore])));
+check('Open shows the image, and Explore stays', await until(p, () => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'view', null, 20000) && await shows(p, 1), await p.evaluate(() => JSON.stringify([window.__shell.current?.image?.name, document.body.dataset.hwMode, document.body.dataset.hwExplore])));
 check('what the entry says goes with the image, and the panel names it', await p.evaluate(() => { const q = window.__shell.current.image.planes[0]; return q.section === '1' && q.contrast === 'Nissl'; }) && /M1 · sample 1/.test(await p.textContent('#hw-ex-title')) && /Made-up sections/.test(await p.textContent('#hw-ex-meta')) && !(await visible(p, '#hw-ex-sidecar')));
 check('the Channels panel stands there with the background and what this image has to set, without the presets of the slabs', await p.isVisible('#bgrow') && (await p.isVisible('#ci') || await p.isVisible('#ci-other')) && !(await p.isVisible('#ch-presets')), (await p.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 200));
 check('the card on screen is marked', await until(p, () => document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/1', null, 5000)); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets_view.png') });

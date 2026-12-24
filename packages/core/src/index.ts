@@ -10,6 +10,7 @@ export * from './source.js';
 export * from './zarrface.js';
 export * from './wanted.js';
 export * from './zarrimage.js';
+export * from './together.js';
 export * from './chunkvalues.js';
 export * from './color.js';
 export * from './collection.js';

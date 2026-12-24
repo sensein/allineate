@@ -3,6 +3,7 @@
 // place the file states: so shapes, label grids and fills work as on any opened image. Slides become planes of one layer: each source is
 // put at its own z. Pure: no DOM, no network; the metadata are read in packages/readers/src/omezarr.ts.
 import type { SourceObject, SourceSpec } from './layers.js';
+import type { Affine, BesideImage } from './together.js';
 import { planeLevels, type VolumeInfo, type VolumeLevel } from './source.js';
 
 /** What a dimension of the array is for the page. `rest`: time and others, of which the first is shown. */
@@ -31,7 +32,14 @@ type Dim = [number, string];
 const um = (v: number | null): Dim => (v === null ? [1, ''] : [v * 1e-6, 'm']);
 
 /** The source of one part, at plane `z` of a stack (0 for an image alone). */
-function partSource(p: ZarrPart, voxel: VolumeInfo['voxel'], z: number, apart: boolean): SourceObject {
+/** `on`: the image lies on another one, whose voxels the view counts (`matrix`: from its voxels to those) */
+function partSource(
+  p: ZarrPart,
+  voxel: VolumeInfo['voxel'],
+  z: number,
+  apart: boolean,
+  on?: { voxel: VolumeInfo['voxel']; matrix: Affine },
+): SourceObject {
   const dims: Record<'x' | 'y' | 'z', Dim> = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
   const input: [string, Dim][] = [];
   const output: [string, Dim][] = [];
@@ -50,11 +58,13 @@ function partSource(p: ZarrPart, voxel: VolumeInfo['voxel'], z: number, apart: b
     shift.push(z);
   }
   const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => (j === n ? s : +(i === j))));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, 'z'] : p.axes, on);
   return {
     url: `zarr://${p.url}`,
     transform: {
       ...(flat ? { sourceRank: n - 1 } : {}),
-      matrix: shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => (j === n ? s : +(i === j)))),
+      matrix,
       outputDimensions: Object.fromEntries(output),
       inputDimensions: Object.fromEntries(input),
     },
@@ -62,6 +72,36 @@ function partSource(p: ZarrPart, voxel: VolumeInfo['voxel'], z: number, apart: b
     subsources: { default: true },
   };
 }
+const ZYX = ['z', 'y', 'x'] as const;
+/** The transform of a source on the voxels of another image. In place. Neuroglancer writes lengths over lengths, and the shift in voxels. */
+function layOn(
+  matrix: number[][],
+  output: [string, Dim][],
+  input: [string, Dim][],
+  axes: readonly ZarrAxis[],
+  on: { voxel: VolumeInfo['voxel']; matrix: Affine },
+): void {
+  const n = axes.length;
+  const own = matrix.map((r) => r[n]!);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a as 'x');
+    if (r < 0) return;
+    const to = um(on.voxel[r]!);
+    output[i]![1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i]![n] = on.matrix[r]![3]!;
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b as 'x');
+      if (c < 0) return;
+      const v = on.matrix[r]![c]!;
+      matrix[i]![j] = (v * to[0]) / input[j]![1][0];
+      matrix[i]![n]! += v * own[j]!;
+    });
+  });
+}
+/** The source of an image that is open beside `v`. */
+export const besideSource = (b: Pick<BesideImage, 'zarr' | 'voxel' | 'apart' | 'matrix'>, v: Pick<VolumeInfo, 'voxel'>): SourceObject =>
+  partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
 const PAD = 'plane';
 const CHANNEL = "c'";
 
@@ -114,6 +154,9 @@ export function zarrIdsOf(source: unknown): string[] | null {
   });
   return ids.length && ids.every((x) => x !== null) ? (ids as string[]) : null;
 }
+/** which image beside the first one a layer source reads, or -1 */
+export const besideOf = (source: unknown, v: Pick<VolumeInfo, 'beside'> | null | undefined): number =>
+  (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 /** whether a layer source reads exactly the Zarrs of this image */
 export const readsImage = (source: unknown, v: Pick<VolumeInfo, 'zarr'> | null | undefined): boolean =>
   !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
