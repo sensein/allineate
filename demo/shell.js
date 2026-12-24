@@ -1031,7 +1031,7 @@ async function restore(saved, source = 'This view (a link or a project file)') {
  */
 function named(saved) {
   const u = saved.ui || {}, im = saved.ng && (saved.ng.layers || []).find((l) => l.type === 'image'); if (!im) return u;
-  const id = (JSON.stringify(im.source).match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
+  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
   if (!a) return u;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session };
   if (u.mode === 'strip') at.strip = a.zarr;                                    // one strip: which one is part of its name
