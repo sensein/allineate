@@ -27,9 +27,9 @@ export interface Layable {
 }
 /**
  * `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle.
- * `hand`: a person aligned it.
+ * `hand`: a person aligned it. `scene`: by a scene file of the dataset.
  */
-export type HowLaid = 'space' | 'own' | 'center' | 'hand';
+export type HowLaid = 'space' | 'own' | 'center' | 'hand' | 'scene';
 export interface Laid {
   matrix: Affine;
   how: HowLaid;
@@ -48,6 +48,8 @@ export type BesideImage = Pick<
     /** `how` is `hand`: what the person marked, and the place that the files gave it */
     hand?: HandAlign;
     stated?: Laid;
+    /** the value 0 stands for "no data" and is not drawn */
+    hollow?: true;
   };
 
 export const SAME: Affine = [
@@ -95,6 +97,12 @@ const box = (m: Affine, size: readonly number[]): [Three, Three] => {
 };
 /** whether the file says more about its place than that it begins at 0 */
 const says = (x: Layable): boolean => !!x.own?.some((r, k) => Math.abs(r[3]!) > Math.abs(r[k]!) && !(x.flat && k === 0));
+
+/** The places that a scene file gives to all of the images, in the form of a space that each names. */
+export function placedBy(all: readonly Layable[], places: readonly Affine[]): Layable[] {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i]! }] }));
+}
+const SCENE = '\u0000scene';
 
 /** The images that name a common space, largest group first; an image is in one group at most. */
 function groupsOf(all: readonly Layable[]): { space: string; members: number[] }[] {
@@ -169,7 +177,7 @@ export function layTogether(all: readonly Layable[], first?: number): Together {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back, place(all[i]!, space)!);
-      if (lead === a) laid[i] = { matrix: rel, how: 'space', space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: 'scene' } : { matrix: rel, how: 'space', space };
       else center(i, all[lead]!, rel);
       done.add(i);
     }
@@ -220,7 +228,8 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
-  const [shared, own, center, hand] = (['space', 'own', 'center', 'hand'] as const).map((h) => of(h).length) as [
+  const [shared, own, center, hand, scene] = (['space', 'own', 'center', 'hand', 'scene'] as const).map((h) => of(h).length) as [
+    number,
     number,
     number,
     number,
@@ -230,9 +239,13 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
     shared
       ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
         'files name. Look whether they fit: the page does not check it.'
-      : hand === beside.length
+      : hand + scene === beside.length
         ? ''
         : 'The files name no common space.',
+    scene
+      ? `${scene === beside.length ? 'The images are' : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: ` +
+        'the page does not check it.'
+      : '',
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : '',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',

@@ -9,6 +9,7 @@ import {
   commonSpace,
   laidText,
   layTogether,
+  placedBy,
   share,
   zarrIdOf,
   type Affine,
@@ -570,21 +571,47 @@ export interface OpenedZarr {
   cost: string;
   /** a view can need so much memory that a link asks before it opens the image */
   heavy: boolean;
+  /** opened by a scene: from the voxels of the first image to um in it (z, y, x) */
+  inScene?: Affine;
 }
 const systemOf = (q: One): Pick<VolumeInfo, 'system'> => {
   const own = q.places.find((p) => p.matrix === q.own);
   return own ? { system: own } : {};
 };
+/** Where a scene file of the viewer puts a Zarr (packages/app/src/scene.ts): rows x, y, z, columns the dimensions of the file and a shift. */
+export interface ScenePlace {
+  /** lengths over lengths, and the shift in um; null: at the file's own voxels */
+  matrix: Affine | null;
+  /** 0 is not drawn */
+  hollow?: boolean;
+}
+const XYZ = ['x', 'y', 'z'] as const;
+/** from the voxels of an image (z, y, x) to um in the scene; throws with the reason */
+function sceneMatrix(q: One, p: ScenePlace, name: string): Affine {
+  const { axes, shift } = q.part;
+  if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
+    throw new ReadError(`${name} is not a volume with the axes x, y and z alone`);
+  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name} does not give the size of its voxels`);
+  const um = (a: 'x' | 'y' | 'z') => q.voxel[2 - XYZ.indexOf(a)]!;
+  // without a place of its own it stands where its file says
+  if (!p.matrix && q.own) return q.own;
+  return (['z', 'y', 'x'] as const).map((to) => {
+    const row = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
+    // the viewer counts the voxels of the file from another corner (ZarrPart.shift)
+    const per = axes.map((a, j) => row[j]! * um(a as 'x'));
+    return [...(['z', 'y', 'x'] as const).map((a) => per[axes.indexOf(a)]!), row[3]! - per.reduce((s, v, j) => s + v * shift[j]!, 0)];
+  });
+}
 /**
  * The image of one OME-Zarr, or of several: slides that have nothing in common become one stack, in the order of `files`; others are open
  * together, each a layer (packages/core/src/together.ts). `how`: a link or project says that they are layers, and that the first file is the
- * first image.
+ * first image. `scene`: a scene file says where each lies, by the id of the Zarr.
  */
 export async function openOmeZarrs(
   files: readonly FileRef[],
   get: GetJson,
   id: (text: string) => Promise<string> = sha256,
-  how?: 'together',
+  how?: 'together' | { scene: ReadonlyMap<string, ScenePlace>; first?: number },
 ): Promise<OpenedZarr> {
   if (files.length > ZARR_LIMITS.slides)
     throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -599,22 +626,33 @@ export async function openOmeZarrs(
     }),
   );
   if (all.length === 1) return stackOf(files, all, id);
+  const scene = typeof how === 'object' ? how : null;
   const a = all[0]!;
   // a name that two or more files give to their own pixels, such as "physical", means another space in each of them. That a further file
   // says how it gets to one of that name does not tell which
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
-  const layable = all.map((q) => ({
+  const stated = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
     places: q.places.filter((p) => !twice.has(p.space)),
     ...(q.own ? { own: q.own } : {}),
   }));
+  const layable = scene
+    ? placedBy(
+        stated,
+        all.map((q, i) => {
+          const p = scene.scene.get(q.part.zarr);
+          if (!p) throw new ReadError(`the scene does not say where ${files[i]!.name} lies`);
+          return sceneMatrix(q, p, files[i]!.name);
+        }),
+      )
+    : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
-  if (how !== 'together' && alike && (many || !common)) {
+  if (!how && alike && (many || !common)) {
     const z = await stackOf(files, all, id);
     const pair = commonSpace(layable);
     if (pair)
@@ -625,7 +663,7 @@ export async function openOmeZarrs(
     throw new ReadError(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`,
     );
-  const { first, laid } = layTogether(layable, how === 'together' ? 0 : undefined);
+  const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
   const base = await stackOf([files[first]!], [all[first]!], id);
   const beside = all.flatMap((q, i): BesideImage[] =>
     i === first
@@ -643,6 +681,7 @@ export async function openOmeZarrs(
             notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
             ...(q.apart ? { apart: true } : {}),
             ...systemOf(q),
+            ...(scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true as const } : {}),
             file: files[i]!,
             zarr: q.part,
           },
@@ -667,6 +706,7 @@ export async function openOmeZarrs(
     } as OpenedInfo,
     levels: base.levels,
     windows: base.windows,
+    ...(scene ? { inScene: layable[first]!.places[0]!.matrix } : {}),
     // each is in memory at the same time
     cost: [
       all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
