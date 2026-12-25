@@ -1,4 +1,4 @@
-"""The slab rules (hwseg.train.context) and the check against the MRI (scripts/slab_context.py), issue #80."""
+"""The check of the bank's cortex and white matter against the MRI (scripts/check_strata_mri.py), issue #80."""
 import importlib.util
 import json
 from pathlib import Path
@@ -6,77 +6,45 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg.train import context as X
+from hwseg.data import Level
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
 def script():
-    spec = importlib.util.spec_from_file_location("slab_context", ROOT / "scripts" / "slab_context.py")
+    spec = importlib.util.spec_from_file_location("check_strata_mri", ROOT / "scripts" / "check_strata_mri.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
 
 
-def synthetic_slab(cortex=5.0, white=6.0, blur_um=0.0, sp=160.0):
-    """A thin slab (z, y, x) at ``sp`` um: background 2 everywhere (data present), a disc of tissue (radius 50 voxels) with a
-    white-matter core (radius 30) in a ring of cortex 3.2 mm thick, a narrow sulcus cut into the ring from outside, and a hole
-    in the white matter. ``blur_um``: blur in the plane, which darkens the rim of the tissue as in the real slabs."""
+@pytest.mark.parametrize("cortex, white, agree, p_white", [(6.0, 5.0, 1, 0), (5.0, 6.0, 0, 1), (5.5, 5.5, 0.5, 0.5)])
+def test_check_tells_right_from_swapped(script, tmp_path, cortex, white, agree, p_white):
+    """A slab with a ring of cortex around white matter, and an MRI of the same ring. The bank calls the brighter class cortex:
+    right where cortex is brighter, swapped where white matter is, and chance where they are the same."""
     from scipy.ndimage import gaussian_filter
-    shape = (6, 140, 140)
-    _, yy, xx = np.indices(shape)
-    r = np.hypot(yy - 70, xx - 70)
-    v = np.full(shape, 2.0, np.float32)
-    v[r < 50] = cortex
-    v[r < 30] = white
-    v[:, 68:70, 100:125] = 2.0                                   # sulcus: 2 voxels (320 um) wide, open to the outside
-    v[:, 60:64, 60:64] = 2.0
-    if blur_um:
-        v = gaussian_filter(v, (0, blur_um / sp, blur_um / sp))
-    v += 0.02 * np.random.default_rng(0).standard_normal(shape).astype(np.float32)
-    return v, np.array([sp, sp, sp])
+    n, um = 200, 200.0
+    r = np.hypot(*(np.indices((n, n)) - n / 2 + 0.5))
+    texture = gaussian_filter(np.random.default_rng(0).standard_normal((6, n, n)), 2)
+    v = np.where(r < 60, white, np.where(r < 85, cortex, 2.0)) + texture
+    mri = np.broadcast_to(15.9 + np.where(r < 60, 10.0, np.where(r < 85, 16.0, 0.0)), (6, n, n))
+    meta = dict(key="MITU01|NN|7|s", stain="NN", tr=[0.0] * 3, spacing_um=[um] * 3, strips=1, of=1, off_um=[[0.0] * 3] * n)
+    np.savez(tmp_path / "a.npz", v=v.astype(np.float16), meta=json.dumps(meta))
+    same = np.eye(3, 4).tolist()
+    slabs = {"7 s": {"stains": {"NN": {"slab_from_mri_um": same, "off_mm": 0.5}}}}
+    row, picture = script.check(tmp_path / "a.npz", (mri, np.full(3, um), np.full(3, um / 2)), slabs)
+    assert row["agree"] == pytest.approx(agree, abs=0.1) and row["p_white"] == pytest.approx(p_white, abs=0.1)
+    script.figure([(row, picture)], str(tmp_path / "a.jpg"))
+    assert (tmp_path / "a.jpg").stat().st_size > 1000
+    assert script.check(tmp_path / "a.npz", None, {}) is None    # a slab without a place in the MRI
 
 
-def test_rules_on_a_slab_with_bright_white_matter():
-    v, sp = synthetic_slab()
-    labels, stats = X.context_maps(v, sp, "YO")
-    assert stats["regions"] and stats["polarity"] == -1 and stats["pial_cortex_fraction"] > 0.9
-    z = 3
-    assert labels[z, 70, 30] == X.CORTEX and labels[z, 70, 70] == X.WM           # ring and core
-    assert labels[z, 70, 5] == X.EXTERIOR
-    assert labels[z, 68, 110] == X.ENCLOSED and labels[z, 61, 61] == X.ENCLOSED  # sulcus and hole
-    # a stain without a gray/white rule, and a slab too small to hold anatomy, get no classes
-    assert not X.context_maps(v, sp, "GFAP")[1]["regions"]
-    small = X.context_maps(v, sp / 4, "YO")[1]
-    assert not small["regions"] and "extent" in small["gate"]
-
-
-def test_rules_on_a_sharp_slab_with_dark_white_matter():
-    v, sp = synthetic_slab(cortex=6.0, white=5.0)
-    labels, stats = X.context_maps(v, sp, "NN")
-    assert stats["regions"] and stats["polarity"] == 1
-    assert labels[3, 70, 30] == X.CORTEX and labels[3, 70, 70] == X.WM
-
-
-@pytest.mark.xfail(strict=True, reason="known fault (#80): the blurred rim decides, as on MITU01 slab 164")
-def test_rules_on_a_blurred_slab_with_dark_white_matter():
-    """As MITU01 slab 164: white matter is a little darker than cortex, and the rim of the tissue is darker than both. Either
-    the right answer or no answer would do; the rules call the rim cortex and the gates pass."""
-    v, sp = synthetic_slab(cortex=6.0, white=5.8, blur_um=400.0)
-    labels, stats = X.context_maps(v, sp, "NN")
-    assert not stats["regions"] or (labels[3, 70, 30] == X.CORTEX and labels[3, 70, 70] == X.WM)
-
-
-def test_context_level_takes_the_finest_level_that_fits():
-    from hwseg.data import Level
+def test_coarse_level_is_the_finest_that_fits(script):
     levels = [Level(str(i), (64 >> i, 1024 >> i, 1024 >> i), (2.5 * 2 ** i,) * 3) for i in range(6)]
-    assert X.context_level(levels) == 3                          # 20 um: half of 40
-    assert X.context_level(levels, max_voxels=20_000) == 4       # level 3 has 131,072 voxels, level 4 16,384
-    assert X.context_level(levels, max_voxels=1) == 5
-
-
-# ------------------------------------------------------------------------------------------- scripts/slab_context.py
+    assert script.coarse_level(levels) == 3                      # 20 um
+    assert script.coarse_level(levels, voxels=20_000) == 4       # level 3 has 131,072 voxels, level 4 16,384
+    assert script.coarse_level(levels, voxels=1) == 5
 
 
 def write_strip(folder, v, sp, tr):

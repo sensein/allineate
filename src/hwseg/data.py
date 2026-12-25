@@ -107,7 +107,7 @@ class StreamedSlab:
 
     def __init__(self, zarr_ids, equalize=True, cache_dir=None, base="https://dandiarchive.s3.amazonaws.com/zarr/", members=None):
         # `base` may be a local directory (tests use small synthetic OME-Zarr strips)
-        # `members`: the strips of zarr_ids already opened, for example with corrected places (scripts/slab_context.py)
+        # `members`: the strips of zarr_ids already opened, for example with corrected places (scripts/check_strata_mri.py)
         if not zarr_ids:
             raise ValueError("StreamedSlab needs at least one strip")
         members = list(members) if members else [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]
