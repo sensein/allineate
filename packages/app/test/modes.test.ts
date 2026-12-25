@@ -50,7 +50,10 @@ describe('the mode in links', () => {
     expect(d.session.mode).toBe('explore');
     expect(d.notice).toMatch(/unknown mode/);
     // a mode that is gone, in an old link: like any other name that the page does not know
-    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({ session: { mode: 'explore' }, notice: expect.stringMatching(/unknown mode/) });
+    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({
+      session: { mode: 'explore' },
+      notice: expect.stringMatching(/unknown mode/),
+    });
   });
   it('round-trips every mode and its per-mode state', () => {
     for (const m of MODES) {
