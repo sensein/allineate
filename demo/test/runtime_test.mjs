@@ -5,18 +5,20 @@
 //   worker is freed of the cancelled tile (it stops before its GPU work, or is replaced, but never while that work runs:
 //   issue #141), and the next run works (within 120 s; on a timeout the runtime's state is printed);
 // - continuous mode never queues stale jobs: at most one run from the view is ever queued, no run that the view moved away
-//   from completes, writing a result starts no further run (it is not a view change), and the last result is for the view shown
-//   at the end;
-// - full-view coverage of the stable models on real data: every 64-voxel block of the field of view is covered exactly once by
-//   the tiles of the run (window.__hwNg.last.coverage) and no tile was left out.
-// - the other output kinds run through the same dispatch: the composite regions model (outlines from its masks), a reference
-//   model (normalization on the page, the model in the worker) and a class-label vessel model (PARTS=kinds).
+//   from completes, a run starts after a pan once the view settles, writing a result starts no further run (it is not a view
+//   change), and the last result is for the view shown at the end;
+// - coverage on real data: every 64-voxel block of the field of view is covered exactly once by the tiles of the run
+//   (window.__hwNg.last.coverage) and no tile was left out, for the runs of COVER and of PARTS=kinds, and for a program's run of
+//   two tiles (PARTS=linkqueue).
+// - the other output kinds run through the same dispatch: the composite regions model (outlines from its masks; one pass over the
+//   full view), a reference model (normalization on the page, the model in the worker; a grid of tiles over the full view) and a
+//   class-label vessel model (one tile on a small view) (PARTS=kinds).
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
 // - a link's regenerations do not hold up a run from the view, and stop with their layer (issue #110): with a link of three
 //   model layers regenerating, Detect starts once the tile in flight ends; removing a layer cancels its regeneration, and
 //   regenSeg cancels the ones of the old sources; Detect pressed while a regeneration still prepares starts at once, before it
-//   has prepared (issue #255) (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's layers, default 384).
+//   has prepared (issue #255) (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's layers, SLOW.core).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
@@ -25,9 +27,10 @@
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader),
 // PARTS=registry,cancel,hiercancel,continuous,coverage,replay,kinds(,onnx), HIER_CANCEL=<model>@<um per px>x<planes> (default hier_vessels@1.2x9),
-// COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
-// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the
-// registry's Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
+// COVER=<model>@<um per px>[@<width>x<height>],... (default hier_regions@24,hier_vessels@1.2; the page's size, else 1100x700: CI has a
+// small one, as SwiftShader takes minutes for the full view), DEPTH (planes of the coverage runs, default 1: SwiftShader is slow),
+// CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the registry's
+// Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -43,8 +46,14 @@ const [RW, RH] = (process.env.REPLAY_VIEW || '480x320').split('x').map(Number), 
 const GPU = process.env.GPU === 'hw';
 // runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU.
 // The GPU work of a cancelled tile runs to its end (#141), so on SwiftShader it is a model whose tiles take seconds, not minutes.
-const SLOW = GPU ? { depth: 25, model: 'hier_vessels', settle: 200 } : { depth: 1, model: 'fable_blobs_v2', settle: 1500 };
-const COVER = (process.env.COVER || 'hier_regions@24,hier_vessels@1.2').split(',').map((s) => { const [m, p] = s.split('@'); return { model: m, p: +p }; });
+// view, p (um per px) and core (the tile core of the link's layers) are those of the continuous and linkqueue parts: on SwiftShader
+// a small view, whose run still has two tiles, but of seconds (issue #386). At 2.3 the second tile (a program's core is 448 voxels)
+// reaches into the field of view, not only into the margin around it
+const FULL_VIEW = { width: 1100, height: 700 };
+const SLOW = GPU ? { depth: 25, model: 'hier_vessels', settle: 200, view: FULL_VIEW, p: 3, core: 384 }
+  : { depth: 1, model: 'fable_blobs_v2', settle: 1500, view: REPLAY_VIEW, p: 2.3, core: 128 };
+const COVER = (process.env.COVER || 'hier_regions@24,hier_vessels@1.2').split(',').map((s) => { const [m, p, v] = s.split('@'), [w, h] = (v || '').split('x').map(Number);
+  return { model: m, p: +p, view: v ? { width: w, height: h } : null }; });
 const ID = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';                                // YO strip (docs/models/gates/reference_strips.json)
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -62,7 +71,7 @@ const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulka
     : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])];
 const browser = await chromium.launch({ headless: true, args });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
-const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+const ctx = await browser.newContext({ viewport: FULL_VIEW });
 if (PARTS.includes('onnx')) await routeWeights(ctx, process.env.WEIGHTS);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -101,6 +110,10 @@ const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, nu
 const runtimeState = (t) => H(t, () => { const s = window.__hwNg.runtime, c = s.client;
   return { busy: window.__hwNg.busy, status: window.__hwNg.status, events: window.__hwNg.events.slice(-8).map((e) => e.msg), stats: s.stats(),
     running: s.scheduler.running, queued: s.scheduler.queued, inFlightOps: c ? c.inFlightOps : null }; }).catch((e) => ({ unavailable: String(e.message || e) }));
+/** a run covers its field of view: every 64-voxel block of it exactly once, no tile left out, on at least `tiles` tiles; and the text for the check */
+const covers = (L, tiles = 1) => !!(L && L.covers && L.complete && L.coverage.complete && L.tiles >= tiles);
+const coverText = (L) => (L ? `${L.coverage.covered}/${L.coverage.blocks} blocks of 64 x 64 covered exactly once, ${L.tiles}/${L.nTiles} tiles (level ${L.level}, ` +
+  `${L.seconds.toFixed(0)} s, ${el()})` : 'no result');
 /** wait until no run is busy; on timeout print the runtime's state (where it stopped) and go on (the next check fails) */
 const waitIdleOrDump = async (t, ms, what) => {
   try { await waitIdle(t, ms); }
@@ -115,7 +128,7 @@ if (PARTS.includes('registry')) {
   const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
   reg.models.find((m) => m.id === 'hier_regions').status = 'bogus';
   badRegistry = JSON.stringify(reg);
-  const c2 = await browser.newContext({ viewport: { width: 1100, height: 700 } });   // a fresh profile: nothing cached
+  const c2 = await browser.newContext({ viewport: FULL_VIEW });   // a fresh profile: nothing cached
   const page = await c2.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
   await page.goto(`${base}/ng/index.html#!${encodeURIComponent(JSON.stringify(stateAt(0.5, 0.5, 24)))}`);
@@ -230,7 +243,7 @@ if (PARTS.includes('hiercancel')) {
 
 // ---- 2. continuous mode: bursts of pans, pans during runs; never a stale job queued or completed
 if (PARTS.includes('continuous')) {
-  const t = await open(0.5, 0.5, 3, 'continuous');
+  const c1 = await browser.newContext({ viewport: SLOW.view }), t = await open(0.5, 0.5, SLOW.p, 'continuous', c1);
   await H(t, (n) => { window.__hwNg.setDepth(n); window.__hwNg.runtime.limits.maxTiles = 2;
     window.__q = { max: 0, samples: 0 }; window.__qIv = setInterval(() => { const s = window.__hwNg.runtime.scheduler;
       window.__q.max = Math.max(window.__q.max, s.queued.filter((j) => j.lane === 'view').length); window.__q.samples++; }, 20); }, SLOW.depth);
@@ -248,7 +261,8 @@ if (PARTS.includes('continuous')) {
   // writing the result is not a view change: no further run starts on the unchanged view (and the view stays where it was)
   const nJobs = (await viewJobs(t)).length;
   await sleep(2500);
-  const rerun = (await viewJobs(t)).slice(nJobs);
+  const rerun = await H(t, (n) => { const s = window.__hwNg.runtime.scheduler;   // one that has only started counts too (a run takes seconds)
+    return [...s.history, ...s.running, ...s.queued].filter((j) => j.lane === 'view').slice(n); }, nJobs);
   await H(t, () => window.__hwNg.setAuto(false));
   check('... writing the result starts no further run on the unchanged view', rerun.length === 0, JSON.stringify(rerun.map((j) => [j.id, j.state])));
   const jobs = (await viewJobs(t)).slice(0, nJobs), q = await H(t, () => window.__q), s = await status(t);
@@ -257,6 +271,8 @@ if (PARTS.includes('continuous')) {
   check(`continuous mode: at most one run from the view queued at any time (${q.samples} samples)`, q.max <= 1, `max queued ${q.max}`);
   check('... no run completes after the view moved away from it', stale.length === 0, JSON.stringify(stale));
   check(`... every run the view moved away from was cancelled within ${CANCEL_MS} ms`, slow.length === 0, JSON.stringify(slow.map((j) => [j.id, j.reason])));
+  const none = pans.slice(3).filter((p, i, a) => !jobs.some((j) => j.submitted > p && !(j.submitted > a[i + 1])));   // the burst's last pan, and the two after it
+  check('... and a run starts after each pan once the view settles', none.length === 0, JSON.stringify({ pans, submitted: jobs.map((j) => j.submitted) }));
   // the view's centre (the panel's width can change when the result layers are written: Neuroglancer's layer side panel)
   const cx = await H(t, async () => { const f = await window.__hwNg.core.getFov(), d = window.__hwNg.core.state().dimensions, ix = Object.keys(d).indexOf('x');
     return (f.tl[ix] + f.br[ix]) / 2; });
@@ -267,7 +283,7 @@ if (PARTS.includes('continuous')) {
   check(`... runs: ${done} completed, ${cancelled} cancelled or replaced (${el()})`, done >= 1 && cancelled >= 1 && !jobs.some((j) => j.state === 'failed'),
     JSON.stringify(jobs.map((j) => [j.id, j.state, j.reason || j.error || ''])));
   check('no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
-  await t.page.close();
+  await c1.close();
 }
 
 // Deterministic replay (part 3b, PARTS=replay) (issue #133): the run parameters of a new hier_vessels run carry the tiling it ran on,
@@ -326,21 +342,21 @@ async function replay(t, viewport) {
   }
 }
 
-// ---- 3. full-view coverage of the stable models on real data
+// ---- 3. coverage of the field of view on real data (parts 3c and 4 check it for their runs too)
 if (PARTS.includes('coverage')) {
-  for (const { model, p } of COVER) {
-    const t = await open(0.5, 0.5, p, 'coverage ' + model);
+  for (const { model, p, view } of COVER) {
+    const cc = view ? await browser.newContext({ viewport: view }) : ctx;
+    const t = await open(0.5, 0.5, p, 'coverage ' + model, cc);
     await H(t, (n) => window.__hwNg.setDepth(n), DEPTH);
     await H(t, (m) => window.__hwNg.runModel(m), model);
     await waitIdle(t, 1800000);
-    const s = await status(t), L = s.last || {};
-    const c = L.coverage || {};
-    check(`${model} at ${p} um/px, ${DEPTH} plane(s), covers the whole field of view: ${c.covered}/${c.blocks} blocks of 64 x 64 covered exactly once, ` +
-      `${L.tiles}/${L.nTiles} tiles (level ${L.level}, ${L.seconds && L.seconds.toFixed(0)} s, ${el()})`,
-      !!(L.model === model && L.covers && c.complete && L.complete), `${s.status} | ${JSON.stringify(c)}`);
+    const s = await status(t), L = s.last;
+    check(`${model} at ${p} um/px, ${DEPTH} plane(s), covers the whole field of view: ${coverText(L)}`, covers(L) && L.model === model,
+      `${s.status} | ${JSON.stringify(L && L.coverage)}`);
     check(`${model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     await t.page.screenshot({ path: path.join(OUT, `runtime_coverage_${model}.png`) });
     await t.page.close();
+    if (cc !== ctx) await cc.close();
   }
 }
 
@@ -366,13 +382,14 @@ if (PARTS.includes('replay') && COVER.some((c) => c.model === 'hier_vessels')) {
 // goes on after it, ahead of the other two. Removing its layer cancels it; regenSeg cancels the jobs of the old sources. Detect
 // pressed while one of the new sources' regenerations prepares starts at once (issue #255).
 if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // on by default
-  const LINK_CORE = +(process.env.LINK_CORE || 384);
+  const LINK_CORE = +(process.env.LINK_CORE || SLOW.core);
   const small = await browser.newContext({ viewport: REPLAY_VIEW });
-  const t = await open(0.5, 0.5, 3, 'link queue', small);
+  const t = await open(0.5, 0.5, SLOW.p, 'link queue', small);
   await H(t, (n) => { window.__hwNg.setDepth(n); }, SLOW.depth);
   await H(t, (m) => { window.__hwNg.runModel(m); }, SLOW.model);
   await waitIdleOrDump(t, 600000, 'the run whose parameters the link layers take');
-  const a = await segOf(t.page);
+  const a = await segOf(t.page), L = (await status(t)).last;
+  check(`link queue: the run whose parameters the link layers take covers the whole field of view: ${coverText(L)}`, covers(L, 2), JSON.stringify(L && L.coverage));
   const state = await H(t, () => window.__hwNg.viewState());
   await t.page.close();
   await small.close();
@@ -432,9 +449,9 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
         !!q.job && q.job.state === 'paused' && q.job.pauses === 1 && !!next && next.done < next.total, JSON.stringify(q.job));
       await G(() => { const v = window.viewer, ix = Array.from(v.coordinateSpace.value.names).indexOf('x'), pos = Float32Array.from(v.navigationState.position.value);
         pos[ix] += 200; v.navigationState.position.value = pos; });   // the view moves: the run from the view is cancelled
-      const back = await f.waitForFunction((id) => { const s = window.__hwNg.runtime.scheduler, r = s.running.find((j) => j.lane === 'link');
-        return !s.running.some((j) => j.lane === 'view') && !!r && r.id === id; }, at.id, { timeout: 120000, polling: 50 }).then(() => true, () => false);
-      check('... and goes on once the run from the view ends (the view moved)', back, JSON.stringify(await state1()));
+      const back = await f.waitForFunction(() => { const s = window.__hwNg.runtime.scheduler, r = s.running.find((j) => j.lane === 'link');
+        return !s.running.some((j) => j.lane === 'view') && r ? r.id : null; }, null, { timeout: 120000, polling: 50 }).then((h) => h.jsonValue(), () => null);
+      check('... and goes on once the run from the view ends (the view moved)', back === at.id, JSON.stringify({ back, ...await state1() }));
       // the person removes the layer of the running regeneration (as the layer panel's close button does): its job is cancelled
       const gone = await G((id) => {
         const L = window.__hwNg.linkJobs, sid = L.ids().find((x) => L.jobOf(x) === id);
@@ -487,24 +504,29 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
   }
 }
 
-// ---- 4. the other output kinds through the same dispatch (retired and experimental models, run by name)
+// ---- 4. the other output kinds through the same dispatch (retired and experimental models, run by name). Each run covers its
+// field of view: one pass over the full view, a grid of small tiles over it, and one tile of a program over a small view (the link
+// queue's first run has two)
 if (PARTS.includes('kinds')) {
+  const small = await browser.newContext({ viewport: REPLAY_VIEW });
   const KINDS = [
-    { model: 'regions', p: 24, ok: (s) => /^\d+ outline \+ \d+ cortex\/WM segments/.test(s.status) && s.last.regions && s.last.outline > 0 },
-    { model: 'nd_cellfinder', p: 1.2, ok: (s) => /^segmentation: \d+ cells/.test(s.status) && s.last.ref && typeof s.last.ref.ep === 'object' },
-    { model: 'fable_vessels_v2', p: 1.2, ok: (s) => /^segmentation: vessel mask/.test(s.status) && s.last.covers },
+    { model: 'regions', p: 24, tiles: 1, ok: (s) => /^\d+ outline \+ \d+ cortex\/WM segments/.test(s.status) && s.last.regions && s.last.outline > 0 },
+    { model: 'nd_cellfinder', p: 1.2, tiles: 4, ok: (s) => /^segmentation: \d+ cells/.test(s.status) && s.last.ref && typeof s.last.ref.ep === 'object' },
+    { model: 'fable_vessels_v2', p: 1.2, tiles: 1, view: small, ok: (s) => /^segmentation: vessel mask/.test(s.status) },
   ];
   for (const k of KINDS) {
-    const t = await open(0.5, 0.5, k.p, 'kinds ' + k.model);
+    const t = await open(0.5, 0.5, k.p, 'kinds ' + k.model, k.view || ctx);
     await H(t, () => window.__hwNg.setDepth(1));
     await H(t, (m) => window.__hwNg.runModel(m), k.model);
     await waitIdle(t, 900000);
     const s = await status(t);
     check(`${k.model} at ${k.p} um/px runs through the registry dispatch and shows its result (${el()})`, !!(s.last && k.ok(s)),
       `${s.status} | tiles ${s.last && s.last.tiles}, ${s.last && s.last.seconds && s.last.seconds.toFixed(1)} s`);
+    check(`... and covers the whole field of view: ${coverText(s.last)}`, covers(s.last, k.tiles), JSON.stringify(s.last && s.last.coverage));
     check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     await t.page.close();
   }
+  await small.close();
 }
 
 // ---- 5. exported networks (backend 'onnx', issue #15) through the hook, with their weights from the registry's Hugging Face

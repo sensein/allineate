@@ -34,6 +34,13 @@ describe('the list of featured datasets', () => {
     const all = readFeatured({ datasets: made.map((d) => ({ ...d, front: { view, ...d.front, hidden: undefined } })) });
     expect(all.datasets).toHaveLength(made.length);
   });
+  it('opens a short address where one is given, and only one of the app', () => {
+    const d = file.datasets.find((q) => q.id === '000026')!;
+    const href = (open: unknown) => readFeatured({ datasets: [{ ...d, front: { ...d.front, open } }] }).datasets[0]!.href;
+    expect(href(d.front.open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
+    for (const bad of [undefined, 'https://example.org/?app=explore&a=b', '?app=other&a=b', '?app=explore&a=<b>', 'javascript:0'])
+      expect(href(bad), String(bad)).toMatch(/^index\.html#s=/);
+  });
   it('says for each fact where it was looked up', () => {
     for (const d of file.datasets.filter((q) => q.front.picture)) {
       const from = d.front.facts_from as Record<string, string>;
@@ -43,8 +50,8 @@ describe('the list of featured datasets', () => {
   });
   it('shows no held-out sample, and opens Zarr only', () => {
     for (const d of file.datasets.filter((q) => !q.front.hidden)) {
-      const view = JSON.stringify([d.front.view, d.front.picture]);
-      expect(view).not.toMatch(/SChmi53|"sample":"15[567]"|\.tiff?\b|nifti/i);
+      const view = JSON.stringify([d.front.view, d.front.open, d.front.picture]);
+      expect(view).not.toMatch(/SChmi53|sample=15[567]\b|"sample":"15[567]"|\.tiff?\b|nifti/i);
     }
   });
   it('the entries of a dataset are complete, and their pictures exist', () => {
@@ -75,6 +82,10 @@ describe('the list of featured datasets', () => {
   });
   it('every dataset opens in Explore, with its other images beside the view', () => {
     for (const d of f.datasets) {
+      if (file.datasets.find((q) => q.id === d.id)!.front.open) {
+        expect(d.href).toMatch(/^index\.html\?app=explore&/); // a slab, with the list of its own dataset
+        continue;
+      }
       const [page, hash] = d.href.split('#s=');
       expect(page).toBe('index.html');
       const view = JSON.parse(decodeURIComponent(hash!)) as { ui: { app: string; explore: unknown } };

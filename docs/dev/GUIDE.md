@@ -66,6 +66,9 @@ Python (3.11 or newer; CI uses 3.12):
 uv sync --extra dev && uv run pytest -q
 ```
 
+`OMP_NUM_THREADS=1 uv run pytest -q -n 4 --dist worksteal` runs them in four processes at once, as CI does. So a test
+writes only to its own `tmp_path`, takes a free port, and changes environment variables through `monkeypatch`.
+
 Without uv, install the CPU wheel of torch first, then `pip install -e ".[dev]"`. Training on GPUs needs its own CUDA
 environment, as described in [train/README.md](../../train/README.md).
 
@@ -113,7 +116,7 @@ because it has no `ng/`. `scripts/e2e.sh --serve` assembles and serves the tree 
 | Python tests | `python -m pytest -q` |
 | Generated modules match their sources | `npm run build:check` |
 | Types | `npm run typecheck` |
-| ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
+| Syntax of the scripts in `demo/`, ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
 | Unit tests (Vitest) | `npm test` |
 | Personal paths, node names, PI partitions | `python scripts/check_no_personal_paths.py <changed files>` |
 
@@ -147,8 +150,8 @@ Run the suites in a Slurm job on ORCD, not on a login node. A single small pytes
 `.github/workflows/ci.yml` runs on every pull request and on every push to `main`. [DEPLOY.md](DEPLOY.md) describes each
 job. In short:
 
-- **python** runs pytest, and **js** runs the checks above plus the node tests (the hierarchical programs on the CPU, the
-  watchdog, the registry).
+- **python** runs pytest in four processes at once (pytest-xdist), and **js** runs the checks above plus the node tests
+  (the hierarchical programs on the CPU, the watchdog, the registry).
 - **build** builds Neuroglancer at the pinned commit and assembles the site. Then **e2e_shards** runs the Playwright tests
   against that site in eight parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
   WebGPU)` sums the shards up. Which test runs in which shard is in [E2E.md](E2E.md#shards).

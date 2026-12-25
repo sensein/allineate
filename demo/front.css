@@ -7,6 +7,8 @@
    whose menus open at a fixed distance from the top */
 #site-label { flex:none; order:1; position:sticky; bottom:0; z-index:20; display:flex; flex-wrap:wrap; justify-content:center; gap:0 16px; padding:2px 12px; background:#ffc247; color:#1c1c1a; font-size:13px; line-height:20px; }
 #site-label a { color:inherit; } @media (max-width:760px) { #site-label span { display:none; } }
+/* instead of the page, at an address without https (issue #405) */
+#needs-https { max-width:34rem; margin:auto; padding:24px; font-size:1rem; line-height:1.5; } #needs-https h1 { margin:0; font-size:1.5rem; line-height:1.2; } #needs-https a { color:inherit; }
 [data-page="front"], [data-page="front"] body { height:auto; }
 [data-page="front"] body { display:block; }
 /* links: --accent is too light for text on the page color */

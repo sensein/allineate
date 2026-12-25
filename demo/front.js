@@ -51,7 +51,8 @@ function dataset(x) {
   const view = obj(o.view);
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
-  const href = view.v === 1 ? `index.html#s=${encodeURIComponent(JSON.stringify(view))}` : "";
+  const short = /^\?app=(explore|annotate)(&\w+=[\w.-]+)+$/.test(text(o.open)) ? `index.html${text(o.open)}` : "";
+  const href = short || (view.v === 1 ? `index.html#s=${encodeURIComponent(JSON.stringify(view))}` : "");
   const stains = list(o.stains).map(text).filter(Boolean);
   const d = {
     id: text(row.id),

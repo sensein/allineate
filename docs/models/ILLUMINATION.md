@@ -160,7 +160,7 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 **Even illumination**, in the top bar of every mode, switches the correction on and off without moving the view (issues #236, #273). The key `I` does the same.
 
-- **On at first.** A link and a project file keep the setting. Older ones without it, and addresses that name a slab (`?sample=98`), open as stored; `?even=1` in such an address turns it on.
+- **On at first.** A link and a project file keep the setting. Older ones without it open as stored. An address that names a slab (`?sample=98`) opens with it on, and `?even=0` in it turns it off.
 - **The state is next to the switch:** "even", "stored", "no correction", or the stains that are even when some are not. Click it for the reason and the limits.
 - **Labels and review decisions record the image they were made on** ([SCHEMA.md](../labels/SCHEMA.md), "Vector shapes").
 
