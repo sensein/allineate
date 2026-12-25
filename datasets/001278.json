@@ -1,0 +1,100 @@
+{
+  "v": 1,
+  "id": "001278",
+  "name": "Human hemispheres in X‑ray",
+  "entries": "001278.json",
+  "license": "CC-BY-4.0",
+  "citation": "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Chourrout, Matthieu; Balbastre, Yaël; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Gunalan, Kabilar; Ghosh, Satrajit; Neudorfer, Clemens; Dey, Mihir; Augustinack, Jean C; Huang, Susie Y; Richardson, Robert M; Schalek, Richard; Keenlyside, Andrew; Karlupia, Neha; Gonzales, Ricardo A.; Huszár, István N.; Wanjau, Eric; Brunet, Joseph; Urban, Theresa; Dejea, Hector; Glickman, Bess; Gaibor, Edward J.; Scherick, James; Bintsi, Kyriaki-Margarita; Mauri, Chiara; Analoro, Cole; Bellier, Alexandre; Fischl, Bruce R.; Tafforeau, Paul; Lee, Peter D.; Lichtman, Jeff W.; Walsh, Claire L.; Haber, Suzanne N; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Human Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001278/draft",
+  "properties": [
+    { "key": "subject", "label": "Subject" },
+    { "key": "sample", "label": "Sample" },
+    { "key": "contrast", "label": "Contrast" }
+  ],
+  "contrasts": [{ "id": "HiP-CT", "meaning": "X-ray" }],
+  "first": { "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr" },
+  "front": {
+    "text": "Whole hemispheres with the cerebellum, scanned in one piece, and closer scans of small regions inside them.",
+    "picture": {
+      "src": "featured/hipct.webp",
+      "alt": "Section through a whole human hemisphere and cerebellum in X-ray: folds of the cortex, white matter and deep nuclei",
+      "made": "sub-Hb2, whole hemisphere, tissue masked, one plane, from Neuroglancer",
+      "um": 222000
+    },
+    "species": "Human",
+    "modality": "X-ray (HiP-CT)",
+    "stains": [],
+    "samples": "2 hemispheres (3 donors in the dandiset)",
+    "bytes": 6910900278488,
+    "voxel": "16 and 20 µm, about 1 µm in small regions",
+    "archive": { "name": "DANDI:001278", "url": "https://dandiarchive.org/dandiset/001278/draft" },
+    "facts_from": {
+      "text": "Files *_XPCT.ome.zarr of sub-Hb1 and sub-Hb2 (sample lefthemi, acq-overview, and zoom1 to zoom3); the cerebellum is seen in the picture",
+      "samples": "Subjects with XPCT files, and numberOfSubjects of the archive",
+      "bytes": "Size of the draft, DANDI API, 2026-12-22",
+      "voxel": "OME-Zarr metadata: 15.732 µm (Hb2) and 20.07 µm (Hb1) overview, 0.857 µm (Hb1, block, zoom1)",
+      "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "browse": "Browse the volumes",
+    "note": "One scan is stored in very small parts; the app asks before it opens it. One more scan (sub-Hb2, STNblock, zoom1+lowres) is not listed: most of it holds no data in the archive.",
+    "view": {
+      "v": 1,
+      "ui": {
+        "sub": "",
+        "stain": "",
+        "sample": "",
+        "session": "",
+        "mode": "image",
+        "imageId": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
+        "name": "sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
+        "image": {
+          "v": 2,
+          "id": "f9fb3b956c662f6d80de0f9d082d8fefce4667d9b2078b779a08ca98513e65972",
+          "content": "d7044b",
+          "files": [
+            {
+              "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+              "dandiset": "001278",
+              "version": "draft",
+              "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr"
+            }
+          ],
+          "options": {},
+          "voxel": [15.732, 15.732, 15.732],
+          "shape": "volume",
+          "planes": [{ "section": "leftHemi", "from": "stated" }]
+        },
+        "even": true,
+        "app": "explore",
+        "explore": { "filter": { "dataset": "001278" } }
+      },
+      "ng": {
+        "dimensions": { "x": [1.5731999999999998e-5, "m"], "y": [1.5731999999999998e-5, "m"], "z": [1.5731999999999998e-5, "m"] },
+        "displayDimensions": ["x", "y", "z"],
+        "position": [4280, 3320, 5451.5],
+        "crossSectionScale": 13,
+        "projectionScale": 14172.6,
+        "layers": [
+          {
+            "type": "image",
+            "source": {
+              "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/53e4e1bf-d6a7-4346-9fc8-e500aad10b33/",
+              "subsources": { "default": true },
+              "enableDefaultSubsources": false
+            },
+            "tab": "rendering",
+            "opacity": 1,
+            "shader": "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}",
+            "shaderControls": { "value": { "range": [27585, 29982] } },
+            "name": "image"
+          }
+        ],
+        "showDefaultAnnotations": false,
+        "layout": "xy",
+        "crossSectionOrientation": [0.5, -0.5, 0.5, 0.5],
+        "crossSectionBackgroundColor": "#000000",
+        "showAxisLines": false
+      }
+    }
+  }
+}

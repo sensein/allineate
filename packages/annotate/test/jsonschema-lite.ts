@@ -1,7 +1,7 @@
-// A JSON Schema (draft 2020-12) checker for the subset project-1.schema.json uses, so the tests can hold the schema and the
-// hand-written validator to the same fixtures without a validator dependency. Keywords: type, const, enum, required,
-// properties, items, maxItems, minLength, maxLength, pattern, minimum, maximum, anyOf, oneOf, allOf, not, if / then, $ref
-// (local #/$defs only). Anything else in the schema makes it throw, so the subset cannot silently grow.
+// A JSON Schema (draft 2020-12) checker for the subset project-1.schema.json and datasets/dataset.schema.json use, so the tests can
+// hold a schema and its files or validator together without a validator dependency. Keywords: type, const, enum, required,
+// properties, additionalProperties, items, maxItems, minLength, maxLength, pattern, minimum, maximum, anyOf, oneOf, allOf, not,
+// if / then, $ref (local #/$defs only). Anything else in the schema makes it throw, so the subset cannot silently grow.
 type Schema = Record<string, unknown> | boolean;
 
 const KNOWN = new Set([
@@ -15,6 +15,7 @@ const KNOWN = new Set([
   'enum',
   'required',
   'properties',
+  'additionalProperties',
   'items',
   'maxItems',
   'minLength',
@@ -75,6 +76,10 @@ export function schemaErrors(root: Schema, value: unknown): string[] {
       for (const r of (s.required as string[] | undefined) ?? []) if (!(r in o)) out.push(`${at}.${r}: required`);
       for (const [k, sub] of Object.entries((s.properties as Record<string, Schema> | undefined) ?? {}))
         if (k in o) check(sub, o[k], `${at}.${k}`, out);
+      if (s.additionalProperties !== undefined)
+        for (const k of Object.keys(o))
+          if (!Object.hasOwn((s.properties as object | undefined) ?? {}, k))
+            check(s.additionalProperties as Schema, o[k], `${at}.${k}`, out);
     }
     const passes = (sub: Schema): boolean => run(sub, v, at).length === 0;
     if (Array.isArray(s.anyOf) && !(s.anyOf as Schema[]).some(passes)) out.push(`${at}: matches none of anyOf`);

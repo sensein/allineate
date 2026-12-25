@@ -88,9 +88,9 @@ describe('the list of featured datasets', () => {
       }
       const [page, hash] = d.href.split('#s=');
       expect(page).toBe('index.html');
-      const view = JSON.parse(decodeURIComponent(hash!)) as { ui: { app: string; explore: unknown } };
+      const view = JSON.parse(decodeURIComponent(hash!)) as { ui: { app: string; explore: { filter: unknown } } };
       expect(view.ui.app).toBe('explore');
-      expect(view.ui.explore).toEqual({ filter: { dataset: d.id } });
+      expect(view.ui.explore.filter).toEqual({ dataset: d.id });
     }
   });
   it('leaves out what is not complete, and does not throw', () => {

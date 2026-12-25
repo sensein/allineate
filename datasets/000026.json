@@ -1,0 +1,138 @@
+{
+  "v": 1,
+  "id": "000026",
+  "name": "MRI and slabs of one brain",
+  "entries": "000026.json",
+  "license": "CC-BY-4.0",
+  "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
+  "properties": [
+    { "key": "subject", "label": "Subject" },
+    { "key": "sample", "label": "Sample" },
+    { "key": "contrast", "label": "Stain or contrast", "first": ["YO", "NN", "LEC"] }
+  ],
+  "contrasts": [
+    { "id": "YO", "meaning": "nuclei", "also": ["YOYO-1"], "color": "#ff5be0" },
+    { "id": "NN", "meaning": "neurons", "also": ["NeuN"], "color": "#4be06b" },
+    { "id": "LEC", "meaning": "vessels", "also": ["blood vessels", "lectin"], "color": "#4aa8ff" },
+    { "id": "MRI" }
+  ],
+  "first": { "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr" },
+  "front": {
+    "text": "The 7 T MRI of a hemisphere, and 102 of its light-sheet slabs put at their place in it. See a slab beside the MRI and its photo, at the same place.",
+    "picture": {
+      "src": "featured/mri.webp",
+      "alt": "The same section of one brain twice: the MRI above, and neurons in a light-sheet slab below",
+      "made": "MITU01 in the plane of slab 98: MRI above, NeuN below, from Neuroglancer",
+      "um": 243200,
+      "marks": [
+        { "text": "MRI", "x": 0, "y": 0 },
+        { "text": "NN", "x": 0, "y": 0.5 }
+      ]
+    },
+    "species": "Human",
+    "modality": "MRI and light-sheet microscopy",
+    "stains": ["nuclei", "neurons", "blood vessels"],
+    "samples": "1 hemisphere",
+    "bytes": 5079934722,
+    "voxel": "0.12 mm",
+    "archive": { "name": "DANDI:000108, derivatives", "url": "https://dandiarchive.org/dandiset/000108/draft/files?location=derivatives" },
+    "facts_from": {
+      "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: docs/models/STACK.md, and the slabs marked \"shown\" in docs/models/runs/stack/slabs.json",
+      "samples": "derivatives/allineate, sample-hemisphere",
+      "bytes": "Sum of the files under derivatives/EPIC and derivatives/allineate, DANDI API, 2026-12-22",
+      "voxel": "OME-Zarr metadata of the MRI and the stacks",
+      "license": "dataset_description.json of derivatives/EPIC and README of derivatives/allineate; the MRI comes from DANDI:000026",
+      "note": "README of derivatives/allineate: about 1.1 mm in the plane, median per slab, estimated automatically, above 2 mm in 13 slabs. The picture: error_in_plane_mm of slab 98 in docs/models/runs/stack/slabs.json, 2.4 to 2.9 mm by stain. The slab that opens: slab 33, 1.0 to 1.1 mm"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "cite_also": [
+      "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
+    ],
+    "browse": "Browse the volumes",
+    "note": "The places were fitted by software, with an error of about 1 mm in most slabs, also in the one that opens, and 2 to 3 mm in the one of the picture. No anatomist has checked them.",
+    "open": "?app=explore&sub=MITU01&stain=NN&sample=33&views=mri",
+    "view": {
+      "v": 1,
+      "ui": {
+        "sub": "",
+        "stain": "",
+        "sample": "",
+        "session": "",
+        "mode": "image",
+        "imageId": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
+        "name": "sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr",
+        "image": {
+          "v": 2,
+          "id": "f2a360464f8173dff9c963590072b69aa9e1a1586a094e06b7072b5e62acbfb01",
+          "content": "22baa9",
+          "files": [
+            {
+              "asset": "ead846ff-77d2-4984-be40-6259148527ed",
+              "dandiset": "000108",
+              "version": "draft",
+              "path": "derivatives/EPIC/sub-MITU01/ses-MRI/anat/sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr"
+            }
+          ],
+          "options": {},
+          "voxel": [119.999997318, 119.999997318, 119.999997318],
+          "shape": "volume"
+        },
+        "even": true,
+        "app": "explore",
+        "explore": { "filter": { "dataset": "000026" } }
+      },
+      "ng": {
+        "dimensions": { "x": [0.000119999997318, "m"], "y": [0.000119999997318, "m"], "z": [0.000119999997318, "m"] },
+        "displayDimensions": ["x", "y", "z"],
+        "position": [344.2, 802.9, 730.2],
+        "crossSectionScale": 1.15,
+        "projectionScale": 2080,
+        "layers": [
+          {
+            "type": "image",
+            "source": {
+              "url": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/",
+              "transform": {
+                "matrix": [
+                  [1, 0, 0, 0, 0, 0.5],
+                  [0, 1, 0, 0, 0, 0.5],
+                  [0, 0, 1, 0, 0, 0.5],
+                  [0, 0, 0, 1, 0, 0.5],
+                  [0, 0, 0, 0, 1, 0.5]
+                ],
+                "outputDimensions": {
+                  "d0'": [1, ""],
+                  "d1'": [1, ""],
+                  "z": [0.000119999997318, "m"],
+                  "y": [0.000119999997318, "m"],
+                  "x": [0.000119999997318, "m"]
+                },
+                "inputDimensions": {
+                  "t": [1, ""],
+                  "c'": [1, ""],
+                  "z": [0.000119999997318, "m"],
+                  "y": [0.000119999997318, "m"],
+                  "x": [0.000119999997318, "m"]
+                }
+              },
+              "subsources": { "default": true },
+              "enableDefaultSubsources": false
+            },
+            "localDimensions": { "d0'": [1, ""], "d1'": [1, ""] },
+            "localPosition": [0.5, 0.5],
+            "tab": "rendering",
+            "opacity": 1,
+            "shader": "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}",
+            "shaderControls": { "value": { "range": [16, 60] } },
+            "name": "image"
+          }
+        ],
+        "showDefaultAnnotations": false,
+        "layout": "xy",
+        "crossSectionOrientation": [0.47161, 0.32479, -0.44728, 0.68705],
+        "crossSectionBackgroundColor": "#000000",
+        "showAxisLines": false
+      }
+    }
+  }
+}

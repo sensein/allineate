@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "id": "001372",
+  "name": "Macaque brain template",
+  "license": "CC-BY-4.0",
+  "citation": "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Ghosh, Satrajit; Gunalan, Kabilar; Augustinack, Jean C; Huang, Susie Y; Haber, Suzanne N; Gonzales, Ricardo A; Habte, Ermias; Huszar, Istvan N; Dey, Neel; Hoffmann, Malte; Celestine, Marina R.; Lehman, Julia F.; Balbastre, Yaël; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Macaque Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001372/draft",
+  "front": {
+    "hidden": "The dandiset holds NIfTI only. Waits for a Zarr version, or for the decision that one small NIfTI file is good enough",
+    "text": "The average brain of the LINC macaques: MRI, fiber directions and photographs of the cut surface in one space.",
+    "picture": {
+      "src": "featured/macaque.webp",
+      "alt": "Section through the average macaque brain in T2-weighted MRI",
+      "made": "Template T2w, 0.25 mm, one plane, from Neuroglancer",
+      "um": 72000
+    },
+    "species": "Macaque",
+    "modality": "MRI and block-face photographs",
+    "stains": [],
+    "samples": "1 template; 4 subjects in the dandiset",
+    "bytes": 68312664078,
+    "voxel": "0.25 mm (MRI)",
+    "archive": { "name": "DANDI:001372", "url": "https://dandiarchive.org/dandiset/001372/draft" },
+    "facts_from": {
+      "text": "Description of the dandiset and files of derivatives/template",
+      "samples": "numberOfSubjects of the archive",
+      "bytes": "Size of the draft, DANDI API, 2026-12-22",
+      "voxel": "File names (res-250um)",
+      "license": "License field of the dandiset"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "note": ""
+  }
+}

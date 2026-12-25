@@ -1,5 +1,6 @@
-// The featured datasets (issue #289), read from demo/collections/index.json, the list that Explore reads too. What only the front page
-// uses is in `front` of each dataset. The file is checked when it is read: a dataset that is hidden or not complete is left out. Pure.
+// The featured datasets (issue #289), read from demo/collections/index.json, the list that Explore reads too; the build joins it
+// from the files in datasets/ (datasets/dataset.schema.json). What only the front page uses is in `front` of each dataset. The file is
+// checked when it is read: a dataset that is hidden or not complete is left out. Pure.
 
 export interface Fact {
   name: string;

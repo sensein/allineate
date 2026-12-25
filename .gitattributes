@@ -1,6 +1,8 @@
 # Generated modules are compared byte for byte with a fresh build (npm run build:check), so keep LF everywhere.
 demo/plan.js text eol=lf
 demo/registry.js text eol=lf
+demo/collections/index.json text eol=lf
+datasets/** text eol=lf
 packages/** text eol=lf
 types/** text eol=lf
 scripts/*.mjs text eol=lf

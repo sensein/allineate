@@ -2,8 +2,9 @@
 
     python scripts/build_stack_entries.py 001762 "Macaque brain sections"
 
-It reads the public archive only, writes demo/collections/<dandiset>.json, a small picture of each image and its line in
-demo/collections/index.json, and stops when an image of the table is not in the archive or an image of rawbids/ is not in the table.
+It reads the public archive only, writes demo/collections/<dandiset>.json, a small picture of each image, and the name, license and
+citation in datasets/<dandiset>.json; then run `npm run format` and `npm run build`. It stops when an image of the table is not in
+the archive or an image of rawbids/ is not in the table.
 The form is described in packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp, imagecodecs.
 
 The small pictures come from the coarsest level and carry a scale bar. Dark field is brightened for them: it would be black.
@@ -28,7 +29,8 @@ from build_entries import STORE, scale_bar
 from PIL import Image
 
 API = "https://api.dandiarchive.org/api"
-OUT = Path(__file__).resolve().parent.parent / "demo" / "collections"
+ROOT = Path(__file__).resolve().parent.parent
+OUT, DATASETS = ROOT / "demo" / "collections", ROOT / "datasets"
 STAINS = {"nissl": "Nissl"}
 
 
@@ -100,6 +102,19 @@ def entry(row: dict, asset: dict) -> dict:
     }
 
 
+def dataset_file(dandiset: str, name: str, license: str, citation: str) -> None:
+    """writes these into the file of the dataset; a new one comes last in the order, and waits for its card on the front page"""
+
+    def write(f: Path, x: dict) -> None:
+        f.write_text(json.dumps(x, indent=2, ensure_ascii=False) + "\n")
+
+    file, index = DATASETS / f"{dandiset}.json", json.loads((DATASETS / "index.json").read_text())
+    old = json.loads(file.read_text()) if file.exists() else {"v": 1, "id": dandiset, "front": {"hidden": "Waits for its card"}}
+    write(file, old | {"name": name, "entries": f"{dandiset}.json", "license": license, "citation": citation})
+    if dandiset not in index["order"]:
+        write(DATASETS / "index.json", index | {"order": [*index["order"], dandiset]})
+
+
 def main(dandiset: str, name: str, version: str = "draft") -> None:
     table = assets(dandiset, version, "derivatives/stack/stack.tsv")
     rows = list(csv.DictReader(io.StringIO(get(f"{API}/assets/{table[0]['asset_id']}/download/").decode()), delimiter="\t"))
@@ -121,15 +136,7 @@ def main(dandiset: str, name: str, version: str = "draft") -> None:
     (OUT / f"{dandiset}.json").write_text(f'{head}, "entries": [\n{lines}\n] }}\n')
 
     about = json.loads(get(f"{API}/dandisets/{dandiset}/versions/{version}/"))
-    line = {"id": dandiset, "name": name, "entries": f"{dandiset}.json"}
-    line |= {"license": ", ".join(x.removeprefix("spdx:") for x in about["license"]), "citation": about["citation"]}
-    index = json.loads((OUT / "index.json").read_text())
-    old = next((d for d in index["datasets"] if d["id"] == dandiset), None)
-    if old is None:
-        index["datasets"].append(line)
-    else:
-        old.update(line)
-    (OUT / "index.json").write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n")
+    dataset_file(dandiset, name, ", ".join(x.removeprefix("spdx:") for x in about["license"]), about["citation"])
     print(len(rows), "images")
 
 
