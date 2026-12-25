@@ -1604,7 +1604,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     void keep();
   }
   function say(patch: AnswerPatch) {
-    if (!canAnswer()) return;
+    // a name that was picked is about the judgment, not about the picture: it also counts while the next stain loads
+    if (!canAnswer() && (patch.name !== undefined || patch.outline !== undefined)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ''])) clearTerm();
     render();
