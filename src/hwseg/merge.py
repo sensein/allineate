@@ -567,11 +567,12 @@ def annotation_task(a: Annotation, doc: LabelDocument) -> str | None:
 def is_coverage_annotation(a: Annotation, doc: LabelDocument, task: str | None = None) -> bool:
     """True for the 1.3.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
     ``properties.complete = true`` means "every object of this task inside is annotated". Its task comes from
-    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task."""
+    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task. An erase outline
+    (``mode = "subtract"``) and an outline that is not filled (``fill = false``) are never coverage regions."""
     if a.type not in ("box", "polygon") or a.cls != BACKGROUND or a.properties.get("complete") is not True:
         return False
-    if a.properties.get("mode") == "subtract":
-        return False
+    if a.properties.get("mode") == "subtract" or a.properties.get("fill") is False:
+        return False                                              # an erase outline, or an outline alone, which has no inside
     t = annotation_task(a, doc)
     return t is not None and (task is None or t == task)
 

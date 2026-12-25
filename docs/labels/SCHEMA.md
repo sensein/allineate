@@ -141,7 +141,8 @@ fill on.
 | `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
-A polygon with `fill: false` is an outline alone. It marks no voxels, and a merge does not count it as an object with an area.
+A polygon with `fill: false` is an outline alone. It marks no voxels, and a merge does not count it as an object with an area
+or as a coverage region.
 
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
 `stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
@@ -344,7 +345,8 @@ inside both annotators' coverage; elsewhere it is single-annotator, not a disagr
 
 - The task is the task of the annotation's `label_set`, or else `properties.task` (a task name). A coverage region
   without a task counts for no task.
-- `properties.mode = "subtract"` (an erase outline) is never a coverage region.
+- `properties.mode = "subtract"` (an erase outline) is never a coverage region, nor is a polygon with `properties.fill = false`
+  (an outline alone).
 - The labeled voxels of a task's label sets are coverage too, `background`, `unknown` and `ignore` included (instance
   sets store those as instances). Labels from weak sources (`pseudo`, `program`) are not.
 
