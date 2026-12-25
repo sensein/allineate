@@ -329,7 +329,10 @@ void main() { emitGrayscale(normalized()); }`,
 }
 
 // packages/app/src/compare/slab-near.ts
-var middle = (s) => [2, 1, 0].map((a) => s.off[a] + (s.shape[a] - 1) / 2 * s.sp[a]);
+var middle = (s) => {
+  const mid = (a) => s.off[a] + (s.shape[a] - 1) / 2 * s.sp[a];
+  return [mid(2), mid(1), s.plane];
+};
 var apply2 = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
 function inverse(m) {
   const [a, b, c] = m;
