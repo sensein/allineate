@@ -10,6 +10,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
 import { ctl, runNamed } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 
@@ -41,8 +42,9 @@ function watch(pg) {
   pg.on('request', (q) => net.open.set(q, Date.now()));
   pg.on('requestfinished', (q) => net.open.delete(q));
   pg.on('requestfailed', (q) => { net.open.delete(q); net.failed.push({ t: Date.now(), url: q.url().slice(0, 100), error: (q.failure() || {}).errorText }); });
+  failedRequests(pg, problems);
   pg.on('response', (r) => {
-    const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)} ${r.headers()['x-reason'] || ''}`);
+    const u = r.url();
     // a frame of one site asking for the other site's virtual volumes
     const f = r.frame && r.frame(), fu = (f && f.url()) || '';
     if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);
@@ -166,8 +168,8 @@ await step('a preview link opened directly reloads once into the preview worker 
     const u = r.url();
     if (/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/.*\/info$/.test(u)) slab.push(`${r.status()} ${u.startsWith(PR) ? 'pr' : 'prod'}`);
     else if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
-    else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
+  failedRequests(p2, errs, { skip: (r) => /\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(r.url()) });
   await p2.goto(PROD + '?app=explore'); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
   // only the link's own loads count, not the production warm-up that registers the worker: that page is left first (its
   // Neuroglancer frame may still be streaming its slab, and a response landing after the count was cleared read as the
@@ -209,7 +211,7 @@ check('the open preview tab served none of the production page\'s slab requests'
 check('no virtual-volume request crossed between the production site and the preview', crossed.length === 0, crossed.slice(0, 3).join(' ; '));
 await Promise.all(closing);
 check('no Content Security Policy violations', csp.ok() && cspOthers.every((c) => c.ok()), [csp, ...cspOthers].map((c) => c.summary()).join(' ; '));
-check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', problems.length === 0, listProblems(problems));
 await browser.close(); srv.close(); site.remove();
 const bad = checks.filter((c) => !c.ok).length;
 console.log(`preview_path: ${checks.length - bad}/${checks.length} passed in ${Math.round((Date.now() - t0) / 1000)} s`);

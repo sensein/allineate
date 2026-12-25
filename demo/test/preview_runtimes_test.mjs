@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { createHash } from 'crypto'; import fs from 'fs'; import http from 'http'; import path from 'path';
 import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
 import { ORT, ORT_ONNX, PYODIDE, runtimeDir } from '../vendor/runtime.js';
 import { resolveRequest } from '../../scripts/serve_site.mjs';
@@ -55,7 +56,7 @@ const csp = watchCsp(browser), ctx = await browser.newContext({ viewport: { widt
 await routeWeights(ctx, WEIGHTS);
 let requests = [];
 ctx.on('request', (r) => requests.push(r.url()));
-ctx.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`http ${r.status()}: ${r.url().slice(0, 140)}`); });
+failedRequests(ctx, problems);
 const page = await ctx.newPage();
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
 
@@ -98,6 +99,6 @@ await open(LIVE);
 const p = await python();
 check('the live site still runs Python, from its own files', p.ok && JSON.stringify(from(PY)) === '[""]', p.out);
 check('no Content Security Policy violations', csp.ok(), csp.summary());
-check('no page errors or failed requests', problems.length === 0, problems.slice(0, 5).join(' ; '));
+check('no page errors or failed requests', problems.length === 0, listProblems(problems));
 await browser.close(); srv.close(); site.remove();
 console.log(`preview_runtimes: ${n - bad}/${n} passed`); process.exit(bad ? 1 : 0);
