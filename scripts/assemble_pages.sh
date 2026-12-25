@@ -18,15 +18,25 @@ if [ -d "$NG" ]; then
   node "$ROOT/scripts/check_ng_eval.mjs" --quiet "$OUT/ng"   # fails if a chunk makes code from strings (#94)
   # the page-token script in <head>, before Neuroglancer's scripts (issue #73; fails without a <head> tag), and the hook
   python3 "$ROOT/scripts/inject_ng_scripts.py" "$OUT/ng/index.html"
-  # the early state guard before the first script (issue #69): its hashchange listener must be the window's first
+  # the early state guard before the first script (issue #69): its hashchange listener must be the window's first. It lies next to
+  # the page, as Neuroglancer's scripts do: at an address with a doubled slash (ng//index.html), "../" leads elsewhere, and
+  # Neuroglancer would run without it (issue #120). The copy one directory up is for pages still in a browser's cache.
+  cp "$OUT/ng-early.js" "$OUT/ng/ng-early.js"
   python3 - "$OUT/ng/index.html" <<'PY'
-import sys
+import os, re, sys
 p = sys.argv[1]; s = open(p).read()
-early = '<script src="../ng-early.js"></script>'   # before Neuroglancer's scripts: keeps hash changes from it (issue #69)
+early = '<script src="ng-early.js"></script>'   # before Neuroglancer's scripts: keeps hash changes from it (issue #69)
 if early not in s:
     i = s.find('<script')
     s = s[:i] + early + s[i:] if i >= 0 else early + s
 open(p, 'w').write(s)
+# Neuroglancer's main script starts only when that guard has run: a guard that did not load must not mean an unchecked link (issue #120)
+need = ('if(!self.__hwHashGate){document.body.textContent="This page did not load completely, so nothing was opened. Reload it to try again.";'
+        'throw new Error("ng-early.js did not run")}\n')
+for name in re.findall(r'<script[^>]* src="(main(?:\.[0-9a-f]+)?\.js)"', s):
+    f = os.path.join(os.path.dirname(p), name); js = open(f, encoding='utf-8').read()
+    if not js.startswith(need):
+        open(f, 'w', encoding='utf-8').write(need + js)
 PY
   node "$ROOT/scripts/inject_csp.mjs" "$OUT/ng/index.html" ng   # CSP + referrer <meta> first in <head>, before Neuroglancer's scripts
   node "$ROOT/scripts/check_ng_index.mjs" "$OUT/ng/index.html"   # that order, early scripts once before Neuroglancer's, one hook

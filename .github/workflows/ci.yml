@@ -399,7 +399,7 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/review_panel_test.mjs
       - name: Review of labeled structures (list, questions, names from a list, reload, the file to send back; issue #288)
-        if: matrix.shard == 8
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/structures_test.mjs
       - name: The plane stays while a shape is drawn (wheel, keys, slider and list during a polygon, a freehand line and an edit; about a minute)
