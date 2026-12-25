@@ -113,53 +113,60 @@
   }
 
   // packages/app/src/front/secure.ts
-  var LOCAL = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|\[::1\])$/;
+  var LOCAL = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/;
   function httpsAddress(at) {
     const stays = at.protocol !== "http:" || at.port !== "" || LOCAL.test(at.hostname);
     return stays ? null : at.href.replace("http:", "https:");
   }
-  function message(w) {
+  function localAddress(href) {
+    return Object.assign(new URL(href), { hostname: "localhost", username: "", password: "", search: "", hash: "" }).href;
+  }
+  function explain(w) {
     const make = (tag, ...kids) => {
       const e = w.document.createElement(tag);
       e.append(...kids);
       return e;
     };
-    const { protocol, hostname, pathname, href } = w.location;
-    const more = make("p");
-    if (protocol === "http:" && !LOCAL.test(hostname)) {
-      const local = new URL(pathname, href);
-      local.hostname = "localhost";
-      more.append(`Do you serve the page yourself? On the computer that serves it, ${local.href} works too.`);
-    } else if (w.top !== w) {
+    const { protocol, hostname, href } = w.location;
+    const off = "Without https, the browser turns off parts that the page needs to show images.";
+    let title = "allineate needs a secure address";
+    let text;
+    if (protocol === "http:" && !LOCAL.test(hostname))
+      text = [
+        `The address must start with https, not with http. ${off}`,
+        `Do you serve the page yourself? On the computer that serves it, ${localAddress(href)} works too.`
+      ];
+    else if (w.top !== w && !w.isSecureContext) {
       const own = make("a", "Open allineate in its own tab");
       Object.assign(own, { href, target: "_blank", rel: "noopener" });
-      more.append("The page around this one has no secure address. ", own);
+      text = [`The address of the page around this one must start with https, not with http. ${off}`, own];
+    } else {
+      title = "allineate needs a newer browser";
+      text = ["This browser is too old for the page. Update it, or use another one."];
     }
-    const box = make(
-      "main",
-      make("h1", "allineate needs a secure address"),
-      make(
-        "p",
-        "The address must start with https, not with http. Without https, the browser turns off parts that the page needs to show images."
-      ),
-      more
-    );
+    const box = make("main", make("h1", title), ...text.map((x) => make("p", x)));
     box.id = "needs-https";
-    return box;
+    w.document.title = title;
+    w.document.body.replaceChildren(box);
   }
   function needSecureAddress(w) {
     const https = httpsAddress(w.location);
-    if (!https && w.crypto.subtle) return;
-    const page = w.document.documentElement;
-    page.hidden = true;
+    if (!https && w.crypto?.subtle) return;
     if (https)
       w.location.replace(https);
     else
       w.document.addEventListener("DOMContentLoaded", () => {
-        w.document.body.replaceChildren(message(w));
-        page.hidden = false;
+        try {
+          explain(w);
+        } catch {
+          w.document.body.textContent = "allineate cannot work here. It needs an address with https and a current browser.";
+        }
+        w.document.documentElement.hidden = false;
       });
-    throw new Error(https ? "going to the same address with https" : "allineate needs a secure address (https)");
+    w.document.documentElement.hidden = true;
+    throw new Error(
+      https ? "going to the same address with https" : "allineate cannot start: no crypto.subtle (no https, or an old browser)"
+    );
   }
 
   // packages/app/src/front/site-label.ts

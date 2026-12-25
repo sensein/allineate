@@ -2,7 +2,7 @@
 // there is no crypto.subtle and no service worker. The names lead to this test's own server (--host-resolver-rules).
 // - With a port, the page stays and says in plain words that it needs a secure address. Nothing of the app starts or is kept.
 // - Without a port, it goes to the same address with https, a long link included, before anything else is loaded; Back works.
-// - Inside a page without https, it says so, with a link that opens it by itself.
+// - Inside a page without https, it says so, with a link that opens it by itself. An old browser is told that it is too old.
 // Env: SITE=<assembled tree>; SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -33,15 +33,16 @@ const about = (f) => f.evaluate(async () => ({ secure: isSecureContext, digest: 
 const code = (urls) => urls.map((u) => new URL(u).pathname.split('/').pop()).filter((n) => /\.m?js$/.test(n) && n !== 'about.js');
 
 // ---- 1. an address with a port: the page stays and says what it needs
-for (const [what, rest, view] of [['an address of the app', '?app=explore'], ['the bare address', ''], ['a link, on a phone', '?app=annotate#!%7B%7D', { width: 360, height: 640 }]]) {
+for (const [what, rest, view] of [['an address of the app', '?app=explore'], ['the bare address', ''], ['a path of two slashes', '/'], ['a link, on a phone', '?app=annotate#!%7B%7D', { width: 360, height: 640 }]]) {
   const p = await tab(view), url = `http://allineate.test:${PORT}/${rest}`; await p.goto(url); const says = await text(p), is = await about(p);
   check(`${what}: the browser has no crypto.subtle and no service worker there`, !is.secure && !is.digest && !is.worker, JSON.stringify(is));
-  check(`${what}: the page says in plain words that it needs https`, says.startsWith(TITLE) && /must start with https, not with http/.test(says) && says.includes(`http://localhost:${PORT}/`), says);
+  check(`${what}: the page says in plain words that it needs https`, says.startsWith(TITLE) && /must start with https, not with http/.test(says) && says.includes(` http://localhost:${PORT}/${rest === '/' ? '/' : ''} works too`), says);
+  check(`${what}: the tab has the same title`, await p.title() === TITLE, await p.title());
   check(`${what}: and nothing else: no error of the browser, no word about a service worker`, !/undefined|digest|crypto|service worker|not an object/i.test(says) && await p.evaluate(() => document.body.children.length) === 1, says);
   check(`${what}: the message is on screen`, await p.evaluate(() => { const b = document.getElementById('needs-https')?.getBoundingClientRect(); return !!b && b.width > 200 && b.height > 60 && b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; }));
   check(`${what}: the address stays, nothing of the app is loaded, and nothing is kept`, p.url() === url && code(p.asked).join() === 'start.js' && !is.app && !is.kept, JSON.stringify([p.url(), code(p.asked), is]));
-  check(`${what}: the console names the reason once`, p.errs.length === 1 && /needs a secure address/.test(p.errs[0]), p.errs.join(' / '));
-  await p.screenshot({ path: path.join(OUT, `secure-address-${view ? 'phone' : rest ? 'app' : 'bare'}.png`) }); await p.context().close();
+  check(`${what}: the console names the reason once`, p.errs.length === 1 && /cannot start: no crypto\.subtle/.test(p.errs[0]), p.errs.join(' / '));
+  await p.screenshot({ path: path.join(OUT, `secure-address-${view ? 'phone' : { '': 'bare', '/': 'slashes' }[rest] || 'app'}.png`) }); await p.context().close();
 }
 
 // ---- 2. no port: on to https, with everything in the address
@@ -66,11 +67,19 @@ for (const at of ['/', '/pr-1/', '/staging/']) {
 { const p = await tab();
   await p.goto('http://around.test/'); await p.waitForFunction(() => frames.length === 1); const f = p.frames()[1]; await f.waitForURL(/^https:/, { timeout: 15000 }).catch(() => {});
   const says = await text(f), own = await f.evaluate(() => { const a = document.querySelector('#needs-https a'); return a && [a.href, a.target, a.rel]; });
-  check('in a frame of a page without https: the page says so', says.startsWith(TITLE) && /page around this one has no secure address/.test(says) && !(await about(f)).digest, says);
+  check('in a frame of a page without https: the page says so', says.startsWith(TITLE) && /address of the page around this one must start with https/.test(says) && !(await about(f)).digest, says);
   check('and its link opens the same address by itself', JSON.stringify(own) === JSON.stringify(['https://allineate.test/?app=explore#!x', '_blank', 'noopener']), JSON.stringify(own));
   await p.screenshot({ path: path.join(OUT, 'secure-address-frame.png') }); await p.context().close(); }
 
-// ---- 4. the computer itself stays as it was
+// ---- 4. an old browser at a good address, and a message that cannot be made: the page is never left blank
+{ const p = await tab(); await p.addInitScript(() => Object.defineProperty(Crypto.prototype, 'subtle', { get: () => undefined })); await p.goto(`http://localhost:${PORT}/?app=explore`);
+  await p.waitForSelector('#needs-https', { timeout: 15000 }).catch(() => {}); const says = await p.evaluate(() => document.body.innerText);
+  check('an old browser is told that it is too old, not that https is missing', /^allineate needs a newer browser/.test(says) && !/https/.test(says) && await p.title() === 'allineate needs a newer browser', says); await p.context().close(); }
+{ const p = await tab(); await p.addInitScript(() => { Document.prototype.createElement = () => { throw new Error('not in this test'); }; }); await p.goto(`http://allineate.test:${PORT}/?app=explore`);
+  await p.waitForFunction(() => document.body.children.length === 0, null, { timeout: 15000 }).catch(() => {}); const says = await p.evaluate(() => document.body.innerText);
+  check('when the message cannot be made, a plain text is on screen', /^allineate cannot work here\. It needs an address with https/.test(says), says); await p.context().close(); }
+
+// ---- 5. the computer itself stays as it was
 for (const host of ['localhost', '127.0.0.1']) { const p = await tab(); await p.goto(`http://${host}:${PORT}/`);
   check(`http://${host} works without https`, await p.waitForSelector('#front h1', { timeout: 20000 }).then(() => true, () => false) && p.url() === `http://${host}:${PORT}/`, p.url()); await p.context().close(); }
 
