@@ -272,5 +272,18 @@ await A.waitForFunction(() => { const c = window.__shell.current, h = c && c.ima
 await openOne(A, 'huge.tif'); check('a file that is too large to load whole is refused, with the reason', /huge\.tif is 1\.2 GB\. .* loaded as a whole, and more than 500 MB is too much for a normal laptop/.test(await say(A)), await say(A));
 await lookUp(A, '000001'); await A.click('#od-rows li:has-text("large.tif") input'); await A.click('#od-open'); await A.waitForSelector('#od-cost'); check('a large file says what it costs before it is loaded', (await A.textContent('#od-cost')) === 'This file is 97 MB and is loaded as a whole. OME-Zarr loads only what is on the screen.', await A.textContent('#od-cost')); await shot(A, 'cost'); await A.click('#od-back'); check('and nothing is loaded after "Back"', await A.isVisible('#od-list') && await A.isVisible('#od-form'));
 await openOne(A, 'bad_data'); U = await up(A, 'bad_data'); check('damaged data are named', /cannot be read: its data could not be decoded/.test(U.fail), JSON.stringify(U)); await shot(A, 'damaged');
+// ---- a server error of the archive (#445): Neuroglancer asks again for a part that was answered with 500 or 502, and gives one up that never comes
+{ const B = await fresh('about:blank'), asks = {}, bad = '0/1.2.3', least = (o) => Object.entries(o).filter(([k]) => k !== bad).map(([, n]) => n);
+  await B.context().route('https://dandiarchive.s3.amazonaws.com/zarr/**', (r) => {   // the first answer for each part of the fine level is an error
+    const m = /\/(0\/\d+\.(\d+)\.(\d+))$/.exec(r.request().url()); if (!m || r.request().method() === 'OPTIONS') return r.fallback();
+    asks[m[1]] = (asks[m[1]] || 0) + 1; return asks[m[1]] === 1 || m[1] === bad ? r.fulfill({ status: (+m[2] + +m[3]) % 2 ? 500 : 502, headers: cors, body: '' }) : r.fallback(); });
+  await B.goto(`${URL0}?data=000001/${find('old_SPIM').path}`); const u = await up(B, 'old_SPIM');
+  // state 6 is "failed"; a state has three tiers, and a tier three numbers, the first of them how many
+  const failed = () => frame(B).evaluate(async () => { let n = 0; for (const c of (await window.viewer.chunkQueueManager.getStatistics()).values()) for (let t = 0; t < 3; t++) n += c[(6 * 3 + t) * 3]; return n; });
+  let n = 0; for (let i = 0; i < 160 && !(n = await failed()); i++) await sleep(250);
+  check('one that never comes is given up after 5 tries, and the others were asked for twice', n === 1 && asks[bad] === 5 && least(asks).every((k) => k === 2), JSON.stringify([n, asks])); await shot(B, 'server_error');
+  // in the planes without the part that never came
+  const pts = [[16, 16, 4], [48, 16, 4], [80, 50, 4], [120, 90, 4], [20, 80, 4]], got = await held(B, pts, 1.05, 0), want = pts.map(([x, y, z]) => old([z, y, x]));
+  check('a part that the archive first answers with 500 or 502 still comes', u.wait && !u.fail && got.every((g, i) => g && g[0] === want[i]), JSON.stringify([u, got, want])); await B.context().close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

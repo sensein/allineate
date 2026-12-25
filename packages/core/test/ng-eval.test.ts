@@ -161,7 +161,8 @@ describe('the patched Neuroglancer build', () => {
     // one function applies them all: the check, or the script stops (`die`), then the patch
     expect(sh).toMatch(/^die\(\) \{.*exit 1; \}$/m);
     expect(sh).toMatch(/\n {2}git -C "\$SRC" apply --check "\$1" \|\| die ".*"\n {2}git -C "\$SRC" apply "\$1"\n\}\n/);
-    for (const v of ['ANNOTATION_PATCH', 'PATCH', 'JXL_PATCH', 'SCALE_PATCH', 'RETRY_PATCH', 'DEPS_PATCH']) expect(sh).toContain(`\napply_patch "$${v}" `);
+    for (const v of ['ANNOTATION_PATCH', 'PATCH', 'JXL_PATCH', 'SCALE_PATCH', 'RETRY_PATCH', 'DEPS_PATCH'])
+      expect(sh).toContain(`\napply_patch "$${v}" `);
     const at = (cmd: string) => {
       expect(sh, cmd).toContain(cmd);
       return sh.indexOf(cmd);
