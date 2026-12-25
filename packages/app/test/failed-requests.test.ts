@@ -130,6 +130,28 @@ it('treats a block that our reader could not read in time like an error of the a
   await answer(200, `${part}2`);
   expect(problems.map((q) => q.slice(0, 8))).toEqual(['http 503', 'http 500', 'http 503']);
 });
+it('counts a block that came and could not be used, also when it was good later', async () => {
+  failedRequests(page, problems);
+  const part = 'http://localhost:8000/virtual/1/slab/2/3/0-64_0-64_0-1';
+  const unread = (why: string) => `zarr: could not read chunk 6/0/0/7 of ${ARCHIVE}zarr/one (${why})`;
+  for (const why of ['HTTP 500', 'HTTP 503', 'Failed to fetch', 'network error']) {
+    await answer(503, part, { reason: `could not read 1 chunk (${unread(why)}); try again` });
+    await answer(200, part);
+  }
+  expect(problems).toEqual([]);
+  const others = [
+    `could not read 2 chunks (${unread('chunk has 0 values, expected 1048576')}); try again`, // our own code, or a damaged block
+    unread('a fault of our own code'),
+    unread('HTTP 403'),
+    `even illumination: ${unread('Failed to fetch')}`, // the reason stands later in the text
+    `the page failed (could not read 1 chunk (${unread('HTTP 500')}); try again)`,
+  ];
+  for (const reason of others) {
+    await answer(503, part, { reason });
+    await answer(200, part);
+  }
+  expect(problems).toEqual(others.map((reason) => `http 503: ${part} (${reason})`));
+});
 it('lists how many problems there are, and one of each kind', () => {
   const own = (n: number, why: string) => `http 503: http://localhost:8000/virtual/${n}/slab (${why})`;
   expect(listProblems([])).toBe('');
