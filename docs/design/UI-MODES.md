@@ -13,7 +13,8 @@ paged and bounded, no credentials or referrer, checked before use, kept for the 
 answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
 demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
-once per browser session. Today's full panel is in Workbench. **Compare is no longer a mode (#306)**: its
+once per browser session. Today's full panel is in Workbench. **Workbench is going away (#450):** no button leads there, and links and project files no longer name it. It
+opens at `?app=workbench`, and by itself for Python code that waits for a yes, until Annotate can run models and Python. **Compare is no longer a mode (#306)**: its
 uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`), so what is said about it below is history. The rest of
 this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two

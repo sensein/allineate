@@ -9,7 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { readProject } from '../project.js';
-import { openData } from './controls.mjs';
+import { lookOf, openData, zoomThenFit } from './controls.mjs';
 const PORT = +(process.env.PORT || 8453), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html?app=annotate`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -86,6 +86,11 @@ const refused = await A.evaluate(() => { try { return window.__shell.shareUrl();
 const [dl] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('dialog[open] button:has-text("Save project")')]), FILE = path.join(SHOTS, 'folder.allineate.zip'); await dl.saveAs(FILE);
 const P = (await readProject(new Uint8Array(fs.readFileSync(FILE)))).manifest, S = P.sources; check('the project names each file by its path in the folder, size and digest, in order', S.length === 6 && S[0].asset === `light/${SECRET}_2_BF.tif` && S.every((s) => s.computer && s.folder === 'Colleague' && /^sha256:/.test(s.digest) && s.size > W * H) && P.view.ui.image.files.length === 6 && P.view.ui.image.planes[4].section === '11', JSON.stringify(S[0]));
 check('and the page says so', /names of 6 image files on this computer/.test(await A.textContent('#proj-status')), await A.textContent('#proj-status'));
+
+// ---- in Explore: what is known about the images, and Fit (#450)
+await A.click('#hw-modeswitch button[data-mode="explore"]'); await sleep(1000); await A.click('#hw-fit'); await sleep(500); { const text = await A.innerText('#hw-explore-view'), q = await zoomThenFit(A, await lookOf(A)); await shot(A, 'explore');
+  check('Explore has the size, the pixel size, the planes and the format of images from a folder, and nothing about models', text.includes(`${W} x ${H} pixels, 6 planes`) && /^Pixel\s+2 µm$/m.test(text) && /^Format\s+\S/m.test(text) && /the folder "Colleague" on this computer/.test(text) && !/^(Models|Python|Visible)/m.test(text), text.replace(/\n/g, ' / ').slice(-600));
+  check('and Fit shows the whole image again after zooming in', q.ok, q.text); }
 
 // ---- the next visit
 await A.reload(); await ready(A); await openData(A); await A.click('#od-kept button:has-text("again")'); await found(A, 6); check('the folder is offered again, with what was said about its images', (await facts(A)).filter((f) => /Nissl · at/.test(f)).length === 2 && /^section 11/.test(await told(A, '10_DF')), (await facts(A)).join(' / ')); await A.uncheck('#od-keep'); await sleep(500); check('and forgotten when the person wants it', (await A.$$('#od-kept button')).length === 0);

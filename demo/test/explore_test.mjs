@@ -2,7 +2,7 @@
 // key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
-// panel is in Workbench.
+// panel is in Workbench, which no button opens (#450).
 // Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
 // card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
@@ -13,6 +13,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { lookOf, zoomThenFit } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -201,6 +202,10 @@ check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...w
 check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3
   && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
 check('one section of channels, and Neuroglancer\'s side panel is closed', await page.evaluate(() => [...document.querySelectorAll('#hw-explore-view :is(h4, summary)')].filter((e) => /^Channels/.test(e.textContent)).length === 1 && !!document.querySelector('#chanpanel #hw-ex-channels') && window.__shell.hook().viewState().selectedLayer?.visible !== true));
+// what "All controls" had alone (#450): the information about the image on screen, and Fit
+{ const text = await page.innerText('#hw-explore-view'), times = (w) => (text.match(new RegExp(`^(${w})$`, 'gm')) || []).length, q = await zoomThenFit(page, await lookOf(page));
+  check('the panel says each thing about the slab once, and nothing about models', times('Strips') === 1 && times('Voxel|Voxel \\(level 0\\)') === 1 && times('Subject') === 1 && !/^(Models|Python|Last run|Visible|Window)/m.test(text), text.replace(/\n/g, ' / ').slice(-500));
+  check('Fit shows the whole slab again after zooming in', q.ok, q.text); }
 await page.check('#hw-ex-channels input[data-stain="NN"]');
 check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
 await shot('opened');
@@ -268,6 +273,7 @@ await page.evaluate(() => document.activeElement.blur()); await page.keyboard.pr
 await page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"] .hw-ex-open').click(); await until(() => document.body.dataset.hwExplore === 'view', null, 10000);
 
 // 5. back to the list; the old panel in Workbench
+{ const words = await page.evaluate(() => document.body.innerText); check('beside a sample a button leads on to Annotate, and none to Workbench (#450)', await visible('.hw-ex-next button') && !/workbench|all controls/i.test(words)); }
 await page.click('#hw-ex-back');
 check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
 // another acquisition, one strip, and a pasted link of Neuroglancer: what the older pickers did (#306)
@@ -282,7 +288,8 @@ check('"All samples" returns to the list', await until(() => document.body.datas
   const nn = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'); await paste(link([...nn.map(zarr), { source: 'precomputed://gs://x/y' }]));
   check('a pasted link of Neuroglancer opens its slab, and the page says what it does not show', await opens({ sample: '90', stain: 'NN', mode: 'slab' }) && await until(() => /The link has 1 image more/.test(document.getElementById('imagenote').textContent), null, 10000), await page.textContent('#imagenote'));
   { const q = await ctx.newPage(); await q.route(/amazonaws\.com\/zarr\/.*\/\.zattrs$/, (r) => setTimeout(() => r.fallback(), 1500)); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(link(nn.map(zarr)))}`); const got = await q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.sample; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => q.evaluate(() => document.body.dataset.hwNone || 'nothing'));
-    check('a page that starts with such a link (?data=) opens its slab too, also when that takes some seconds', got === '90', got); await q.close(); }
+    check('a page that starts with such a link (?data=) opens its slab too, also when that takes some seconds', got === '90', got);
+    const text = await q.innerText('#hw-explore-view').catch((e) => e.message); check('and the panel has the information about it, though it is not from the list', ['Subject', 'Strips', 'Voxel'].every((w) => new RegExp(`^${w}`, 'm').test(text)) && !/sidecar/i.test(text), text.replace(/\n/g, ' / ').slice(-300)); await q.close(); }
   await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
 await page.evaluate(() => window.__modes.setMode('workbench'));
 check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)

@@ -4,6 +4,7 @@ import { readableView } from '../../core/src/shared-view.js';
 import { setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
 import {
   MODES,
+  SHOWN_MODES,
   blindHides,
   decodeAnnotate,
   decodeModes,
@@ -56,8 +57,15 @@ describe('the mode in links', () => {
       notice: expect.stringMatching(/unknown mode/),
     });
   });
-  it('round-trips every mode and its per-mode state', () => {
-    for (const m of MODES) {
+  it('names no Workbench: only the address opens it, and the top bar does not show it (#450)', () => {
+    expect(SHOWN_MODES).toEqual(['explore', 'annotate', 'review']);
+    expect(encodeModes(newSession('workbench'))).not.toHaveProperty('app');
+    expect(decodeModes({ app: 'workbench' }, '')).toMatchObject({ notice: '', session: { mode: 'explore' } }); // an older link
+    expect(decodeModes({ app: 'workbench' }, '?app=workbench').session.mode).toBe('workbench');
+    expect(decodeModes({}, '?app=workbench').session.mode).toBe('workbench');
+  });
+  it('round-trips every mode of the top bar and its per-mode state', () => {
+    for (const m of SHOWN_MODES) {
       const s = newSession(m);
       s.annotate = { task: 'layers', cls: 9, stroke: 'subtract', blind: true };
       s.review = { seed: 1234, i: 6 };
@@ -68,7 +76,7 @@ describe('the mode in links', () => {
     }
   });
   it('is among the choices that a link is read for: nothing that the page writes is left out', () => {
-    for (const m of MODES) {
+    for (const m of SHOWN_MODES) {
       const s = newSession(m);
       s.review = { seed: 1234, i: 6 };
       s.explore = { group: ['subject'], order: 'date', filter: { region: 'cortex' } };

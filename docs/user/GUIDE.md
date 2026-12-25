@@ -6,7 +6,7 @@ draw and label regions on a plane, save your work as a project file, and export 
 DANDI archive chunk by chunk. Nothing is uploaded, and no data or results are stored on a server.
 
 This guide describes the app as it is on `main` in December 2026. Features that are planned but not built are listed at
-the end. The screenshots were taken from `main` on 2026-12-22, in headless Chromium with software WebGPU, in a 1440 x 900
+the end. The screenshots were taken from `main` on 2026-12-25, in headless Chromium with software WebGPU, in a 1440 x 900
 window.
 
 ## Contents
@@ -19,7 +19,7 @@ window.
 6. [Export the labels](#6-export-the-labels)
 7. [Compare samples and results](#7-compare-samples-and-results)
 8. [Review](#8-review)
-9. [Models and Python (Workbench)](#9-models-and-python-workbench)
+9. [Models and Python](#9-models-and-python)
 10. [Share a link](#10-share-a-link)
 11. [Credits (About)](#11-credits-about)
 12. [Not built yet](#12-not-built-yet)
@@ -43,7 +43,7 @@ skips it.
 
 The top bar is the same in every mode:
 
-- the **mode switch**: Explore, Annotate, Review and Workbench. Switching modes keeps the view, the layers and
+- the **mode switch**: Explore, Annotate and Review. Switching modes keeps the view, the layers and
   your drawings;
 - the **data line** (for example `MITU01 · YO · sample 98 · whole slab`), which goes back to the list of samples;
 - the **status** of the page. Click the arrow next to it to see the running tasks and the log;
@@ -71,7 +71,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.
 
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
-the sample's metadata, and buttons that go on to Annotate or all the controls, or show it beside the sample on screen. **‹ All samples** goes back to the
+the sample's metadata, what is known about the image on screen, and a button that goes on to Annotate. **‹ All samples** goes back to the
 list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
 and the page says so. The browser remembers the groups and the order.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
@@ -245,6 +245,7 @@ A slab with a correction opens on a plane inside the tissue, the same one for al
 | move one plane in depth | mouse wheel, or `,` and `.` |
 | move ten planes | Shift + mouse wheel |
 | switch between one panel and four (x-y, x-z, y-z, 3-D) | Space, with the mouse over a panel |
+| see the whole image again | **Fit**, at the lower right of the image |
 | see every key and mouse binding | `h` |
 | Explore: full panel, thumbnails only, closed | `t` |
 
@@ -549,12 +550,10 @@ A queue belongs to its slab. Opening another slab ends it (the page asks first i
 going back to the same slab keeps it. A queue file that does not say which slab it is for opens on the current slab, with
 a note to check that it is the right one.
 
-## 9. Models and Python (Workbench)
+## 9. Models and Python
 
-**Workbench** has every control on the left (data, channels, models, display) and Python in a pane beside the viewer.
-Drag the divider to resize the pane, or click its handle to fold it away.
-
-![Workbench: all controls on the left, the viewer, and the Python pane with the Otsu tissue demo run on the view.](img/workbench.jpg)
+Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
+<https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
 **show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
@@ -617,7 +616,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
 | Two annotators' labels side by side, and a map of where two results differ | [#25](https://github.com/sensein/allineate/issues/25), [#16](https://github.com/sensein/allineate/issues/16) |
 | Correcting and adding outlines in a review, label images, HiP-CT and MRI in a review | [#288](https://github.com/sensein/allineate/issues/288) |
-| Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
+| Figures from Python | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
 | Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
 | OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
@@ -631,6 +630,6 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
   browsing.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
-- **Python does not start:** run **Self-test** in Workbench.
+- **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).
 - **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
   **Copy link**, your browser and its version, and the log from the status.

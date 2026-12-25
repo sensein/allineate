@@ -13,12 +13,12 @@ import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The mode a loaded project opens in: the mode it was saved in, except Explore (a loaded view is for working on: Annotate).
+/** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on).
  * Python layers waiting for review switch to Workbench (the modes UI), as does editor code put in the editor from the review
  * panel (shell.js). */
 export function modeAfterLoad(savedUi) {
   const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
-  return ['annotate', 'review', 'workbench'].includes(app) ? app : 'annotate';
+  return app === 'review' ? app : 'annotate';
 }
 
 /**
@@ -153,7 +153,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
-    // shows one plane, Explore and Workbench keep the file's)
+    // shows one plane)
     const m = modes();
     if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui)) m.setMode(modeAfterLoad(p.manifest.view.ui));
     state.project = null; wrong.clear();                                           // the documents of an earlier project go with its view
