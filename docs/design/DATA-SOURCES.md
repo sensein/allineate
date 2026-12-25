@@ -120,6 +120,12 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   place, so an old mark can be told from one that a person changed when the scene file has changed since. The page says what it leaves out (for
   a link and a project as well), and when the scene shows an image mirrored, or more than 5 % larger or smaller than the files say, next to the
   first image. Which of the two the scene changed is not said.
+- **A scene without a matrix.** The image lies where its file puts it, and the scene can give the axes of the file other names, in their
+  order. A file of 0.6 can state ways into further spaces. A scene is a view that was made in Neuroglancer, so the page does as
+  Neuroglancer does: it takes the first way that starts in the file's own space, one step and no chain, and puts the image there. For a
+  matrix of the scene it measures the voxels there too. 0.6 does not say which of several further spaces to show. When a file names
+  several and the scene gives no matrix, the page says that it took the first one. An image that is opened alone stays in its own space,
+  as 0.6 advises.
 - **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts that one view of 1600 x 1000 pixels needs: each is
   a request. It counts every level in use, as Neuroglancer loads the coarser ones too. In an ordinary file they add about a third. Where
   planes are stored each on its own and stand upright, each level needs as many as the largest one. Shards do not change that: the viewer

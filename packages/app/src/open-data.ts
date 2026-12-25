@@ -57,7 +57,7 @@ import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
-import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
+import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
 export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
@@ -146,6 +146,7 @@ type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
   cost?: OpenedZarr['cost'];
   /** where the first image lies in the scene */
   inScene?: Affine;
+  spaces?: OpenedZarr['spaces'];
 };
 
 /** The answers of the panel about an image. */
@@ -182,7 +183,7 @@ export function installOpenData(o: OpenDataOptions) {
       window: async () => [],
       close: () => {},
       cost: z.cost,
-      ...(z.inScene ? { inScene: z.inScene } : {}),
+      ...(z.inScene ? { inScene: z.inScene, spaces: z.spaces } : {}),
     };
   }
   // without the file the dialog works all the same: it asks for what the file would say
@@ -971,7 +972,10 @@ export function installOpenData(o: OpenDataOptions) {
       const { text } = reshaped(b, all, nameOf(all.zarr?.[0]?.zarr, all.name));
       if (text) shapes.set(text, [...(shapes.get(text) ?? []), `"${nameOf(b.zarr.zarr, b.name)}"`]);
     }
-    const say = [...[...shapes].map(([text, names]) => `${names.join(', ')}: ${text}`), leftText(out)].filter(Boolean).join(' ');
+    const unclear = [...(im.spaces ?? [])].map(([zarr, names]) => `"${nameOf(zarr, all.name)}": ${spacesText(names)}`);
+    const say = [...[...shapes].map(([text, names]) => `${names.join(', ')}: ${text}`), ...unclear, leftText(out)]
+      .filter(Boolean)
+      .join(' ');
     // the note is short, the log has all of it
     if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all, dress: (state) => dressed(state, s, back, all), say };

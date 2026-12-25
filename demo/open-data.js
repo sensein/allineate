@@ -1233,10 +1233,12 @@ async function readOmeZarr(ref, get) {
   let axesJson = ms.axes;
   let ownJson = null;
   const spaces = [];
+  let further = [];
   if (systems.length) {
     const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
     const steps = list(then).map(obj).filter((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
     const next = steps[0];
+    further = steps.map((t) => nameOf(t.output));
     for (const t of [null, ...steps.slice(0, ZARR_LIMITS.systems)]) {
       const name2 = t ? nameOf(t.output) : own;
       const s = systems.find((q) => q.name === name2);
@@ -1334,7 +1336,8 @@ async function readOmeZarr(ref, get) {
     });
   };
   const places = [];
-  let ownPlace = spaces.length ? void 0 : placeIn3(top.out, stated);
+  const inViewer = placeIn3(top.out, stated);
+  let ownPlace = spaces.length ? void 0 : inViewer;
   for (const q of spaces) {
     try {
       const no = (why) => {
@@ -1409,6 +1412,12 @@ async function readOmeZarr(ref, get) {
     flat: z < 0,
     places,
     ...ownPlace ? { own: ownPlace } : {},
+    viewer: {
+      axes: stated.map((a) => a.kind),
+      um: stated.map((a, j) => a.um === null ? null : a.um * Math.hypot(...col(top.out, j))),
+      ...inViewer ? { at: inViewer } : {},
+      further
+    },
     part: {
       zarr,
       url,
@@ -1431,13 +1440,18 @@ function sceneMatrix(q, p, name) {
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
     throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
-  const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
-  if (!p.matrix && q.own) return q.own;
-  return ["z", "y", "x"].map((to) => {
-    const row2 = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
-    const per = axes.map((a, j) => row2[j] * um(a));
-    return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row2[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
+  const { um, at, axes: kinds } = q.viewer;
+  if ([...um, ...q.voxel].some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
+  const ZYX2 = ["z", "y", "x"];
+  if (!p.matrix) {
+    if (!at) throw new ReadError(`${name}: neither the scene nor the file says where it lies along x, y and z`);
+    return p.names ? ZYX2.map((to) => at[ZYX2.indexOf(kinds[p.names.indexOf(to)])]) : at;
+  }
+  const { matrix } = p;
+  return ZYX2.map((to) => {
+    const row2 = matrix[XYZ.indexOf(to)];
+    const per = axes.map((_, j) => row2[j] * um[j]);
+    return [...ZYX2.map((a) => per[axes.indexOf(a)]), row2[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
   });
 }
 function priceOf(all, at, voxel, on, first = all[0]) {
@@ -1575,7 +1589,12 @@ async function openOmeZarrs(given, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
-    ...scene ? { inScene: layable[first].places[0].matrix } : {},
+    ...scene ? {
+      inScene: layable[first].places[0].matrix,
+      spaces: new Map(
+        kept.filter((q) => !scene.scene.get(q.part.zarr).matrix && q.viewer.further.length > 1).map((q) => [q.part.zarr, q.viewer.further])
+      )
+    } : {},
     cost: (as = { voxel, beside }, on = (i) => !scene?.scene.get(kept[i].part.zarr)?.off) => {
       const p = priceOf(kept, [SAME, ...(as.beside ?? []).map((b) => b.matrix)], as.voxel, on);
       const { ask, refuse } = VIEW_COST;
@@ -3300,12 +3319,12 @@ var placeIn2 = (s, p) => {
   const at = XYZ2.map((a) => q[s.names.indexOf(a)] * s.um[s.names.indexOf(a)]);
   return at.every((v) => Math.abs(v) < 1e9) ? at : null;
 };
-function matrixOf(transform2) {
-  if (transform2 === void 0) return null;
+function whereOf(transform2) {
+  if (transform2 === void 0) return { matrix: null };
   const { matrix, outputDimensions, inputDimensions } = obj4(transform2);
   const out = spaceOf(outputDimensions);
   if (!out || inputDimensions !== void 0) return void 0;
-  if (matrix === void 0) return null;
+  if (matrix === void 0) return { matrix: null, names: out.names };
   const rows = list3(matrix).map(list3);
   if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return void 0;
   const m = XYZ2.map((a) => {
@@ -3314,7 +3333,7 @@ function matrixOf(transform2) {
     return [...r.slice(0, 3), r[3] * out.um[k]];
   });
   const mild = (a) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
-  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]) < 1e9) ? m : void 0;
+  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]) < 1e9) ? { matrix: m } : void 0;
 }
 var rangeOf = (controls) => {
   const all = Object.values(obj4(controls)).map((c) => obj4(c).range);
@@ -3333,6 +3352,7 @@ var leavesOut0 = (shader) => typeof shader === "string" && /==0(\.0*)?\)\{?disca
 var BRIGHTNESS = "its brightness is not one that its values can have";
 var SETTINGS = "Colors and other settings of the scene file are not used.";
 var leftText = (left, most = 5) => left.length ? `Not shown from the scene: ${left.slice(0, most).join("; ")}${left.length > most ? `; and ${left.length - most} more` : ""}. ${SETTINGS}` : "";
+var spacesText = (names) => `Its file puts it into ${names.length} spaces, and the scene does not say which one is meant. It lies in the first one, "${text4(names[0], 40)}", as in the viewer.`;
 function readScene(x) {
   const s = obj4(x);
   const out = { title: text4(s.title, 120), images: [], points: [], left: [] };
@@ -3362,13 +3382,13 @@ function readScene(x) {
       continue;
     }
     const from = l.type === "image" || l.type === void 0 ? zarrOf(source2) : "it is not an image";
-    const matrix = matrixOf(obj4(source2).transform);
+    const where = whereOf(obj4(source2).transform);
     if (typeof from === "string") {
       no(from);
       continue;
     }
     const { zarr } = from;
-    if (matrix === void 0) no("its place is written in a way that this page does not read");
+    if (!where) no("its place is written in a way that this page does not read");
     else if (out.images.some((i) => i.zarr === zarr)) no("its image is there already");
     else if (out.images.length >= SCENE2.images) no(`a scene can have ${SCENE2.images} images here`);
     else {
@@ -3379,7 +3399,7 @@ function readScene(x) {
       out.images.push({
         zarr,
         name,
-        place: { matrix, ...hollow ? { hollow } : {} },
+        place: { ...where, ...hollow ? { hollow } : {} },
         ...range ? { range } : {},
         // what cannot be seen is off: switched on, it is seen
         opacity: opacity || 1,
@@ -4157,7 +4177,7 @@ function installOpenData(o) {
       close: () => {
       },
       cost: z.cost,
-      ...z.inScene ? { inScene: z.inScene } : {}
+      ...z.inScene ? { inScene: z.inScene, spaces: z.spaces } : {}
     };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
@@ -4867,7 +4887,8 @@ function installOpenData(o) {
       const { text: text5 } = reshaped(b, all2, nameOf(all2.zarr?.[0]?.zarr, all2.name));
       if (text5) shapes.set(text5, [...shapes.get(text5) ?? [], `"${nameOf(b.zarr.zarr, b.name)}"`]);
     }
-    const say2 = [...[...shapes].map(([text5, names]) => `${names.join(", ")}: ${text5}`), leftText(out)].filter(Boolean).join(" ");
+    const unclear = [...im.spaces ?? []].map(([zarr, names]) => `"${nameOf(zarr, all2.name)}": ${spacesText(names)}`);
+    const say2 = [...[...shapes].map(([text5, names]) => `${names.join(", ")}: ${text5}`), ...unclear, leftText(out)].filter(Boolean).join(" ");
     if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all2, dress: (state) => dressed(state, s, back2, all2), say: say2 };
   }

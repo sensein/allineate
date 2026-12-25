@@ -238,6 +238,11 @@ type One = Pick<VolumeInfo, 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | '
   /** where it lies in each space that the file names, and in its own */
   places: StatedPlace[];
   own?: Affine;
+  /**
+   * What a scene of the viewer counts from. The viewer goes on into the first further space that a file of 0.6 states a way to from its own
+   * one: it measures the voxels there (um per dimension of the file), and puts the image there (`at`) when the scene gives no matrix.
+   */
+  viewer: { axes: ZarrAxis[]; um: (number | null)[]; at?: Affine; further: string[] };
 };
 
 /** One OME-Zarr, from its metadata. */
@@ -298,12 +303,14 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   // the image's own system: its pixels are measured there. A transform into a further one says where the image lies in another space
   let ownJson: unknown = null;
   const spaces: { name: string; axes: unknown; then: Obj | null }[] = [];
+  let further: string[] = [];
   if (systems.length) {
     const own = nameOf(obj(list(sets[0]!.coordinateTransformations)[0]).output);
     const steps = list(then)
       .map(obj)
       .filter((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes('labels'));
     const next = steps[0];
+    further = steps.map((t) => nameOf(t.output));
     for (const t of [null, ...steps.slice(0, ZARR_LIMITS.systems)]) {
       const name = t ? nameOf(t.output) : own;
       const s = systems.find((q) => q.name === name);
@@ -418,7 +425,8 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     });
   };
   const places: StatedPlace[] = [];
-  let ownPlace = spaces.length ? undefined : placeIn(top.out, stated);
+  const inViewer = placeIn(top.out, stated);
+  let ownPlace = spaces.length ? undefined : inViewer;
   for (const q of spaces) {
     // a further space that this page cannot read is no reason not to show the image
     try {
@@ -501,6 +509,12 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     flat: z < 0,
     places,
     ...(ownPlace ? { own: ownPlace } : {}),
+    viewer: {
+      axes: stated.map((a) => a.kind),
+      um: stated.map((a, j) => (a.um === null ? null : a.um * Math.hypot(...col(top.out, j)))),
+      ...(inViewer ? { at: inViewer } : {}),
+      further,
+    },
     part: {
       zarr,
       url,
@@ -525,6 +539,8 @@ export interface OpenedZarr {
   cost: (info?: Pick<VolumeInfo, 'voxel' | 'beside'>, on?: (i: number) => boolean) => string;
   /** opened by a scene: from the voxels of the first image to um in it (z, y, x) */
   inScene?: Affine;
+  /** the images, by id, that the scene does not place and whose files name several further spaces: their names, the one in use first */
+  spaces?: ReadonlyMap<string, readonly string[]>;
 }
 const TOO_FEW = 'the scene has fewer than two images that this page can show';
 const systemOf = (q: One): Pick<VolumeInfo, 'system'> => {
@@ -533,8 +549,10 @@ const systemOf = (q: One): Pick<VolumeInfo, 'system'> => {
 };
 /** Where a scene file of the viewer puts a Zarr (packages/app/src/scene.ts): rows x, y, z, columns the dimensions of the file and a shift. */
 export interface ScenePlace {
-  /** lengths over lengths, and the shift in um; null: at the file's own voxels */
+  /** lengths over lengths, and the shift in um; null: where the file says */
   matrix: Affine | null;
+  /** without a matrix: what the scene calls the axes of the file, in their order */
+  names?: ('x' | 'y' | 'z')[];
   /** 0 is not drawn */
   hollow?: boolean;
   /** it is there, and not seen until a person switches it on */
@@ -547,15 +565,19 @@ function sceneMatrix(q: One, p: ScenePlace | undefined, name: string): Affine {
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
     throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
-  const um = (a: 'x' | 'y' | 'z') => q.voxel[2 - XYZ.indexOf(a)]!;
-  // without a place of its own it stands where its file says
-  if (!p.matrix && q.own) return q.own;
-  return (['z', 'y', 'x'] as const).map((to) => {
-    const row = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
+  const { um, at, axes: kinds } = q.viewer;
+  if ([...um, ...q.voxel].some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
+  const ZYX = ['z', 'y', 'x'] as const;
+  if (!p.matrix) {
+    if (!at) throw new ReadError(`${name}: neither the scene nor the file says where it lies along x, y and z`);
+    return p.names ? ZYX.map((to) => at[ZYX.indexOf(kinds[p.names!.indexOf(to)] as 'x')]!) : at;
+  }
+  const { matrix } = p;
+  return ZYX.map((to) => {
+    const row = matrix[XYZ.indexOf(to)]!;
     // the viewer counts the voxels of the file from another corner (ZarrPart.shift)
-    const per = axes.map((a, j) => row[j]! * um(a as 'x'));
-    return [...(['z', 'y', 'x'] as const).map((a) => per[axes.indexOf(a)]!), row[3]! - per.reduce((s, v, j) => s + v * shift[j]!, 0)];
+    const per = axes.map((_, j) => row[j]! * um[j]!);
+    return [...ZYX.map((a) => per[axes.indexOf(a)]!), row[3]! - per.reduce((s, v, j) => s + v * shift[j]!, 0)];
   });
 }
 /** What one view needs when the images lie at these places on the `first` one. Only those that are `on` are asked for together. */
@@ -721,7 +743,16 @@ export async function openOmeZarrs(
     } as OpenedInfo,
     levels: base.levels,
     windows: base.windows,
-    ...(scene ? { inScene: layable[first]!.places[0]!.matrix } : {}),
+    ...(scene
+      ? {
+          inScene: layable[first]!.places[0]!.matrix,
+          spaces: new Map(
+            kept
+              .filter((q) => !scene.scene.get(q.part.zarr)!.matrix && q.viewer.further.length > 1)
+              .map((q) => [q.part.zarr, q.viewer.further]),
+          ),
+        }
+      : {}),
     cost: (as = { voxel, beside }, on = (i) => !scene?.scene.get(kept[i]!.part.zarr)?.off) => {
       const p = priceOf(kept, [SAME, ...(as.beside ?? []).map((b) => b.matrix)], as.voxel, on);
       const { ask, refuse } = VIEW_COST;
