@@ -43,7 +43,8 @@
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   .check { display:flex; gap:6px; align-items:center; color:var(--ink); margin-top:10px; } .check input { width:auto; }
   dl { margin:12px 0 0; display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; } dt { color:var(--muted); } dd { margin:0; word-break:break-word; }
-  body.proj-drop { outline:3px dashed var(--accent); outline-offset:-3px; }
+  /* a file over the page (project-ui.js): the frame of the image lets it through to this page */
+  body.proj-drop::after { content:"Drop to open"; position:fixed; inset:0; z-index:10001; display:grid; place-items:center; pointer-events:none; border:3px dashed var(--accent); background:rgba(20,21,26,.6); color:#fff; font-size:24px; } body.proj-drop iframe { pointer-events:none; }
   .note { color:var(--muted); font-size:12px; margin-top:10px; } .note a { color:var(--accent); }
   #trace-label-results { list-style:none; margin:4px 0; padding:0; max-height:180px; overflow-y:auto; border:1px solid var(--line); border-radius:4px; }
   #trace-label-results:empty { display:none; }
