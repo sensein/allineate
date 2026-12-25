@@ -139,13 +139,15 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         continue-on-error: true
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
-      # the folder always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
+        run: |
+          python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+          tar -cf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews" .   # as a tar, files that several previews hold are in it once
+      # the tar always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         if: steps.collect.outcome == 'success'
         continue-on-error: true
-        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: ignore }
+        with: { name: pr-previews, path: "${{ runner.temp }}/pr-previews.tar", retention-days: 1, if-no-files-found: ignore }
 
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
@@ -198,10 +200,18 @@ jobs:
         run: node scripts/vendor_runtime.mjs --check "$RUNNER_TEMP/site"
       # data only: built sites the previews job collected and checked; nothing in them runs here
       - name: The live pull request previews (main only, from the previews job)
+        id: previews
         if: needs.previews.outputs.ok == 'true'
         continue-on-error: true   # without it the site deploys without previews; pr-preview.yml adds them after the deploy
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: pr-previews, path: "${{ runner.temp }}/site" }
+        with: { name: pr-previews, path: "${{ runner.temp }}" }
+      # here, not in the previews job: a preview may only leave out a runtime that this very site has (scripts/pr_previews.py)
+      - name: The previews into the site under pr-<n>/, without the runtimes this site has too
+        if: steps.previews.outcome == 'success'
+        continue-on-error: true   # the script then leaves the site as it was, without previews
+        run: |
+          mkdir "$RUNNER_TEMP/previews" && tar -xf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews"
+          python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
       # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
       # and main's latest site from these artifacts
       - name: Upload the site (artifact github-pages, used by the e2e shards and deploy)
@@ -410,6 +420,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/close_fill_test.mjs
+      - name: Previews without a copy of the runtimes (Python and a network with real weights in a preview, from the live site's files; one that changed Pyodide keeps its own; #378)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
+        run: node demo/test/preview_runtimes_test.mjs
       - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -418,6 +432,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align3d_test.mjs
+      - name: The scene file of a dataset (three made-up scans, each at its place in the scene; a link; nothing of another site; under two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/scene_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -577,12 +595,15 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
           get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
-          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
-            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
-          for id in $later; do
-            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
-              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
-            if [ "$online" != 0 ]; then
+          # this run and the later ones; by event, because a fork's pull requests can come from a branch named main, too
+          runs="$(for event in push workflow_dispatch; do get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=$event&per_page=100" \
+            --jq '.workflow_runs[] | select(.id >= (env.RUN | tonumber)) | .id' || exit 1; done)"
+          [ -n "$runs" ] || { echo "::error::GitHub lists no CI run on main, not even $RUN"; exit 1; }
+          for id in $runs; do
+            [ "$id" != "$RUN" ] || continue
+            online="$(get --paginate "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success")) | .id')"
+            if [ -n "$online" ]; then
               echo "newer=$id" >> "$GITHUB_OUTPUT"
               text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
               echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"

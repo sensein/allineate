@@ -97,6 +97,9 @@ let shown: string[];
 let close: () => void;
 let asked: string[][];
 let mayNames: boolean;
+/** pairs are marked to align two images, and what the page said on the image */
+let marking: boolean;
+let told: string[];
 /** code for the Python editor that a load offered to the review panel (shell.js) */
 let offered: { code: string; source: string }[];
 
@@ -109,6 +112,8 @@ beforeEach(() => {
   bodyClasses = new Set();
   modesAsked = [];
   withModes = true;
+  marking = false;
+  told = [];
   offered = [];
   shown = [];
   asked = [];
@@ -165,6 +170,8 @@ beforeEach(() => {
             setMode: (m: string) => modesAsked.push(m),
           }
         : null,
+    marking: () => marking,
+    tell: (t: string) => told.push(t),
   });
   project = (g.window as { __project: typeof project }).__project;
 });
@@ -276,6 +283,18 @@ describe('project file in the page: saving a loaded project keeps every label do
   it('without a loaded project, the traced labels are saved as "trace"', async () => {
     trace().paint();
     expect(Object.keys(await save())).toEqual(['trace']);
+  });
+
+  it('pairs that are marked to align two images are not in the file, and that is said while they are marked', async () => {
+    const said = 'The marked pairs are not in the file until you press Done.';
+    trace().paint();
+    await save();
+    expect(project.last?.msg).not.toContain('marked pairs');
+    expect(told).toEqual([]);
+    marking = true;
+    await save();
+    expect(project.last?.msg).toContain(said);
+    expect(told).toEqual([said]);
   });
 });
 

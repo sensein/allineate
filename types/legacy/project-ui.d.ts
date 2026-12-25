@@ -25,6 +25,10 @@ export function installProject(opts: {
   offerEditorCode: (code: string, source: string) => void;
   /** the modes UI (window.__modes), or null without it */
   modes?: () => { readonly mode: string; setMode: (m: string) => void } | null;
+  /** pairs are marked to align two images, and "Done" is not pressed yet */
+  marking?: () => boolean;
+  /** says something on the image for a few seconds */
+  tell?: (text: string) => void;
 }): void;
 /** the mode a loaded project opens in */
 export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined): string;

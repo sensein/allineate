@@ -118,6 +118,11 @@ export interface VolumeInfo {
   apart?: boolean;
   /** other images that are open with this one, each a layer (together.ts). Labels and outlines belong to this one */
   beside?: BesideImage[];
+  /**
+   * the scene file of the dataset that says where they lie, what it calls them (by the id of the Zarr), and the places it names (z, y, x in
+   * voxels of this image)
+   */
+  scene?: { file: FileRef; title: string; names: Record<string, string>; points: { name: string; at: [number, number, number] }[] };
   /** OME-Zarr: the image's own coordinate system, by its name in the file, and where its voxels lie in it (um) */
   system?: StatedPlace;
 }
