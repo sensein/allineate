@@ -2735,12 +2735,12 @@ function installSetViews(o) {
       }
       words(h2, set.views[i].show);
       const wait = going?.slow && going.view === i || empty(set.views[i].show);
-      const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
+      const here = performance.now() < noDraw && i === set.active && besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
       const slow = late(set.views[i].show);
       const name = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;

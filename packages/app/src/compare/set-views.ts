@@ -706,13 +706,15 @@ export function installSetViews(o: SetViewsOptions) {
       }
       words(h, set!.views[i]!.show);
       const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
-      const here = performance.now() < noDraw && i === set!.active && !!besideIn(set!.views[i]!.show);
+      const here = performance.now() < noDraw && i === set!.active && besideIn(set!.views[i]!.show);
       const lost = failed(set!.views[i]!.show);
       const slow = late(set!.views[i]!.show);
       const name = nameOf(set!.views[i]!.show);
       h.say.style.display = wait || here || lost || slow ? '' : 'none';
       h.say.textContent = here
-        ? 'Draw in a view of a stain'
+        ? isNear(here.role)
+          ? 'Draw in a view of the open sample'
+          : 'Draw in a view of a stain'
         : lost ||
           (slow === 'long'
             ? `${theName(set!.views[i]!.show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
