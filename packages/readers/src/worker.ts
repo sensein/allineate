@@ -1,12 +1,15 @@
 // The reader worker (built into demo/reader-worker.js): opens files and decodes planes, so the page stays responsive.
+import { filePicture } from './file-picture.js';
 import { fingerprint, OpenedImage } from './image.js';
 import type { ReaderReply, ReaderRequest } from './protocol.js';
 import { RemoteFile, withSize } from './remote.js';
+import { drawSmall, JPEG, slabPixels } from './slab-picture.js';
 
 const scope = self as unknown as {
   onmessage: ((e: { data: ReaderRequest }) => void) | null;
   postMessage(m: ReaderReply, transfer?: Transferable[]): void;
 };
+declare const FileReaderSync: new () => { readAsDataURL(b: Blob): string };
 const images = new Map<number, OpenedImage>();
 let next = 1;
 const need = (i: number) => {
@@ -14,6 +17,15 @@ const need = (i: number) => {
   if (!im) throw new Error('the image is not open');
   return im;
 };
+async function slabPicture(strips: string[]): Promise<{ value: unknown; transfer?: Transferable[] }> {
+  const { UNPACK } = await import('@legacy/unpack.js');
+  UNPACK.off = true; // this is a worker already: no more of them for a small picture
+  const p = await slabPixels(strips);
+  if (!p) return { value: null };
+  if (typeof OffscreenCanvas !== 'function') return { value: p, transfer: [p.data.buffer] };
+  const c = drawSmall(p, (w, h) => new OffscreenCanvas(w, h));
+  return { value: new FileReaderSync().readAsDataURL(await c.convertToBlob(JPEG)) };
+}
 async function answer(m: Exclude<ReaderRequest, { op: 'ping' }>): Promise<{ value: unknown; transfer?: Transferable[] }> {
   if (m.op === 'open') {
     const files = await Promise.all(m.files.map(async (f) => ('url' in f ? new RemoteFile(await withSize(f)) : f)));
@@ -31,6 +43,8 @@ async function answer(m: Exclude<ReaderRequest, { op: 'ping' }>): Promise<{ valu
   }
   if (m.op === 'window') return { value: await need(m.image).window(m.z) };
   if (m.op === 'fingerprint') return { value: await fingerprint(m.file) };
+  if (m.op === 'picture') return { value: await filePicture(m.file, m) };
+  if (m.op === 'slab') return slabPicture(m.strips);
   images.delete(m.image);
   return { value: null };
 }

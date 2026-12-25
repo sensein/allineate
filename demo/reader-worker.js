@@ -1048,7 +1048,7 @@ var openSeries = (kinds) => async (files) => {
   const nc = a.channels.length;
   checkSize(w, h, files.length, nc, a.dtype);
   const uneven = heads.some((q) => q.size[1] !== h || q.size[2] !== w);
-  const gray = heads.some((q) => q.channels.length < nc);
+  const gray2 = heads.some((q) => q.channels.length < nc);
   const same2 = (k) => heads.every((q) => q.voxel[k] === a.voxel[k]) ? a.voxel[k] : null;
   const voxel = same2(1) === null || same2(2) === null ? [null, null, null] : [null, same2(1), same2(2)];
   const pixel = (q) => {
@@ -1064,7 +1064,7 @@ var openSeries = (kinds) => async (files) => {
       shapeUnknown: true,
       size: [files.length, h, w],
       voxel,
-      notes: [.../* @__PURE__ */ new Set([...heads.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : [], ...gray ? [GRAY] : []])],
+      notes: [.../* @__PURE__ */ new Set([...heads.flatMap((q) => q.notes), ...uneven ? [UNEVEN] : [], ...gray2 ? [GRAY] : []])],
       planes: files.map((f, i) => ({
         name: f.name,
         ...heads[i].planes?.[0]?.orientation ? { orientation: heads[i].planes[0].orientation } : {},
@@ -1432,6 +1432,95 @@ var RemoteFile = class {
   }
 };
 
+// packages/readers/src/file-picture.ts
+function small(of, nx, ny, px) {
+  const f = Math.min(1, px / Math.max(nx, ny));
+  const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
+  const t = s.getContext("2d");
+  t.imageSmoothingQuality = "high";
+  t.drawImage(of, 0, 0, s.width, s.height);
+  return s.convertToBlob();
+}
+async function drawn(im, px) {
+  const { info } = im.opened;
+  const l = im.levels.length - 1;
+  const [, ny, nx] = im.levels[l].shape;
+  const n = info.channels.length;
+  const [data, win] = await Promise.all([im.read(l, [0, nx, 0, ny, 0, 1]), info.rgb ? null : im.window(0)]);
+  const img = new ImageData(nx, ny);
+  const size2 = nx * ny;
+  const max = info.dtype === "uint16" ? 257 : 1;
+  for (let i = 0; i < size2; i++) {
+    for (let k = 0; k < 3; k++) {
+      const at = n >= 3 ? k : 0;
+      const v = data[at * size2 + i];
+      const w = win?.[at];
+      img.data[4 * i + k] = w ? 255 * (v - w[0]) / (w[1] - w[0]) : v / max;
+    }
+    img.data[4 * i + 3] = 255;
+  }
+  const c = new OffscreenCanvas(nx, ny);
+  c.getContext("2d").putImageData(img, 0, 0);
+  return small(c, nx, ny, px);
+}
+async function filePicture(file, { jpeg, key, px }) {
+  if (jpeg) {
+    let b;
+    if ("url" in file) {
+      if (!DANDI_BLOB.test(file.url)) throw new ReadError(`${file.name}: only files of the DANDI archive are read`);
+      const r = await fetch(file.url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      b = await r.blob();
+    } else b = file;
+    const m = await createImageBitmap(b);
+    try {
+      return await small(m, m.width, m.height, px);
+    } finally {
+      m.close();
+    }
+  }
+  const f = "url" in file ? new RemoteFile(await withSize(file)) : file;
+  return drawn(await OpenedImage.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] }), px);
+}
+
+// packages/readers/src/slab-picture.ts
+var WIDEST = 320;
+var MOST = 4e6;
+function gray(v, width, height) {
+  const sample = [];
+  const step = Math.max(1, Math.floor(v.length / 2e4));
+  for (let i = 0; i < v.length; i += step) if (v[i] > 0) sample.push(v[i]);
+  sample.sort((a, b) => a - b);
+  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
+  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
+  const data = new Uint8ClampedArray(4 * width * height);
+  for (let i = 0; i < width * height; i++) {
+    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i] - lo) / Math.max(hi - lo, 1e-6))));
+    data[4 * i] = data[4 * i + 1] = data[4 * i + 2] = u;
+    data[4 * i + 3] = 255;
+  }
+  return { width, height, data };
+}
+async function slabPixels(strips) {
+  const { Slab } = await import("./zarr.js");
+  const s = new Slab(strips, false);
+  await s.init("top");
+  const [nz, ny, nx] = s.levels[s.top].shape;
+  if (ny * nx > MOST) return null;
+  const z = Math.floor(nz / 2);
+  return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
+}
+function drawSmall(p, make) {
+  const pen = (c) => c.getContext("2d");
+  const full = make(p.width, p.height);
+  pen(full).putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+  const w = Math.min(p.width, WIDEST);
+  const small2 = make(w, Math.max(1, Math.round(p.height * w / p.width)));
+  pen(small2).drawImage(full, 0, 0, small2.width, small2.height);
+  return small2;
+}
+var JPEG = { type: "image/jpeg", quality: 0.8 };
+
 // packages/readers/src/worker.ts
 var scope = self;
 var images = /* @__PURE__ */ new Map();
@@ -1441,6 +1530,15 @@ var need = (i) => {
   if (!im) throw new Error("the image is not open");
   return im;
 };
+async function slabPicture(strips) {
+  const { UNPACK } = await import("./unpack.js");
+  UNPACK.off = true;
+  const p = await slabPixels(strips);
+  if (!p) return { value: null };
+  if (typeof OffscreenCanvas !== "function") return { value: p, transfer: [p.data.buffer] };
+  const c = drawSmall(p, (w, h) => new OffscreenCanvas(w, h));
+  return { value: new FileReaderSync().readAsDataURL(await c.convertToBlob(JPEG)) };
+}
 async function answer(m) {
   if (m.op === "open") {
     const files = await Promise.all(m.files.map(async (f) => "url" in f ? new RemoteFile(await withSize(f)) : f));
@@ -1458,6 +1556,8 @@ async function answer(m) {
   }
   if (m.op === "window") return { value: await need(m.image).window(m.z) };
   if (m.op === "fingerprint") return { value: await fingerprint(m.file) };
+  if (m.op === "picture") return { value: await filePicture(m.file, m) };
+  if (m.op === "slab") return slabPicture(m.strips);
   images.delete(m.image);
   return { value: null };
 }

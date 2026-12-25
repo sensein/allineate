@@ -1,6 +1,7 @@
 // Messages between a page and its reader worker.
 import type { Box3, FileRef, VolumeLevel } from '@hwseg/core';
 import type { OpenedInfo, OpenOptions } from './image.js';
+import type { Pixels } from './slab-picture.js';
 import type { Input, Samples } from './types.js';
 
 export type ReaderCall =
@@ -9,6 +10,10 @@ export type ReaderCall =
   | { op: 'look'; image: number; z: number[] }
   | { op: 'window'; image: number; z: number }
   | { op: 'fingerprint'; file: File }
+  /** the small picture of a file, for a list */
+  | { op: 'picture'; file: Input; jpeg: boolean; key: string; px: number }
+  /** the small picture of a slab, from the Zarrs of its strips */
+  | { op: 'slab'; strips: string[] }
   | { op: 'close'; image: number };
 export interface OpenReply {
   image: number;
@@ -21,6 +26,9 @@ export interface ReaderResults {
   look: null;
   window: [number, number][];
   fingerprint: FileRef;
+  picture: Blob;
+  /** as a data URL; as pixels where a worker has no canvas; null when it has none */
+  slab: string | Pixels | null;
   close: null;
 }
 export type ReaderRequest = (ReaderCall & { n: number }) | { op: 'ping' };

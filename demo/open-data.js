@@ -1815,6 +1815,9 @@ var Reader = class {
     };
     return w;
   }
+  get running() {
+    return !!this.worker;
+  }
   /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
   stop(why = "the image reader was closed") {
     this.worker?.terminate();
@@ -2213,8 +2216,8 @@ var DandiCollection = class {
         if (!r.next) break;
       }
   }
-  thumbnail(i, px, signal) {
-    return this.makeThumbnail(i, px, signal);
+  thumbnail(i, px) {
+    return this.makeThumbnail(i, px);
   }
   async resolve(items, signal) {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
@@ -2745,9 +2748,9 @@ var FolderCollection = class {
       ...f.size !== void 0 ? { size: f.size } : {}
     };
   }
-  async thumbnail(i, px, signal) {
+  async thumbnail(i, px) {
     const f = this.files.get(i.id);
-    return f ? this.tools.thumbnail(await f.file(), i.props.format, px, signal) : null;
+    return f ? this.tools.thumbnail(await f.file(), i.props.format, px) : null;
   }
   async resolve(items, signal) {
     let done = 0;
@@ -3787,6 +3790,41 @@ function installLayerList(o) {
   };
 }
 
+// packages/app/src/picture-turn.ts
+import { outOfMemory } from "./zarr.js";
+var IMAGE_MS = 6e4;
+var MEMORY_MS = [1e4, 3e5];
+var PictureTurn = class {
+  constructor(loading = () => false) {
+    this.loading = loading;
+  }
+  loading;
+  since = 0;
+  notBefore = 0;
+  memoryMs = MEMORY_MS[0];
+  /** the device was out of memory: they are made one at a time from then on */
+  lacked = false;
+  /** none may start now; look again a little later */
+  waits() {
+    if (Date.now() < this.notBefore) return true;
+    if (!this.loading()) {
+      this.since = 0;
+      return false;
+    }
+    this.since ||= Date.now();
+    return Date.now() - this.since < IMAGE_MS;
+  }
+  /** whether a picture failed for lack of memory. Then all of them wait, and this one is to be made again */
+  tryLater(e) {
+    if (!outOfMemory(e)) return false;
+    this.lacked = true;
+    if (Date.now() < this.notBefore) return true;
+    this.notBefore = Date.now() + this.memoryMs;
+    this.memoryMs = Math.min(3 * this.memoryMs, MEMORY_MS[1]);
+    return true;
+  }
+};
+
 // packages/app/src/compare/bar.ts
 var LINKED = 'Views are linked: they move and zoom together. "Let go" on a view moves it alone.';
 var length = (v, sized) => !sized ? `${+v.toPrecision(2)} pixels` : v >= 1e3 ? `${+(v / 1e3).toPrecision(3)} mm` : `${+v.toPrecision(2)} µm`;
@@ -4243,70 +4281,20 @@ function installOpenData(o) {
     };
   }
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
-  function small(of, nx, ny, px) {
-    const f = Math.min(1, px / Math.max(nx, ny));
-    const s = new OffscreenCanvas(Math.max(1, Math.round(nx * f)), Math.max(1, Math.round(ny * f)));
-    const t = s.getContext("2d");
-    t.imageSmoothingQuality = "high";
-    t.drawImage(of, 0, 0, s.width, s.height);
-    return s.convertToBlob();
-  }
-  async function drawn(im, px) {
-    const l = im.levels.length - 1;
-    const [, ny, nx] = im.levels[l].shape;
-    const n = im.info.channels.length;
-    const [data, win] = await Promise.all([im.read(l, [0, nx, 0, ny, 0, 1]), im.info.rgb ? null : im.window(0)]);
-    const c = new OffscreenCanvas(nx, ny);
-    const g = c.getContext("2d");
-    const img = g.createImageData(nx, ny);
-    const size2 = nx * ny;
-    const max = im.info.dtype === "uint16" ? 257 : 1;
-    for (let i = 0; i < size2; i++) {
-      for (let k = 0; k < 3; k++) {
-        const at = n >= 3 ? k : 0;
-        const v = data[at * size2 + i];
-        const w = win?.[at];
-        img.data[4 * i + k] = w ? 255 * (v - w[0]) / (w[1] - w[0]) : v / max;
-      }
-      img.data[4 * i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    return small(c, nx, ny, px);
-  }
-  async function picture(f, format, key, px, signal) {
-    const remote = "url" in f;
+  async function picture(f, format, key, px) {
     const jpeg = format === "JPEG";
-    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
-    if (jpeg) {
-      let b;
-      if (remote) {
-        const r = await fetch(f.url, signal ? { signal } : {});
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        b = await r.blob();
-      } else b = f;
-      const m = await createImageBitmap(b);
-      try {
-        return await small(m, m.width, m.height, px);
-      } finally {
-        m.close();
-      }
-    }
-    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
-    try {
-      return await drawn(im, px);
-    } finally {
-      im.close();
-    }
+    if (f.size > (!("url" in f) ? THUMB.localBytes : jpeg || format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
+    return thumbs.call({ op: "picture", file: f, jpeg, key, px });
   }
-  const thumbnail = async (i, px, signal) => {
+  const thumbnail = async (i, px) => {
     if (i.kind === "zarr") throw new Error("OME-Zarr images have no small picture yet");
-    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+    return picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px);
   };
   let checking = () => {
   };
   const tools = {
     fingerprint: (f) => checker.fingerprint(f),
-    thumbnail: (f, format, px, signal) => picture(f, format, f.name, px, signal),
+    thumbnail: (f, format, px) => picture(f, format, f.name, px),
     progress: (n, of) => checking(`Checking the files: ${n} of ${of}…`)
   };
   const say = h("p", { id: "od-say", role: "status" });
@@ -4783,11 +4771,16 @@ function installOpenData(o) {
     { root: rows, rootMargin: "100px" }
   );
   let drawing = false;
+  const turn = new PictureTurn(o.loading);
   async function pictures() {
     if (drawing) return;
     drawing = true;
-    for (let e = wanted.entries().next().value; e; e = wanted.entries().next().value) {
-      const [c, i] = e;
+    while (wanted.size) {
+      if (turn.waits()) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      const [c, i] = wanted.entries().next().value;
       wanted.delete(c);
       waiting.delete(c);
       watch.unobserve(c);
@@ -4853,6 +4846,11 @@ function installOpenData(o) {
         return;
       }
     } catch (e) {
+      if (turn.tryLater(e)) {
+        thumbs.stop();
+        waiting.set(c, i);
+        return watch.observe(c);
+      }
       why = e.message;
     }
     c.dataset.none = c.title = `No preview: ${why}`;

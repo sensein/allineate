@@ -384,6 +384,92 @@ function hintFromUm(um, why) {
   return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
 }
 
+// packages/readers/src/slab-picture.ts
+var WIDEST = 320;
+var MOST = 4e6;
+function gray(v, width, height) {
+  const sample = [];
+  const step2 = Math.max(1, Math.floor(v.length / 2e4));
+  for (let i = 0; i < v.length; i += step2) if (v[i] > 0) sample.push(v[i]);
+  sample.sort((a, b) => a - b);
+  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
+  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
+  const data = new Uint8ClampedArray(4 * width * height);
+  for (let i = 0; i < width * height; i++) {
+    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i] - lo) / Math.max(hi - lo, 1e-6))));
+    data[4 * i] = data[4 * i + 1] = data[4 * i + 2] = u;
+    data[4 * i + 3] = 255;
+  }
+  return { width, height, data };
+}
+async function slabPixels(strips) {
+  const { Slab } = await import("./zarr.js");
+  const s = new Slab(strips, false);
+  await s.init("top");
+  const [nz, ny, nx] = s.levels[s.top].shape;
+  if (ny * nx > MOST) return null;
+  const z = Math.floor(nz / 2);
+  return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
+}
+function drawSmall(p, make) {
+  const pen = (c) => c.getContext("2d");
+  const full = make(p.width, p.height);
+  pen(full).putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+  const w = Math.min(p.width, WIDEST);
+  const small = make(w, Math.max(1, Math.round(p.height * w / p.width)));
+  pen(small).drawImage(full, 0, 0, small.width, small.height);
+  return small;
+}
+var JPEG = { type: "image/jpeg", quality: 0.8 };
+var onPage = (p) => drawSmall(p, (width, height) => Object.assign(document.createElement("canvas"), { width, height })).toDataURL(JPEG.type, JPEG.quality);
+var SlabPictures = class {
+  /**
+   * `reader`: for the pictures only. Its worker ends when none was asked for in `idleMs`, and its memory is free again.
+   * `here`: makes a picture on the page, where no worker starts
+   */
+  constructor(reader, idleMs = 3e3, here = async (strips) => {
+    const p = await slabPixels(strips);
+    return p && onPage(p);
+  }) {
+    this.reader = reader;
+    this.idleMs = idleMs;
+    this.here = here;
+    reader.onStop = () => void this.stops++;
+  }
+  reader;
+  idleMs;
+  here;
+  busy = 0;
+  timer;
+  /** the worker has answered: it starts in this browser */
+  works = false;
+  stops = 0;
+  /** no worker starts here */
+  off = false;
+  /** the picture of a slab as a data URL, or null when it has none. A worker that ends while it works counts as out of memory. */
+  async of(strips) {
+    if (this.off) return this.here(strips);
+    clearTimeout(this.timer);
+    this.busy++;
+    const { stops } = this;
+    try {
+      const got = await this.reader.call({ op: "slab", strips });
+      this.works = true;
+      return got && typeof got !== "string" ? onPage(got) : got;
+    } catch (e) {
+      if (this.stops === stops && this.reader.running) {
+        this.works = true;
+        throw e;
+      }
+      if (this.works) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
+      this.off = true;
+    } finally {
+      if (!--this.busy) this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+    }
+    return this.here(strips);
+  }
+};
+
 // packages/readers/src/blocks.ts
 var Collect = class {
   constructor(limit) {
@@ -1645,6 +1731,9 @@ var Reader = class {
     };
     return w;
   }
+  get running() {
+    return !!this.worker;
+  }
   /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
   stop(why = "the image reader was closed") {
     this.worker?.terminate();
@@ -1759,6 +1848,7 @@ export {
   READ_LIMITS,
   ReadError,
   Reader,
+  SlabPictures,
   archiveJson,
   openOmeZarrs,
   readOmeZarr,
