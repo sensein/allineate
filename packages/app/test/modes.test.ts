@@ -6,6 +6,7 @@ import {
   blindHides,
   classForKey,
   compareLayout,
+  decodeAnnotate,
   decodeModes,
   defaultPairing,
   encodeModes,
@@ -82,6 +83,17 @@ describe('the mode in links', () => {
     expect(d.session.annotate).toEqual(newSession().annotate);
     expect(d.session.compare).toEqual({ a: ['one'], b: ['two'], link: ['zoom'] });
     expect(d.session.review).toBeNull();
+  });
+  it("restores Annotate's choices from a project file over the current ones, field by field (#253)", () => {
+    const now = { task: 'layers', cls: 9, stroke: 'subtract' as const, blind: true };
+    expect(decodeAnnotate({ task: 'tissue', cls: 4, stroke: 'add', blind: false, tool: 'polygon' }, now)).toEqual({
+      task: 'tissue',
+      cls: 4,
+      stroke: 'add',
+      blind: false,
+    });
+    expect(decodeAnnotate({ cls: 999, stroke: 'paint' }, now)).toEqual(now); // a broken field keeps the current value
+    expect(decodeAnnotate(undefined)).toEqual(newSession().annotate);
   });
   it('keeps the link small', () => {
     expect(JSON.stringify(encodeModes(newSession('compare'))).length).toBeLessThan(1024);
