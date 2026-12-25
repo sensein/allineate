@@ -111,6 +111,8 @@ export interface Router {
   windowOf(token: string): string | undefined;
   /** the page currently answering for a volume id (with its token and stamp; for tests and diagnostics) */
   ownerOf(req: Pick<VolumeRequest, 'which' | 'id' | 'token'>): string | undefined;
+  /** requests that are here now, of `maxPending` at most (for tests and diagnostics) */
+  pending(): number;
 }
 
 export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {}): Router {
@@ -343,5 +345,11 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return r.status === 504 && asker && (await goneTogether(windowOf.get(token), asker)) ? givenUp() : r;
   }
 
-  return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
+  return {
+    route,
+    register,
+    windowOf: (token) => windowOf.get(token),
+    ownerOf: (req) => owners.get(ownerKey(req))?.id,
+    pending: () => pending,
+  };
 }
