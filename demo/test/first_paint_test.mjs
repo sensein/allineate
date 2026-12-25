@@ -119,10 +119,10 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await ctx.close();
 }
 // a preview keeps what it keeps apart from the live site (#377): start.js does that before it reads anything, so a preview is drawn
-// from the review set this tab has open in the preview, not from the one it has open in the live site. A window of 1300 px: the bar
-// of Review keeps one row while no image is open (#426)
+// from the review set this tab has open in the preview, not from the one it has open in the live site. With no image open, the
+// state of even illumination is empty and keeps no room in the top bar (#426)
 {
-  const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   await ctx.addInitScript(WATCH);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push(e.message));
@@ -131,13 +131,17 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
     await p.goto(BASE + 'pr-1/index.html?app=explore');
     const up = await settled(p), f = await p.evaluate(() => window.__painted);
-    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join() };
+    const room = await p.evaluate(() => {   // the width of what the even state's button says, without its padding
+      const b = document.getElementById('evenstate'), cs = getComputedStyle(b);
+      return b.textContent ? null : Math.round(b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    });
+    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join(), room };
   };
   let r = await kept('a-set-of-the-live-site', null);
   check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
   r = await kept(null, 'a-set-of-the-preview');
   check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
-  check('... and the viewer does not move', r.top === '44', JSON.stringify(r));
+  check('... the empty even state keeps no room, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
   await ctx.close();
 }
 // modes.css that does not answer (#426): the page waits for it a few seconds at most. On the front page, "Open a folder" (as a project
