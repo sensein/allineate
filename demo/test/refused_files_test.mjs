@@ -6,6 +6,8 @@
 // A file dropped on the image (#402) goes the same way: a refused and a good one in each mode, with one view and with views beside
 // each other. While it is over the image the page says so; a drag that is canceled changes nothing, and a polygon that is being
 // drawn keeps its points. These drags are the browser's own, so what is under the mouse decides which page gets them.
+// While a polygon is drawn with views beside each other, the reason stays to be read: the page looks twice a second whether somebody
+// draws, and says nothing about it (#440). What is refused meanwhile still says why.
 // Env: SITE=<assembled tree>; SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -114,6 +116,14 @@ const beside = () => A.evaluate(() => { const i = window.__shell.hook().sets.inf
 check('views stand beside each other', await until(A, () => { const i = window.__shell.hook().sets.info(); return i && i.on && !i.loading && i.seen.length > 1; }, null, 120000));
 for (const m of modes) { await setMode(m); const n = await beside(); if (n > 1) { sets.push(m); await onImage(`${m}, ${n} views`, [0.75, 0.25]); } }
 check('   in Explore and Annotate', sets.join() === 'explore,annotate', sets.join());
+await setMode('annotate'); await A.click('button[data-tool="polygon"]'); { const b = await A.locator('#ng').boundingBox(), STAYS = /The image stays while you draw/;
+  for (const [x, y] of [[0.15, 0.4], [0.3, 0.4]]) { await A.mouse.click(b.x + x * b.width, b.y + y * b.height); await sleep(400); }
+  const placing = () => A.evaluate(() => window.__shell.hook().trace.info().placing); await sleep(1500); const quiet = await onScreen(A, STAYS);
+  check('a polygon that is begun beside other views gives no message by itself', (await placing()) === 2 && await beside() > 1 && !quiet, `${await placing()} points, ${await beside()} views, ${quiet}`);
+  await dragOnImage(A, FILES.labels.on); const first = await said(A, FILES.labels.why); await sleep(3000); const still = await onScreen(A, FILES.labels.why);
+  check('   and a file that is refused meanwhile says why, still after 3 s', !!first && !!still, `${first} | ${still}`); if (!still) await shot(A, 'covered'); await ok(A);
+  const kept = await A.evaluate(() => { const q = window.__shell.hook().sets, was = JSON.stringify(q.set()); q.setLayout('row'); return JSON.stringify(q.set()) === was; }), why = await said(A, STAYS, 3000);
+  check('   and another layout is refused with the reason', kept && !!why, `${kept} ${why}`); await A.keyboard.press('Escape'); check('   and the polygon can be canceled', !(await placing())); await ok(A); await A.click('button[data-tool="edit"]'); }
 // a project file dropped on the image opens in a new frame, and the next file dropped there is seen too
 await setMode('annotate'); await T('loadJson', fs.readFileSync(GOOD, 'utf8')); const PROJECT = path.join(TMP, 'good.allineate.zip');
 await Promise.all([A.waitForEvent('download', { timeout: 120000 }).then((d) => d.saveAs(PROJECT)), A.evaluate(() => window.__project.save())]);
