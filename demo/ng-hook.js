@@ -9,14 +9,14 @@ import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
-import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
+import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
+  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
@@ -582,6 +582,25 @@ if (!EMBEDDED) {                                                                
   setInterval(() => panel.refresh(), 1000);
 }
 
+// ---- runs that covered only part of their view (issue #421), by segmentation id: null for one that covered all of it, else how much
+// was run and the place it was meant for (global voxels). The layer's name says it too, so links and project files keep it.
+const parts = new Lru(200, () => segStore.displayedIds());
+const segIdOf = (l) => { const v = l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; return v && v.which === 'seg' ? splitSegId(v.id).id : null; };
+function notePart(P, R, off) {
+  const f = 2 ** P.level, [y0, y1, x0, x1] = P.box, b = R.blocks[0], at = (o, lo, hi) => [lo * f + o, hi * f + o];
+  parts.set(SegmentationStore.idOf(P), R.complete ? null : { used: R.nUsed, tiles: R.nTiles, at: { z: at(off[0], b.z0, b.z1), y: at(off[1], y0, y1), x: at(off[2], x0, x1) } });
+}
+function markParts() {                                                           // a run made again from a link or a file may have covered more, or less, than its name says
+  const is = (l) => { const id = segIdOf(l); return id && parts.has(id) ? !!parts.get(id) : null; };
+  if (core.layers().some((l) => { const p = is(l); return p !== null && p !== l.name.endsWith(PART_OF_VIEW); })) core.setLayers((cur) => markPart(cur, is));
+}
+/** the run on screen that covered only part of its view, { used, tiles }, while the center of the view is in the place it was meant for; else null */
+window.__hwNg.partial = () => {
+  const names = core.viewer.coordinateSpace.value.names, c = core.position(), here = (at) => names.every((n, i) => !at[n] || (c[i] >= at[n][0] && c[i] <= at[n][1]));
+  for (const l of core.layers()) { const p = l.visible === false ? null : parts.get(segIdOf(l)); if (p && here(p.at)) return { used: p.used, tiles: p.tiles }; }
+  return null;
+};
+
 // ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
 // queue in the runtime's 'link' lane, after a run from the view, and a running one pauses before its next tile while a run from
@@ -594,7 +613,8 @@ function computeSeg(P) {
   const h = runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, pause: ctx.pause, pauseDuring: ctx.pauseDuring, say,
     onProgress: (p) => ctx.progress(p) }), { lane: 'link', priority: 1, label: `regenerate ${P.kind}` });
   linkJobs.track(id, h, segStore.displayedIds().has(id));
-  return h.promise.then((r) => {
+  return h.promise.then(async (r) => {
+    if (P.kind !== 'py') { notePart(P, r, (await openSource(P.src)).off); setTimeout(markParts, 0); if (!r.complete) say(partialText(r)); }   // (not inside a volume request)
     // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
     window.__hwNg.regens.push({ id, tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
     if (window.__hwNg.regens.length > 20) window.__hwNg.regens.shift();
@@ -666,7 +686,6 @@ async function detect(ctx) {
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
-  if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
   // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
   // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
   const v = R.variant || {};
@@ -676,6 +695,7 @@ async function detect(ctx) {
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
+  if (!R.complete) say(partialText(R));                                          // the last word: what was found is only a part (issue #421)
 }
 // composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
 function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
@@ -710,7 +730,7 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
   const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
-  const specs = [segLayer(name, segSource(putSeg(P, R.blocks), off, P.level, zarr))];
+  const specs = [segLayer(name + (R.complete ? '' : PART_OF_VIEW), segSource(putSeg(P, R.blocks), off, P.level, zarr))]; notePart(P, R, off);
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   applyResult(specs, rec);
   if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran

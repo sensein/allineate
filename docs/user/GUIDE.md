@@ -559,7 +559,9 @@ Drag the divider to resize the pane, or click its handle to fold it away.
 **show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
 no model for vessels or cortical regions at the moment. A result may cover only part of the view, change with brightness
 or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
-and adds the result as a segmentation layer. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+and adds the result as a segmentation layer. When the view needs more tiles than one run may use, only the middle is run: the page
+says so, in Annotate over the image, and the layer's name ends with "(part of the view)", also in links and project files. Zoom in, or move,
+and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
 results and its card. No result has been checked against human labels yet.
 
 **Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
