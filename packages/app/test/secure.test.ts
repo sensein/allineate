@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { httpsAddress, needSecureAddress } from '../src/front/secure.js';
+import { httpsAddress, localAddress, needSecureAddress } from '../src/front/secure.js';
 
 const at = (href: string) => httpsAddress(new URL(href) as unknown as Location);
 
@@ -30,6 +30,7 @@ describe('the address with https (issue #405)', () => {
       'http://localhost/',
       'http://localhost:8000/?app=explore',
       'http://allineate.localhost/',
+      'http://localhost./',
       'http://127.0.0.1/',
       'http://127.0.0.1:8000/',
       'http://[::1]/',
@@ -48,6 +49,20 @@ describe('the address with https (issue #405)', () => {
     for (const host of ['localhost.example', 'notlocalhost', '127.0.0.1.example', 'localhost.sensein.group', '128.0.0.1'])
       expect(at(`http://${host}/a`), host).toBe(`https://${host}/a`);
     expect(at('http://sensein.group:80/a')).toBe('https://sensein.group/a');
+  });
+});
+
+describe('the address on the computer that serves the page', () => {
+  it('keeps the port and the whole path, and nothing else', () => {
+    for (const [href, local] of [
+      ['http://some-computer:8000/', 'http://localhost:8000/'],
+      ['http://some-computer:8000/allineate/?app=explore#!x', 'http://localhost:8000/allineate/'],
+      // a path that starts with two slashes is not the name of a computer
+      ['http://some-computer:8000//', 'http://localhost:8000//'],
+      ['http://some-computer:8000//allineate/?a#b', 'http://localhost:8000//allineate/'],
+      ['http://name:word@192.168.1.20:8000/a//b/', 'http://localhost:8000/a//b/'],
+    ])
+      expect(localAddress(href!)).toBe(local);
   });
 });
 
@@ -81,7 +96,7 @@ describe('what the page does first', () => {
   it('stops the script and waits with its message for the page where it cannot work', () => {
     for (const href of ['http://some-computer:8000/', 'https://sensein.group/allineate/']) {
       const { go, replace, document } = open(href, false);
-      expect(go).toThrow('needs a secure address');
+      expect(go).toThrow('cannot start');
       expect(replace).not.toHaveBeenCalled();
       expect(document.addEventListener.mock.calls.map((c) => c[0] as string)).toEqual(['DOMContentLoaded']);
     }
