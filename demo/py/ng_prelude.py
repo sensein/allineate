@@ -540,27 +540,32 @@ class trace:
     @staticmethod
     def _fill_cost(doc, a):
         """What filling a shape takes, from its vertices alone: (voxels in the bounding boxes of its rings on its plane, rows
-        that their edges cross). Nothing is filled, so a file with very large or very many shapes costs no more than reading it."""
+        that their edges cross, the box of all its rings as `_rings_on_grid` gives it). Nothing is filled, so a file with very
+        large or very many shapes costs no more than reading it."""
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-        if not 0 <= round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]) < shp[ax]:
-            return 0, 0
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        if not 0 <= idx < shp[ax]:
+            return 0, 0, None
         H, W = shp[others[0]], shp[others[1]]
         voxels = crossings = 0
+        lo, hi = [H, W], [0, 0]
         for ring in [a.geometry["vertices_um"], *a.geometry.get("rings_um", [])]:
             v = (np.asarray(ring, float).reshape(-1, 2) - org[others]) / vs[others]
-            if len(v) < 3:
+            if not len(v):
                 continue
-            r0, c0 = max(int(np.floor(v[:, 0].min())), 0), max(int(np.floor(v[:, 1].min())), 0)
-            r1, c1 = min(int(np.ceil(v[:, 0].max())) + 1, H), min(int(np.ceil(v[:, 1].max())) + 1, W)
-            if r1 <= r0 or c1 <= c0:
+            mn, mx = v.min(0), v.max(0)
+            r0, c0 = min(max(int(np.floor(mn[0])), 0), H), min(max(int(np.floor(mn[1])), 0), W)
+            r1, c1 = min(max(int(np.ceil(mx[0])) + 1, 0), H), min(max(int(np.ceil(mx[1])) + 1, 0), W)
+            lo, hi = [min(lo[0], r0), min(lo[1], c0)], [max(hi[0], r1), max(hi[1], c1)]
+            if len(v) < 3 or r1 <= r0 or c1 <= c0:
                 continue
             voxels += (r1 - r0) * (c1 - c0)
             a0 = v[:, 0] - r0; a1 = np.roll(a0, -1)
             n = np.minimum(np.ceil(np.maximum(a0, a1)), r1 - r0) - np.maximum(np.ceil(np.minimum(a0, a1)), 0)
             crossings += int(np.maximum(n, 0).sum())
-        return voxels, crossings
+        return voxels, crossings, ((idx, lo, hi) if hi[0] > lo[0] and hi[1] > lo[1] else None)
 
     @staticmethod
     def _mask(doc, a):
@@ -625,7 +630,8 @@ class trace:
         (region, mask)}, "touched": {chunk key: [(shape, slices of the chunk, slices of its mask)] in the order they are
         painted}, "cover": ids of coverage regions left out because their voxels are not painted}; else {"why": the reason
         its loaded shapes cannot be edited}. The rest of a chunk is `_rest`. It works chunk by chunk: only chunks that
-        shapes touch are read, and only the part the shapes cover is copied, while it is compared."""
+        shapes touch are read, only the part the shapes cover is copied while it is compared, and a shape is filled when
+        the first chunk it touches is compared, so a set that does not match stops at its first chunk that does not."""
         ls = doc.label_sets.get(name)
         if ls is None or ls.kind != "semantic":
             return {"why": "it is in no semantic label set of the file"}
@@ -636,32 +642,30 @@ class trace:
         if len(shapes) > trace.SPLIT_SHAPES:
             return {"why": f"label set {name} has more than {trace.SPLIT_SHAPES} filled shapes, too many to split into its shapes here"}
         voxels = crossings = 0
+        boxes = {}                                                       # annotation id -> its box on the grid, or None
         for a in shapes:
-            v, c = trace._fill_cost(doc, a)
+            v, c, boxes[a.id] = trace._fill_cost(doc, a)
             voxels += v; crossings += c
             if voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
                 return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
         if ls.prov.chunks != ls.labels.chunks or max(int(a.prov) for a in shapes) > np.iinfo(ls.prov.dtype).max:
             return {"why": f"the provenance of label set {name} does not fit its shapes"}
+        other = f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
+        filled = {}                                                      # annotation id -> (region, mask) or None, as it is filled
         try:
-            masks = {a.id: got for a in shapes if (got := trace._mask(doc, a)) is not None}
+            touched = trace._compose(doc, ls, shapes, boxes, filled)
+            cover = {a.id for a in shapes if trace._coverage(a)}
+            if touched is None and cover:                                # a coverage region another tool did not paint
+                touched = trace._compose(doc, ls, [a for a in shapes if a.id not in cover], boxes, filled)
+            else:
+                cover = set()
         except (ValueError, MemoryError):
             return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
-        other = f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
-        touched = trace._compose(doc, ls, shapes, masks)
+        masks = {k: v for k, v in filled.items() if v is not None and k not in cover}
         if touched == "other":
             return {"why": other}
         if touched is not None:
-            return {"set": ls, "masks": masks, "touched": touched, "cover": set()}
-        cover = {a.id for a in shapes if trace._coverage(a)}
-        if cover:                                                        # a coverage region another tool did not paint
-            rest = [a for a in shapes if a.id not in cover]
-            m2 = {k: v for k, v in masks.items() if k not in cover}
-            touched = trace._compose(doc, ls, rest, m2)
-            if touched == "other":
-                return {"why": other}
-            if touched is not None:
-                return {"set": ls, "masks": m2, "touched": touched, "cover": cover}
+            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
         return {"why": trace._why_not_split(doc, name, shapes, masks)}
 
     @staticmethod
@@ -735,30 +739,64 @@ class trace:
         return out
 
     @staticmethod
-    def _compose(doc, ls, shapes, masks):
+    def _compose(doc, ls, shapes, boxes, filled):
         """The chunks the shapes' masks touch ({key: [(shape, slices of the chunk, slices of its mask)]}, in paint order) when
         painting them in order over the rest gives each chunk back, else None; "other" when the rest holds voxels of a shape,
         its class and record, that the label library's fill gives it and the page's does not (it was filled another way, and
-        an edit would leave them behind). Per chunk, only the box the masks cover, and the voxels around them."""
-        touched, near = {}, {}
-        for a in shapes:
-            if a.id in masks:
-                for key, dst, src in trace._pieces(ls.labels, masks[a.id][0]):
-                    touched.setdefault(key, []).append((a, dst, src))
-            if trace._value(a) and (got := trace._near(doc, a, masks)) is not None:
-                for key, dst, src in trace._pieces(ls.labels, got[0]):
-                    near.setdefault(key, []).append((a, dst, got[1][src]))
-        for key in {*touched, *near}:
-            parts, around = touched.get(key, []), near.get(key, [])
+        an edit would leave them behind). Chunk by chunk, only the box the masks cover and the voxels around them; a shape is
+        filled (`filled`: id -> (region, mask) or None, kept for the next call) when the first chunk it may touch (`boxes`:
+        id -> the box of its rings, `_fill_cost`) comes."""
+        shp = [int(x) for x in doc.volume.shape]
+        near_of, pieces = {}, {}                                         # id -> (region, mask) or None; id -> {key: pieces}
+        by_key = {}
+        for a in shapes:                                                 # the chunks a shape may touch: its box and one voxel more
+            box = boxes[a.id]
+            if box is None:
+                continue
+            idx, lo, hi = box
+            ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+            region = [slice(idx, idx + 1)] * 3
+            for o, l, h in zip(others, lo, hi):
+                region[o] = slice(max(l - 1, 0), min(h + 1, shp[o]))
+            for key in ls.labels._keys_for(tuple(region)):
+                by_key.setdefault(key, []).append(a)
+
+        def get(a):
+            if a.id not in pieces:
+                if a.id not in filled:
+                    filled[a.id] = trace._mask(doc, a)
+                m, ps, masks = filled[a.id], {}, ({a.id: filled[a.id]} if filled[a.id] is not None else {})
+                for key, dst, src in (trace._pieces(ls.labels, m[0]) if m is not None else ()):
+                    ps.setdefault(key, [None, None])[0] = (dst, src)
+                near_of[a.id] = trace._near(doc, a, masks) if trace._value(a) else None
+                if near_of[a.id] is not None:
+                    for key, dst, src in trace._pieces(ls.labels, near_of[a.id][0]):
+                        ps.setdefault(key, [None, None])[1] = (dst, near_of[a.id][1][src])
+                pieces[a.id] = ps
+            return pieces[a.id]
+
+        touched = {}
+        for key in sorted(by_key):
+            parts, around = [], []
+            for a in by_key[key]:                                        # in paint order
+                mine = get(a).get(key)
+                if mine and mine[0]:
+                    parts.append((a, *mine[0]))
+                if mine and mine[1]:
+                    around.append((a, *mine[1]))
+            if not parts and not around:
+                continue
             ds = [d for _, d, _ in parts] + [d for _, d, _ in around]
             lo = [min(d[i].start for d in ds) for i in range(3)]
             hi = [max(d[i].stop for d in ds) for i in range(3)]
             box = tuple(slice(l, h) for l, h in zip(lo, hi))
+
             def local(dst, lo=lo):
                 return tuple(slice(d.start - l, d.stop - l) for d, l in zip(dst, lo))
-            lab, prov = trace._chunk(ls.labels, key)[box], trace._chunk(ls.prov, key)[box]
+            lab, prov = (arr.data[key][box] if key in arr.data else np.zeros([h - l for l, h in zip(lo, hi)], arr.dtype)
+                         for arr in (ls.labels, ls.prov))                # read only: views of the chunks
             got_l, got_p = lab.copy(), prov.copy()
-            at = [(a, local(dst), masks[a.id][1][src]) for a, dst, src in parts]
+            at = [(a, local(dst), filled[a.id][1][src]) for a, dst, src in parts]
             for _, d, m in at:
                 got_l[d][m] = 0; got_p[d][m] = 0
             cs = ls.labels.chunk_slices(key)
@@ -775,7 +813,9 @@ class trace:
                 got_l[d][m] = v; got_p[d][m] = a.prov if v else 0
             if not (np.array_equal(got_l, lab) and np.array_equal(got_p, prov)):
                 return None
-        return {k: touched[k] for k in touched}
+            if parts:
+                touched[key] = parts
+        return touched
 
     @staticmethod
     def _rest(sp, key):
@@ -795,6 +835,9 @@ class trace:
         own, prov = {int(a.prov) for a in shapes}, doc.label_sets[name].prov
         if any(not set(np.unique(prov.get(region)[m]).tolist()) <= own | {0} for region, m in masks.values()):
             return f"other labels were painted over the shapes of label set {name}"
+        labels = doc.label_sets[name].labels
+        if any(trace._value(a) and a.id in masks and not labels.get(masks[a.id][0])[masks[a.id][1]].any() for a in shapes):
+            return f"some shapes of label set {name} have no voxels: they were never painted"
         return f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
 
     @staticmethod
@@ -895,7 +938,7 @@ class trace:
                     continue
                 # a set that does not split, or a coverage region left out of it: only a name and a color may change
                 if e.get("removed") or sid in sent or info[sid][3] is False or info[sid][4] != a.cls:
-                    why = sp["why"] if "why" in sp else "it is a coverage region that other tools do not paint"
+                    why = sp.get("why", "it is a coverage region that other tools do not paint")
                     raise L.SchemaError(f"shape {sid} cannot be changed here: {why}")
             for sid in [*new, *(s for s in gone if not changed[s].get("removed"))]:
                 if (why := trace._not_a_person(doc, doc.annotations[sid])):

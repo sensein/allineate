@@ -648,7 +648,7 @@ def page_export(ng, vol, edits, base_text, annotator="editor-b", omit=None):
         off += d.size
         parts.append(d)
     return json.loads(ng.trace.document_js(json.dumps(vol), json.dumps(meta), np.concatenate(parts).tobytes() if parts else b"",
-                                           annotator, "ignored", base_text, omit))
+                                           annotator, "ignored", base_text, *([omit] if omit else [])))
 
 
 def put(arr, e, value):
@@ -1024,6 +1024,10 @@ def test_the_reason_a_set_does_not_split_is_true(ng):
     doc.annotations["s1"].properties["params"] = {"custom_fill": True}
     _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
     assert "filled with a custom fill" in o["s1"]["fixed"]
+    del doc.annotations["s1"].properties["params"]
+    doc.label_sets["regions"].labels.data.clear(); doc.label_sets["regions"].prov.data.clear()   # its voxels were never painted
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "have no voxels: they were never painted" in o["s1"]["fixed"]
     # filled by the label library, which takes a column more than the page's fill does: an edit would leave that column behind
     doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
     doc.add_label_set("regions", "regions")
@@ -1081,7 +1085,7 @@ def test_a_set_beyond_the_limits_of_the_split_stays_fixed_and_nothing_is_filled(
     assert "too large or too detailed" in o["swhole"]["fixed"]
 
 
-def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng):
+def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng, monkeypatch):
     """Small shapes in many chunks of a section at a fine level stay editable: the split compares only what the shapes
     cover, chunk by chunk, and an edit rewrites only the chunks where the shape was and is."""
     vol = {**VOLUME, "shape": [32, 1024, 768]}
@@ -1109,9 +1113,13 @@ def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng):
     assert changed == {(0, 1, 1)}
     _v, _blocks, o2 = loaded(ng, L.canonical_json(out))
     assert not any("fixed" in x for x in o2.values())
-
-
-def test_omit_my_current_name_covers_who_edited_a_shape_in_an_earlier_session(ng):
+    # a set whose voxels do not match stops at its first chunk that does not: the shapes of the later chunks are not filled
+    doc.label_sets["regions"].labels.data.clear(); doc.label_sets["regions"].prov.data.clear()
+    calls, mask = [], ng.trace._mask
+    monkeypatch.setattr(ng.trace, "_mask", staticmethod(lambda d, a: calls.append(a.id) or mask(d, a)))
+    _v, _blocks, o3 = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert all("never painted" in x["fixed"] for x in o3.values())
+    assert 0 < len(calls) <= 2, calls
     text = saved_session(ng)
     vol, _blocks, o = loaded(ng, text)
     first = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])], text))
