@@ -1,7 +1,7 @@
 name: PR previews
 # Each open pull request from a branch of this repository gets a preview at <site>/pr-<n>/ (docs/dev/DEPLOY.md, "PR previews").
 # Pages serves one artifact per deployment, so each deployment holds the production site (the github-pages artifact of the
-# latest successful CI run on main) and every live preview (the github-pages artifact of each open pull request's latest
+# newest CI run on main that published) and every live preview (the github-pages artifact of each open pull request's latest
 # successful CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out
 # at the next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
 # workflow_run workflows run from the default branch's copy of this file, so it acts once on main. A merged pull request
@@ -44,16 +44,18 @@ jobs:
     permissions: { contents: read, actions: read, pull-requests: read }
     outputs:
       manifest: ${{ steps.previews.outputs.manifest }}
+      main_run: ${{ steps.production.outputs.main_run }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: main }
-      - name: The production site (latest successful CI run on main), without the previews it carried
+      - name: The production site (the newest CI run on main that published), without the previews it carried
+        id: production
         run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
       # After a deployment from main this deploys again, although main's site already carries the previews (ci.yml, previews
-      # job): a preview deployment that started before main's finished may have published the older production site since.
+      # job): those are as old as the start of main's run, and a preview deployment may have been held back meanwhile (deploy job).
       - name: Every open pull request's preview, under pr-<n>/
         id: previews
         run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
@@ -64,7 +66,8 @@ jobs:
         run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
 
   deploy:
-    # No checkout, no repository code: publishes the assemble job's artifact, as ci.yml's deploy job does.
+    # No checkout, no repository code: publishes the assemble job's artifact, as ci.yml's deploy job does, unless CI on main
+    # has published a newer production site since it was put together.
     name: Deploy to GitHub Pages
     needs: assemble
     if: github.ref == 'refs/heads/main'
@@ -77,16 +80,44 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
+      published: ${{ steps.deployment.outcome == 'success' }}
     steps:
+      # The live site must never go back to an older version (issue #377). This job holds the group pages, so no other
+      # deployment can come between this check and the next step; a deploy job still listed as in progress has therefore just
+      # ended, and counts as published. Held back is not failed: CI on main, when it ends, starts this workflow again. If
+      # GitHub does not answer, the job fails and nothing is published. Reading runs of a public repository needs no permission.
+      - name: Is a newer live site online already? (then nothing is published)
+        id: newest
+        shell: bash   # stops at a failed command in a pipe, too
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ needs.assemble.outputs.main_run }}" }
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
+          get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
+          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
+            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
+          for id in $later; do
+            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
+            if [ "$online" != 0 ]; then
+              echo "newer=$id" >> "$GITHUB_OUTPUT"
+              text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
+              echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "no CI run on main after $RUN has published: this deployment is the newest"
       - name: Deploy the github-pages artifact
         id: deployment
+        if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   comment:
     # One comment per pull request, edited in place (scripts/pr_previews.py comment): the link, or why there is none.
     name: Comment on the pull requests
     needs: [assemble, deploy]
-    if: always() && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' && needs.deploy.result == 'success'
+    if: >-
+      always() && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read, pull-requests: write }

@@ -9,6 +9,7 @@ import {
   documentHeaders,
   headerPolicy,
   headersFor,
+  mayConnect,
   metaPolicy,
   metaTags,
   NG,
@@ -32,6 +33,23 @@ describe('the policies', () => {
       expect(p['default-src'], name).toEqual(["'none'"]);
       for (const d of ['base-uri', 'form-action', 'object-src']) expect(p[d], `${name} ${d}`).toEqual(["'none'"]);
     }
+  });
+  it('tell whether a page may connect to an address (issue #119): this site and the listed hosts, over the scheme listed', () => {
+    const at = (url: string) => mayConnect(NG, url, 'https://site.example/app/');
+    for (const url of ['https://site.example/x', 'https://dandiarchive.s3.amazonaws.com/zarr/a', 'https://cdn-lfs.hf.co/x'])
+      expect(at(url), url).toBe(true);
+    for (const url of [
+      'https://evil.example/vol',
+      'http://site.example/x',
+      'https://site.example:8443/x',
+      'http://dandiarchive.s3.amazonaws.com/zarr/a',
+      'https://dandiarchive.s3.amazonaws.com.evil.example/',
+      'https://xhf.co/',
+      'https://hf.co/',
+      'not an address',
+    ])
+      expect(at(url), url).toBe(false);
+    expect(mayConnect({ 'default-src': ["'none'"] }, 'https://site.example/', 'https://site.example/')).toBe(false);
   });
   it("run scripts of this site only: no CDN, no inline script, no 'unsafe-eval' in either document or the workers (#70, #94)", () => {
     expect(SHELL['script-src']).toEqual(["'self'"]);

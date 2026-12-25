@@ -29,6 +29,8 @@ export class Zarr implements VolumeLike {
   bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
+  /** ms for one read of a metadata file that is not behind the others; then it is tried again */
+  static metaLimit: number;
   base: string;
   stat: { inflight: number; chunks: number; bytes: number };
   /** chunks being fetched (shared by every caller of the same chunk) */
@@ -37,8 +39,8 @@ export class Zarr implements VolumeLike {
   lim: { run: number };
   levels: ZarrLevel[];
   top: number;
-  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
-  init(ends?: boolean, later?: boolean): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: behind all other reads until it fires */
+  init(ends?: boolean, later?: AbortSignal): Promise<void>;
   /** the metadata are there but no chunk of the coarsest level is */
   held(): Promise<'all' | 'part' | 'none' | null>;
   /**
@@ -92,8 +94,8 @@ export class Slab implements VolumeLike {
   constructor(ids: string[]);
   levels: ZarrLevel[];
   top: number;
-  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: after other reads */
-  init(ends?: boolean, later?: boolean): Promise<void>;
+  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: behind all other reads until it fires */
+  init(ends?: boolean, later?: AbortSignal): Promise<void>;
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];

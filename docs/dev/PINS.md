@@ -120,6 +120,13 @@ The jobs that build and test run code nobody here has read yet. They have a read
 scripts. The job that writes the issue only reads their results: names of steps it knows, and test names reduced to plain words. The job
 that proposes the pin is the only one in this repository that may write to it. It checks out nothing.
 
+What that unread code leaves behind can not reach the live site, for two reasons. Keep both:
+
+- The job on main that builds the live site builds Neuroglancer afresh. It never takes the build from a cache.
+- The model weights are checked against their SHA-256, wherever they come from.
+
+A green result comes from jobs that run the unread code, so it is a hint and no proof. Whoever merges the new pin reads what is new first.
+
 A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: a link, or the reason it stays with us.
 
 | Patch | State upstream |
