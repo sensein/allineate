@@ -527,3 +527,32 @@ def test_half_a_character_in_a_project_file_is_read_and_written():
     assert p.labels["trace"].to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji"
     other = rezip(data, _with_doc(lambda x: None))                # the document written by another writer: all escapes
     assert L.verify_version(P.read(other).labels["trace"])
+
+
+def test_info_prints_half_a_character_as_its_escape(tmp_path, capsys):
+    """``info`` printed a name with half a character (a lone surrogate) as it was, and stopped with a UnicodeEncodeError."""
+    f = tmp_path / "half.allineate.zip"
+    f.write_bytes(project_bytes(created_by="half \ud83d"))
+    assert P.main(["info", str(f)]) == 0
+    assert " by half \\ud83d (self-asserted)" in capsys.readouterr().out
+
+
+def test_half_a_character_in_run_parameters_gives_the_volume_id_of_the_page():
+    """The page writes half a character (a lone surrogate) in run parameters as its escape; encode_params stopped there."""
+    params = {"kind": "x", "note": "half \ud83d"}
+    assert P.encode_params(params) == "eyJraW5kIjoieCIsIm5vdGUiOiJoYWxmIFx1ZDgzZCJ9"   # core's encodeParams of the same
+    assert P.decode_params(P.encode_params(params)) == params
+
+
+def test_half_a_character_in_python_code_is_written_as_the_page_writes_it():
+    """Python code of a run with half a character (a lone surrogate) stopped the writer. It is now written with U+FFFD in
+    its place, as the page's TextEncoder writes it."""
+    params = {**orig_params(PY), "code": "print('half \ud83d')\n"}
+    ng = copy.deepcopy(NG)
+    ng["layers"].append({"type": "segmentation", "name": "py: half",
+                         "source": "precomputed://http://127.0.0.1:8000/virtual/seg/" + P.encode_params(params)})
+    p = P.read(project_bytes(neuroglancer=ng))
+    ref = next(r for r in p.model_runs if r["layer"] == "py: half")["code"]
+    with zipfile.ZipFile(io.BytesIO(project_bytes(neuroglancer=ng))) as z:
+        assert z.read(ref["entry"]) == b"print('half \xef\xbf\xbd')\n"
+    assert p.code[ref["entry"]] == "print('half \ufffd')\n"

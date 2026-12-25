@@ -359,6 +359,7 @@ def test_objects_from_document_kinds_and_skips():
     d.add_annotation("polygon", "nucleus_soma", h, poly, label_set="cells", instance=iid)  # carried by the instance
     d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="free")
     d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="erase", properties={"mode": "subtract"})
+    d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="outline", properties={"fill": False})  # has no area
     d.add_annotation("box", "nucleus_soma", h, {"min_um": [0, 0, 0], "max_um": [1, 2, 3]}, ann_id="bx")
     d.add_annotation("point", "nucleus_soma", h, {"position_um": [1, 1, 1]}, ann_id="pt")
     d.add_annotation("polyline", "vessel_segment", h, {"points_um": [[0, 0, 0], [1, 1, 1]]}, ann_id="vs")
