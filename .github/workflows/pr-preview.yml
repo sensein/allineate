@@ -56,9 +56,11 @@ jobs:
         run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
       # After a deployment from main this deploys again, although main's site already carries the previews (ci.yml, previews
       # job): those are as old as the start of main's run, and a preview deployment may have been held back meanwhile (deploy job).
-      - name: Every open pull request's preview, under pr-<n>/
+      - name: Every open pull request's preview, as its CI run built it
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+      - name: The previews into the site under pr-<n>/, without the runtimes this production site has too
         id: previews
-        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
+        run: python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
       - name: Upload the site (artifact github-pages)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: "${{ runner.temp }}/site", retention-days: 1 }
