@@ -219,21 +219,34 @@ check('a shared link rebuilds the whole painted layer from its outlines', !!r2 &
 if (!checks[checks.length - 1].ok) console.log(outl.join('\n'), JSON.stringify(r2 && r2.t.info.rebuildLog));
 await L2.ctx.close();
 
-// 6b. Clear while the shapes of a link are still on their way, and while the first shape of one's own is: neither comes after (#424). Both wait for
-// Python, which is held back here until Clear was pressed
-{ let come; pythonComes = new Promise((r) => { come = r; }); const had = problems.length;
-  const L3 = await openLink(), f3 = L3.ok && ngFrame(L3.p), P3 = L3.p, said = []; P3.on('dialog', (d) => d.accept());
-  const now = () => P3.evaluate(() => { const t = window.__shell.hook().trace; return [t.busy, t.shapes().length, (t.regions() || []).length]; }), clear = () => P3.evaluate(() => document.getElementById('trace-clear').click());
-  const own = () => P3.evaluate(() => { const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), k = 400, at = (x, y) => q.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0)); h.trace.trace([at(0, 0), at(k, 0), at(k, k), at(0, k)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); });
+// 6b. Clear while something is still being made: nothing of it comes after, and what a person sees of it goes at once (#424). All of it waits for
+// Python, which is held back here until the last Clear
+{ let come; pythonComes = new Promise((r) => { come = r; }); const had = problems.length, file = await page.evaluate(() => window.__shell.hook().trace.exportJson());
+  const L3 = await openLink(), f3 = L3.ok && ngFrame(L3.p), P3 = L3.p, sleep = (ms) => new Promise((r) => setTimeout(r, ms)); P3.on('dialog', (d) => d.accept());
+  // the shapes, the rows of the list, the outlines on the image that are no shape yet, and the message
+  const look = (press) => P3.evaluate((id) => { if (id) document.getElementById(id).click(); const t = window.__shell.hook().trace;
+    return [t.shapes().length, (t.regions() || []).length, document.getElementById('ng').contentDocument.querySelectorAll('[data-trace-draft]').length, t.told.text.split('.')[0]]; }, press || '');
+  const own = (fill = true) => P3.evaluate((on) => { const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), k = 400, at = (x, y) => q.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0)); return void h.trace.trace([at(0, 0), at(k, 0), at(k, k), at(0, k)], 'z', { mode: 'add' }, { kind: 'polygon', fill: on }); }, fill);
+  /** Clear in the middle of it: before, right after, and a second later, when a late message would have come */
+  const cleared = async (name, seen) => { const said = [await look(), await look('trace-clear')]; await sleep(1000); said.push(await look());
+    check(`Clear ends ${name} at once`, seen(said[0]) && said.slice(1).every((x) => x.join() === '0,0,0,Cleared'), JSON.stringify(said)); };
   if (f3) {
     await until(f3, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
-    await fetchBox(f3, allBox(fullBox)); await until(P3, () => window.__shell.hook().trace.busy, null, 60000); said.push(await now());
-    await clear(); await own(); said.push(await now()); await clear(); come(); await until(P3, () => !window.__shell.hook().trace.busy); said.push(await now());
-    await own(); await until(P3, () => !window.__shell.hook().trace.busy); said.push(await now());
-  }
-  come(); check('Clear ends what is still on its way: neither the shapes of a link nor the last one of one\'s own come after it', said.length === 4 && said[0][0] && said[1][0] && said[2].join() === 'false,0,0', JSON.stringify(said));
-  check('... and the next shape is there', said.length === 4 && said[3].join() === 'false,1,1', JSON.stringify(said)); await L3.ctx.close();
-  problems.push(...problems.splice(had).filter((q) => !/not in its layers/.test(q))); }   // Neuroglancer still asked for parts of the layer that Clear took away
+    await fetchBox(f3, allBox(fullBox)); await until(P3, () => window.__shell.hook().trace.busy, null, 60000); await cleared('the outlines of a link', () => true);
+    await P3.evaluate(() => { document.getElementById('tracepanel').open = true; }); await ctl(P3, '#trace-on', true); await ctl(P3, '#trace-fill', true);
+    const b3 = await (await P3.$('#ng')).boundingBox(), q3 = (await slicePanels(f3))[0], pts = sq(b3.x + q3.x + q3.w * 0.4, b3.y + q3.y + q3.h * 0.5, 60), m = P3.mouse, one = (x) => x[0] === 0 && x[1] === 1 && x[2] === 1;
+    await ctl(P3, '#trace-tool', 'freehand'); await m.move(...pts[0]); await m.down(); for (const x of pts.slice(1)) await m.move(...x, { steps: 6 }); await m.up(); await cleared('a shape drawn freehand', one);
+    await ctl(P3, '#trace-tool', 'polygon'); for (const x of pts.slice(0, 4)) await m.click(...x); await m.click(...pts[0]); await cleared('a shape with corners', one);
+    await own(false); await until(P3, () => window.__shell.hook().trace.shapes().length === 1); await P3.evaluate(() => { const t = window.__shell.hook().trace; void t.edit(t.shapes()[0].id, { op: 'fill', fill: true }).catch(() => {}); }); await cleared('a change of a shape', (x) => x[0] === 1);
+    await P3.evaluate((text) => { window.__late = 'loaded'; window.__shell.hook().trace.loadJson(text).catch((e) => { window.__late = e.message; }); }, file); await cleared('a file that is being read', () => true);
+    await f3.evaluate(() => { const v = window.viewer, st = v.layerManager.getLayerByName('trace outlines').layer.annotationStates.states.find((q) => !q.source.readonly).source, j = v.state.toJSON(), n = Object.keys(j.dimensions), at = (x, y) => Float32Array.from(j.position, (c, i) => c + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0));
+      for (const k of [0, 500]) st.add({ type: 4, id: `late${k}`, description: '', relatedSegments: undefined, properties: st.properties.value.map((x) => x.default), points: [at(k, 0), at(k + 400, 0), at(k + 400, 400), at(k, 400)] }, true).dispose(); });
+    await until(f3, () => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations || []).length === 2, null, 10000); await P3.evaluate(() => { void window.__shell.hook().trace.fillPolylines(); }); await cleared('polylines that are being filled', () => true);
+    // now Python comes, and with it a new shape: it is the only one, also when the others have had their turn
+    come(); await own(); await until(P3, () => { const t = window.__shell.hook().trace; return t.shapes().length > 0 && !t.busy && window.__late !== 'loaded'; }); await sleep(3000); const end = await look(), late = await P3.evaluate(() => window.__late);
+    check('... and nothing of it comes after: the next shape is alone', end.slice(0, 3).join() === '1,1,0' && / added to the list$/.test(end[3]) && /cleared/.test(late), JSON.stringify([end, late]));
+  } else check('the link opens a second time', false);
+  come(); await L3.ctx.close(); problems.push(...problems.splice(had).filter((q) => !/not in its layers/.test(q))); }   // Neuroglancer still asked for parts of the layer that Clear took away
 
 // 7. export (label schema JSON), clear, reload; a link made after loading says it cannot carry the loaded labels
 const before = full.counts, text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
