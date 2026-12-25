@@ -86,8 +86,7 @@ export function sourceTransform(
 export const names = (l: readonly (string | number)[]) =>
   l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : String(l[0] ?? '');
 /** strips that the files put elsewhere, in words */
-export const strips = (n: readonly number[]): string =>
-  n.length > 1 ? `Strips ${names(n)} lie elsewhere.` : `Strip ${n[0]} lies elsewhere.`;
+const strips = (n: readonly number[]): string => (n.length > 1 ? `Strips ${names(n)} lie elsewhere.` : `Strip ${n[0]} lies elsewhere.`);
 /** What to say of strips that the files put elsewhere than the corrected places have them, with the size of the shift. */
 function misplacedBy(moved: readonly [number, number][]) {
   const mm = moved.map((q) => q[1]);
@@ -99,6 +98,11 @@ function misplacedBy(moved: readonly [number, number][]) {
       : ['at a wrong place', 'it stands at its corrected place'];
   return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
+/** What to say of the strips of a stain at the places of the files: `out` lie elsewhere, and of `moved` it is known how far. */
+export const strayText = (out: readonly number[] = [], moved: readonly [number, number][] = []): string[] => {
+  const away = out.filter((n) => !moved.some((q) => q[0] === n));
+  return [...(away.length ? [strips(away)] : []), ...(moved.length ? [misplacedBy(moved)] : [])];
+};
 /**
  * How far to trust the place, in the menu of the view; measured for #313 on slabs 64, 69, 110 and 162 at the
  * corrected places. The slab's own number comes first: some are far worse (104 LEC, 5.1 mm).
@@ -126,6 +130,8 @@ function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain'
   const down = fixed?.down_um ?? 0;
   return { by, place: m.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as unknown as Affine };
 }
+/** the error of the stain `of`, which stands where `by` was fitted */
+export const offText = (off: number, of: string, by: string) => `about ${off} mm off${of === by ? '' : ` in ${of}`}`;
 export const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
 /** The fit counts in the voxel size of the files: at their places, a slab that is drawn with another one does not fit. */
 const otherSize = (at: SlabGrid, high?: number | null) => !at.corrected && !!high && Math.abs(at.sp[1]! / high - 1) > 0.05;
@@ -167,17 +173,14 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     };
   // the error of the stain on screen, also where it stands at the places of another one
   const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by]!.off_mm, by];
-  const error = off ? `about ${off} mm off${of === by ? '' : ` in ${of}`}` : 'error not known';
-  const moved = (!fixed && own?.moved_mm) || [];
-  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
+  const error = off ? offText(off, of, by) : 'error not known';
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     'MRI, cut in this plane.',
     `Approximate: fitted by software${by === at.stain ? '' : ` for ${by}`}, ${error}, not checked.`,
     ...(warn ? [`${warn} The lab has not confirmed this.`] : []),
     ...(doubt ? [`This slab ${doubt}.`] : []),
-    ...(away.length ? [strips(away)] : []),
-    ...(moved.length ? [misplacedBy(moved)] : []),
+    ...(fixed ? [] : strayText(out, own?.moved_mm)),
     ...(beside.length
       ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]
       : []),

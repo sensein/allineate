@@ -638,6 +638,22 @@ describe('the images of a scene', () => {
     stop.abort();
     await expect(filesOfScene(images, c, listed, archive, () => {}, stop.signal)).rejects.toThrow();
   });
+  it('a request without an answer is made again', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new Error('no answer')), 20);
+      return c.signal;
+    });
+    const answer = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, o) => {
+      if (answer.mock.calls.length > 1) return new Response('{"a": 1}');
+      return new Promise((_ok, no) => o!.signal!.addEventListener('abort', () => no(o!.signal!.reason as Error)));
+    });
+    await expect(getJson('https://api.dandiarchive.org/api/x')).resolves.toEqual({ a: 1 });
+    expect(limit).toHaveBeenCalledWith(60_000);
+    expect(answer).toHaveBeenCalledTimes(2);
+    limit.mockRestore();
+    answer.mockRestore();
+  });
   it('the file is read up to its limit, whatever size is stated', async () => {
     let sent = 0;
     let gone = false;

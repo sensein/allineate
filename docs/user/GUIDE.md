@@ -264,7 +264,7 @@ The places of the MRI and the photo are approximate: software fitted them, and n
 be: for the MRI about 1 mm on most slabs, up to 5 mm on some; for the photo about half a millimeter where the fit is good. So use them to
 find a region, not to measure. The photo is one plane and stays the same at every depth. Some slabs seem to show another section than their
 number says, and some photos fit badly. The page says that first, and shows the picture when you ask for it. Where the place is not known,
-there is no picture: without either, the button **MRI** is pale, and a click says why.
+or the stain was imaged turned over, there is no picture: without either, the button **MRI** is pale, and a click says why.
 
 The MRI was placed automatically. The number that each view gives for its own slab is the one that counts: a few are far off, such as LEC of
 104 (5.1 mm) and of 72 (3.8 mm). In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and

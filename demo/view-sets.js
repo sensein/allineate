@@ -264,6 +264,10 @@ function misplacedBy(moved) {
   const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
   return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
 }
+var strayText = (out = [], moved = []) => {
+  const away = out.filter((n) => !moved.some((q) => q[0] === n));
+  return [...away.length ? [strips(away)] : [], ...moved.length ? [misplacedBy(moved)] : []];
+};
 var trust = (stain, off) => "The MRI was placed automatically. " + (off ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. ` : `For ${stain} of this slab the error is not known. `) + "In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.";
 function fitted(p, at) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
@@ -277,6 +281,7 @@ function fitted(p, at) {
   const down = fixed?.down_um ?? 0;
   return { by, place: m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r) };
 }
+var offText = (off, of, by) => `about ${off} mm off${of === by ? "" : ` in ${of}`}`;
 var isMisplaced = (no) => /wrong places/.test(no ?? "");
 var otherSize = (at, high) => !at.corrected && !!high && Math.abs(at.sp[1] / high - 1) > 0.05;
 function placeOf(p, at) {
@@ -310,17 +315,14 @@ function mriFor(p, at) {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
     };
   const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by].off_mm, by];
-  const error = off ? `about ${off} mm off${of === by ? "" : ` in ${of}`}` : "error not known";
-  const moved = !fixed && own?.moved_mm || [];
-  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
+  const error = off ? offText(off, of, by) : "error not known";
   const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
   const text = [
     "MRI, cut in this plane.",
     `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
     ...warn ? [`${warn} The lab has not confirmed this.`] : [],
     ...doubt ? [`This slab ${doubt}.`] : [],
-    ...away.length ? [strips(away)] : [],
-    ...moved.length ? [misplacedBy(moved)] : [],
+    ...fixed ? [] : strayText(out, own?.moved_mm),
     ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
   ].join(" ");
   return {
@@ -340,12 +342,14 @@ void main() { emitGrayscale(normalized()); }`,
 }
 
 // packages/app/src/compare/slab-photo.ts
+var isTurned = (no) => /turned over/.test(no ?? "");
 var FITS = { good: "good", doubtful: "doubtful", fail: "failed" };
-function photoFor(p, at, depth, open) {
+function photoFor(p, at, depth, open, mri) {
   const slab = p.slabs[`${at.sample} ${at.session}`];
   if (!slab) return { no: "There is no photo of this slab." };
   const { stains: all, page, like } = slab;
   const own = all[at.stain];
+  if (isTurned(own?.no)) return { no: `The photo cannot be shown for this image: ${own.no}.` };
   if (!at.corrected && isMisplaced(own?.no))
     return {
       no: `The photo cannot be shown for this image: ${own.no}.${page ? " With even illumination on, they stand at their corrected places." : ""}`
@@ -354,20 +358,27 @@ function photoFor(p, at, depth, open) {
     return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0]?.no ?? "its place is not known"}.` };
   const by = at.corrected ? page.by : own?.slab_from_px_um ? at.stain : Object.keys(all).find((s) => all[s].slab_from_px_um);
   if (!by) return { no: `The photo cannot be shown for this slab: ${own?.no ?? Object.values(all)[0].no}.` };
-  const { photo, slab_from_px_um: m, fit, off_mm: off, strips_elsewhere: out } = at.corrected ? page : all[by];
+  const placed = at.corrected ? page : all[by];
+  const { photo, slab_from_px_um: m } = placed;
   const same = photo === at.sample;
-  const place = `${off} mm off, found by software${by === at.stain ? "" : ` for ${by}`}, not checked`;
+  const [{ fit, off_mm: off }, of] = own?.off_mm && own.photo === photo ? [own, at.stain] : [placed, by];
+  const place = `${offText(off, of, by)}, found by software${by === at.stain ? "" : ` for ${by}`}, not checked`;
+  const turned = Object.keys(all).filter((s) => isTurned(all[s].no));
+  const inMri = mri?.slabs[`${at.sample} ${at.session}`];
+  const warn = inMri && Object.values(inMri.stains).some((s) => s.slab_from_mri_um) ? inMri.warn : void 0;
   const [top, whole] = [at.off[0] - at.sp[0] / 2, depth * at.sp[0]];
   const { asset, size } = p.photos[photo];
   return {
     role: "photo",
     text: [
       `Photo of ${same ? "the cut face" : `section ${photo}, not confirmed to be this one`}: one plane, it does not follow the depth.`,
-      `Fit: ${FITS[fit]}, about ${place}.`,
+      `Fit: ${FITS[fit]}, ${place}.`,
+      ...warn && same ? [`${warn} The lab has not confirmed this.`] : [],
       ...like ? [`The photo of section ${like} is more like this slab.`] : [],
-      ...out?.length ? [strips(out)] : []
+      ...turned.length ? [`It does not fit ${names(turned)}, which ${turned.length > 1 ? "seem" : "seems"} to have been imaged turned over.`] : [],
+      ...at.corrected ? [] : strayText(placed.strips_elsewhere, inMri?.stains[at.stain]?.moved_mm)
     ].join(" "),
-    ...same ? fit === "fail" ? { ask: `The photo does not fit this slab well: about ${place}.` } : {} : {
+    ...same ? fit === "fail" ? { ask: `The photo does not fit this slab well: ${place}.` } : warn ? { ask: `${warn} The photo numbered ${photo} fits this slab, so its number may be wrong too. The lab has not confirmed this.` } : {} : {
       ask: `The photo of section ${photo} fits this slab better than that of ${at.sample}, so the slab may show another section than its number says. The lab has not confirmed this.`
     },
     async load() {
