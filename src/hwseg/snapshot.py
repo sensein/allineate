@@ -425,14 +425,13 @@ def chunk_presence(slab, level, box, cache=None):
         b = _member_box(slab, i, level, box)
         if b is None:
             continue
-        arr = m.grp[m.levels[level].path]
-        cz, cy, cx = arr.chunks[-3:]
+        cz, cy, cx = m.arrays[level].chunks[-3:]
         for iz in range(b[0][0] // cz, (b[0][1] - 1) // cz + 1):
             for iy in range(b[1][0] // cy, (b[1][1] - 1) // cy + 1):
                 for ix in range(b[2][0] // cx, (b[2][1] - 1) // cx + 1):
                     k = (i, level, iz, iy, ix)
                     if k not in cache:
-                        cache[k] = arr._chunk_key((0, 0, iz, iy, ix)) in arr.chunk_store
+                        cache[k] = m.has_chunk(level, (iz, iy, ix))
                     total += 1
                     missing += not cache[k]
     return total, missing
@@ -447,12 +446,11 @@ def level_presence(slab, levels, chunk_of, probes=3):
             if lv >= len(m.levels):
                 miss.append(lv)
                 continue
-            arr = m.grp[m.levels[lv].path]
-            sh, ch = arr.shape[-3:], arr.chunks[-3:]
+            sh, ch = m.arrays[lv].shape[-3:], m.arrays[lv].chunks[-3:]
             nx = (sh[2] - 1) // ch[2] + 1
-            keys = {(0, 0, (sh[0] // 2) // ch[0], (sh[1] // 2) // ch[1], int(ix))
+            keys = {((sh[0] // 2) // ch[0], (sh[1] // 2) // ch[1], int(ix))
                     for ix in np.linspace(0, nx - 1, min(probes, nx)).round()}
-            if not any(arr._chunk_key(k) in arr.chunk_store for k in keys):
+            if not any(m.has_chunk(lv, k) for k in keys):
                 miss.append(lv)
         out[str(chunk_of.get(slab.ids[i]))] = miss
     return out

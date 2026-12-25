@@ -54,7 +54,6 @@ var CHOICES = [
   ["views", "views side by side", hasViews],
   ["ch", "channels", hasChannels],
   ["annotate", "Annotate", isRecord],
-  ["compare", "Compare", isRecord],
   ["review", "Review", isRecord],
   ["explore", "list of Explore", isRecord]
 ];
@@ -133,20 +132,17 @@ var LIST_WIDTHS = ["list", "thumbs", "closed"];
 var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
 // packages/app/src/modes/state.ts
-var MODES = ["explore", "annotate", "compare", "review", "workbench"];
+var MODES = ["explore", "annotate", "review", "workbench"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
-var LINK_KEYS = ["position", "zoom", "plane"];
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
 var EXPLORE_ORDERS = ["position", "section", "date"];
 var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
-var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
 function newSession(mode = "explore") {
   return {
     mode,
     layouts: {},
     annotate: { ...DEFAULT_ANNOTATE },
-    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
     review: null,
     explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
   };
@@ -172,10 +168,6 @@ function decodeModes(ui, search) {
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
-  const cm = obj(u.compare);
-  session.compare.a = strings(cm.a);
-  session.compare.b = strings(cm.b);
-  if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };

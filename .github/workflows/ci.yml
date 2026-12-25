@@ -2,7 +2,7 @@ name: CI
 on:
   pull_request:   # every base branch, so stacked pull requests get CI; ci_vouch.py trusts only runs of pull requests based on main (#182)
   push:
-    branches: [main]
+    branches: [main, staging]   # staging: the sandbox (issue #377); only a run on main deploys, pr-preview.yml puts the sandbox online
   workflow_dispatch:
 
 permissions: { contents: read }   # least privilege; only the deploy job asks for write (pages, id-token); tree and previews read actions
@@ -10,8 +10,9 @@ permissions: { contents: read }   # least privilege; only the deploy job asks fo
 concurrency:
   group: ci-${{ github.ref }}
   # a new push to a pull request cancels its older run; on main a run is never cancelled once started (it may be deploying),
-  # and a newer push waits for it. A run on main whose tree already passed on its pull request skips the suites (job tree).
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # and a newer push waits for it. So on staging, where merges in quick succession would otherwise never let a run end. A run on
+  # main whose tree already passed on its pull request skips the suites (job tree).
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging' }}
 
 jobs:
   tree:
@@ -134,18 +135,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: { persist-credentials: false }
-      - name: Each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
+      - name: The sandbox under staging/ and each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
         id: collect
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         continue-on-error: true
+        # a slow step ends before its job does: it only leaves out the previews
+        timeout-minutes: 10
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
-      # the folder always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
+        run: |
+          python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+          tar -cf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews" .   # as a tar, files that several previews hold are in it once
+      # the tar always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         if: steps.collect.outcome == 'success'
         continue-on-error: true
-        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: ignore }
+        timeout-minutes: 3
+        with: { name: pr-previews, path: "${{ runner.temp }}/pr-previews.tar", retention-days: 1, if-no-files-found: ignore }
 
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
@@ -168,9 +174,9 @@ jobs:
         id: ngsrc
         run: bash scripts/build_neuroglancer.sh --fetch-only
       # Any job of a run on main can write cache entries, and this key is predictable, so a run on main (the only runs that
-      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs, whose site is tested but never deployed,
-      # restore it; a fresh build is saved for them.
-      - name: Neuroglancer build cache (pull requests only; a run on main builds afresh)
+      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs and those on staging, whose site is tested but
+      # never the live one, restore it; a fresh build is saved for them.
+      - name: Neuroglancer build cache (pull requests and staging; a run on main builds afresh)
         id: ngcache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -198,17 +204,26 @@ jobs:
         run: node scripts/vendor_runtime.mjs --check "$RUNNER_TEMP/site"
       # data only: built sites the previews job collected and checked; nothing in them runs here
       - name: The live pull request previews (main only, from the previews job)
+        id: previews
         if: needs.previews.outputs.ok == 'true'
         continue-on-error: true   # without it the site deploys without previews; pr-preview.yml adds them after the deploy
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: pr-previews, path: "${{ runner.temp }}/site" }
+        with: { name: pr-previews, path: "${{ runner.temp }}" }
+      # here, not in the previews job: a preview may only leave out a runtime that this very site has (scripts/pr_previews.py)
+      - name: The sandbox and the previews into the site, without the runtimes this site has too
+        if: steps.previews.outcome == 'success'
+        continue-on-error: true   # the script then leaves the site as it was, without previews
+        run: |
+          mkdir "$RUNNER_TEMP/previews" && tar -xf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews"
+          python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
       # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
-      # and main's latest site from these artifacts
-      - name: Upload the site (artifact github-pages, used by the e2e shards and deploy)
+      # and main's latest site from these artifacts. Not under the name github-pages: GitHub seems to keep only about 50 of
+      # those, whatever their days (issue #377). scripts/pr_previews.py looks for this name.
+      - name: Upload the site (artifact site, used by the e2e shards and deploy)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with: { path: "${{ runner.temp }}/site", retention-days: 90 }
+        with: { name: site, path: "${{ runner.temp }}/site", retention-days: 90 }
       - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; the e2e shards and deploy print the same line)
-        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
       # the e2e shards and deploy need this job, so neither starts unless the tar they get holds every onnxruntime-web build in ORT_PAIRS
       - name: The artifact holds each onnxruntime-web JS/WASM pair the site loads, as pinned, with its license notice
         run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
@@ -239,10 +254,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: The site from the build job (the artifact deploy publishes)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+        with: { name: site, path: "${{ runner.temp }}/pages" }
       - name: Unpack the site and print its digest
         run: |
-          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
           mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       # Without --with-deps: the runner image already has Chromium's libraries, and the option only added font packages from the
@@ -269,7 +284,7 @@ jobs:
         with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
       # Each step's `if` names its shard; docs/dev/E2E.md, "Shards", lists them with their times. Smoke comes first in shard 1.
       # -- smoke, the preview path, vector shapes, opening files, state checks
-      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
+      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the retired hier_regions model, named by a link, on a small view)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
@@ -277,6 +292,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/preview_path_test.mjs
+      - name: The sandbox and a preview under the live site (storage of their own, the label, links and project files; #377)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/sandbox_test.mjs
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
@@ -363,7 +382,7 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
-      - name: UI modes, the page's layout (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issues #19, #176)
+      - name: UI modes, the page's layout (four modes, view and labels kept across switches, Review keys, mode in links; issues #19, #176)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
@@ -383,10 +402,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/explore_test.mjs
-      - name: Compare explained (one line on what it is for, presets that fill both sides in one click, the empty state; issue #151)
+      - name: Samples and results side by side (another slab turned to the same place, its values against that slab alone; labels and results each in a view; issue #306)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/compare_test.mjs
+        run: node demo/test/view_beside_test.mjs
       - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -414,6 +433,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/close_fill_test.mjs
+      - name: Previews without a copy of the runtimes (Python and a network with real weights in a preview, from the live site's files; one that changed Pyodide keeps its own; #378)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
+        run: node demo/test/preview_runtimes_test.mjs
       - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -422,6 +445,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align3d_test.mjs
+      - name: The scene file of a dataset (three made-up scans, each at its place in the scene; a link; nothing of another site; under two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/scene_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -568,9 +595,9 @@ jobs:
     steps:
       - name: The site from the build job (only to print its digest; deploy-pages publishes the same artifact)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+        with: { name: site, path: "${{ runner.temp }}/pages" }
       - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
-        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
       # The same check as in pr-preview.yml's deploy job (issue #377). Runs on main go one at a time, so it only holds back an
       # older run that somebody runs again. If GitHub does not answer, main's site is published as before.
       - name: Is a newer live site online already? (then nothing is published)
@@ -581,12 +608,15 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
           get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
-          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
-            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
-          for id in $later; do
-            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
-              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
-            if [ "$online" != 0 ]; then
+          # this run and the later ones; by event, because a fork's pull requests can come from a branch named main, too
+          runs="$(for event in push workflow_dispatch; do get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=$event&per_page=100" \
+            --jq '.workflow_runs[] | select(.id >= (env.RUN | tonumber)) | .id' || exit 1; done)"
+          [ -n "$runs" ] || { echo "::error::GitHub lists no CI run on main, not even $RUN"; exit 1; }
+          for id in $runs; do
+            [ "$id" != "$RUN" ] || continue
+            online="$(get --paginate "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success")) | .id')"
+            if [ -n "$online" ]; then
               echo "newer=$id" >> "$GITHUB_OUTPUT"
               text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
               echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
@@ -594,7 +624,9 @@ jobs:
             fi
           done
           echo "no CI run on main after $RUN has published: this deployment is the newest"
+      # The step's name stays, although the artifact is `site`: the check above and pr_previews.py look for it in older runs, too
       - name: Deploy the github-pages artifact
         id: deployment
         if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with: { artifact_name: site }

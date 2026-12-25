@@ -271,7 +271,7 @@ const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;backgroun
 const checkbox = (id, text, title) => { const l = el('label', '', Object.assign(el('input'), { type: 'checkbox', id }), text); if (title) l.title = title; return l; };
 box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), Object.assign(el('select'), { id: 'hw-m' }), ' ',
   checkbox('hw-exp', ' experimental', 'show models that have not passed the acceptance gates (failed one, or not yet run)'),
-  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
+  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (they were not run on them yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
   Object.assign(el('select', '', ...[[1, '1 plane (2-D)'], [5, '5 planes'], [9, '9 planes'], [15, '15 planes'], [25, '25 planes']].map(([v, t]) => new Option(t, String(v), v === 9, v === 9))),
     { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
@@ -866,7 +866,7 @@ async function lookAtSlide(z) {
 async function startZarr() {
   const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !o.rgb;
+  const auto = new URLSearchParams(location.search).get('window') === 'auto' && !o.rgb;   // 'beside': a scene file gave this one its own
   try {
     const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
     const now = core.layers().find((q) => q.name === l.spec.name);
@@ -884,7 +884,7 @@ async function startBeside(b, i) {
   const auto = new URLSearchParams(location.search).has('window') && !b.rgb;
   try {
     const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? 24 : 4 });
-    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n), set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
+    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n); if (q?.shaderControls?.value?.range) return; const set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
   } catch (e) { say(zarrWhy(e).why); }
 }
 if (ownZarr()) (ownZarr().beside || []).forEach(startBeside);

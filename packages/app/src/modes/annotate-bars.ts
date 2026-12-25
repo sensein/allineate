@@ -1,5 +1,6 @@
 // The parts of Annotate's bars that need no other state of the page: the icons, what the line at the upper left says, the planes with
 // annotations on the track, and place, scale and zoom at the lower right (docs/design/UI-MODES.md). Built with createElement only.
+import { shownText } from '../../../annotate/src/project.js';
 import { scaleBar } from '../compare/arrangement.js';
 import { h } from './dom.js';
 
@@ -7,6 +8,11 @@ const PATHS: Record<string, readonly string[]> = {
   edit: ['M5 3l12 9-6 1-3 6z'],
   freehand: ['M2 14c1-9 5-11 7-7s-3 9 1 9 5-8 8-8'],
   polygon: ['M10 2l8 6-3 9H5L2 8z'],
+  open: ['M2 14c2-8 5-10 8-6s5 5 8-3'],
+  shut: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z'],
+  full: ['', 'M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z'],
+  eye: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
+  eyeoff: ['M1 10c4-7 14-7 18 0-4 7-14 7-18 0z', '', 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', 'M3 17L17 3'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
 };
 const NS = 'http://www.w3.org/2000/svg';
@@ -15,9 +21,10 @@ export function icon(name: string): SVGSVGElement {
   svg.setAttribute('viewBox', '0 0 20 20');
   svg.setAttribute('aria-hidden', 'true');
   for (const [i, d] of (PATHS[name] ?? []).entries()) {
+    if (!d) continue;
     const p = document.createElementNS(NS, 'path');
     p.setAttribute('d', d);
-    if (i) p.setAttribute('class', 'solid');
+    if (i === 1) p.setAttribute('class', 'solid');
     svg.append(p);
   }
   return svg;
@@ -40,8 +47,9 @@ export interface Region {
   /** still being filled */
   filling?: boolean;
 }
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
 export const labelName = (l: { text: string; source?: string }): string => {
-  const t = l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text;
+  const t = l.source === 'list' ? l.text.replace(/^(layer)_([1-6])$/, (_, w, n) => `${w} ${ROMAN[+n]}`).replace(/_/g, ' ') : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
@@ -61,6 +69,8 @@ export interface ChipState {
   fill: boolean;
   cut: boolean;
   selected: Region | null;
+  /** the name of the selected shape, as the list has it */
+  name?: string;
   touch: boolean;
   /** results of software are hidden, for labeling that they cannot steer */
   blind?: boolean;
@@ -71,10 +81,11 @@ export function chipText(s: ChipState): { title: string; text: string } {
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
 }
 function toolText(s: ChipState): { title: string; text: string } {
+  const short = (name: string) => shownText(name, 40); // a name or label of a file can be long; the line lies over the image
   if (s.tool === 'edit')
     return s.selected
       ? {
-          title: `${labelName(s.selected.label)} selected`,
+          title: `${short(s.name ?? labelName(s.selected.label))} selected`,
           text: s.selected.loaded
             ? lockedText(s.selected)
             : 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
@@ -95,7 +106,7 @@ function toolText(s: ChipState): { title: string; text: string } {
         .replace('Enter', 'Finish')
     : how;
   return {
-    title: `${s.tool === 'polygon' ? 'Polygon' : 'Freehand'}: ${s.label}${s.fill && s.cut ? ', cut out' : ''}`,
+    title: `${s.tool === 'polygon' ? 'Polygon' : 'Freehand'}: ${short(s.label)}${s.fill && s.cut ? ', cut out' : ''}`,
     text: `${tap} ${s.touch ? 'Two fingers move the image.' : 'Hold Space to move the image.'}`,
   };
 }

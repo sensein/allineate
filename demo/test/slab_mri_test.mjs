@@ -9,7 +9,7 @@
 // - the stains do not wait for the places of the MRI, and an MRI that does not come is said.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
-import { ctl, freehand, press } from './controls.mjs';
+import { ctl, freehand, press, runNamed } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -111,17 +111,29 @@ try {
 
   await page.evaluate(() => window.__modes.setMode('annotate')); await page.waitForTimeout(600); await on(page, 2); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
   const n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
-  const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
+  const drag = async (i, down = 0) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2 + down]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
-  await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
+  // the note about thick planes lies over the first view, in a small or narrow window over most of it, and the line about the tool above it. Both step back while the view answers a press, and come back after
+  { const big = page.viewportSize(), note = () => page.evaluate(() => { const e = document.getElementById('hw-coarse'); return !e.hidden && getComputedStyle(e).visibility === 'visible'; });
+    for (const [width, height] of [[1280, 720], [600, 900]]) { await page.setViewportSize({ width, height }); await page.waitForSelector('#hw-coarse:not([hidden])', { timeout: 60000 }); await page.waitForTimeout(1500);
+      // the answer stands there for 2.5 s from the press on, and on a busy machine a drag takes longer: looked for while the drag runs
+      const was = await note(), heard = page.waitForFunction(() => { const g = document.getElementById('ng'), o = g.getBoundingClientRect(), e = [...g.contentDocument.querySelectorAll('.hwv-none')].find((q) => q.style.display !== 'none' && /^Draw in/.test(q.textContent)); if (!e) return null;
+        const b = e.getBoundingClientRect(), over = ['hw-coarse', 'hw-chip', 'draft', 'told'].filter((id) => { const q = document.getElementById(id), r = q && q.getBoundingClientRect(); return r && r.width && getComputedStyle(q).visibility === 'visible' && r.left < b.right + o.left && r.right > b.left + o.left && r.top < b.bottom + o.top && r.bottom > b.top + o.top; }); return { text: e.textContent, over: over.join() }; }, null, { timeout: 20000, polling: 50 }).then((v) => v.jsonValue(), () => ({ text: 'nothing', over: '' }));
+      const b = await f().locator('.hwv').nth(0).boundingBox(); if (b.height > 250) await drag(0, 75); else { await page.mouse.move(b.x + 60, b.y + b.height - 12); await page.mouse.down(); await page.mouse.move(b.x + 100, b.y + b.height - 20, { steps: 4 }); await page.mouse.up(); }   // below the note
+      const s = await heard; check(`one cannot draw in the MRI, and is told where (${width} x ${height})`, (await n()) === 0 && /^Draw in a view of a stain\b/.test(s.text), `${await n()} ${s.text}`); check('   nothing of the page covers the answer', was && s.text !== 'nothing' && !s.over, `${was} ${s.over}`); await page.screenshot({ path: path.join(OUT, `slab_mri_said_${width}.png`) });
+      await page.waitForTimeout(3000); check('   nothing is drawn after it, and the note is back', (await n()) === 0 && await note()); }
+    await page.setViewportSize(big); await page.waitForTimeout(1500); }
   { const w = await f().locator('.hwv-what').first().boundingBox(), c = await page.locator('#hw-chip').boundingBox(); check('the line about the tool leaves what the MRI says about its place free', !!w && !!c && c.y >= w.y + w.height && c.y < w.y + w.height + 30, JSON.stringify([w, c])); }
-  check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
   await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
   // a shape is changed in the views of stains only: in the MRI a drag on its corner moves the image, with the mouse and with a finger
   { const cdp = await page.context().newCDPSession(page), T = (g) => page.evaluate(`(() => { const t = window.__shell.hook().trace; return ${g}; })()`), form = () => T('JSON.stringify(t.shapes()[0].vertices)'), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join());
     await page.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 90000 }); await page.click('#hw-rail button[data-tool="edit"]'); const box = (i) => f().locator('.hwv').nth(i).boundingBox(), mid = async (i) => { const b = await box(i); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    // with touch the bars are higher, and the views can go side by side: that has ended before a place is looked up
+    const places = () => Promise.all([box(0), box(1)]), rest = async () => { for (let k = 0, was = ''; k < 60; k++) { const now = JSON.stringify(await places()); if (now === was && !/null/.test(now)) return; was = now; await page.waitForTimeout(700); } throw new Error('the views do not come to rest'); };
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 }); await rest();
     await page.mouse.click(...await mid(1)); await page.waitForTimeout(600);
     const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
+      if (!q) return null;
       const [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
     const touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
     // what the page got during a drag, and where the image went: printed when a check here fails
@@ -129,12 +141,25 @@ try {
       for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) window.addEventListener(t, (e) => got.push(t + (e.target.isConnected ? '' : ' (its view is gone)')), true); });
     for (const how of ['mouse', 'finger']) for (const i of [0, 1]) {
       if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
-      const [x, y] = await corner(i), was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
+      const c = await corner(i); if (!c) { check(`the corners of the shape are there (${how}, view ${i + 1})`, false, 'none came within 30 s'); continue; }
+      const [x, y] = c, was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
       if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, { steps: 8 }); await page.mouse.up(); } else { await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k, y + 4 * k]]); await page.waitForTimeout(20); } await touch('touchEnd', []); }
       if (i) await page.waitForFunction((v) => JSON.stringify(window.__shell.hook().trace.shapes()[0].vertices) !== v, was, { timeout: 30000 }).catch(() => {}); else await page.waitForTimeout(2500);
       check(i ? `but in the view of the stains it does (${how})` : `a corner dragged in the MRI stays, the image moves (${how})`, i ? (await form()) !== was && (await at()) === before : (await form()) === was && (await at()) !== before, `${before} to ${await at()}, ${(await form()) === was ? 'same shape' : 'changed'}`);
       if (fails > failed) console.log('  the page got: ' + (await ng(page).evaluate(() => window.__got.join(', '))));
     }
+    // the bars get higher during a drag: the views go side by side only when the button or the finger is up, and no part of the drag is lost
+    const place = await page.evaluate(() => { const n = window.__shell.hook().core.viewer.navigationState; return [[...n.position.value], n.zoomFactor.value]; });
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    for (const how of ['mouse', 'finger']) {
+      const bars = (pad) => page.evaluate((v) => { document.getElementById('hw-top').style.paddingBottom = v; }, pad), beside = async () => { const [a, b] = await places(); return a && b ? b.x > a.x + 100 : null; };
+      const view = () => page.evaluate(() => { const n = window.__shell.hook().core.viewer.navigationState; return [n.position.value[0], n.zoomFactor.value]; }), to = (d) => (how === 'mouse' ? page.mouse.move(x + d, y) : touch('touchMove', [[x + d, y]]));
+      await rest(); const [x, y] = await mid(0), [from, zoom] = await view(), said = [await beside()]; if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); } else await touch('touchStart', [[x, y]]);
+      await to(10); await to(20); await bars('300px'); await page.waitForTimeout(1500); for (const d of [30, 40, 50, 60]) await to(d); said.push(await beside()); if (how === 'mouse') await page.mouse.up(); else await touch('touchEnd', []);
+      await rest(); said.push(await beside()); const moved = (from - (await view())[0]) / zoom; check(`the views get other places after a drag, not during it (${how})`, said.join() === 'false,false,true' && Math.abs(moved - 60) < 2, `side by side: ${said}; moved ${moved.toFixed(1)} of 60 px`); await bars('');
+    }
+    await page.setViewportSize({ width: 1440, height: 900 }); await rest(); // and back to the place of before: a model runs there below
+    await page.evaluate(([p, zoom]) => { const n = window.__shell.hook().core.viewer.navigationState; n.zoomFactor.value = zoom; n.position.value = Float32Array.from(p); }, place);
     // the buttons for a finger do not lie where the next points go: the first point here is in the lower half
     await page.click('#hw-rail button[data-tool="polygon"]'); const m = await mid(1), h = (await page.locator('#ng').boundingBox()), low = [m[0], h.y + h.height * 0.75]; await touch('touchStart', [low]); await touch('touchEnd', []); await page.waitForSelector('#draft:not([hidden])', { timeout: 10000 }); const d = await page.locator('#draft').boundingBox();
     check('the buttons of a polygon leave the place of the points free', d.y + d.height < h.y + h.height / 2, JSON.stringify([low, d])); await page.screenshot({ path: path.join(OUT, 'slab_mri_draft.png') }); await page.click('#draft-cancel');
@@ -147,8 +172,8 @@ try {
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
   // the model's work is the image in the viewer (one pass, in software here), so the viewer has one small size whatever the bars leave: about 320 x 10 px under the
   // bar of the view, some 9,000 voxels. A window of 640 x 480 left 640 x 4 px at first and 640 x 56 px with other bars, eleven times the work (as in smoke_test.mjs)
-  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000);
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
   for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
   const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
   // no result: was it started, how much image does it work on, and can one press Run
@@ -158,7 +183,45 @@ try {
   check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
   await page.context().close();
 
+  // four stains, and during a drag the bars get so high that only one view fits (or so low that all four do), and a view gets another image: the grid
+  // waits for the end of the drag too
+  { const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), ev = (fn, a) => page.evaluate(fn, a), bars = (px) => ev((v) => { document.getElementById('hw-top').style.paddingBottom = `${v}px`; }, px);
+    await press(page, '#set-stains'); await on(page, 4); await ev(() => window.__modes.setMode('annotate')); await page.setViewportSize({ width: 1440, height: 1100 }); await page.waitForTimeout(600); await on(page, 4); await ev(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
+    const panels = () => ng(page).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((q) => q.sliceView && q.element.isConnected).map((q) => { const b = q.element.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); }));
+    const rest = async () => { for (let k = 0, was = ''; k < 60; k++) { const p = await panels(), now = JSON.stringify(p); if (now === was && p.length && p.every((b) => b[2])) return p; was = now; await page.waitForTimeout(700); } throw new Error('the views do not come to rest'); };
+    let one = 440; do { one += 40; await bars(one); await page.waitForTimeout(700); } while (one < 900 && (await rest()).length > 1); const four = one - 100; one += 40;   // well away from the border: a tool changes the bars a little too
+    const cdp = await page.context().newCDPSession(page), touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) }), view = () => ev(() => { const n = window.__shell.hook().core.viewer.navigationState; return [n.position.value[0], n.zoomFactor.value]; });
+    // the page as it is before the drag, and the middle of the first view
+    const ready = async (px) => { await bars(px); await page.waitForTimeout(1500); const p = await rest(), o = await page.locator('#ng').boundingBox(); return { n: p.length, x: o.x + p[0][0] + p[0][2] / 2, y: o.y + p[0][1] + p[0][3] / 2 }; };
+    const higher = async (px) => { await bars(px); await page.waitForTimeout(1800); return (await panels()).length; };
+    for (const [how, first, then, want] of [['mouse', four, one, '4,4/4,1'], ['finger', one, four, '1,1/1,4']]) {
+      if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+      const { n, x, y } = await ready(first), [from, zoom] = await view(), to = (d) => (how === 'mouse' ? page.mouse.move(x + d, y) : touch('touchMove', [[x + d, y]])); if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); } else await touch('touchStart', [[x, y]]);
+      await to(10); await to(20); let during = await higher(then); await ev((k) => { const v = window.__shell.hook().sets; void v.show(v.info().set.active, [k]); }, how === 'mouse' ? 'stain:NN' : 'stain:LEC'); await page.waitForTimeout(600); during = [during, (await panels()).length].join('/'); for (const d of [30, 40, 50, 60]) await to(d); if (how === 'mouse') await page.mouse.up(); else await touch('touchEnd', []);
+      await page.waitForTimeout(1200); const after = (await rest()).length, moved = (from - (await view())[0]) / zoom; check(`and from four views to one, or back, after the drag (${how})`, [n, during, after].join() === want && Math.abs(moved - 60) < 2, `views: ${[n, during, after]}; moved ${moved.toFixed(1)} of 60 px`);
+    }
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    // an outline of 160 px, and its width in the image: the same whether the bars change meanwhile or not
+    const wide = async (first, then) => { const { n, x, y } = await ready(first), [, zoom] = await view(), count = () => ev(() => window.__shell.hook().trace.shapes().length), was = await count(), at = async (l) => { for (const [u, v] of l) await page.mouse.move(x + u, y + v, { steps: 5 }); };
+      await page.mouse.move(x - 80, y - 20); await page.mouse.down(); await at([[-40, -30], [0, -30]]); const during = await higher(then); await at([[80, -20], [80, 30], [-70, 30], [-80, -15]]); await page.mouse.up(); for (let i = 0; i < 40 && (await count()) === was; i++) await page.waitForTimeout(500);
+      return [n, during, await ev((k) => { const s = window.__shell.hook().trace.shapes(), x = s.length > k ? s.at(-1).vertices.map((v) => v[1]) : [0, 0]; return Math.max(...x) - Math.min(...x); }, was) / zoom]; };
+    await freehand(page); await page.click('#hw-coarse-ok');   // in one low view the note lies over the place of the first press
+    const [plain, more, fewer] = [await wide(four, four), await wide(four, one), await wide(one, four)], same = (w) => plain[2] > 0 && Math.abs(w[2] / plain[2] - 1) < 0.05;
+    check('an outline keeps its width when the number of views changes while it is drawn', same(more) && same(fewer) && [plain, more, fewer].map((w) => w.slice(0, 2)).join('|') === '4,4|4,4|1,1', JSON.stringify([plain, more, fewer])); await page.context().close(); }
+
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();
+
+  // a tablet, with touch on from the start (above it is turned on later, and the bars of the views were made for a mouse): the bars are whole, held either way
+  for (const [width, height] of [[1194, 834], [834, 1194]]) {
+    const o = await (await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true })).newPage(); o.on('pageerror', (e) => errs.push(e.message)); await o.goto(`${BASE}?app=annotate&sub=MITU01&stain=NN&sample=99`); await ready(o);
+    const mri = o.locator('.vs-pop button', { hasText: /^MRI$/ });
+    await o.waitForSelector('#set-menu'); for (let i = 0; i < 30; i++) { await o.click('#set-menu'); if (await mri.count()) break; await o.keyboard.press('Escape'); await o.waitForTimeout(1000); }   // it is in the menu once the places are read
+    await mri.click(); await on(o, 2); await loaded(o); await o.waitForTimeout(1500);
+    const v = await ng(o).evaluate(() => { const box = (e) => e.getBoundingClientRect(), panels = [...window.viewer.display.panels].filter((q) => q.sliceView).map((q) => box(q.element)); return [...document.querySelectorAll('.hwv-head')].map((e) => { const h = box(e); return { head: [h.x, h.y, h.width, h.height].map(Math.round), buttons: [...e.querySelectorAll('button')].filter((q) => box(q).width).map((q) => { const r = box(q); return [r.top - h.top, h.bottom - r.bottom, r.left - h.left, h.right - r.right, r.height].map(Math.round); }), below: Math.min(...panels.filter((q) => Math.abs(q.left - h.left) < 3 && q.top >= h.top).map((q) => Math.round(q.top - h.bottom))) }; }); });
+    const chip = await o.locator('#hw-chip').boundingBox(), top = (await o.locator('#ng').boundingBox()).y;
+    check(`${width} x ${height}: with touch from the start, the bars of the two views are whole and their buttons fit a finger`, v.length === 2 && v.every((q) => q.buttons.length > 1 && q.head[1] >= 0 && q.below >= -1 && q.buttons.every(([a, b, c, d, high]) => Math.min(a, b, c, d) >= 0 && high >= 44)), JSON.stringify(v));
+    check('and the line about the tool stands under the first', !!chip && chip.y - top >= Math.min(...v.map((q) => q.head[1] + q.head[3])), JSON.stringify([chip, top])); await o.screenshot({ path: path.join(OUT, `slab_mri_touch_${width}x${height}.png`) }); await o.context().close();
+  }
 
   // what does not come is said, and holds up nothing else
   const with_ = async (glob, how) => { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await c.route(glob, how); const q = await c.newPage(); await q.goto(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`); await ready(q); return q; };

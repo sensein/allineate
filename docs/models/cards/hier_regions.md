@@ -1,6 +1,6 @@
 # Tissue / depth bands / white matter: hierarchical (any zoom) (`hier_regions`)
 
-**Status: experimental** - gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)
+**Status: retired** - hand-written weights; a trained model is to replace it, issue #177
 
 | field | value |
 |---|---|

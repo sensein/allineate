@@ -63,6 +63,291 @@ function setLayersVisible(viewer, names, visible) {
   return changed;
 }
 
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list2 = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list2 ?? []).filter(isRecord);
+    if (!list2) problems.push("its list of layers cannot be read");
+    else if (layers.length < list2.length) {
+      const n = list2.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list2 || layers.length < list2.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
+function readLinkedView(text3) {
+  let saved;
+  try {
+    saved = JSON.parse(text3);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/annotate/src/zip.ts
+var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
+var CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+// packages/annotate/src/trace.ts
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str2 = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str2(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str2(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
+// packages/annotate/src/project.ts
+var PROJECT_LIMITS = {
+  /** the file itself */
+  fileBytes: 512 << 20,
+  entries: 5e4,
+  /** uncompressed ZIP entries, one and all */
+  entryBytes: 256 << 20,
+  totalBytes: 1 << 30,
+  /** uncompressed / compressed, deflated ZIP entries (made by other tools; ours are stored) */
+  ratio: 1e3,
+  /** project.json, each label document.json, and a label file (JSON), checked before it is read */
+  jsonBytes: 64 << 20,
+  /** levels of nested lists and objects in any JSON of the file */
+  jsonDepth: 256,
+  /**
+   * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
+   * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
+   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   */
+  labelBytes: 256 << 20,
+  labelDocs: 16,
+  annotationsPerDoc: 2e5,
+  /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
+  labelSets: 64,
+  chunks: 5e4,
+  chunkVoxels: 256 ** 3,
+  provenance: 65535,
+  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  outlinePoints: 1e4,
+  codeBytes: 1 << 20,
+  runs: 64,
+  layers: 100,
+  /** annotations in the Neuroglancer state's annotation layers, all together */
+  viewAnnotations: 2e5
+};
+var SET_NAME_MAX = 64;
+var NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
+var NAME_RULE = `letters, digits, _ and -, 1 to ${SET_NAME_MAX} characters`;
+var enc = new TextEncoder();
+function shownText(s, max = 80) {
+  const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
+  return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
+}
+
 // packages/app/src/compare/align.ts
 var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
 function readAlign(x) {
@@ -125,6 +410,7 @@ function setControl(id, value) {
     el.checked = value;
   } else {
     if (el.value === String(value)) return;
+    if (el instanceof HTMLSelectElement && ![...el.options].some((o) => o.value === value)) return;
     el.value = String(value);
   }
   el.dispatchEvent(new Event("change"));
@@ -153,6 +439,11 @@ var PATHS = {
   edit: ["M5 3l12 9-6 1-3 6z"],
   freehand: ["M2 14c1-9 5-11 7-7s-3 9 1 9 5-8 8-8"],
   polygon: ["M10 2l8 6-3 9H5L2 8z"],
+  open: ["M2 14c2-8 5-10 8-6s5 5 8-3"],
+  shut: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z"],
+  full: ["", "M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z"],
+  eye: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
+  eyeoff: ["M1 10c4-7 14-7 18 0-4 7-14 7-18 0z", "", "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M3 17L17 3"],
   fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
 };
 var NS = "http://www.w3.org/2000/svg";
@@ -161,15 +452,17 @@ function icon(name) {
   svg.setAttribute("viewBox", "0 0 20 20");
   svg.setAttribute("aria-hidden", "true");
   for (const [i, d] of (PATHS[name] ?? []).entries()) {
+    if (!d) continue;
     const p = document.createElementNS(NS, "path");
     p.setAttribute("d", d);
-    if (i) p.setAttribute("class", "solid");
+    if (i === 1) p.setAttribute("class", "solid");
     svg.append(p);
   }
   return svg;
 }
+var ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 var labelName = (l) => {
-  const t = l.source === "list" ? l.text.replace(/_/g, " ") : l.text;
+  const t = l.source === "list" ? l.text.replace(/^(layer)_([1-6])$/, (_, w, n) => `${w} ${ROMAN[+n]}`).replace(/_/g, " ") : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
@@ -183,15 +476,16 @@ function chipText(s) {
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
 }
 function toolText(s) {
+  const short = (name) => shownText(name, 40);
   if (s.tool === "edit")
     return s.selected ? {
-      title: `${labelName(s.selected.label)} selected`,
+      title: `${short(s.name ?? labelName(s.selected.label))} selected`,
       text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
   return {
-    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${s.label}${s.fill && s.cut ? ", cut out" : ""}`,
+    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${short(s.label)}${s.fill && s.cut ? ", cut out" : ""}`,
     text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
   };
 }
@@ -246,6 +540,424 @@ function zoomBy(v, by2) {
 var thousands = (n) => Math.floor(n).toLocaleString("en-US");
 function placeText(names, at) {
   return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
+}
+
+// packages/annotate/src/labels.ts
+function labelKey(l) {
+  if (l.term) return "term:" + l.term;
+  return l.source === "list" ? `list:${l.list ?? ""}:${l.text}` : "text:" + l.text.toLowerCase();
+}
+
+// packages/app/src/modes/annotate-panel.ts
+var labelKey2 = (l) => labelKey(l);
+function inOrder(regions) {
+  const at = (r) => Date.parse(r.created ?? "") || 0;
+  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
+}
+function nameShapes(regions) {
+  const n = /* @__PURE__ */ new Map();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of regions) {
+    const k = labelKey2(r.label);
+    n.set(k, (n.get(k) ?? 0) + 1);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+  }
+  return out;
+}
+function groupShapes(o) {
+  const names = nameShapes(o.regions);
+  const by2 = /* @__PURE__ */ new Map();
+  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey2(l), String(i + 1)]));
+  const group = (l) => {
+    const key = labelKey2(l);
+    let g = by2.get(key);
+    if (!g) {
+      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey2(o.current), hidden: false, ids: [], rows: [] };
+      by2.set(key, g);
+    }
+    return g;
+  };
+  const q = o.query.trim().toLowerCase();
+  const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
+  }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
+  const place = (g) => places.get(g.key) ?? places.size;
+  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
+  return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
+}
+var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
+function sizeText(r) {
+  const [v, p] = r.area !== void 0 ? [r.area, "²"] : [r.length, ""];
+  if (v === void 0 || !Number.isFinite(v)) return "";
+  if (r.unit === "px") return `${Math.round(v)} px${p}`;
+  const um = p ? v * 1e6 : v * 1e3;
+  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
+}
+var fills = (r) => !!(r.fill || r.filling);
+var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
+var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
+function planeText(r) {
+  const [a2, b] = r.planes;
+  const thick = b - a2 > 6 || !r.drawnHere && b > a2;
+  return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
+}
+function factLines(r, stain) {
+  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
+  return [
+    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
+  ];
+}
+function annotatePanel(d, addButton) {
+  let filter = "all";
+  let query = "";
+  let sig = "";
+  let boxSig = "";
+  let chosen = "";
+  let groups = [];
+  let known = null;
+  const added = [];
+  const find = h("input", {
+    type: "search",
+    id: "regions-filter",
+    autocomplete: "off",
+    spellcheck: false,
+    placeholder: "Find",
+    "aria-label": "Find an annotation by name, label or plane",
+    oninput: () => {
+      query = find.value;
+      render2();
+    }
+  });
+  const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
+  const FILTERS = [
+    ["all", "All"],
+    ["here", "This plane"],
+    ["new", "Not saved"]
+  ];
+  const buttons = FILTERS.map(
+    ([k, text3]) => h(
+      "button",
+      {
+        type: "button",
+        dataset: { show: k },
+        onclick: () => {
+          filter = k;
+          render2();
+        }
+      },
+      text3
+    )
+  );
+  filters.append(...buttons);
+  const ul = h("ul", { id: "regions-list", "aria-label": "Annotations by label" });
+  const empty = h("p", { id: "regions-count", className: "note", role: "status" });
+  const list2 = h("section", { id: "regionspanel" }, h("header", {}, h("h2", {}, "Annotations"), find, addButton), filters, ul, empty);
+  const box = h("section", { id: "hw-shape", "aria-label": "The selected shape", hidden: true });
+  const colorOf = (l) => groups.find((g) => g.key === labelKey2(l))?.color ?? d.classColor(l);
+  const eye = (off, what, title, click) => {
+    const b = h(
+      "button",
+      {
+        type: "button",
+        className: "region-shown",
+        title,
+        "aria-label": `Show ${what}`,
+        "aria-pressed": String(!off),
+        onclick: (e) => click(e.altKey)
+      },
+      icon(off ? "eyeoff" : "eye")
+    );
+    return b;
+  };
+  let drawn = /* @__PURE__ */ new Map();
+  function drawRows(rows) {
+    const next = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at);
+    }
+  }
+  function headOf(g) {
+    const name = labelName(g.label);
+    const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
+    if (g.current) li.dataset.current = "1";
+    const swatch = h("i", { className: "hw-swatch" });
+    swatch.style.background = g.color;
+    const pick = h(
+      "button",
+      {
+        type: "button",
+        className: "region-head",
+        title: g.current ? "What you draw next gets this label" : `Draw with this label next${g.digit ? ` (${g.digit})` : ""}`,
+        "aria-pressed": String(g.current),
+        onclick: () => {
+          d.choose(g.label);
+          render2(true);
+        }
+      },
+      swatch,
+      h("span", { className: "region-label" }, name),
+      g.current ? h("span", { className: "region-next" }, "draws next") : null,
+      g.digit ? h("kbd", {}, g.digit) : null
+    );
+    li.append(pick);
+    if (g.ids.length)
+      li.append(
+        eye(g.hidden, name, "Hide or show. With Alt: only this one", (alt) => {
+          if (alt) d.showOnly(g.ids);
+          else d.hide(g.ids, !g.hidden);
+        })
+      );
+    return li;
+  }
+  function rowOf(r, name, fresh) {
+    const stain = d.stain(r);
+    const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
+    if (r.chosen) li.setAttribute("aria-current", "true");
+    if (r.filling) li.dataset.filling = "1";
+    if (fresh) {
+      li.classList.add("new");
+      li.addEventListener("animationend", () => li.classList.remove("new"));
+    }
+    const kind = icon(iconOf(r));
+    kind.style.color = r.color;
+    const go = h(
+      "button",
+      {
+        type: "button",
+        className: "region-go",
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r)
+      },
+      kind,
+      h("span", { className: "region-label" }, name)
+    );
+    if (!r.saved) go.append(h("i", { className: "region-saved", role: "img", title: "Not saved yet", "aria-label": "Not saved yet" }));
+    const at = `${r.axis} ${r.plane}`;
+    go.append(h("span", { className: "region-meta" }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ""}`));
+    const shown = eye(r.hidden, name, "Hide or show in this view (H). Files keep it", () => d.hide([r.id], !r.hidden));
+    go.disabled = shown.disabled = !!r.filling;
+    li.append(go, shown);
+    return li;
+  }
+  function commitName() {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at)) at.blur();
+  }
+  function renderBox(all, names) {
+    const id = d.selected();
+    const r = id && all.find((x) => x.id === id && !x.filling) || null;
+    if (!r) {
+      if (!box.hidden) commitName();
+      box.hidden = true;
+      boxSig = "";
+      box.replaceChildren();
+      return;
+    }
+    const name = names.get(r.id);
+    const stain = d.stain(r);
+    const others = all.some((x) => x.id !== r.id && !x.hidden);
+    const labels = /* @__PURE__ */ new Map();
+    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
+      if (l.source !== "list" || l.list === r.task) labels.set(labelKey2(l), l);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0 }, name, stain, others, [...labels.keys()]]);
+    if (now === boxSig) return;
+    const at = document.activeElement;
+    const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
+    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
+    if (typing) commitName();
+    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
+    boxSig = now;
+    box.dataset.id = r.id;
+    const edit = (op) => {
+      const after2 = () => {
+        boxSig = "";
+        render2(true);
+      };
+      d.edit(r.id, op).then(after2, after2);
+    };
+    const input = h("input", {
+      type: "text",
+      id: "hw-name",
+      value: name,
+      maxLength: 256,
+      autocomplete: "off",
+      spellcheck: false,
+      "aria-label": "Name",
+      title: "The name of this shape. Leave it empty to name it after its label"
+    });
+    let last = name;
+    const done = () => {
+      const v = input.value.trim();
+      if (v === last) {
+        boxSig = "";
+        return;
+      }
+      last = v;
+      edit({ op: "name", name: v || null });
+    };
+    input.addEventListener("blur", done);
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (e.key === "Escape") input.value = last;
+      e.stopPropagation();
+      input.blur();
+      render2(true);
+    });
+    const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
+    const keys = [...labels.keys()];
+    for (const k of keys) select2.append(h("option", { value: k }, labelName(labels.get(k))));
+    select2.value = labelKey2(r.label);
+    select2.addEventListener("change", () => edit({ op: "label", label: labels.get(select2.value) }));
+    const color = h("input", {
+      type: "color",
+      id: "hw-shape-color",
+      value: r.color,
+      "aria-label": `Color of ${labelName(r.label)}`,
+      title: "Color of the label, for all its shapes"
+    });
+    color.addEventListener("change", () => edit({ op: "color", color: color.value }));
+    if (r.loaded)
+      for (const x of [input, select2, color]) {
+        x.disabled = true;
+        x.title = "Loaded from a file: cannot be edited yet";
+      }
+    const [what, who] = factLines(r, stain);
+    box.replaceChildren(
+      h(
+        "div",
+        { className: "hw-line" },
+        input,
+        h("button", { type: "button", id: "hw-shape-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => d.close() }, "✕")
+      ),
+      h("div", { className: "hw-line" }, select2, color),
+      h("p", { id: "hw-facts" }, what, h("br"), `${who} · `, r.saved ? "saved" : h("span", { className: "hw-warn" }, "not saved")),
+      h(
+        "div",
+        { className: "hw-line" },
+        h(
+          "button",
+          { type: "button", id: "hw-shape-hide", title: "In this view (H)", onclick: () => d.hide([r.id], !r.hidden) },
+          r.hidden ? "Show" : "Hide"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            id: "hw-shape-only",
+            title: others ? "Hide all others" : "Show all shapes again",
+            onclick: () => d.showOnly(others ? [r.id] : null)
+          },
+          others ? "Only this" : "Show all"
+        )
+      )
+    );
+    box.hidden = false;
+    if (held) document.getElementById(held)?.focus({ preventScroll: true });
+  }
+  function render2(force = false) {
+    const found = d.regions();
+    if (!found) known = null;
+    const all = inOrder(found ?? []);
+    const names = nameShapes(all);
+    const shown = groupShapes({
+      regions: all,
+      current: d.current(),
+      added,
+      classes: d.classes(),
+      filter,
+      query,
+      colorOf: d.classColor
+    });
+    const unsaved = all.filter((r) => !r.saved).length;
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id);
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh)
+        };
+      })
+    ]);
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join("\n");
+    let fresh = "";
+    if (force || now !== sig) {
+      sig = now;
+      groups = filter === "all" && !query.trim() ? shown : groupShapes({
+        regions: all,
+        current: d.current(),
+        added,
+        classes: d.classes(),
+        filter: "all",
+        query: "",
+        colorOf: d.classColor
+      });
+      buttons.forEach((b, i) => {
+        const [k, text3] = FILTERS[i];
+        const n = k === "all" ? all.length : k === "new" ? unsaved : 0;
+        b.textContent = n || k === "all" ? `${text3} ${n}` : text3;
+        b.setAttribute("aria-pressed", String(filter === k));
+      });
+      const at = document.activeElement;
+      const li = at && ul.contains(at) ? at.closest("li") : null;
+      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
+      const news = known ? all.filter((r) => !known.has(r.id)) : [];
+      if (news.length === 1) fresh = news[0].id;
+      const top = ul.scrollTop;
+      drawRows(lines);
+      ul.scrollTop = top;
+      if (held && !ul.contains(document.activeElement)) {
+        const same = [...ul.children].find((x) => {
+          const s = x.dataset;
+          return held.id ? s.id === held.id : s.label === held.label;
+        });
+        same?.querySelector(`.${held.cls}`)?.focus({ preventScroll: true });
+      }
+      empty.textContent = !all.length ? "Nothing here yet. Pick Freehand or Polygon and draw on the image." : shown.some((g) => g.rows.length) ? "" : "Nothing here.";
+      if (found) known = new Set(all.map((r) => r.id));
+      const id = all.find((r) => r.chosen)?.id ?? "";
+      if (id !== chosen) {
+        chosen = id;
+        keepSeen();
+      }
+    }
+    renderBox(all, names);
+  }
+  const keepSeen = () => ul.querySelector("li[aria-current]")?.scrollIntoView({ block: "nearest" });
+  const resized = new ResizeObserver(keepSeen);
+  resized.observe(ul);
+  return {
+    list: list2,
+    box,
+    render: render2,
+    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
+    add(l) {
+      if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
+      render2(true);
+    },
+    colorOf,
+    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    dispose: () => resized.disconnect()
+  };
 }
 
 // packages/app/src/modes/catalog.ts
@@ -319,6 +1031,22 @@ function parseCatalog(json) {
   };
 }
 var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+function acquisitionsOf(rows, slab, left = []) {
+  const by2 = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (r.sub !== slab.sub || r.sample !== slab.sample || r.stain !== slab.stain || left.includes(r.zarr)) continue;
+    by2.set(r.session, [...by2.get(r.session) ?? [], r]);
+  }
+  const day = (session) => sessionDate(session) || session;
+  const time = (session) => session.replace(/^\d{8}h(\d\d)m(\d\d).*$|^.*$/, (_, h2, m) => h2 ? ` ${h2}:${m}` : "");
+  const days = [...by2.keys()].map(day);
+  return [...by2].map(([session, strips]) => ({
+    session,
+    when: day(session) + (days.filter((x) => x === day(session)).length > 1 ? time(session) : ""),
+    strips: strips.sort((a2, b) => a2.chunk - b.chunk),
+    count: new Set(strips.map((r) => r.chunk)).size
+  })).sort((a2, b) => b.count - a2.count || b.session.localeCompare(a2.session));
+}
 var datasetOrder = (a2, b) => Number(b === BUILT_IN.id) - Number(a2 === BUILT_IN.id) || a2.localeCompare(b);
 var subjectOrder = (a2, b) => {
   const rank = (s) => s === "MITU01" ? "" : s;
@@ -455,9 +1183,9 @@ function sidecarRows(json) {
   }
   return rows;
 }
-var DANDI_API = "https://api.dandiarchive.org";
+var DANDI_API2 = "https://api.dandiarchive.org";
 var API_HOST = "api.dandiarchive.org";
-var LISTING = `${DANDI_API}/api/dandisets/000108/versions/draft/assets/`;
+var LISTING = `${DANDI_API2}/api/dandisets/000108/versions/draft/assets/`;
 var LISTING_MAX_PAGES = 50;
 var listingUrl = (glob) => `${LISTING}?page_size=1000&glob=${encodeURIComponent(glob)}`;
 function nextListingUrl(next) {
@@ -666,7 +1394,7 @@ function withAssumedPositions(items) {
     return { ...t, facts: { ...t.facts, position: a2[1] + (n - a2[0]) / (b[0] - a2[0]) * (b[1] - a2[1]), from: "assumed" } };
   });
 }
-function inOrder(items, key, compare = {}) {
+function inOrder2(items, key, compare = {}) {
   const blocks = [...by(items, blockOf)].sort(([, a2], [, b]) => blockOrder(a2[0], b[0], compare));
   return blocks.flatMap(([, list2]) => {
     const full = list2.map((t) => ({
@@ -694,7 +1422,7 @@ function arrange(items, a2, compare = {}) {
     if (not.length) groups.push({ key, value: void 0, items: not, groups: split(not, rest) });
     return groups;
   };
-  const all = inOrder(items, a2.order, compare);
+  const all = inOrder2(items, a2.order, compare);
   const keys = [...new Set(a2.group)].slice(0, 2);
   return keys.length ? split(all, keys) : [{ key: "", value: "", items: all, groups: [] }];
 }
@@ -703,7 +1431,7 @@ var sectionKey = (t) => {
   return s === void 0 ? `?${t.id}` : `${blockOf(t)}/${s}`;
 };
 function sectionsOf(items, compare = {}) {
-  return [...by(inOrder(items, "position", compare), sectionKey)].map(([key, list2]) => {
+  return [...by(inOrder2(items, "position", compare), sectionKey)].map(([key, list2]) => {
     const at = list2.find((t) => valueOf(t, "position") !== void 0);
     return {
       key,
@@ -786,207 +1514,6 @@ function tellApart(name, names) {
   return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
 }
 
-// packages/core/src/source.ts
-var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
-var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
-var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
-
-// packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg", "vol"];
-var KINDS = VOLUME_KINDS.join("|");
-var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
-var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
-var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
-var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
-// packages/core/src/zarrimage.ts
-var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
-
-// packages/core/src/align3d.ts
-var HAND_POINTS = 100;
-var FAR = 1e7;
-function readHand(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
-  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
-  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
-  const points = o.points.map(
-    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
-  );
-  if (!points.every(Boolean)) return void 0;
-  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
-}
-
-// packages/core/src/chunkvalues.ts
-var VIEW_PIXELS = 512 * 512;
-
-// packages/core/src/color.ts
-var COLOR_DEFAULT = {
-  black: 0,
-  white: 1,
-  brightness: 0,
-  contrast: 1,
-  gamma: 1,
-  saturation: 1,
-  gray: 0,
-  invert: 0
-};
-var KEYS = Object.keys(COLOR_DEFAULT);
-
-// packages/core/src/shared-view.ts
-var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
-var VIEW_DEPTH = 100;
-function deeperThan(value, max) {
-  let level = [value];
-  for (let depth = 0; ; depth++) {
-    const next = [];
-    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
-    if (!level.some((v) => v && typeof v === "object")) return false;
-    if (depth >= max) return true;
-    level = next;
-  }
-}
-var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
-var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
-var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
-var CHOICES = [
-  ["sub", "subject", isSingle],
-  ["stain", "stain", isSingle],
-  ["sample", "sample", isSingle],
-  ["session", "acquisition", isSingle],
-  ["mode", "slab or strip", isSingle],
-  ["strip", "strip", isSingle],
-  ["imageId", "image", isSingle],
-  ["name", "name of the image", isSingle],
-  ["local", "image of this computer", isSingle],
-  ["app", "mode of the page", isSingle],
-  ["model", "model", isSingle],
-  ["exp", "experimental models", isSingle],
-  ["depth", "depth", isSingle],
-  ["diam", "object diameter", isSingle],
-  ["auto", "run the model again", isSingle],
-  ["alpha", "opacity", isSingle],
-  ["even", "even illumination", isSingle],
-  ["seams", "seams", isSingle],
-  ["places", "places of the strips", isSingle],
-  ["views", "views side by side", hasViews],
-  ["ch", "channels", hasChannels],
-  ["annotate", "Annotate", isRecord],
-  ["compare", "Compare", isRecord],
-  ["review", "Review", isRecord],
-  ["explore", "list of Explore", isRecord]
-];
-function readableChoices(ui) {
-  const out = { ...ui };
-  const lost = [];
-  for (const [key, words, form] of CHOICES) {
-    if (out[key] === void 0 || form(out[key])) continue;
-    if (out[key] !== null) lost.push(words);
-    delete out[key];
-  }
-  return { ui: out, lost };
-}
-function readableView(saved) {
-  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
-  const problems = [];
-  const part = (key, what) => {
-    const v = saved[key];
-    if (v === void 0 || v === null) return void 0;
-    if (!isRecord(v)) problems.push(`${what} cannot be read`);
-    else if (deeperThan(v, VIEW_DEPTH))
-      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
-    else return v;
-    return void 0;
-  };
-  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
-  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
-  let ng = part("ng", "the state of its viewer");
-  if (ng && ng.layers !== void 0 && ng.layers !== null) {
-    const list2 = Array.isArray(ng.layers) ? ng.layers : null;
-    const layers = (list2 ?? []).filter(isRecord);
-    if (!list2) problems.push("its list of layers cannot be read");
-    else if (layers.length < list2.length) {
-      const n = list2.length - layers.length;
-      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
-    }
-    if (!list2 || layers.length < list2.length) ng = { ...ng, layers };
-  }
-  const view = { ...saved, ui, ng };
-  if (!ng) delete view.ng;
-  return { view, problems };
-}
-function hashValue(hash, key) {
-  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
-  return part === void 0 ? null : new URLSearchParams(part).get(key);
-}
-function readLinkedView(text3) {
-  let saved;
-  try {
-    saved = JSON.parse(text3);
-  } catch {
-    return { view: null, problems: ["it is not complete, or not a link of this page"] };
-  }
-  return readableView(saved);
-}
-
-// packages/core/src/csp.ts
-var DATA = "https://dandiarchive.s3.amazonaws.com";
-var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
-var ONTOLOGY = "https://www.ebi.ac.uk";
-var DANDI_API2 = "https://api.dandiarchive.org";
-var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
-var SHELL = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // the page's <style> block and style attributes
-  "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
-  "frame-src": ["'self'"],
-  "worker-src": ["'self'"],
-  ...LOCKED
-};
-var NG = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // Neuroglancer sets inline styles
-  "img-src": ["'self'", "data:", "blob:"],
-  "font-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-var WORKER = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-
-// packages/core/src/sanitize.ts
-var TRACE_OUTLINE_SHADER = `void main() {
-  if (prop_trace_hidden() > 0.5) discard;
-  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
-  int a = int(prop_trace_axis());
-  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
-    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
-    float na = dot(n, uSubspaceMatrix[a]);
-    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
-    float d = uModelClipBounds[a] - prop_trace_plane();
-    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
-  }
-}`;
-var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
-var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
-
 // packages/app/src/dandi.ts
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
 var UUID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -1021,7 +1548,7 @@ function unpackFiles(x) {
 }
 var COLUMNS = ["section", "contrast", "position", "from", "error", "pixel", "align"];
 var fromName = (key, path) => path === void 0 ? void 0 : key === "section" ? bidsProperties(path).sample : key === "contrast" ? bidsProperties(path).contrast : void 0;
-var inOrder2 = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
+var inOrder3 = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
 function unpackColumn(key, x, n, paths) {
   if (x === "name") return paths.map((p) => fromName(key, p));
   if (Array.isArray(x)) return x;
@@ -1040,7 +1567,7 @@ function lengthen(x) {
   let planes = p;
   if (isObj(p)) {
     const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
-    const paths = Array.isArray(files) ? inOrder2(files, n, isObj(x.options) && x.options.reverse === true) : [];
+    const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
   }
@@ -1090,6 +1617,9 @@ function readSpec(given) {
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
   if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
   const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
+  if (x.scene !== void 0 && !beside.length) return bad("the scene");
+  const digest = isObj2(x.scene) ? text(x.scene.digest, 200) : void 0;
+  const scene = x.scene === void 0 ? null : { ...readAsset(x.scene), ...digest ? { digest } : {} };
   const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -1117,6 +1647,7 @@ function readSpec(given) {
     files: own ?? assets2,
     ...beside.length ? { beside } : {},
     ...hand.some(Boolean) ? { hand } : {},
+    ...scene ? { scene } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -1211,7 +1742,7 @@ function parseEntries(json, dataset) {
 var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a2, i) => a2.asset === files[i].asset || !!a2.path && a2.path === files[i].path);
 
 // packages/app/src/modes/state.ts
-var MODES = ["explore", "annotate", "compare", "review", "workbench"];
+var MODES = ["explore", "annotate", "review", "workbench"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -1221,7 +1752,6 @@ var MODE_SPECS = {
     ui: { showTopBar: null, showLayerPanel: null }
   },
   annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
-  compare: { label: "Compare", hint: "Two linked views side by side", layout: "compare", ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: "Review",
     hint: "Judge labeled structures, or a queue of views",
@@ -1235,19 +1765,16 @@ var MODE_SPECS = {
     ui: { showTopBar: null, showLayerPanel: null }
   }
 };
-var LINK_KEYS = ["position", "zoom", "plane"];
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
 var ARRANGE_KEY = "hw-explore-arrange";
 var EXPLORE_ORDERS = ["position", "section", "date"];
 var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
-var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
 function newSession(mode = "explore") {
   return {
     mode,
     layouts: {},
     annotate: { ...DEFAULT_ANNOTATE },
-    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
     review: null,
     explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
   };
@@ -1273,10 +1800,6 @@ function decodeModes(ui, search) {
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
-  const cm = obj2(u.compare);
-  session.compare.a = strings(cm.a);
-  session.compare.b = strings(cm.b);
-  if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
   const rv = obj2(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
@@ -1302,7 +1825,6 @@ function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
-  if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
   const { group, order, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;
@@ -1350,119 +1872,21 @@ var KEY_LIST = [
   }
 ];
 var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
-function planSwitch(s, to, current, compare) {
+function planSwitch(s, to, current) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
   if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
   const spec = MODE_SPECS[to];
   let layout;
-  if (spec.layout === "compare") layout = compare;
-  else if (session.layouts[to] !== void 0 && !isGroupLayout(session.layouts[to])) layout = session.layouts[to] ?? null;
+  if (session.layouts[to] !== void 0 && !isGroupLayout(session.layouts[to])) layout = session.layouts[to] ?? null;
   else if (spec.layout === "keep") layout = isGroupLayout(current) ? session.layouts.explore ?? "xy" : null;
   else layout = spec.layout;
-  if (layout !== null && isGroupLayout(layout) && spec.layout !== "compare") layout = "xy";
+  if (layout !== null && isGroupLayout(layout)) layout = "xy";
   return { session, layout, ui: { ...spec.ui } };
 }
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
-function defaultPairing(layers) {
-  const shown = layers.filter((l) => l.visible !== false);
-  const a2 = shown.filter((l) => !isResultLayer(l)).map((l) => l.name);
-  const b = shown.filter((l) => l.type === "image" || isResultLayer(l)).map((l) => l.name);
-  return { a: a2, b };
-}
-function pairingFor(c, layers) {
-  const names = layers.map((l) => l.name);
-  const keep = (want) => names.filter((n) => want.includes(n));
-  let { a: a2, b } = { a: keep(c.a), b: keep(c.b) };
-  if (!a2.length && !b.length) ({ a: a2, b } = defaultPairing(layers));
-  return { a: a2, b };
-}
-var COMPARE_EXPLAINER = "Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. Pick a preset, or tick the layers of each side.";
-var COMPARE_EMPTY = "Run a model or draw an annotation to compare.";
-var isLabelLayer = (l) => l.name.startsWith("trace: ");
-function comparePresets(layers, channels = []) {
-  const names = new Set(layers.map((l) => l.name));
-  const chans = channels.filter((c) => names.has(c.layer));
-  const image = chans[0]?.layer ?? layers.find((l) => l.type === "image")?.name;
-  const base = image ? [image] : [];
-  const results = layers.filter(isResultLayer).map((l) => l.name);
-  const labels = layers.filter(isLabelLayer).map((l) => l.name);
-  const outlines = layers.filter((l) => l.name === "trace outlines").map((l) => l.name);
-  const need = (what) => `Needs ${what.join(" and ")}.`;
-  const mvl = !!results.length && !!labels.length;
-  return [
-    {
-      id: "model-vs-labels",
-      label: "Model output vs your labels",
-      enabled: mvl,
-      hint: mvl ? `A: your labels (${labels.join(", ")}); B: ${results[0]}` : need([
-        ...results.length ? [] : ["a model result (run a model in Workbench)"],
-        ...labels.length ? [] : ["your labels (draw in Annotate)"]
-      ]),
-      a: mvl ? [...base, ...labels, ...outlines] : [],
-      b: mvl ? [...base, results[0]] : [],
-      show: mvl ? [results[0], ...labels] : []
-    },
-    {
-      id: "two-stains",
-      label: chans.length >= 2 ? `Two stains of the same slab (${chans[0].stain} vs ${chans[1].stain})` : "Two stains of the same slab",
-      enabled: chans.length >= 2,
-      hint: chans.length >= 2 ? `A: ${chans[0].stain}; B: ${chans[1].stain}` : need(["a sample with two or more stains (open one in Explore)"]),
-      a: chans.length >= 2 ? [chans[0].layer] : [],
-      b: chans.length >= 2 ? [chans[1].layer] : [],
-      show: chans.length >= 2 ? [chans[0].layer, chans[1].layer] : []
-    },
-    {
-      id: "two-models",
-      label: "Two models",
-      enabled: results.length >= 2,
-      hint: results.length >= 2 ? `A: ${results[0]}; B: ${results[1]}` : need(["two model results (run two models in Workbench)"]),
-      a: results.length >= 2 ? [...base, results[0]] : [],
-      b: results.length >= 2 ? [...base, results[1]] : [],
-      show: results.length >= 2 ? [results[0], results[1]] : []
-    },
-    {
-      id: "two-annotators",
-      label: "Two annotators' labels",
-      enabled: false,
-      hint: "Needs #25: labels from more than one annotator in one view.",
-      a: [],
-      b: [],
-      show: []
-    }
-  ];
-}
-var opensOnStains = (layers, channels = []) => !layers.some(isResultLayer) && comparePresets(layers, channels).some((p) => p.id === "two-stains" && p.enabled);
-var compareIsEmpty = (layers, channels = []) => !comparePresets(layers, channels).some((p) => p.enabled);
-function compareLayout(a2, b, link, cam) {
-  const group = (layers) => {
-    const g = { type: "viewer", layers: [...layers], layout: "xy" };
-    if (!link.includes("position") && cam.position) g.position = { link: "unlinked", value: [...cam.position] };
-    if (!link.includes("zoom") && cam.crossSectionScale !== void 0)
-      g.crossSectionScale = { link: "unlinked", value: cam.crossSectionScale };
-    if (!link.includes("plane") && cam.crossSectionOrientation)
-      g.crossSectionOrientation = { link: "unlinked", value: [...cam.crossSectionOrientation] };
-    return g;
-  };
-  return { type: "row", children: [group(a2), group(b)] };
-}
-var parkedLayers = (layers, a2, b) => layers.map((l) => l.name).filter((n) => !a2.includes(n) && !b.includes(n));
-var unpark = (p, parked) => ({
-  a: p.a.filter((n) => !parked.includes(n)),
-  b: p.b
-});
-function pairingOf(layout) {
-  if (!layout || typeof layout !== "object" || layout.type !== "row" || !Array.isArray(layout.children) || layout.children.length !== 2)
-    return null;
-  const [ga, gb] = layout.children.map((c) => strings(obj2(c).layers));
-  return ga && gb ? { a: ga, b: gb } : null;
-}
 var paletteKeys = (classes) => classes.map((cls, i) => ({ cls, key: i < 9 ? String(i + 1) : null }));
-function classForKey(key, classes) {
-  if (!/^[1-9]$/.test(key)) return null;
-  return classes[+key - 1] ?? null;
-}
 var blindHides = (layers) => layers.filter((l) => l.visible !== false && l.type !== "image" && !isTraceLayer(l)).map((l) => l.name);
 
 // packages/app/src/modes/explore.ts
@@ -1720,21 +2144,16 @@ function buildExplore(d) {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const orderInWords = () => ORDER_TEXT[arrangement.order] ?? "";
   const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k] ?? k).join(", then ");
   const count = h("p", { className: "note", id: "hw-ex-count" });
-  const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
+  const clear = h(
+    "button",
+    { type: "button", id: "hw-ex-clear", onclick: () => clearFilters(), title: "Show every sample, without groups" },
+    "Clear"
+  );
   const list2 = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
   const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
-  const allControls = h(
-    "button",
-    {
-      type: "button",
-      id: "hw-ex-all",
-      title: "The full control panel (data pickers, models, display) is in Workbench",
-      onclick: () => d.goMode("workbench")
-    },
-    "Show all controls"
-  );
   const chosenText = h("span", { id: "hw-ex-active" });
   const filterButton = h(
     "button",
@@ -1759,7 +2178,7 @@ function buildExplore(d) {
     intro,
     h("div", { className: "hw-ex-top" }, fText, filterButton),
     filterPanel,
-    h("div", { className: "hw-ex-bar" }, count, chosenText, clear, allControls),
+    h("div", { className: "hw-ex-bar" }, count, chosenText, clear),
     none,
     list2
   );
@@ -1798,7 +2217,6 @@ function buildExplore(d) {
       "div",
       { className: "hw-row hw-ex-next" },
       h("button", { type: "button", onclick: () => d.goMode("annotate") }, "Annotate"),
-      h("button", { type: "button", onclick: () => d.goMode("compare") }, "Compare"),
       h("button", { type: "button", onclick: () => d.goMode("workbench") }, "All controls")
     )
   );
@@ -1846,6 +2264,8 @@ function buildExplore(d) {
   function clearFilters() {
     for (const k of Object.keys(filters)) delete filters[k];
     fText.value = "";
+    arrangement = { ...arrangement, group: [] };
+    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -1910,6 +2330,7 @@ function buildExplore(d) {
       "p",
       { className: "hw-ex-meta" },
       [
+        entry && nameOf(s),
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
         stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? "s" : ""}`,
         stainsOf(s).length < s.stains.length && "photo",
@@ -1917,12 +2338,66 @@ function buildExplore(d) {
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
-        s.date && `acquired ${s.date}`
+        s.date && `acquired ${s.date}`,
+        placeText2(s)
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? "are" : "is"} left out.`;
+    const parts = h("div", { className: "hw-ex-parts" });
+    const sayParts = () => {
+      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const first = all.find((a2) => a2.session === primary.sessions[0]) ?? all[0];
+      const many = all.length > 1;
+      const strips = all.flatMap((a2) => [
+        many ? h("span", { className: "note" }, a2.when) : null,
+        h(
+          "span",
+          { className: "hw-ex-strips" },
+          ...a2.strips.map(
+            (r) => h(
+              "button",
+              {
+                type: "button",
+                className: "hw-ex-strip",
+                title: `Open strip ${r.chunk} alone`,
+                "aria-label": `Open strip ${r.chunk} alone${many ? `, ${a2.when}` : ""}`,
+                onclick: () => void openNow(s, primary, true, { session: a2.session, strip: r.zarr })
+              },
+              String(r.chunk)
+            )
+          )
+        )
+      ]);
+      parts.replaceChildren(
+        ...many ? [
+          h(
+            "p",
+            { className: "note" },
+            `${primary.stain} was acquired ${all.length} times. A click on the sample opens ${first.when}.`
+          ),
+          h(
+            "div",
+            { className: "hw-ex-acqs" },
+            ...all.map(
+              (a2) => h(
+                "button",
+                {
+                  type: "button",
+                  className: "hw-ex-acq",
+                  title: "Open this acquisition",
+                  dataset: { session: a2.session },
+                  onclick: () => void openNow(s, primary, true, { session: a2.session })
+                },
+                `${a2.when} · ${a2.count} strip${a2.count === 1 ? "" : "s"}`
+              )
+            )
+          )
+        ] : [],
+        ...all.length ? [h("details", {}, h("summary", {}, "Strips"), ...strips)] : []
+      );
+    };
     const more = h(
       "div",
       { className: "hw-ex-more", hidden: true },
@@ -1930,6 +2405,16 @@ function buildExplore(d) {
       side,
       broken ? h("p", { className: "note hw-ex-warn" }, lost) : null,
       notesOf(s) ? h("p", { className: "note hw-ex-warn" }, notesOf(s)) : null,
+      !entry && d.shell.showBeside ? h(
+        "button",
+        {
+          type: "button",
+          className: "hw-ex-beside",
+          onclick: () => d.shell.showBeside(`slab:${primary.sub}/${primary.sample}/${primary.stain}`)
+        },
+        "Show beside the sample on screen"
+      ) : null,
+      parts,
       canOpen(primary) ? null : h(
         "p",
         { className: "hw-ex-out" },
@@ -1953,7 +2438,9 @@ function buildExplore(d) {
         onclick: () => {
           more.hidden = !more.hidden;
           details.setAttribute("aria-expanded", String(!more.hidden));
-          if (!more.hidden && !entry) sayFile();
+          if (more.hidden || entry) return;
+          sayFile();
+          sayParts();
         }
       },
       "▾"
@@ -1975,7 +2462,7 @@ function buildExplore(d) {
             {
               type: "button",
               className: "hw-ex-name hw-ex-open",
-              title: primary.stain ? `Open with ${primary.stain}` : "Open",
+              title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}`,
               onclick: () => void openNow(s, primary)
             },
             nameOf(s)
@@ -2014,9 +2501,15 @@ function buildExplore(d) {
     else li.hwLoad();
     return li;
   }
+  const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+  function placeText2(s) {
+    const how = placed(s);
+    if (how === "measured") return "place along the brain: measured";
+    if (how === "assumed") return "place along the brain: from the samples beside it, not measured";
+    return `place along the brain: ${how === "stated" ? "as the data state it" : "not known"}`;
+  }
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
     const subs = /* @__PURE__ */ new Map();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
     const all = [...subs.values()];
@@ -2028,10 +2521,10 @@ function buildExplore(d) {
     const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
     const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? s.stains[0].entry.facts.section ?? "" : s.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
-    const beside = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
+    const beside2 = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
     const known = [
       measured.length ? `Measured for ${names(measured)}.` : "",
-      beside && `${beside[0].toUpperCase()}${beside.slice(1)}`,
+      beside2 && `${beside2[0].toUpperCase()}${beside2.slice(1)}`,
       stated.length ? `As the data state it for ${names(stated)}.` : "",
       tail && `${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.`
     ];
@@ -2043,7 +2536,7 @@ function buildExplore(d) {
     const unlisted = othersThere && !one ? filters.dataset : void 0;
     title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : "Samples of all datasets";
     const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
-    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.' : "";
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear" shows the samples of the others.' : "";
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
@@ -2053,9 +2546,8 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`].filter(Boolean).join(" · ");
-    chosenText.title = chosenText.textContent;
-    clear.disabled = !Object.keys(filters).length;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()].filter(Boolean).join(" · ");
+    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     cards = [];
@@ -2212,6 +2704,31 @@ function buildExplore(d) {
       PRESSES
     );
   }
+  async function beside(role, stain) {
+    load();
+    await listed;
+    const found = (s, p) => ({
+      sub: s.sub,
+      sample: p.sample,
+      stain: p.stain,
+      session: p.sessions[0] ?? "",
+      skip: s.stains.flatMap((x) => x.broken)
+    });
+    if (role.startsWith("slab:")) {
+      const [sub, sample, st] = role.slice(5).split("/");
+      const s = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
+      const p = s && (stainsOf(s).find((q) => q.stain === st) ?? stainsOf(s)[0]);
+      return s && p ? found(s, p) : { no: `${sub} ${sample} is not in the list.` };
+    }
+    const at = here();
+    const by2 = role === "next" ? 1 : -1;
+    const is = (c) => c.s.key === at?.key;
+    const slabs_ = cards.filter((c, i) => stainsOf(c.s).some((q) => !q.entry) && cards.findIndex((q) => q.s === c.s) === i);
+    const to = stepIn(slabs_, is, by2);
+    if (!to) return { no: `This sample is not in the list${Object.keys(filters).length ? ": the filters leave it out" : ""}.` };
+    if (is(to)) return { no: `This is the ${by2 > 0 ? "last" : "first"} sample of the list.` };
+    return found(to.s, stainsOf(to.s).find((q) => q.stain === stain) ?? openStain(to.s, stain));
+  }
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
     const put = (sel, k, all, values, note = () => "") => {
@@ -2256,7 +2773,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, leavesList = true, say = "") {
+  async function openNow(s, primary, choice = true, part, leavesList = true, say = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -2265,7 +2782,7 @@ function buildExplore(d) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const e = primary.entry;
     if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
-    const chans2 = e ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans2 = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
     const now = samples.find((x) => x.key === at?.key);
@@ -2275,6 +2792,7 @@ function buildExplore(d) {
       failedAt = "";
       if (e && leavesList) tell("");
       opened = s;
+      openedPart = part;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
@@ -2293,7 +2811,8 @@ function buildExplore(d) {
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
-        session: primary.sessions[0],
+        session: part?.session ?? primary.sessions[0],
+        ...part?.strip ? { strip: part.strip } : {},
         channels: chans2,
         skip: s.stains.flatMap((x) => x.broken),
         opening
@@ -2310,16 +2829,23 @@ function buildExplore(d) {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
+  function stripsText(p) {
+    if (!openedPart) return String(p.strips);
+    const { session, strip } = openedPart;
+    const a2 = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    return strip ? `strip ${a2?.strips.find((r) => r.zarr === strip)?.chunk ?? ""} of ${a2?.count ?? ""}` : String(a2?.count ?? "");
+  }
   async function openFirst(say = "") {
     load();
     await others_;
     if (openings) return true;
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, false, say);
+    await openNow(first.s, first.primary, false, void 0, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
+  let openedPart;
   function renderOpened(primary, ch) {
     const s = opened;
     if (!s) return;
@@ -2337,8 +2863,11 @@ function buildExplore(d) {
         "All stains",
         stainsOf(s).map((x) => x.stain).join(", ")
       ],
-      ["Acquired", primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
-      ["Strips", primary.entry ? "" : String(primary.strips)],
+      [
+        "Acquired",
+        primary.entry?.date ?? (openedPart ? [openedPart.session] : primary.sessions).map(sessionDate).filter(Boolean).join(", ")
+      ],
+      ["Strips", primary.entry ? "" : stripsText(primary)],
       ["Voxel", formatVoxel(primary.voxel)],
       ["Size (this stain)", formatBytes(primary.bytes)],
       ["Region", primary.region ?? (primary.entry ? "" : NO_REGION)],
@@ -2495,6 +3024,7 @@ function buildExplore(d) {
     ready,
     openFirst,
     go,
+    beside,
     tick,
     setWidth,
     setActive,
@@ -2776,35 +3306,6 @@ function blocksAround(views, layer, box) {
   return out;
 }
 
-// packages/annotate/src/trace.ts
-var LABEL_SOURCES = ["list", "ontology", "text"];
-var LABEL_MAX = 256;
-var IRI_MAX = 2048;
-var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
-var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
-var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
-function sanitizeLabel(lab, isClass = () => true) {
-  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
-  const l = lab;
-  const str2 = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
-  if (!LABEL_SOURCES.includes(l.source) || !str2(l.text, LABEL_MAX)) return null;
-  const out = { source: l.source, text: l.text };
-  for (const k of ["list", "term", "ontology", "version", "iri"]) {
-    if (l[k] === void 0) continue;
-    if (!str2(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
-    out[k] = l[k];
-  }
-  if (l.class !== void 0) {
-    if (!isClassId(l.class) || !isClass(l.class)) return null;
-    out.class = l.class;
-  }
-  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
-  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
-  if (out.source === "list" && !out.list) return null;
-  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
-  return out;
-}
-
 // packages/app/src/structures/set.ts
 var SET_SCHEMA = "allineate.review-set";
 var ANSWERS_SCHEMA = "allineate.review-answers";
@@ -2824,7 +3325,7 @@ var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
 var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
 var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 var ID2 = { test: (s) => ID_TEXT.test(s) && !(s in {}) };
-var NAME = /^[A-Za-z0-9]{1,40}$/;
+var NAME2 = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
@@ -2914,14 +3415,14 @@ function readReviewSet(text3) {
     if (kind === "slab") {
       const named = (k) => {
         const s = str2(o, k, w, 40, true) ?? "";
-        if (s && !NAME.test(s)) bad(`${w}.${k}`, "letters and digits only");
+        if (s && !NAME2.test(s)) bad(`${w}.${k}`, "letters and digits only");
         return s;
       };
       const stains = {};
       if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
       else
         for (const [st, ids] of Object.entries(o.stains)) {
-          const ok = NAME.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
+          const ok = NAME2.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
@@ -3866,8 +4367,8 @@ async function loadTerms(base) {
   );
   return got2.filter((t) => !!t);
 }
-var ROMAN = { i: "1", ii: "2", iii: "3", iv: "4", v: "5", vi: "6" };
-var norm = (s) => s.toLowerCase().replace(/α/g, "a").replace(/β/g, "b").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\b(iii|ii|iv|vi|i|v)([abc][ab]?)?\b/g, (_, r, part = "") => ROMAN[r] + part);
+var ROMAN2 = { i: "1", ii: "2", iii: "3", iv: "4", v: "5", vi: "6" };
+var norm = (s) => s.toLowerCase().replace(/α/g, "a").replace(/β/g, "b").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\b(iii|ii|iv|vi|i|v)([abc][ab]?)?\b/g, (_, r, part = "") => ROMAN2[r] + part);
 var ALSO = [
   [/^d?lgn$/, "lateral geniculate nucleus"],
   [/^mgn$/, "medial geniculate"],
@@ -4096,6 +4597,7 @@ function installStructures(o) {
   const save = h("button", { type: "button", id: "hw-set-save", onclick: () => void saveFile() }, "Save my answers");
   const saveNote = h("p", { className: "note", id: "hw-set-kept" });
   const list2 = h("div", { id: "hw-set-list" });
+  const moreSay = h("p", { className: "note", id: "hw-set-more-say", role: "status" });
   const more = h(
     "details",
     { className: "hw-sec" },
@@ -4103,7 +4605,8 @@ function installStructures(o) {
     h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
     h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
     h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
-    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review")
+    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review"),
+    moreSay
   );
   let answersSaid = "";
   const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
@@ -4111,6 +4614,7 @@ function installStructures(o) {
     const f = answersFile.files?.[0];
     answersFile.value = "";
     if (!f || !set) return;
+    moreSay.textContent = "";
     try {
       const a2 = readAnswers(await f.text(), set, sha);
       await settleName();
@@ -4137,7 +4641,7 @@ function installStructures(o) {
       await keep();
       render2();
     } catch (e) {
-      saveNote.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
+      moreSay.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
     }
   };
   const left = h(
@@ -4284,7 +4788,7 @@ function installStructures(o) {
     slider("hw-set-bright", "Bright", "-0.5", "0.5", "0", "Brightness of the image", (v) => (look2.brightness = v, applyLook())),
     slider("hw-set-contrast", "Contrast", "0.3", "3", "1", "Contrast of the image", (v) => (look2.contrast = v, applyLook()))
   );
-  const planeText = h("span", { id: "hw-set-plane", className: "hw-num" });
+  const planeText2 = h("span", { id: "hw-set-plane", className: "hw-num" });
   const planeAt = h("input", { type: "range", id: "hw-set-plane-at", step: "1", "aria-label": "Plane" });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
   const toMade = h("button", { type: "button", id: "hw-set-made", hidden: true, onclick: () => goMade() }, "To the outlined plane");
@@ -4306,7 +4810,7 @@ function installStructures(o) {
     ),
     planeAt,
     h("button", { type: "button", title: "Next plane (or turn the wheel)", "aria-label": "Next plane", onclick: () => stepPlane(1) }, "›"),
-    planeText,
+    planeText2,
     toMade,
     levels
   );
@@ -4644,7 +5148,7 @@ Cancel, and press "Save my answers" to keep them.`);
     started = false;
     ready = picture = false;
     windowsOf = "";
-    answersSaid = "";
+    answersSaid = moreSay.textContent = "";
     switchedOff.clear();
     entrySay.textContent = "";
     try {
@@ -4864,6 +5368,8 @@ Cancel, and press "Save my answers" to keep them.`);
     void keep();
   }
   async function copySet() {
+    moreSay.textContent = "";
+    const of = sha;
     const word2 = await packSet(setText);
     let said = "This set is too large for a link. Send the file.";
     if (word2) {
@@ -4875,7 +5381,7 @@ Cancel, and press "Save my answers" to keep them.`);
         said = "The link could not be copied.";
       }
     }
-    saveNote.textContent = said;
+    if (set && sha === of) moreSay.textContent = said;
   }
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
@@ -5788,7 +6294,7 @@ Cancel, and press "Save my answers" to keep them.`);
     [planeAt.max, planeAt.min] = [String(n - 1), "0"];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a2 && !isFlat() && imageOf(s).unit === "um";
-    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
+    planeText2.textContent = um ? `${mm((z + 0.5) * unitOf(a2))} of ${mm(n * unitOf(a2))}` : `plane ${z + 1} of ${n}`;
     const level = a2 === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near2 = level.reduce((best, q, k) => Math.abs(q - v.mid[m.axis]) < Math.abs(level[best] - v.mid[m.axis]) ? k : best, 0);
@@ -6133,7 +6639,7 @@ async function installModes(o) {
   });
   const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
-  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "nglink"]);
+  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
@@ -6390,17 +6896,30 @@ async function installModes(o) {
   const ont = pick.querySelector("#trace-label-ont");
   if (ont)
     ont.title = "Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.";
-  const chose = () => {
+  const chose = (own2) => {
+    if (own2 || openPop?.button === plusBtn) annots.add(currentLabel());
     if (closePop()) byId("ng")?.focus();
   };
   labelSec.addEventListener("click", (e) => {
-    if (e.target.closest(".hw-cls, #trace-label-results button")) chose();
+    const own2 = e.composedPath().some((x) => x.id === "trace-label-results");
+    if (e.target.closest(own2 ? "button" : ".hw-cls")) chose(own2);
   });
   labelSec.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target === search && !search?.value) chose();
+    if (e.key === "Enter" && e.target === search && !search?.value) chose(true);
   });
   const labelPop = popButton("hw-label", "Label", "Label for what you draw next (keys 1 to 9)", "", labelSec);
   const labelBtn = labelPop.querySelector("button");
+  function openLabels(button) {
+    const pop = labelPop.querySelector(".hw-pop");
+    const was = openPop?.button === button;
+    closePop();
+    if (was) return;
+    openPop = { pop, button };
+    pop.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    placePop();
+    search?.focus();
+  }
   const labelSwatch = h("i", { className: "hw-swatch" });
   const labelText = h("span");
   labelBtn.append(labelSwatch, labelText, h("span", { className: "note" }, "▾"));
@@ -6444,10 +6963,41 @@ async function installModes(o) {
     b.setAttribute("aria-label", word);
     b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
   }
-  const editSec = h("section", { id: "hw-shape" }, h("h3", {}, "Shape you edit"));
+  const editSec = h("section", { id: "hw-points" }, h("h3", {}, "The selected shape"));
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
-  const regions = byId("regionspanel");
+  const plusBtn = h(
+    "button",
+    { type: "button", id: "hw-label-add", title: "New label", "aria-label": "New label", onclick: () => openLabels(plusBtn) },
+    "＋"
+  );
+  const listLabel = (cls) => shell.classLabel?.(cls) ?? { source: "list", text: CLASS_NAMES[cls] ?? String(cls), class: cls };
+  const currentLabel = () => shell.currentLabel?.() ?? listLabel(session.annotate.cls);
+  const annots = annotatePanel(
+    {
+      regions: () => shell.hook()?.trace?.regions?.() ?? null,
+      current: currentLabel,
+      classes: () => classes().map(listLabel),
+      classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? "#999",
+      stain: (r) => shell.stainOf?.(r) ?? "",
+      selected: () => currentTool === "edit" ? shell.hook()?.trace?.selection?.()?.id ?? null : null,
+      choose: (l) => chooseLabel(l),
+      go: (r) => {
+        const t = shell.hook()?.trace;
+        if (t?.hold?.()) return;
+        setTool("edit");
+        if (r.hidden) t?.setHidden?.(r.id, false);
+        shell.goToShape?.(r);
+      },
+      close: () => shell.hook()?.trace?.select?.(null),
+      edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
+      hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
+      showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids)
+    },
+    plusBtn
+  );
+  const regions = annots.list;
+  new MutationObserver(() => regions.dataset.live === "1" && annots.render()).observe(regions, { attributeFilter: ["data-live"] });
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -6498,6 +7048,7 @@ async function installModes(o) {
     "More",
     "More: open data, results, outlines, the viewer, about",
     "•••",
+    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -6610,39 +7161,9 @@ async function installModes(o) {
   };
   placeTrack();
   coarse.addEventListener("change", placeTrack);
-  panel("annotate", "right", backToReview, regions, editSec).id = "hw-side";
+  panel("annotate", "right", backToReview, regions, annots.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
-  const pickA = h("div", { className: "hw-pick", id: "hw-pick-a" });
-  const pickB = h("div", { className: "hw-pick", id: "hw-pick-b" });
-  const linkBoxes = /* @__PURE__ */ new Map();
-  const links = h("div", { className: "hw-links" }, h("span", { className: "note" }, "Link"));
-  const LINK_LABEL = { position: "position", zoom: "zoom", plane: "plane orientation" };
-  for (const k of LINK_KEYS) {
-    const c = h("input", { type: "checkbox", checked: true, onchange: () => setLink(k, c.checked) });
-    linkBoxes.set(k, c);
-    links.append(h("label", { className: "check" }, c, LINK_LABEL[k]));
-  }
-  const presetRow = h("div", { className: "hw-presets", id: "hw-presets", role: "group", "aria-label": "Presets" });
-  const emptyState = h(
-    "div",
-    { id: "hw-cmp-empty", hidden: true, role: "status" },
-    h("b", {}, COMPARE_EMPTY),
-    " ",
-    h("button", { type: "button", onclick: () => setMode("annotate") }, "Annotate"),
-    h("button", { type: "button", onclick: () => setMode("workbench") }, "Run a model (Workbench)"),
-    h("button", { type: "button", onclick: () => showData() }, "Open a sample with several stains (Explore)")
-  );
-  panel(
-    "compare",
-    "above",
-    h("p", { id: "hw-cmp-explain" }, COMPARE_EXPLAINER),
-    h("div", { className: "hw-presets-wrap" }, h("span", { className: "note" }, "Presets"), presetRow),
-    emptyState,
-    h("div", { className: "hw-group" }, h("b", {}, "A"), pickA),
-    h("div", { className: "hw-group" }, h("b", {}, "B"), pickB),
-    h("div", { className: "hw-cmp-actions" }, links, h("button", { type: "button", id: "hw-swap", onclick: () => swap() }, "Swap A and B"))
-  );
   const structures = installStructures({
     shell,
     core: () => core(),
@@ -6923,55 +7444,6 @@ async function installModes(o) {
   };
   const core = () => hook()?.core ?? null;
   const viewer = () => core()?.viewer ?? null;
-  const camera = () => {
-    const s = core()?.state();
-    return s ? {
-      position: s.position,
-      crossSectionScale: s.crossSectionScale,
-      crossSectionOrientation: s.crossSectionOrientation
-    } : {};
-  };
-  let parked = [];
-  const parkedHidden = /* @__PURE__ */ new Set();
-  let sidesChosen = session.compare.a.length > 0 || session.compare.b.length > 0;
-  function openCompare() {
-    if (sidesChosen) return;
-    const layers = core()?.layers() ?? [];
-    const channels = shell.current?.channels ?? [];
-    session.compare = { ...session.compare, a: [], b: [] };
-    if (!opensOnStains(layers, channels)) return;
-    presetOn = "two-stains";
-    fillSides(comparePresets(layers, channels).find((p) => p.id === presetOn));
-  }
-  const compareNow = () => {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const p = pairingFor(session.compare, layers);
-    session.compare = { ...session.compare, a: p.a, b: p.b };
-    parked = parkedLayers(layers, p.a, p.b);
-    const v = viewer();
-    if (v) {
-      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
-      const back = [...parkedHidden].filter((n) => !parked.includes(n));
-      setLayersVisible(v, back, true);
-      for (const n of back) parkedHidden.delete(n);
-    }
-    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
-  };
-  function unparkAll() {
-    const v = viewer();
-    if (v) {
-      setLayersVisible(
-        v,
-        [...parkedHidden].filter((n) => !presetShown.has(n)),
-        true
-      );
-      setLayersVisible(v, [...presetShown], false);
-    }
-    parkedHidden.clear();
-    presetShown.clear();
-    parked = [];
-  }
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
@@ -6982,14 +7454,12 @@ async function installModes(o) {
     plainViewer();
     shell.modeViews?.(session.mode);
   }
-  const ngButtons = ["explore", "compare", "workbench"].map((m) => {
+  const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
-    return [m, b];
+    at.append(b);
+    return b;
   });
-  explore.view.append(ngButtons[0][1]);
-  byId("hw-swap")?.after(ngButtons[1][1]);
-  displaySec.append(ngButtons[2][1]);
   function toggleNgPanel() {
     const l = viewer()?.selectedLayer;
     if (l) l.visible = !l.visible;
@@ -6997,25 +7467,19 @@ async function installModes(o) {
   }
   function renderNgPanel() {
     const on = !!viewer()?.selectedLayer?.visible;
-    for (const [, b] of ngButtons) b.setAttribute("aria-pressed", String(on));
+    for (const b of ngButtons) b.setAttribute("aria-pressed", String(on));
   }
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
     if (from !== to) shell.beforeMode?.(to);
-    if (to === "compare" && from !== to && !shell.ownsLayout) openCompare();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
-    if (from === "compare" && to !== "compare") unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" && !shell.ownsLayout ? compareNow() : "xy");
+    const plan = planSwitch(session, to, v ? getLayout(v) : void 0);
     session = plan.session;
     applyViewer(plan);
     render2();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
-    if (to === "compare") {
-      renderPickers();
-      renderPresets(true);
-    }
     if (to === "workbench") renderWbLayers();
   }
   function chooseMode(to, then = () => setMode(to)) {
@@ -7042,7 +7506,7 @@ async function installModes(o) {
     placeShared();
     explore.setActive(session.mode === "explore");
     checkRoom();
-    if (regions) regions.dataset.live = session.mode === "annotate" ? "1" : "0";
+    regions.dataset.live = session.mode === "annotate" ? "1" : "0";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
@@ -7109,19 +7573,24 @@ async function installModes(o) {
     renderLabel();
   }
   function labelNow() {
-    const own2 = shell.hook()?.trace?.options?.().label;
-    const cls = +(byId("trace-cls")?.value ?? NaN);
-    return labelName(own2 ?? { text: CLASS_NAMES[cls] ?? String(cls), source: "list" });
+    return labelName(currentLabel());
   }
   function renderLabel() {
-    const cls = +(byId("trace-cls")?.value ?? NaN);
-    labelSwatch.style.background = CLASS_COLORS[cls] ?? "#999";
+    labelSwatch.style.background = annots.colorOf(currentLabel());
     const name = labelNow();
     if (labelText.textContent === name) return;
     labelText.textContent = name;
     labelBtn.setAttribute("aria-label", `Label: ${name}`);
   }
+  function chooseLabel(l) {
+    if (l.source !== "list" && l.class !== void 0) setControl("trace-cls", String(l.class));
+    shell.chooseLabel?.(l);
+    session.annotate.task = byId("trace-task")?.value ?? session.annotate.task;
+    session.annotate.cls = +(byId("trace-cls")?.value ?? session.annotate.cls);
+    renderPalette();
+  }
   function setClass(cls) {
+    shell.dropPicked?.();
     setControl("trace-cls", String(cls));
     session.annotate.cls = cls;
     renderPalette();
@@ -7177,6 +7646,7 @@ async function installModes(o) {
       fill,
       cut,
       selected: shape,
+      name: shape ? annots.nameOf(shape.id) : void 0,
       touch: coarse.matches,
       blind: session.annotate.blind
     });
@@ -7452,123 +7922,6 @@ async function installModes(o) {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
-  let presets = [];
-  let presetKey = "";
-  let presetOn = "";
-  const presetShown = /* @__PURE__ */ new Set();
-  function renderPresets(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    presets = comparePresets(layers, shell.current?.channels ?? []);
-    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
-    if (key === presetKey && !force) return;
-    presetKey = key;
-    presetRow.replaceChildren(
-      ...presets.map(
-        (p) => h(
-          "button",
-          {
-            type: "button",
-            className: "hw-preset",
-            dataset: { preset: p.id },
-            disabled: !p.enabled,
-            title: p.hint,
-            "aria-pressed": String(p.id === presetOn),
-            onclick: () => applyPreset(p.id)
-          },
-          p.label,
-          p.id === "two-annotators" ? h("span", { className: "hw-needs" }, " (needs #25)") : null
-        )
-      )
-    );
-    emptyState.hidden = presets.some((p) => p.enabled);
-  }
-  function fillSides(p) {
-    const v = viewer();
-    if (v) for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
-    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
-  }
-  function applyPreset(id) {
-    const p = presets.find((x) => x.id === id);
-    const v = viewer();
-    if (!p || !p.enabled || !v) return;
-    presetOn = p.id;
-    sidesChosen = true;
-    fillSides(p);
-    relayoutCompare();
-    renderPresets(true);
-  }
-  let pickerKey = "";
-  function renderPickers(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const names = layers.map((l) => l.name);
-    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.name));
-    const key = JSON.stringify([names, [...hidden], session.compare.a, session.compare.b]);
-    if (key === pickerKey && !force) return;
-    pickerKey = key;
-    for (const [box, side] of [
-      [pickA, "a"],
-      [pickB, "b"]
-    ]) {
-      box.replaceChildren();
-      for (const n of names) {
-        const cb = h("input", {
-          type: "checkbox",
-          checked: session.compare[side].includes(n) && !hidden.has(n),
-          onchange: () => toggleGroupLayer(side, n, cb.checked)
-        });
-        box.append(h("label", { className: "check", title: n }, cb, n));
-      }
-    }
-    for (const [k, cb] of linkBoxes) cb.checked = session.compare.link.includes(k);
-  }
-  function relayoutCompare() {
-    const v = viewer();
-    if (v && session.mode === "compare") setLayout(v, compareNow());
-    renderPickers(true);
-  }
-  function toggleGroupLayer(side, name, on) {
-    presetOn = "";
-    sidesChosen = true;
-    const v = viewer();
-    if (on && v && !parkedHidden.has(name)) for (const n of setLayersVisible(v, [name], true)) presetShown.add(n);
-    const cur = session.compare[side].filter((n) => n !== name);
-    session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
-    relayoutCompare();
-  }
-  function setLink(k, on) {
-    const link = LINK_KEYS.filter((x) => x === k ? on : session.compare.link.includes(x));
-    session.compare = { ...session.compare, link };
-    relayoutCompare();
-  }
-  function swap() {
-    sidesChosen = true;
-    session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
-    relayoutCompare();
-  }
-  function watchCompare() {
-    const v = viewer();
-    const c = core();
-    if (!v || !c) return;
-    let raw;
-    try {
-      raw = pairingOf(getLayout(v));
-    } catch {
-      return;
-    }
-    if (!raw) return;
-    const p = unpark(raw, parked);
-    const names = new Set(c.layers().map((l) => l.name));
-    const lost = (now, want) => !now.length && want.some((n) => names.has(n));
-    if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
-      session.compare = { ...session.compare, ...p };
-      presetOn = "";
-      sidesChosen = true;
-    }
-    renderPickers();
-  }
   const slabNow = () => {
     const cur = shell.current;
     if (!cur) return null;
@@ -7786,6 +8139,14 @@ async function installModes(o) {
       })
     );
   }
+  function finishName() {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !at.matches("#hw-name, #trace-annotator")) return;
+    at.blur();
+    at.focus({ preventScroll: true });
+  }
+  byId("proj-save")?.addEventListener("click", finishName, true);
+  document.addEventListener("close", finishName, true);
   function onCommand(e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
@@ -7800,7 +8161,9 @@ async function installModes(o) {
     if (save2) {
       if (session.mode === "review" && structures.open) {
         if (!e.repeat) structures.save();
-      } else if (!e.repeat && project.offsetParent) byId("proj-save")?.click();
+      } else if (!e.repeat && project.offsetParent) {
+        byId("proj-save")?.click();
+      }
     } else if (undo) t.undo?.();
     else t.redo?.();
   }
@@ -7844,7 +8207,7 @@ async function installModes(o) {
       used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === "annotate") {
-      const cls = classForKey(e.key, classes());
+      const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
       const chosen = k === "h" ? t?.regions?.().find((x) => x.chosen) ?? null : null;
@@ -7861,7 +8224,7 @@ async function installModes(o) {
       else if (e.key === "?") showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id);
-      } else if (cls !== null) setClass(cls);
+      } else if (label) chooseLabel(label);
       else if ((k === "a" || k === "s") && drawsShape()) {
         setFill(true);
         setStroke(k === "a" ? "add" : "subtract");
@@ -7891,7 +8254,10 @@ async function installModes(o) {
     session.annotate.cls = classes()[0] ?? session.annotate.cls;
     renderPalette();
   });
-  byId("trace-cls")?.addEventListener("change", () => renderPalette());
+  byId("trace-cls")?.addEventListener("change", (e) => {
+    session.annotate.cls = +e.target.value;
+    renderPalette();
+  });
   byId("trace-tool")?.addEventListener("change", () => {
     toolIn = core();
     syncTool();
@@ -7940,19 +8306,12 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       blindHidden = [];
-      parkedHidden.clear();
-      presetShown.clear();
-      parked = [];
       const own2 = shell.current?.layout;
       if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
-      const names = new Set(c.layers().map((l) => l.name));
-      if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false;
-      if (session.mode === "compare" && !shell.ownsLayout) openCompare();
-      const plan = planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy");
+      const plan = planSwitch(session, session.mode, void 0);
       applyViewer(session.mode === "review" && structures.open ? { ...plan, layout: null } : plan);
       if (session.mode === "annotate") enterAnnotate(true);
       if (session.mode === "review") enterReview();
-      if (session.mode === "compare") renderPickers(true);
     }
     const pending = shell.hook()?.pendingPy ?? [];
     if (pending.some((p) => !seenPy.has(p.id))) {
@@ -7972,10 +8331,6 @@ async function installModes(o) {
         help.visible = false;
         showKeys();
       }
-    }
-    if (session.mode === "compare" && !shell.ownsLayout && tick % 2 === 0) {
-      watchCompare();
-      renderPresets();
     }
     structures.tick();
     renderNgPanel();
@@ -8018,6 +8373,9 @@ async function installModes(o) {
     get unsavedReview() {
       return unsavedReview();
     },
+    panel: () => {
+      if (regions.dataset.live === "1") annots.render();
+    },
     lookAlong: (axis) => {
       const now = viewer() && getLayout(viewer());
       const to = Object.keys(PLANE_AXIS).find((p) => PLANE_AXIS[p] === axis);
@@ -8026,6 +8384,7 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    beside: explore.beside,
     notice: decoded.notice,
     structures
   };
@@ -8033,17 +8392,13 @@ async function installModes(o) {
 }
 export {
   ARRANGE_KEY,
-  COMPARE_EMPTY,
-  COMPARE_EXPLAINER,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
-  DEFAULT_COMPARE,
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
   KEY_LIST,
-  LINK_KEYS,
   MAX_ITEMS,
   MAX_QUEUE_BYTES,
   MODES,
@@ -8052,29 +8407,19 @@ export {
   TOOLS,
   blindHides,
   clampIndex,
-  classForKey,
-  compareIsEmpty,
-  compareLayout,
-  comparePresets,
   decide,
   decodeAnnotate,
   decodeModes,
-  defaultPairing,
   emptyReview,
   encodeModes,
   exportReview,
   installModes,
   isGroupLayout,
-  isLabelLayer,
   isMode,
   isResultLayer,
   isTraceLayer,
   newSession,
-  opensOnStains,
-  pairingFor,
-  pairingOf,
   paletteKeys,
-  parkedLayers,
   planSwitch,
   progress,
   randomQueue,
@@ -8083,6 +8428,5 @@ export {
   rng,
   sameStrips,
   slabTitle,
-  step,
-  unpark
+  step
 };

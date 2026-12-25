@@ -725,6 +725,42 @@ export async function labelContentHash(tree: JsonNode): Promise<string> {
   return sha256Hex(canonicalJsonText({ t: 'obj', e: tree.e.filter(([k]) => k !== 'version' && k !== 'history') }));
 }
 
+/**
+ * The author of the version hwseg.labels records when it reads a document whose stored version held in another form (an
+ * older label schema it migrates, issue #261; `REREAD_AUTHOR` in hwseg.labels). It names the library, not a person: a save
+ * without names keeps it, and it counts as no name.
+ */
+export const REREAD_AUTHOR = LABELS_SCHEMA;
+/** The message of that version, as hwseg.labels writes it: the library's words, not free text. */
+const REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+
+/**
+ * hwseg.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
+ * of the document with its own schema_version) and the history chain is unbroken: each version names the previous one's
+ * hash as its parent and numbers one more, and the first has no parent. A version's hash covers the document as it was
+ * written, so a document of an older label schema verifies here as it is; what hwseg.labels writes after reading it carries
+ * the version recording that change (docs/labels/SCHEMA.md, "Versions and diffs").
+ */
+export async function labelVersionHolds(tree: JsonNode): Promise<boolean> {
+  const ver = member(tree, 'version');
+  const hist = member(tree, 'history') ?? { t: 'arr', e: [] };
+  if (ver?.t !== 'obj' || hist.t !== 'arr' || !hist.e.every((v) => v.t === 'obj')) return false;
+  if ((await labelContentHash(tree)) !== strOf(member(ver, 'content_hash'))) return false;
+  const value = (n: JsonNode | undefined): string | null =>
+    n === undefined || (n.t === 'lit' && n.v === null) ? null : n.t === 'str' ? n.v : `\u0000${canonicalJsonText(n)}`;
+  const count = (v: JsonNode): number => {
+    const n = member(v, 'number');
+    return n?.t === 'num' && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return (
+    value(member(chain[0], 'parent')) === null &&
+    chain.every(
+      (v, i) => !i || (value(member(v, 'parent')) === value(member(chain[i - 1], 'content_hash')) && count(v) === count(chain[i - 1]!) + 1),
+    )
+  );
+}
+
 const ANON = 'anonymous';
 /** The version record when names leave a document (the date is the save's). */
 export const ANONYMIZED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
@@ -741,9 +777,9 @@ const CANDIDATE_SET = 'candidate';
 
 /**
  * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
- * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous", and the
- * NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes it). What stays is
- * listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
+ * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous" (but REREAD_AUTHOR,
+ * the library), and the NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes
+ * it). What stays is listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
  * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
@@ -771,8 +807,9 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     else p.e = p.e.filter(([k]) => k !== 'params');
   }
   for (const a of list(member(tree, 'annotations'))) changed = anon(a, 'author') || changed;
-  anon(ver, 'author');
-  for (const h of list(member(tree, 'history'))) anon(h, 'author');
+  const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
+  anonVersion(ver);
+  for (const h of list(member(tree, 'history'))) anonVersion(h);
   const n = Number(number?.t === 'num' ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, 'history');
@@ -784,29 +821,37 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
 
 /**
  * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
- * "anonymous", or a NAME_PARAMS key.
+ * "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
  */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
+  const byPerson = (v: unknown) => named(v) && v !== REREAD_AUTHOR;
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
     annotationsList(doc).some((a) => named(a.author)) ||
-    named(doc.version?.author) ||
-    (doc.history ?? []).some((h) => named(h?.author))
+    byPerson(doc.version?.author) ||
+    (doc.history ?? []).some((h) => byPerson(h?.author))
   );
 }
+
+/** How many shapes of a label document have a name that a person typed. It is free text, and stays also without names. */
+const shapeNames = (doc: LabelDocJson): number =>
+  annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === 'string').length;
 
 /**
  * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
  * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
- * history messages, labels typed as free text) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
- * (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
+ * history messages, labels typed as free text, names typed for single shapes) is kept as written; pseudonymous author ids
+ * (merge label sets `<task>__<id>`) and signing records (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
  */
 export function keptIdentifiers(doc: LabelDocJson): string[] {
   const prov = doc.provenance ?? [];
   const said = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
+  // the message of a version the library recorded on reading is the library's, not free text
+  const byLibrary = (v: { author?: unknown; message?: unknown } | null | undefined) =>
+    v?.author === REREAD_AUTHOR && typeof v.message === 'string' && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === 'text' && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {})
@@ -819,6 +864,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   if (notes) out.push(`free-text notes (${s(notes, 'provenance record')})`);
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, 'annotation')})`);
+  if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), 'shape')}`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
@@ -937,6 +983,7 @@ export async function buildProject(
   const summaries: LabelSummary[] = [];
   const kept: string[] = [];
   let namedDocs = false;
+  let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = 'text' in item ? item.text : JSON.stringify(item.doc);
@@ -964,6 +1011,7 @@ export async function buildProject(
     const saved = JSON.parse(out) as LabelDocJson;
     summaries.push(summarizeLabels(name, saved));
     namedDocs = namedDocs || hasNames(saved);
+    namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, 'editor') : null;
@@ -1002,6 +1050,7 @@ export async function buildProject(
         ? ['no names (file author, annotators, display names)']
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
+    ...(names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? '' : 's'}`] : []),
     ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];

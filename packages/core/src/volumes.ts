@@ -1,6 +1,7 @@
 // Virtual volumes: Neuroglancer `precomputed` volumes that are computed in the page and served by the service worker
 // (sw.js) under `virtual/<page token>/<kind>/<id>/...`. This module holds the pure parts: URLs, page tokens and ids, the
 // `info` JSON, chunk paths, label assembly, replies and their validation, and the cache policy. No DOM, no network.
+import { NESTED_SITE, servedPath } from './nested-site.js';
 
 /** Kinds of virtual volume: the stitched slab image, segmentations computed from run parameters, and images opened from files (#269). */
 export type VolumeKind = 'slab' | 'seg' | 'vol';
@@ -26,13 +27,11 @@ export interface VolumeReply {
   body: ArrayBuffer;
 }
 
-/** A site nested under this one: the preview of pull request <n>, deployed at `pr-<n>/` (docs/dev/DEPLOY.md), with its own worker. */
-const NESTED_SITE = /^pr-\d+\//;
 /**
  * The path of `url` relative to a service worker's `scope`, or null when the URL is on another origin, outside the scope, or
- * inside a preview site nested under it. The production worker's scope (`/allineate/`) also covers the previews under
- * `/allineate/pr-<n>/`: each preview has its own worker and pages, which the production worker must leave alone (and the
- * reverse holds by the scope check).
+ * inside a site nested under it. The production worker's scope (`/allineate/`) also covers the sandbox under
+ * `/allineate/staging/` and the previews under `/allineate/pr-<n>/`: each has its own worker and pages, which the production
+ * worker must leave alone (and the reverse holds by the scope check).
  */
 export function scopedPath(url: string, scope: string): string | null {
   let u: URL, s: URL;
@@ -44,7 +43,8 @@ export function scopedPath(url: string, scope: string): string | null {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 
 // ---- page tokens (issue #73): every Neuroglancer page load picks a random token; the URLs of the volumes it serves carry

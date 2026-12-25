@@ -4,7 +4,7 @@
   (npm install scripts included) can then read it. No checkout keeps it.
 - Building Neuroglancer runs third-party code (its build tools and dependencies; `npm ci --ignore-scripts` keeps their
   install scripts from running, test_ci_pins.py). Only the `build` job does that, with a read-only token and no secrets.
-  It uploads the assembled site as the `github-pages` artifact.
+  It uploads the assembled site as the artifact `site`.
 - e2e tests that artifact and deploy publishes it with actions/deploy-pages (`pages: write`, `id-token: write`, the
   `github-pages` environment). Deploy checks nothing out and runs no repository code, npm or build, so no job that runs
   third-party code holds a write token, and the deployed site is the one this run built and tested.
@@ -34,7 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 CI = ROOT / ".github/workflows/ci.yml"
 PREVIEW = ROOT / ".github/workflows/pr-preview.yml"
-PAGES_ARTIFACT = "github-pages"   # the default name of upload-pages-artifact, download-artifact here and deploy-pages
+SITE_ARTIFACT = "site"   # what CI calls its copy of the site; not github-pages, of which GitHub keeps only about 50 (issue #377)
 SITE = "${{ runner.temp }}/site"
 # commands that run code from packages (npm install scripts, build tools, Playwright, pip) or build Neuroglancer
 THIRD_PARTY = re.compile(r"\bnpm (ci|install|i|run|exec|test)\b|\bnpx\b|\bnode\b|build_neuroglancer\.sh|assemble_pages\.sh|pip install|uv (sync|pip)")
@@ -173,11 +173,12 @@ def test_a_run_on_main_builds_neuroglancer_afresh():
     assert order == sorted(order) and assembly and assembly[0] > order[-1], (order, assembly)
 
 
-def test_a_run_on_main_is_never_cancelled():
-    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82)."""
+def test_a_run_on_main_or_staging_is_never_cancelled():
+    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82), nor
+    one on staging: with many merges no run would end, and the sandbox would stay as it is (#377)."""
     conc = _load(CI)["concurrency"]
     assert conc["group"] == "ci-${{ github.ref }}", conc
-    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}", conc
+    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging' }}", conc
 
 
 def test_build_job_assembles_and_uploads_the_site():
@@ -185,7 +186,7 @@ def test_build_job_assembles_and_uploads_the_site():
     assert re.search(r'assemble_pages\.sh "\$RUNNER_TEMP/site"', _runs(build))
     uploads = _steps_using(build, "actions/upload-pages-artifact")
     assert len(uploads) == 1 and uploads[0]["with"]["path"] == SITE, uploads
-    assert uploads[0]["with"].get("name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert uploads[0]["with"].get("name") == SITE_ARTIFACT and uploads[0]["with"]["retention-days"] == 90
     assert 'sha256sum "$RUNNER_TEMP/artifact.tar"' in _runs(build), "the build job prints the artifact digest"
 
 
@@ -195,7 +196,7 @@ def test_e2e_tests_the_build_artifact():
     runs = _runs(e2e)
     assert "build_neuroglancer.sh" not in runs and "assemble_pages.sh" not in runs, "e2e must not build its own site"
     downloads = _steps_using(e2e, "actions/download-artifact")
-    assert len(downloads) == 1 and downloads[0]["with"]["name"] == PAGES_ARTIFACT, downloads
+    assert len(downloads) == 1 and downloads[0]["with"]["name"] == SITE_ARTIFACT, downloads
     tar = downloads[0]["with"]["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP") + "/artifact.tar"
     assert f'sha256sum "{tar}"' in runs, "e2e prints the digest of the artifact it tests"
     assert f'tar -xf "{tar}" -C "$RUNNER_TEMP/site"' in runs, "e2e unpacks the artifact where the tests read the site"
@@ -249,19 +250,37 @@ def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
     actions = [str(s["uses"]).split("@")[0] for s in deploy["steps"] if "uses" in s]
     assert actions == ["actions/download-artifact", "actions/deploy-pages"], actions
     deploys = _steps_using(deploy, "actions/deploy-pages")
-    assert (deploys[0].get("with") or {}).get("artifact_name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert deploys[0]["with"] == {"artifact_name": SITE_ARTIFACT}, "it publishes the copy that was tested"
     assert deploys[0]["id"] == "deployment"
-    assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == PAGES_ARTIFACT
+    assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == SITE_ARTIFACT
     check = _newest_check(deploy)
     runs = [str(s["run"]) for s in deploy["steps"] if "run" in s and s is not check]
-    assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (github-pages/artifact.tar)#\''], runs
+    assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (site/artifact.tar)#\''], runs
     deploy["steps"].remove(check)
     assert not _mentions_a_token(deploy), "deploy-pages takes github.token by default; only the check may be given it"
 
 
+def test_the_previews_come_from_the_artifact_that_ci_uploads():
+    """pr_previews.py looks for CI's copy by its name. No other upload has that name, and none that has to last is called
+    github-pages: only the site with every preview, which its own run publishes at once."""
+    names = re.findall(r'^(?:OLD_)?ARTIFACT = "(.+?)"', (ROOT / "scripts/pr_previews.py").read_text(), re.MULTILINE)
+    assert names == [SITE_ARTIFACT, "github-pages"], "the new name, then the old one"
+    uploads = {}
+    for path in WORKFLOWS:
+        for job in _load(path)["jobs"].values():
+            for s in job.get("steps", []):
+                if _uses(s, "actions/upload-pages-artifact") or _uses(s, "actions/upload-artifact"):
+                    default = "github-pages" if _uses(s, "actions/upload-pages-artifact") else "artifact"
+                    uploads.setdefault(s["with"].get("name", default), []).append((path.name, s["with"].get("retention-days")))
+    assert uploads[SITE_ARTIFACT] == [("ci.yml", 90)], uploads
+    assert uploads["github-pages"] == [("pr-preview.yml", 1)], uploads
+    publish = _steps_using(_preview()["jobs"]["deploy"], "actions/deploy-pages")
+    assert [s.get("with") for s in publish] == [None], "it publishes the artifact with the default name, its own run's"
+
+
 def test_the_three_jobs_print_the_same_digest_line():
     jobs = _jobs()
-    label = "| sed 's#  .*#  site artifact (github-pages/artifact.tar)#'"
+    label = "| sed 's#  .*#  site artifact (site/artifact.tar)#'"
     for job_id in ("build", "e2e_shards", "deploy"):
         assert label in _runs(jobs[job_id]), job_id
 
@@ -347,6 +366,9 @@ def test_preview_deploys_only_successful_ci_runs_of_this_repository_from_main():
     assert cond.startswith("github.ref == 'refs/heads/main' && "), cond
     assert FORK_CHECK in cond and "github.event.workflow_run.conclusion == 'success'" in cond, cond
     assert "github.actor != 'dependabot[bot]'" in cond, cond
+    # of the runs that are not a pull request's, those on main and on staging (the sandbox, #377)
+    run = "github.event.workflow_run"
+    assert cond.endswith(f"({run}.event == 'pull_request' || {run}.head_branch == 'main' || {run}.head_branch == 'staging')))"), cond
     for job_id in ("deploy", "comment"):
         assert "github.ref == 'refs/heads/main'" in jobs[job_id]["if"], job_id
         needs = jobs[job_id]["needs"]
@@ -442,6 +464,34 @@ def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build(
     i = steps.index(dl[0])
     assert _step_index(steps, r"assemble_pages\.sh") < i < steps.index(_steps_using(build, "actions/upload-pages-artifact")[0])
     assert not _mentions_a_token(build), "same-run artifacts need no token"
+    # they go into the finished site, just before it is uploaded: what a preview leaves out is compared with this very site (#378)
+    place = steps[i + 1]
+    assert "pr_previews.py place" in place["run"] and '--site "$RUNNER_TEMP/site"' in place["run"], place
+    assert dl[0]["id"] == "previews" and place["if"] == "steps.previews.outcome == 'success'" and place["continue-on-error"] is True
+    assert _uses(steps[i + 2], "actions/upload-pages-artifact"), "nothing changes the site in between"
+
+
+def test_slow_collecting_leaves_out_the_previews_and_never_stops_main():
+    """A slow step ends well before its job does. It then counts as failed, and the job goes on without the previews."""
+    prev, build = _jobs()["previews"], _jobs()["build"]
+    after = {r: _expr(build["if"], {"previews": r}, "") for r in RESULTS}
+    assert after == {"success": True, "failure": True, "cancelled": False, "skipped": True}
+    slow = [s for s in prev["steps"] if not _uses(s, "actions/checkout")]
+    assert [s["timeout-minutes"] for s in slow] == [10, 3] and sum(s["timeout-minutes"] for s in slow) < prev["timeout-minutes"], slow
+    assert all(s["continue-on-error"] is True for s in slow) and slow[1]["if"] == "steps.collect.outcome == 'success'"
+    # pr-preview.yml: the run fails and says so, and what is online stays
+    job = _preview()["jobs"]["assemble"]
+    step = job["steps"][_step_index(job["steps"], r"pr_previews\.py previews ")]
+    assert step["timeout-minutes"] == 10 < job["timeout-minutes"] and "continue-on-error" not in step
+
+
+def test_a_preview_deployment_compares_the_previews_with_the_live_site_it_holds():
+    steps = _preview()["jobs"]["assemble"]["steps"]
+    order = [_step_index(steps, rf"pr_previews\.py {c} ") for c in ("production", "previews", "place")]
+    upload = steps.index(_steps_using(_preview()["jobs"]["assemble"], "actions/upload-pages-artifact")[0])
+    assert order == sorted(order) and upload == order[-1] + 1, "nothing changes the site after the comparison"
+    assert '--out "$RUNNER_TEMP/site"' in steps[order[0]]["run"] and '--site "$RUNNER_TEMP/site"' in steps[order[2]]["run"]
+    assert steps[order[2]]["id"] == "previews", "the comments name what was placed"
 
 
 def test_site_artifacts_outlive_the_previews_that_use_them():
@@ -633,6 +683,19 @@ def test_deploy_never_follows_a_failure_and_skips_only_for_a_vouched_tree():
     assert deployed == 4 + 2   # vouched: python and js each passed or skipped (4); not vouched ("false" or ""): all passed (2)
 
 
+def test_nothing_from_staging_goes_live_by_itself():
+    """Everything in ci.yml that leads to the live site asks for main: the deployment, the skipped suites, the collected previews
+    and a build without the cache. The branch is named only where its runs start and are not cancelled."""
+    jobs = _jobs()
+    assert "staging" not in yaml.safe_dump({j: {k: v for k, v in job.items() if k != "steps"} for j, job in jobs.items()})
+    results = {n: "success" for n in jobs["deploy"]["needs"]}
+    for ref in ("refs/heads/staging", "refs/tags/main"):
+        for event in ("push", "workflow_dispatch"):
+            assert not _expr(jobs["deploy"]["if"], results, "false", ref=ref, event=event), (ref, event)
+    for path in WORKFLOWS:
+        assert "refs/heads/staging" not in yaml.safe_dump(_load(path)["jobs"]), path.name
+
+
 def test_docs_say_rebase_right_before_merging():
     for doc in ("docs/dev/DEPLOY.md", "README.md"):
         assert "rebase" in (ROOT / doc).read_text().lower() and "right before merging" in (ROOT / doc).read_text(), doc
@@ -644,5 +707,5 @@ def test_ci_runs_on_pull_requests_into_any_branch_but_vouches_for_main_only():
     job names and markers is in ci_vouch.py, which trusts only runs of pull requests based on main."""
     on = _on(_load(CI))
     assert on["pull_request"] in (None, {}), on["pull_request"]
-    assert on["push"] == {"branches": ["main"]}, on["push"]
+    assert on["push"] == {"branches": ["main", "staging"]}, on["push"]
     assert 'base.get("ref") == "main"' in (ROOT / "scripts/ci_vouch.py").read_text()

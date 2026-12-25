@@ -19,19 +19,21 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
-     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
+     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the names typed for single shapes, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
      labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
      history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
-3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
+3. Click **Save project**. When you typed names for shapes, the page first says that they go into the file, once for each name:
+   they are free text, so do not name a shape after a person. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
    the file contains: the view, the number of model runs, painted labels and traced shapes, Python code (layers, editor),
-   names, and each label document with what happened to it (as loaded, with your changes, left out).
+   names, and each label document with what happened to it (as loaded, with your changes, left out). When a save fails, the page
+   says why on the image, and the number of changes that are not saved stays beside **Save**.
 
 What is saved:
 
 | Part | How it is stored |
 | --- | --- |
-| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Compare, Review or Workbench). |
+| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Review or Workbench). |
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
@@ -129,7 +131,7 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
-- Shapes loaded from a file are shown, filled and listed in the regions list, but cannot be edited, recolored, relabeled
+- Shapes loaded from a file are shown, filled and listed in the right panel, but cannot be edited, recolored, renamed, relabeled
   or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
   New shapes drawn after the load can be edited, and saving keeps both.
 - Which shapes the list of annotations hid, and Annotate's tracing settings beyond the label set, class, add or erase

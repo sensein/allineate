@@ -257,6 +257,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const save = h('button', { type: 'button', id: 'hw-set-save', onclick: () => void saveFile() }, 'Save my answers');
   const saveNote = h('p', { className: 'note', id: 'hw-set-kept' });
   const list = h('div', { id: 'hw-set-list' });
+  /** the answer to a button of "More": the note about the answers is written again at any time, and would take its place */
+  const moreSay = h('p', { className: 'note', id: 'hw-set-more-say', role: 'status' });
   const more = h(
     'details',
     { className: 'hw-sec' },
@@ -265,6 +267,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     h('button', { type: 'button', id: 'hw-set-link', onclick: () => void copySet() }, 'Copy a link to this set'),
     h('button', { type: 'button', id: 'hw-set-load', onclick: () => answersFile.click() }, 'Load answers from a file'),
     h('button', { type: 'button', id: 'hw-set-close', onclick: () => void close() }, 'Close this review'),
+    moreSay,
   );
   let answersSaid = '';
   const answersFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'hw-set-answers' });
@@ -272,6 +275,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const f = answersFile.files?.[0];
     answersFile.value = '';
     if (!f || !set) return;
+    moreSay.textContent = '';
     try {
       const a = readAnswers(await f.text(), set, sha);
       await settleName();
@@ -301,7 +305,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       await keep();
       render();
     } catch (e) {
-      saveNote.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
+      moreSay.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
     }
   };
   const left = h(
@@ -850,7 +854,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     started = false;
     ready = picture = false;
     windowsOf = '';
-    answersSaid = '';
+    answersSaid = moreSay.textContent = '';
     switchedOff.clear();
     entrySay.textContent = '';
     try {
@@ -1083,6 +1087,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     void keep();
   }
   async function copySet() {
+    moreSay.textContent = ''; // the same words again are news too
+    const of = sha;
     const word = await packSet(setText);
     let said = 'This set is too large for a link. Send the file.';
     if (word) {
@@ -1094,7 +1100,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         said = 'The link could not be copied.';
       }
     }
-    saveNote.textContent = said;
+    if (set && sha === of) moreSay.textContent = said;
   }
 
   // ------------------------------------------------------------ the image

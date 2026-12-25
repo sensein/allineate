@@ -65,6 +65,8 @@ export interface PanelLike {
   element?: PanelElementLike | null;
   /** 2-D cross-section panels only */
   sliceView?: {
+    isReady?(): boolean;
+    visibleLayers?: { size: number };
     projectionParameters: { value: SliceProjectionLike };
     /** in a layout of several groups each view has its own place */
     navigationState?: { position: { value: ArrayLike<number> } };
@@ -169,6 +171,8 @@ export interface ViewLayers {
   make(layers: readonly LayerSpec[]): LayerSpec[];
   /** the names in each layer group, in the order of the groups; every layer of `all` stands in one of them */
   groups(all: readonly LayerSpec[]): string[][];
+  /** labels, results or shapes that no view draws now: hidden like the images, since every layer stands in a group */
+  hides?(layers: readonly LayerSpec[]): string[];
 }
 
 export interface ViewerCore {
@@ -290,10 +294,16 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const taken = new Set(list.map((l) => l.name));
     return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
   }
+  /** the layers of the person that the views hide: the images, and what no view draws over them */
+  function toHide(list: readonly LayerSpec[]): Set<string> {
+    if (!api.viewLayers) return new Set();
+    return new Set([...list.filter((l) => l.type === 'image').map((l) => l.name), ...(api.viewLayers.hides?.(list) ?? [])]);
+  }
   /** `list` as the viewer gets it: its images hidden, and the layers for the views after them */
   function withViews(list: readonly LayerSpec[]): LayerSpec[] {
     made = forViews(list);
-    own = new Map(api.viewLayers ? list.filter((l) => l.type === 'image').map((l) => [l.name, l.visible !== false]) : []);
+    const hide = toHide(list);
+    own = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at = list.reduce((k, l, i) => (l.type === 'image' ? i + 1 : k), 0);
     const all = list.map((l) => (own.has(l.name) ? { ...l, visible: false } : l));
     return [...all.slice(0, at), ...made, ...all.slice(at)];
@@ -343,15 +353,22 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const list = st.layers ?? [];
     const next = forViews(list);
     const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source]);
-    const images = list.filter((l) => l.type === 'image');
+    const hide = toHide(list);
     const same =
-      !!api.viewLayers &&
-      next.map(what).join() === made.map(what).join() &&
-      images.length === own.size &&
-      images.every((l) => own.has(l.name));
+      !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== 'image' || own.has(l.name));
     if (!same) {
       if (next.length + made.length + own.size) restoreLayers(cloneState(list), st);
       return;
+    }
+    // what is drawn over the images changes in place, without building the list again
+    for (const l of list) {
+      if (hide.has(l.name) === own.has(l.name)) continue;
+      const visible = own.has(l.name) ? own.get(l.name)! : false;
+      const ml = liveLayer(l.name, { visible });
+      if (!ml) return restoreLayers(cloneState(list), st);
+      if (own.has(l.name)) own.delete(l.name);
+      else own.set(l.name, l.visible !== false);
+      patchLive(ml, { visible });
     }
     for (const [i, l] of next.entries()) {
       const was = made[i]!;

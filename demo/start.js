@@ -69,7 +69,6 @@
     ["views", "views side by side", hasViews],
     ["ch", "channels", hasChannels],
     ["annotate", "Annotate", isRecord],
-    ["compare", "Compare", isRecord],
     ["review", "Review", isRecord],
     ["explore", "list of Explore", isRecord]
   ];
@@ -148,20 +147,17 @@
   var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 
   // packages/app/src/modes/state.ts
-  var MODES = ["explore", "annotate", "compare", "review", "workbench"];
+  var MODES = ["explore", "annotate", "review", "workbench"];
   var isMode = (x) => typeof x === "string" && MODES.includes(x);
-  var LINK_KEYS = ["position", "zoom", "plane"];
   var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
   var EXPLORE_ORDERS = ["position", "section", "date"];
   var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
   var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
-  var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
   function newSession(mode = "explore") {
     return {
       mode,
       layouts: {},
       annotate: { ...DEFAULT_ANNOTATE },
-      compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
       review: null,
       explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
     };
@@ -187,10 +183,6 @@
       else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
     }
     session.annotate = decodeAnnotate(u.annotate);
-    const cm = obj(u.compare);
-    session.compare.a = strings(cm.a);
-    session.compare.b = strings(cm.b);
-    if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
     const rv = obj(u.review);
     const seed = int(rv.seed, 0, 2 ** 31 - 1);
     if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
@@ -303,12 +295,12 @@
     }
   }
   function modesCss() {
-    const link = document.getElementById("hw-css");
-    if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
+    const link2 = document.getElementById("hw-css");
+    if (!(link2 instanceof HTMLLinkElement) || link2.sheet) return Promise.resolve();
     return new Promise((done) => {
-      link.addEventListener("load", () => done(), { once: true });
-      link.addEventListener("error", () => done(), { once: true });
-      link.href = "modes.css";
+      link2.addEventListener("load", () => done(), { once: true });
+      link2.addEventListener("error", () => done(), { once: true });
+      link2.href = "modes.css";
     });
   }
   function drawFirst(body, l) {
@@ -325,7 +317,112 @@
   }
   var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
+  // packages/core/src/nested-site.ts
+  var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+  function servedPath(href) {
+    const u = new URL(href);
+    u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+    return u.pathname;
+  }
+  function nestedSite(href) {
+    for (const address of [href, new URL(".", href).href]) {
+      const root = servedPath(address).replace(/(?:\/ng)?\/[^/]*$/, "");
+      const name = root.slice(root.lastIndexOf("/") + 1);
+      if (NESTED_SITE.test(`${name}/`)) return name;
+    }
+    return null;
+  }
+  function storageUnder(store, prefix) {
+    const names = () => Object.keys(store).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+    const own = {
+      getItem: (k) => store.getItem(prefix + k),
+      setItem: (k, v) => store.setItem(prefix + k, v),
+      removeItem: (k) => store.removeItem(prefix + k),
+      key: (i) => names()[i] ?? null,
+      clear: () => names().forEach((k) => store.removeItem(prefix + k))
+    };
+    const method = (k) => typeof k === "symbol" || Object.hasOwn(own, k);
+    const item = (k) => typeof k === "symbol" ? void 0 : store.getItem(prefix + k) ?? void 0;
+    return new Proxy({}, {
+      get: (_, k) => k === "length" ? names().length : method(k) ? own[k] : item(k),
+      set: (_, k, v) => !method(k) && (store.setItem(prefix + String(k), String(v)), true),
+      has: (_, k) => k === "length" || method(k) || item(k) !== void 0,
+      deleteProperty: (_, k) => (store.removeItem(prefix + String(k)), true),
+      ownKeys: names,
+      getOwnPropertyDescriptor: (_, k) => item(k) === void 0 ? void 0 : { value: item(k), writable: true, enumerable: true, configurable: true }
+    });
+  }
+  function keepStorageApart(w) {
+    const site2 = nestedSite(w.location.href);
+    if (!site2) return null;
+    const prefix = `${site2}/`;
+    for (const name of ["localStorage", "sessionStorage"]) {
+      let at = w;
+      while (at && !Object.getOwnPropertyDescriptor(at, name)) at = Object.getPrototypeOf(at);
+      const { get } = Object.getOwnPropertyDescriptor(at ?? {}, name) ?? {};
+      if (!at) continue;
+      if (!get) throw new Error(`${name} cannot be kept apart from the live site's`);
+      let store;
+      const mine = () => store ??= storageUnder(get.call(w), prefix);
+      Object.defineProperty(w, name, { configurable: true, enumerable: true, get: mine });
+    }
+    const db = w.IDBFactory?.prototype;
+    if (db) {
+      const { open, deleteDatabase, databases } = db;
+      db.open = function(name, ...version) {
+        return open.call(this, prefix + name, ...version);
+      };
+      db.deleteDatabase = function(name) {
+        return deleteDatabase.call(this, prefix + name);
+      };
+      if (databases)
+        db.databases = async function() {
+          const all = await databases.call(this);
+          return all.filter((d) => d.name?.startsWith(prefix)).map((d) => ({ ...d, name: d.name.slice(prefix.length) }));
+        };
+    }
+    const Channel = w.BroadcastChannel;
+    if (Channel)
+      w.BroadcastChannel = class extends Channel {
+        constructor(name) {
+          super(prefix + name);
+        }
+      };
+    return site2;
+  }
+
+  // packages/app/src/front/site-label.ts
+  var REPO = "https://github.com/sensein/allineate";
+  function link(href, text) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.textContent = text;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+  function showSiteLabel(site2) {
+    const bar = document.createElement("div");
+    bar.id = "site-label";
+    bar.setAttribute("role", "note");
+    const what = document.createElement("b");
+    const says = document.createElement("span");
+    says.textContent = "Drafts and settings here are separate from the live site.";
+    const pr = /^pr-(\d+)$/.exec(site2)?.[1];
+    if (pr) what.append("Preview of ", link(`${REPO}/pull/${pr}`, `pull request ${pr}`));
+    else what.textContent = "Sandbox";
+    bar.append(what, says, link("../", "Open the live site"));
+    document.body.append(bar);
+    if (pr) return;
+    void fetch("version.json").then((r) => r.ok ? r.json() : null).then((v) => {
+      if (typeof v?.commit === "string" && /^[0-9a-f]{40}$/.test(v.commit))
+        what.append(", commit ", link(`${REPO}/commit/${v.commit}`, v.commit.slice(0, 7)));
+    }).catch(() => void 0);
+  }
+
   // packages/app/src/front/start.ts
+  var site = keepStorageApart(window);
+  if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
   document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
   document.documentElement.dataset.page = front ? "front" : "app";

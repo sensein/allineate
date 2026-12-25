@@ -2,6 +2,12 @@
 // choice is made before anything is drawn. The app (viewer, models, Python) is not loaded with the front page.
 import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
 import { FRONT_TITLE, wantsFront } from './address.js';
+import { keepStorageApart } from '../../../core/src/nested-site.js';
+import { showSiteLabel } from './site-label.js';
+
+// before anything reads or keeps something: the sandbox and the previews do not share what the live site has kept (issue #377)
+const site = keepStorageApart(window);
+if (site) document.addEventListener('DOMContentLoaded', () => showSiteLabel(site));
 
 const front = wantsFront(location);
 // first: nothing below may keep the page from loading

@@ -57,11 +57,11 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | every annotation `author` (who drew a traced shape, label schema 1.2) | `anonymous` |
 | provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
-| `version.author` and every `history[].author` | `anonymous` |
+| `version.author` and every `history[].author` | `anonymous`, except `hwseg.labels`: a version the library recorded when it read an older form (label schema, issue #261) is not a person's |
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
-counted as "free-text labels (N annotations)"), the pseudonymous author ids in the
+counted as "free-text labels (N annotations)", and the names typed for single shapes, "names typed for N shapes"), the pseudonymous author ids in the
 label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
 `head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
 `report.names` is true when any field in the table still holds a name.
@@ -71,7 +71,10 @@ Annotators and shape authors are part of the content the hash covers, so when th
 `author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
 version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
 before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
-the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written.
+the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written, of the document as
+it was written, with its own label schema version (`labelContentHash`, `labelVersionHolds`; `stored_hash`, `verify_stored`).
+The page writes each label document in the form it was read, so a document of an older label schema keeps its version;
+`hwseg.labels` records one when it reads that form (docs/labels/SCHEMA.md, "Versions and diffs").
 
 The browser writes the tracing module's export as `trace`. A project it loaded keeps all its label documents: saving it
 again writes every document under its own name, unchanged, and replaces only the one the page shows (`trace`, or else

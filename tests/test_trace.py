@@ -540,17 +540,35 @@ def test_label_records_1_2_rules_and_1_1_documents(ng):
     assert any("label.iri" in x for x in L.validate({**old, "schema_version": "1.2.0"}))
 
 
-def test_outline_colors_round_trip(ng):
+def test_outline_names_and_colors_round_trip(ng):
     # the regions list (#149) recolors outlines: the color travels as properties.color of a traced shape and loads back;
     # anything but #rrggbb is not written
     a = shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]], sid="sred")
     a["shape"]["color"] = "#FF0000"
+    a["shape"]["name"] = " my shape "
     b = shape(ng, "regions", 5, "line", [[2, 3], [8, 9]], sid="sbad")
     b["shape"]["color"] = "red; x"
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, [a, b]).to_dict()))
     assert L.validate(d) == []
     props = {x["id"]: x["properties"] for x in d["annotations"]}
     assert props["sred"]["color"] == "#ff0000" and "color" not in props["sbad"]
+    assert props["sred"]["name"] == "my shape" and "name" not in props["sbad"]
     _, _, outlines = ng.trace.load(d)
     got = {o["id"]: o for o in outlines}
     assert got["sred"]["color"] == "#ff0000" and "color" not in got["sbad"]
+    assert got["sred"]["name"] == "my shape" and "name" not in got["sbad"]
+
+
+def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
+    """Half a character (a lone surrogate, "\\ud83d" in JSON) in a text of a label file: the page loads the file, its
+    version holds, and the export writes the text back as that escape (hwseg.labels.json_text, issue #261)."""
+    d = json.loads((pathlib.Path(__file__).resolve().parent / "fixtures" / "project" / "labels-small.json").read_text())
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)
+    text = json.dumps(d)
+    vol, blocks, outlines = ng.trace.load(json.loads(text))
+    assert blocks and outlines
+    out = ng.trace.document_js(json.dumps(vol), "[]", b"", "tracer", None, text)
+    assert '"notes": "half \\ud83d of an emoji"' in out and out.encode()
+    back = L.LabelDocument.from_dict(json.loads(out))
+    assert back.to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji" and back.version == d["version"]

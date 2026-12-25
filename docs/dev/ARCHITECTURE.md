@@ -89,6 +89,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
+| `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
 | `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120) | unit, e2e |
 | `url-safe.ts` | Neuroglancer's URL-safe form of JSON as JSON, for `parseNgHash()` (#120) | unit, e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
@@ -148,7 +149,7 @@ Rules the core keeps:
 - **The worker answers only its own origin and scope** (`virtualRequestOf`, issue #73). A request is a virtual volume
   request only when its origin is the worker's and its path is `virtual/...` directly under the worker's scope (the site
   root); anything else (another origin such as `https://other.example/virtual/...`, or `.../ng/virtual/...`) goes to the
-  network untouched. A pull request preview nested in the scope (`pr-<n>/`, `scopedPath`) has its own worker: the
+  network untouched. A preview or the sandbox nested in the scope (`pr-<n>/`, `staging/`, `scopedPath`) has its own worker: the
   production worker leaves its requests alone, adds no headers to its pages and binds no token to its windows. A URL
   without a valid page token answers 400 (pages from before #73 are never asked); a token no open page has, 503 after
   10 s (60 s while some page does not answer claims). Pages accept the worker's messages only from this site's worker
@@ -475,7 +476,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
   `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
-- **Deploy**: CI's `build` job uploads the assembled tree as the `github-pages` artifact; `deploy` publishes it with
+- **Deploy**: CI's `build` job uploads the assembled tree as the artifact `site`; `deploy` publishes it with
   `actions/deploy-pages` from `main` only after the Python, JavaScript (including build check, typecheck, lint, unit
   tests) and end-to-end jobs pass (`docs/dev/DEPLOY.md`; the Pages source must be "GitHub Actions").
 
@@ -611,7 +612,7 @@ The plan for enforcing it:
 1. #91 removed sinks 1 to 3. Next, add a named policy for script URLs that takes same-origin URLs from a fixed list
    (`sw.js`, `runtime-worker.js`). Pass its output to `register` and `new Worker` (sinks 4 and 5).
 2. Add a `default` policy for the third-party sinks:
-   - script URLs: same-origin only, under `ng/` and `vendor/pyodide/` (sinks 7 and 8);
+   - script URLs: same-origin only, under `ng/` and `runtimeUrl(PYODIDE)`, which in a preview is on the live site (sinks 7 and 8);
    - HTML: only Neuroglancer's own icon strings, matched exactly against a list taken from the bundle when the site is
      assembled (sink 6). A default policy that passes any string would turn the check off. If such a list is too brittle,
      sink 6 needs Neuroglancer to build its icons with DOM calls instead.
