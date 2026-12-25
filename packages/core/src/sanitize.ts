@@ -8,6 +8,7 @@
 import type { ImageSource, LayerSpec } from './layers.js';
 import { NG_SHADER, ownFileShader } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
+import { urlSafeToJson } from './url-safe.js';
 import type { ViewState } from './view.js';
 import { zarrIdsOf } from './zarrimage.js';
 import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
@@ -947,8 +948,9 @@ export type NgHash = { kind: 'state'; state: Obj; merge: boolean } | { kind: 'ur
 
 /**
  * Read a Neuroglancer URL hash: `#!{...}` (the whole state), `#!+{...}` (merged into the current one), `#!` or nothing (the
- * empty state), or `#!<scheme>://...` (a state stored at a URL, which Neuroglancer would fetch). Only plain JSON is read;
- * Neuroglancer's URL-safe and Python-literal forms are refused here, as is anything that is not an object.
+ * empty state), or `#!<scheme>://...` (a state stored at a URL, which Neuroglancer would fetch). The state is JSON or
+ * Neuroglancer's URL-safe form of it (url-safe.ts); anything else is refused, as Neuroglancer does: Python literals
+ * (`True`, tuples), and what is not an object.
  */
 export function parseNgHash(hash: string): NgHash {
   const s = hash.startsWith('#') ? hash.slice(1) : hash;
@@ -958,9 +960,14 @@ export function parseNgHash(hash: string): NgHash {
   const merge = s.startsWith('!+');
   let state: unknown;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: 'refused', reason: 'the state is not JSON' };
+    return { kind: 'refused', reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
   return isObj(state) ? { kind: 'state', state, merge } : { kind: 'refused', reason: 'not a Neuroglancer state (an object)' };
 }

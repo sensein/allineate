@@ -708,6 +708,19 @@ describe('parseNgHash: what a changed URL hash asks Neuroglancer to restore', ()
     });
     for (const h of ['', '#', '#!']) expect(parseNgHash(h)).toEqual({ kind: 'state', state: {}, merge: false });
   });
+  it("Neuroglancer's URL-safe form: single quotes, _ or & as the comma, percent-encoded or not (issue #120)", () => {
+    const text = "{'layers':[{'type':'image'_'name':'x'&'source':'precomputed://https://foreign.example/v'}]}";
+    for (const t of [text, encodeURIComponent(text), encodeURI(text)])
+      expect(parseNgHash('#!' + t)).toEqual({ kind: 'state', state: st, merge: false });
+    expect(parseNgHash("#!+{'position':[1_2_3]}")).toEqual({ kind: 'state', state: { position: [1, 2, 3] }, merge: true });
+  });
+  it('a state in the URL-safe form gets the same checks as JSON', () => {
+    const p = parseNgHash(
+      "#!{'layers':[{'type':'image'_'name':'x'_'source':'python://volume'}_{'type':'image'_'name':'y'_'source':'zarr://https://foreign.example/v'}]}",
+    );
+    const r = sanitizeState((p as { state: unknown }).state, ctx);
+    expect([names(r), r.refused.map((f) => f.layer), r.ask.map((a) => a.layer)]).toEqual([[], ['x'], ['y']]);
+  });
   it('a state stored at a URL is named, not fetched', () => {
     expect(parseNgHash('#!https://foreign.example/state.json')).toEqual({ kind: 'url', url: 'https://foreign.example/state.json' });
     expect(parseNgHash('#!gs://bucket/state.json')).toMatchObject({ kind: 'url' });
@@ -715,7 +728,8 @@ describe('parseNgHash: what a changed URL hash asks Neuroglancer to restore', ()
   });
   it('anything else is refused', () => {
     expect(parseNgHash('#s=x')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/not a Neuroglancer state/) });
-    expect(parseNgHash("#!{'a':1}")).toMatchObject({ kind: 'refused', reason: 'the state is not JSON' });
+    for (const bad of ['{"a":1', "{'a':1", "{'a':'b}", '{a:1}', "{'a':True}", "{'a':(1,2)}", '["a\\\'"]', "{'a':'b'}x", '_', 'state'])
+      expect(parseNgHash('#!' + bad), bad).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/neither JSON nor/) });
     expect(parseNgHash('#!%E0%A4%A')).toMatchObject({ kind: 'refused' });
     expect(parseNgHash('#![1,2]')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/an object/) });
   });

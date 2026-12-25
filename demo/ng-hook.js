@@ -17,7 +17,7 @@ import {
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -40,9 +40,13 @@ const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
-// checked like a link (applyHash, at the end of start-up; until then the latest hash waits).
+// checked like a link (applyHash, at the end of start-up; until then the latest hash waits). On a page opened directly it also keeps
+// the hash the page was opened with (hashGate.opened, issue #120): Neuroglancer starts empty, and the hook restores what may load.
 const hashGate = window.__hwHashGate || null;
+const HELD = !!hashGate && hashGate.opened !== undefined;                 // false: no ng-early.js, or a copy from before #120 in the browser's cache, which keeps only changes
+const EMBEDDED = openedByShell(window);                                   // in the app page, which drives us through window.__hwNg and shows our messages
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
+let openedNote = '';                               // what the person should know about the link this page was opened with
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
 // A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
@@ -240,7 +244,12 @@ if ('serviceWorker' in navigator) {
     shouldReload: () => !!reloadAddress(location.href, window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => {
       sessionStorage.setItem(SW_RELOAD_KEY, '1');
-      const to = reloadAddress(location.href, window.__hwOpenedAt); if (to !== location.href) history.replaceState(history.state, '', to);
+      // the view as it is now, or the address this page was opened with; not what the address bar says, which another page can change. A
+      // link restored in part opens again as it was given, so that the page says again what it left out
+      const now = core ? `${withoutHash(location.href)}#!${encodeURIComponent(JSON.stringify(core.state()))}` : '';
+      const to = openedNote ? window.__hwOpenedAt : reloadAddress(now, window.__hwOpenedAt) || window.__hwOpenedAt;
+      // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts)
+      history.replaceState(EMBEDDED && HELD && hashGate.opened === null ? { hwChecked: new URL(to).hash } : history.state, '', to);
       location.reload();
     },
   });
@@ -265,7 +274,6 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
     { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
-const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 { const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.85); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
@@ -937,9 +945,8 @@ window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = 
 // Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out
 // (there is no one to ask here), and the page says so. Run boxes are checked against the pyramid of the state's image source when it
 // is a DANDI zarr this site lists (`levelsFor`; requests are checked again when served).
-// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored
-//   the link, so it is cleaned here; from now on every other whole-state restore is checked first (a state Neuroglancer was still
-//   loading from a URL, its state editor).
+// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): ng-early.js kept the link from
+//   Neuroglancer (issue #120), so it is checked and restored here; every other whole-state restore is checked too (the state editor).
 // - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
 const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
 let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
@@ -953,15 +960,15 @@ async function levelsFor(st) {                                                  
 const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
 // a state restored after start-up: its virtual volumes pointed at this page's token first (#73), as ng-token.js does for the first one
 const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TOKEN));
-{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+{
   const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
     if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
     const r = checkState(onThisPage(st)); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
     if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
     return r.state;
   };
-  const raw = guardStateRestore(viewer, viaShell ? undefined : guarded);
-  if (!viaShell) {
+  const raw = guardStateRestore(viewer, EMBEDDED ? undefined : guarded);
+  if (!EMBEDDED && !HELD) {                                                      // Neuroglancer has restored the link itself: clean it
     await levelsFor(core.state());
     const r = checkState(core.state());
     core.setLayers(() => r.state.layers || []);                                 // no change when nothing was left out, dropped or clamped
@@ -970,20 +977,25 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
     }
   }
   let gen = 0;
-  applyHash = async () => {
-    const h = hashWaiting; hashWaiting = null; if (h === null) return;
-    const my = ++gen, p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));     // its volumes: this page's, as ng-token.js does at start (#73)
-    if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
-    if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
-    if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
-    if (my !== gen) return;                                                      // a newer hash came meanwhile
-    const r = checkState(p.state), st = r.state;
-    if (p.merge && !('layers' in p.state)) delete st.layers;                    // `#!+{...}` changes only what it names
-    if (!p.merge) raw.reset();
-    raw.restore(st);
-    say(r.refused.length || r.ask.length ? `the link changed; left out of the new view: ${leftOut(r).join('; ').slice(0, 600)}` : 'the link changed: view restored');
+  /** restore a hash as far as it may load; returns what to tell the person. `opened`: the link this page was opened with, not a changed one */
+  const restoreHash = async (h, opened) => {
+    const my = ++gen;
+    try {
+      const p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));                // its volumes: this page's, as ng-token.js does at start (#73)
+      if (p.kind === 'url') return `the link ${opened ? '' : 'now '}names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`;
+      if (p.kind !== 'state') return `the ${opened ? '' : 'changed '}link was not loaded: ${p.reason}`;
+      if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
+      if (my !== gen) return '';                                                 // a newer hash came meanwhile
+      const r = checkState(p.state), st = r.state, left = r.refused.length || r.ask.length ? leftOut(r).join('; ').slice(0, 600) : '';
+      if (p.merge && !('layers' in p.state)) delete st.layers;                  // `#!+{...}` changes only what it names
+      if (!p.merge || opened) raw.reset(); raw.restore(st);
+      if (opened) return left && `left out of this view: ${left} (a link opened through the app page asks about other sites and shaders)`;
+      return left ? `the link changed; left out of the new view: ${left}` : 'the link changed: view restored';
+    } catch (e) { return `the link was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
   };
+  if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
+  applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
-window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
+window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up
