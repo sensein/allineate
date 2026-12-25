@@ -97,7 +97,8 @@ async function seen(p, at, scale) {
   const s = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 1, height: 1 } }); return [...jpeg.decode(s, { useTArray: true }).data.slice(0, 3)];
 }
 const near = (a, b, tol) => !!a && a.every((v, i) => Math.abs(v - b[i]) <= tol), layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => ({ name: l.name, on: l.visible !== false, opacity: l.opacity, range: l.shaderControls && l.shaderControls.value && l.shaderControls.value.range })));
-const look = async (p) => { await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-scenes:not([hidden])', { timeout: 30000 }); await p.click('#od-scenes summary'); };
+// "Open data" is in the top bar or, when the bar of Annotate has no place for it, under its "More"
+const look = async (p) => { if (!(await p.isVisible('#open-data'))) await p.click('#hw-more'); await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-scenes:not([hidden])', { timeout: 30000 }); await p.click('#od-scenes summary'); };
 /** um in the scene to voxels of the first image */
 const place = (q) => q.map((v) => v / 20 + 0.5), view = (p) => p.evaluate(() => { const h = window.__shell.hook(), c = h.core, n = c.dimensionNames(), a = c.position(); return { at: ['x', 'y', 'z'].map((k) => a[n.indexOf(k)]), scale: c.state().crossSectionScale }; });
 
