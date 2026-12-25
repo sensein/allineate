@@ -279,7 +279,9 @@ How the hook uses it:
   exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
   final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
 - **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
-  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. A run whose first tile alone would
+  that hits a guard says so in its last message (`partialText`) and `window.__hwNg.last.complete` is false. Its layer's
+  name ends with `(part of the view)`, which links and project files keep, and Annotate shows a note over the image until
+  the next run or until the view is left (`window.__hwNg.partial()`, #421). A run whose first tile alone would
   exceed the cap is refused, and the run box is clipped to the level's shape once the backend has prepared the job (a box
   that does not overlap the level is refused; #112). One budget of 1 GiB (`memoryBytes`) holds the tile cache (at most
   512 MiB of its own) and the result of each run in progress: a run reserves its result's bytes, cached tiles are evicted

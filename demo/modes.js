@@ -7165,7 +7165,16 @@ async function installModes(o) {
   coarse.addEventListener("change", placeTrack);
   panel("annotate", "right", backToReview, regions, annots.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
-  document.querySelector("main")?.append(coarseBox);
+  const partBox = h("div", { id: "hw-part", role: "status", hidden: true });
+  document.querySelector("main")?.append(h("div", { id: "hw-notes" }, partBox, coarseBox));
+  function sayPart() {
+    const run2 = session.mode === "annotate" ? shell.hook()?.partial?.() : null;
+    partBox.hidden = !run2;
+    const text3 = run2 ? `${run2.used} of ${run2.tiles} tiles, from the center out. Zoom in, or move, and run the model again.` : "";
+    if (partBox.dataset.text === text3) return;
+    partBox.dataset.text = text3;
+    partBox.replaceChildren(h("b", {}, "Only part of this view was run."), " ", text3);
+  }
   const structures = installStructures({
     shell,
     core: () => core(),
@@ -7820,6 +7829,7 @@ async function installModes(o) {
     enterAnnotate();
   }
   function leaveAnnotate() {
+    partBox.hidden = true;
     coarseBox.hidden = true;
     closePop();
     setControl("trace-on", false);
@@ -8320,6 +8330,7 @@ async function installModes(o) {
       for (const p of pending) seenPy.add(p.id);
       showPythonPane();
     }
+    sayPart();
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();

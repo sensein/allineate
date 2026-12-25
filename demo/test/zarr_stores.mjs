@@ -16,11 +16,11 @@ function* grid(n) { const p = n.map(() => 0); for (let i = 0; i < count(n); i++)
  * the axes); `chunk`: the part that is read at once; `shard`: how many of them a shard holds per dimension (v3); `scale`, `place`: of the
  * finest level in the units of the axes (place: the center of the first voxel); `levels`; `halve`: which dimensions get coarser;
  * `gap`: the index of a shard stands at its start, and that many bytes that are never sent before its first part, as in a very large shard;
- * `into`: { name, affine } of another space that a 0.6 file puts the image into; `version`: of OME-Zarr; `codec`: gzip or none; `damage`: cut every chunk short.
+ * `into`: { name, affine } of another space that a 0.6 file puts the image into; `version`: of OME-Zarr; `codecName`: gzip, or blosc as in the archive's own scans (here without compression); `damage`: cut every chunk short.
  */
 export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape, dtype = 'uint8', value, chunk, shard = null, scale, place = null, levels = 1, halve = axes.map((a) => a.type === 'space'), omero, gzip = true, damage = false, codecName = 'gzip', separator = '/', into = null, gap = null }) {
   const out = new Map(), put = (k, x) => out.set(k, Buffer.isBuffer(x) ? x : Buffer.from(JSON.stringify(x))), T = ARRAYS[dtype], six = /^0\.6/.test(version);
-  const pack = (a) => { let b = Buffer.from(a.buffer, a.byteOffset, a.byteLength); if (gzip) b = zlib.gzipSync(b); return damage ? b.subarray(0, b.length >> 1) : b; };
+  const pack = (a) => { let b = Buffer.from(a.buffer, a.byteOffset, a.byteLength); if (codecName === 'blosc') { const n = Buffer.alloc(16); n.set([2, 1, 2, a.BYTES_PER_ELEMENT]); [b.length, b.length, b.length + 16].forEach((v_, i) => n.writeUInt32LE(v_, 4 + 4 * i)); b = Buffer.concat([n, b]); } else if (gzip) b = zlib.gzipSync(b); return damage ? b.subarray(0, b.length >> 1) : b; };
   let now = { shape, data: null }; const at = (s, p) => p.reduce((i, q, d) => i * s[d] + q, 0);
   now.data = new T(count(shape)); { let i = 0; for (const p of grid(shape)) now.data[i++] = value(p); }
   const datasets = [];
@@ -36,7 +36,7 @@ export function makeZarr({ v = 3, version = v === 2 ? '0.4' : '0.5', axes, shape
     /** the bytes of one chunk; past the edge: 0 */
     const part = (c) => { const a = new T(count(chunk)); let i = 0, any = false; for (const p of grid(chunk)) { const q = p.map((x, d) => c[d] * chunk[d] + x); if (q.every((x, d) => x < now.shape[d])) { a[i] = now.data[at(now.shape, q)]; any = true; } i++; } return any ? pack(a) : null; };
     if (v === 2) {
-      put(`${path}/.zarray`, { zarr_format: 2, shape: now.shape, chunks: chunk, dtype: V2[dtype], compressor: gzip ? { id: codecName, level: 5 } : null, filters: null, fill_value: 0, order: 'C', dimension_separator: separator });
+      put(`${path}/.zarray`, { zarr_format: 2, shape: now.shape, chunks: chunk, dtype: V2[dtype], compressor: codecName === 'blosc' ? { id: 'blosc', cname: 'zstd', clevel: 5, shuffle: 1, blocksize: 0 } : gzip ? { id: codecName, level: 5 } : null, filters: null, fill_value: 0, order: 'C', dimension_separator: separator });
       for (const c of grid(now.shape.map((n, d) => Math.ceil(n / chunk[d])))) put(`${path}/${c.join(separator)}`, part(c));
     } else {
       const codecs = [{ name: 'bytes', configuration: { endian: 'little' } }, ...(gzip ? [{ name: codecName, configuration: { level: 5 } }] : [])], outer = shard ? chunk.map((n, d) => n * shard[d]) : chunk;

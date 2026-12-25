@@ -126,15 +126,16 @@ body[data-hw-mode="annotate"] #hw-label { display:flex; align-items:center; gap:
 /* on the image */
 :is(#hw-chip, #hw-fl, #hw-fr) { position:absolute; z-index:6; display:none; align-items:center; color:#eef0f2; } body[data-hw-mode="annotate"] :is(#hw-chip, #hw-fl, #hw-fr) { display:flex; }
 /* the hand alignment of volumes has names, places and scale bars of its own */
-body.hw-align3d :is(#hw-chip, #hw-fl, #hw-fr, #hw-coarse, #hw-track) { display:none !important; }
+body.hw-align3d :is(#hw-chip, #hw-fl, #hw-fr, #hw-notes, #hw-track) { display:none !important; }
 #hw-chip { left:10px; top:calc(10px + var(--hw-head, 0px)); gap:8px; max-width:calc(100% - 90px); box-sizing:border-box; padding:6px 10px; border-radius:6px; background:#000c; pointer-events:none; } #hw-chip b { flex:none; max-width:calc(100% - 70px); overflow:hidden; font-weight:600; text-overflow:ellipsis; white-space:nowrap; } #hw-chip span { color:#d5dade; }
 #hw-fl { left:10px; } #hw-fr { right:10px; } :is(#hw-fl, #hw-fr) { bottom:calc(10px + var(--hw-foot, 0px)); gap:6px; } #hw-stainbtns { display:contents; }
 #hw-pos { font:12px ui-monospace, monospace !important; background:#000b !important; } #hw-scale { flex:none; box-sizing:border-box; padding:0 4px; border-bottom:3px solid #fff; text-align:center; white-space:nowrap; text-shadow:0 0 3px #000; }
 body[data-hw-mode="annotate"] #setbar { min-height:0; padding:0; border:0; background:none; font-size:13px; } #hw-fl #setbar button { padding:4px 9px; border-color:var(--line); background:var(--card); }
 body[data-hw-mode="annotate"] #told { bottom:calc(64px + var(--hw-foot, 0px)) !important; max-width:88%; padding:7px 12px; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:8px; } #told button { width:auto; margin:0 0 0 10px; padding:3px 9px; pointer-events:auto; color:#eef0f2; background:#2d3136; }
 body[data-hw-mode="annotate"] #draft { bottom:calc(112px + var(--hw-foot, 0px)) !important; } body[data-hw-mode="annotate"]:not(.hw-stack) #planebar { bottom:52px; }
-/* a shape begun in the lower half (index.html): its buttons go to the top, under the line about the tool and under the note on coarse labels */
+/* a shape begun in the lower half (index.html): its buttons go to the top, under the line about the tool and under the notes */
 body.hw-modes[data-hw-mode="annotate"] #draft.up { top:calc(68px + var(--hw-head, 0px)); bottom:auto !important; } body.hw-modes[data-hw-mode="annotate"]:has(#hw-coarse:not([hidden])) #draft.up { top:calc(176px + var(--hw-head, 0px)); }
+body.hw-modes[data-hw-mode="annotate"]:has(#hw-part:not([hidden])) #draft.up { top:calc(124px + var(--hw-head, 0px)); } body.hw-modes[data-hw-mode="annotate"]:has(#hw-part:not([hidden])):has(#hw-coarse:not([hidden])) #draft.up { top:calc(254px + var(--hw-head, 0px)); }
 /* the list, and the shape that is selected: only the list scrolls */
 body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; gap:0; padding:0; overflow:hidden; }
 #hw-side > * { flex:none; } #hw-side > #hw-back-review { margin:8px 10px 0; }
@@ -195,10 +196,11 @@ label[for="trace-label-q"], label[for="trace-label-ont"] { position:absolute; wi
 @media (max-width:620px) { #hw-keys { columns:1; } }
 .hw-ng-panel { width:auto !important; }
 #hw-ref label.check { margin:2px 0; } #hw-ref span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #hw-ref p { margin:2px 0; }
-/* on the image: one label plane takes in many image planes */
-#hw-coarse { position:absolute; left:50%; transform:translateX(-50%); top:40px; z-index:6; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; width:min(600px, calc(100% - 24px)); box-sizing:border-box; padding:8px 12px; border:1px solid #e0a040; border-radius:8px; background:rgba(20,21,26,.95); color:#ffe3b8; font-size:13px; line-height:1.4; }
-body.hw-views #hw-coarse { top:calc(44px + var(--hw-head, 54px)); }   /* below the first view's name and words, and the line about the tool */
-#hw-coarse[hidden] { display:none; } body.hw-answer :is(#hw-coarse, #hw-chip) { visibility:hidden; } #hw-coarse p { flex:1 1 100%; margin:0; } #hw-coarse b { color:#fff; } #hw-coarse button { width:auto; margin:0; padding:3px 10px; }
+/* on the image: a model result that covers only part of its view; one label plane takes in many image planes */
+#hw-notes { position:absolute; left:50%; transform:translateX(-50%); top:40px; z-index:6; display:grid; gap:6px; width:min(600px, calc(100% - 24px)); pointer-events:none; }
+#hw-coarse { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; pointer-events:auto; } :is(#hw-coarse, #hw-part) { box-sizing:border-box; padding:8px 12px; border:1px solid #e0a040; border-radius:8px; background:rgba(20,21,26,.95); color:#ffe3b8; font-size:13px; line-height:1.4; }
+body.hw-views #hw-notes { top:calc(44px + var(--hw-head, 54px)); }   /* below the first view's name and words, and the line about the tool */
+#hw-coarse[hidden], #hw-part[hidden] { display:none; } body.hw-answer :is(#hw-coarse, #hw-part, #hw-chip) { visibility:hidden; } #hw-coarse p { flex:1 1 100%; margin:0; } :is(#hw-coarse, #hw-part) b { color:#fff; } #hw-coarse button { width:auto; margin:0; padding:3px 10px; }
 
 
 /* Review */

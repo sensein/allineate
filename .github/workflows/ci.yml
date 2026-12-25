@@ -536,6 +536,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: A model run that covers only a part of the view says so (made-up strip and a tiny network, nothing from other sites; in Annotate, in a project file; #421; under a minute)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/partial_run_test.mjs
       # -- the segmentation runtime test (~6 min, up to 9 on a slow runner, so a hang is stopped after 12)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5

@@ -10,6 +10,7 @@ import {
   describeJob,
   guardTiles,
   isCancelled,
+  partialText,
   planTiles,
   runJob,
   type Backend,
@@ -151,6 +152,10 @@ describe('runJob', () => {
     expect(guardTiles(tiles, 4, { maxResultBytes: 1e12, maxTiles: 3 }).reason).toMatch(/more than 3 tiles/);
     const r = await runJob(job(), fakeBackend(), { maxTiles: 4 });
     expect(r).toMatchObject({ nTiles: 15, nUsed: 4, skipped: 11, complete: false });
+    // what is said of it (issue #421): how much was run, why not more, and what to do
+    expect(partialText(r)).toBe(
+      'only part of the view was run: 4 of 15 tiles, from the center out (more than 4 tiles). Zoom in, or move, and run again',
+    );
   });
 });
 

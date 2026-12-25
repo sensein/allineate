@@ -1,6 +1,7 @@
 // View sets (issue #306): which images stand in which view. This is the arrangement of arrangement.ts, as a link and a project file keep
 // it under `views`, with what a view shows named by its role ("the YO stain", "all stains") in place of its number in a stack. A role is
 // never a layer or a file, so the same set fits the next sample. Used in Explore and Annotate alike. Pure.
+import { PART_OF_VIEW } from '../../../core/src/layers.js';
 import { MAX_VIEWS, readPlace, type Place } from './arrangement.js';
 
 /**
@@ -56,7 +57,9 @@ export function setName(id: SetId, has?: Has | null): string {
   return id === 'mri' && photo ? (has!.others!.includes('mri') ? 'MRI and photo' : 'Photo') : SET_NAMES[id];
 }
 export const LABELS = 'labels';
-export const resultOver = (layer: string): string => `result:${layer}`;
+/** a result as a view names it: the same whether its run covered the whole view or a part, so the next run stays in its view (#421) */
+export const resultOver = (layer: string): string =>
+  `result:${layer.endsWith(PART_OF_VIEW) ? layer.slice(0, -PART_OF_VIEW.length) : layer}`;
 /** another sample, which has its own place and its own labels */
 export const isNear = (role: Role): boolean => role === 'next' || role === 'before' || role.startsWith('slab:');
 export const ALL: Role = 'stains';
