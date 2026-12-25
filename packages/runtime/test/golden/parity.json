@@ -193,9 +193,9 @@
   "registry": {
     "cases": 445,
     "digests": {
-      "check": "0fc1d03a26a5eca0448b0781cee17be1461ed869ce25c8d7e82d31c008cd8088",
+      "check": "b2ee56a9db862b086c78031e4fbe5baff54cc35eed60624738d85874ea432ddf",
       "menu": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "menuExperimental": "2e83beccddb55baf3dc1354fcc2b32e50a42ff0e21c192d9beca6b9817b8f456"
+      "menuExperimental": "38971a6a9aaaf10b29a2fb02f2c39590a3f8e0970d443d13134bc49bdb1a9210"
     }
   },
   "viewStats": {
