@@ -199,7 +199,7 @@ await frame.evaluate(([p, s]) => { window.viewer.position.restoreState(p); windo
 // a text box keeps the keyboard while the mouse moves over the image (#363): what is typed then is text, no answer and no key for a shape
 const overImage = async () => { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.move(5, 5); await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await page.waitForTimeout(300); };
 const inImage = () => page.evaluate(() => document.activeElement?.id === 'ng');
-const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a r'); await overImage(); await page.keyboard.type(' duk'); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); return page.inputValue(sel); };
+const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a rk'); await overImage(); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); await page.keyboard.type(' du'); await page.waitForTimeout(300); return page.inputValue(sel); };
 const answers = () => page.evaluate(() => { const r = window.__modes.review; return JSON.stringify([r.i, r.items.map((it) => r.records[it.id]?.decision)]); }), wasAnswers = await answers(), note = await typeOver('#hw-note');
 check('Review: a note keeps the keyboard while the mouse moves over the image, and its letters are no answers', note === 'a r du' && (await answers()) === wasAnswers, JSON.stringify([note, wasAnswers, await answers()]));
 await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(700, 500, { steps: 4 }); await page.waitForTimeout(300);
