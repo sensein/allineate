@@ -4583,7 +4583,7 @@ Cancel, and press "Save my answers" to keep them.`
       );
       for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
-        let [have, asked] = [Infinity, Infinity];
+        let [have, asked2] = [Infinity, Infinity];
         if (before?.get(q) !== q.frameNumber) {
           const near2 = box ? aroundOrNull(views, layer, box) : null;
           for (const [voxel, n] of near2 ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
@@ -4594,10 +4594,10 @@ Cancel, and press "Save my answers" to keep them.`
               missing += q.value[row * q.numBins * 2 + q.numBins + k];
             }
             if (!near2?.size && here && !missing) have = Math.min(have, voxel);
-            asked = Math.min(asked, voxel);
+            asked2 = Math.min(asked2, voxel);
           }
         }
-        layers.push({ have, asked });
+        layers.push({ have, asked: asked2 });
       }
     } catch {
     }
@@ -4710,7 +4710,7 @@ Cancel, and press "Save my answers" to keep them.`
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false;
     notes.open = false;
-    render2();
+    drawNow();
     list2.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (!showing(im)) return;
     const fail = (e) => {
@@ -4990,6 +4990,10 @@ Cancel, and press "Save my answers" to keep them.`
   function put(patch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
+    if (asked !== s) {
+      drawNow();
+      if (patch.comment === void 0) return;
+    }
     tickClock();
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing });
     clock = 0;
@@ -5162,18 +5166,50 @@ Cancel, and press "Save my answers" to keep them.`
     return parts.length ? [parts.join(", "), a2.name === "wrong" || a2.outline === "off" ? "no" : "unsure"] : ["right", "yes"];
   };
   let [pressed, owed] = [false, false];
+  const press = (on) => document.body.classList.toggle("hw-pressing", pressed = on);
   const held = () => pressed && (owed = true);
+  let asked = null;
+  let begunOn = null;
+  const drawNow = () => {
+    press(false);
+    owed = false;
+    render2();
+  };
   const letGo = () => {
     if (!pressed) return;
-    pressed = false;
+    press(false);
     if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
   };
   document.addEventListener(
     "pointerdown",
-    (e) => pressed = !!set && e.button === 0 && !e.target.matches('input[type="range"]'),
+    (e) => {
+      const at = e.target;
+      begunOn = { asked, on: at.closest("button"), till: Infinity };
+      press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
+    },
     true
   );
-  for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, letGo, true);
+  for (const k of ["pointerup", "pointercancel", "contextmenu"])
+    window.addEventListener(
+      k,
+      (e) => {
+        letGo();
+        if (!begunOn) return;
+        const { on } = begunOn;
+        begunOn.till = e.timeStamp + 500;
+        setTimeout(() => on && document.activeElement === on && on.blur());
+      },
+      true
+    );
+  right.addEventListener(
+    "click",
+    (e) => {
+      if (!e.detail || !begunOn || e.timeStamp > begunOn.till || begunOn.asked === asked) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
   window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
   window.addEventListener("blur", letGo);
   function renderSaved() {
@@ -5269,6 +5305,7 @@ Cancel, and press "Save my answers" to keep them.`
     const can = canAnswer();
     const s = byIdOf(chosen);
     right.classList.toggle("hw-wait", !can);
+    asked = s;
     if (!s || !set || !answers) {
       right.classList.add("hw-none");
       return;
@@ -5400,6 +5437,7 @@ Cancel, and press "Save my answers" to keep them.`
   function key(e) {
     if (!set) return false;
     if (!card.hidden || settling) return false;
+    if (pressed && (e.key.length === 1 || e.key === "Enter")) drawNow();
     const k = e.key.toLowerCase();
     const at = e.target;
     const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(":focus-visible");

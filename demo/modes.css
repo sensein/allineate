@@ -176,6 +176,7 @@ body[data-hw-mode="compare"] .hw-panel[data-area="above"] { display:grid; grid-t
 body[data-hw-review="set"] .hw-panel[data-for="review"]:not(.hw-set), body:not([data-hw-review="set"]) .hw-panel.hw-set { display:none !important; }
 body.hw-modes[data-hw-mode="review"][data-hw-review="set"] #app { grid-template-columns:270px minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"left main right" "left below right"; }
 body:not([data-hw-mode="annotate"]) #told { display:none; }   /* what it says is about drawing */
+body.hw-pressing iframe { pointer-events:none; }   /* a press on the page that ends over the image */
 .hw-set-entry { padding-bottom:8px; margin-bottom:10px; border-bottom:1px solid var(--line); }
 .hw-set-again, #hw-set-list li button { display:flex; align-items:center; gap:7px; text-align:left; }
 .hw-set-again { justify-content:space-between; }
