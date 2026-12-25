@@ -73,7 +73,8 @@ function decodeModes(ui, search) {
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
-    else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
+    else
+      notice = `This link names an unknown mode${typeof raw === "string" ? ` (${JSON.stringify(raw.slice(0, 40))})` : ""}; opened in Explore.`;
   }
   const an = obj(u.annotate);
   if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
@@ -181,6 +182,14 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
   };
+}
+var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+function safeLayout(search, hash) {
+  try {
+    return firstLayout(search, hash);
+  } catch {
+    return { ...PLAIN };
+  }
 }
 function modesCss() {
   const link = document.getElementById("hw-css");
@@ -383,7 +392,10 @@ function enter() {
   return entered ??= (async () => {
     await modesCss();
     history.pushState(null, "", "?app=explore");
-    drawFirst(document.body, firstLayout(location.search, location.hash));
+    try {
+      drawFirst(document.body, safeLayout(location.search, location.hash));
+    } catch {
+    }
     document.documentElement.dataset.page = "app";
     document.title = APP_TITLE;
     await import("./shell.js");

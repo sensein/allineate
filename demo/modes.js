@@ -1065,7 +1065,8 @@ function decodeModes(ui, search) {
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
-    else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
+    else
+      notice = `This link names an unknown mode${typeof raw === "string" ? ` (${JSON.stringify(raw.slice(0, 40))})` : ""}; opened in Explore.`;
   }
   const an = obj2(u.annotate);
   if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
@@ -2374,6 +2375,14 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
   };
+}
+var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+function safeLayout(search, hash) {
+  try {
+    return firstLayout(search, hash);
+  } catch {
+    return { ...PLAIN };
+  }
 }
 
 // packages/app/src/modes/review.ts
@@ -7148,7 +7157,7 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
-  const first = firstLayout(o.search, location.hash);
+  const first = safeLayout(o.search, location.hash);
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);

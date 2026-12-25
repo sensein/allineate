@@ -2,7 +2,7 @@
 // sidebar, all the controls as in Workbench, until the modes code was there. Each frame from the click until the viewer is ready is
 // looked at, on a wide and on a narrow window: the mode is the one the page stays in, the sidebar is never there, and the viewer
 // does not move. Also for the front page's "Explore" link, a link that names a mode, a link without one, a reload, and "back" then
-// another dataset. What the front page passes on (the dataset, its view) is what opens.
+// another dataset. What the front page passes on (the dataset, its view) is what opens. A link that cannot be read still opens the app.
 // Env: SITE=<assembled tree>; SHOT_DIR; PORT; RESULT_JSON
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -58,7 +58,7 @@ const look = async (name, p, { mode, still = true, view = null }) => {
   check(`${name}: the viewer ${still ? 'does not move' : 'keeps its left edge and its width'} from the first frame on (${at})`, f.length > 1 && !moved.length,
     moved.slice(0, 3).map((x) => `${x.t} ms: ${x.main}`).join('; '));
   if (view) {
-    const s = await p.evaluate(() => ({ at: window.__shell.current && window.__shell.current.at, filter: window.__modes.session.explore.filter }));
+    const s = await p.evaluate(() => ({ at: window.__shell && window.__shell.current && window.__shell.current.at, filter: window.__modes ? window.__modes.session.explore.filter : {} }));
     const u = view.ui, want = remote ? {} : { sub: u.sub, stain: u.stain, sample: u.sample };
     check(`${name}: what the front page passed on ${remote ? 'is there' : 'opens'}`, (remote || s.at) && Object.entries(want).every(([k, v]) => s.at[k] === v)
       && Object.entries((u.explore && u.explore.filter) || {}).every(([k, v]) => s.filter[k] === v), JSON.stringify(s));
@@ -88,6 +88,30 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await p.goto('about:blank'); await p.goto(link({ app: 'compare' })); await look(`${size}, a link that names Compare`, p, { mode: 'compare', still: false });
   await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
+  await ctx.close();
+}
+// a link that cannot be read as it should (#369): the app still loads, in Explore, and says what is wrong with the link. And when
+// working out the first layout fails (here in start.js only), the app loads too, drawn in plain Explore from the first frame.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(link({ app: { toString: 1 } }));
+  await look('a link whose mode is an object', p, { mode: 'explore', view: slab });
+  const notice = await p.textContent('.hw-notice', { timeout: 5000 }).catch(() => '');
+  check('a link whose mode is an object: the page says it names an unknown mode', /unknown mode/.test(notice), notice);
+  await p.addInitScript(() => {
+    const get = URLSearchParams.prototype.get;
+    URLSearchParams.prototype.get = function (k) {
+      if (/\/start\.js:/.test(new Error().stack)) throw new Error('the first layout fails (a test)');
+      return get.call(this, k);
+    };
+  });
+  await p.goto('about:blank'); await p.goto(link({}));
+  const loads = await ready(p), f = await p.evaluate(() => window.__painted);
+  check('the first layout fails: the app still loads', loads);
+  check('the first layout fails: it is drawn in plain Explore, without the sidebar', f.length > 1 && f.every((x) => x.modes && x.mode === 'explore' && !x.sidebar), JSON.stringify(f[0]));
   await ctx.close();
 }
 check('no page errors', !errs.length, errs.slice(0, 4).join(' ; '));
