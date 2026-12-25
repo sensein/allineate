@@ -3,7 +3,8 @@
 # SwiftShader), in a fixed order (smoke first, then by name), with a summary at the end. See docs/dev/E2E.md.
 #   scripts/e2e.sh                     assemble the site, run every test, print a summary; exit 1 if any test fails
 #   scripts/e2e.sh --all               also the manual diagnostics (demo/test/slurm-only.txt, reason "manual: ..."), skipped otherwise
-#   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), live support, reason
+#   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), its shard of CI, live support, reason
+#   scripts/e2e.sh --list --shard 3    only the tests of that shard
 #   scripts/e2e.sh --only smoke,trace  run only these tests (names without _test.mjs; the fixed order is kept; manual ones too)
 #   scripts/e2e.sh --shard 3           run only the tests of that shard of CI (.github/workflows/ci.yml), with the settings they have there
 #   scripts/e2e.sh --live URL          run the tests that support a deployed site (they read LIVE) against URL; builds nothing
@@ -61,6 +62,13 @@ slurm_reason() {   # the reason given in demo/test/slurm-only.txt ("<name> <reas
 }
 in_ci() { grep -Eq "demo/test/$1_test\.mjs" "$CI_YML"; }
 supports_live() { grep -q 'process\.env\.LIVE' "$TESTS_DIR/$1_test.mjs"; }
+shards() {   # "<shard> <test>" per line: a step of ci.yml names its shard in `if: matrix.shard == N`, before its `run:`
+  awk '
+    /^ *- name:/ { s = "" }
+    match($0, /matrix\.shard == [0-9]+/) { s = substr($0, RSTART + 16, RLENGTH - 16) + 0 }
+    s && match($0, /demo\/test\/[A-Za-z0-9_-]+_test\.mjs/) { print s, substr($0, RSTART + 10, RLENGTH - 19) }
+  ' "$CI_YML"
+}
 is_manual() { [[ "$(slurm_reason "$1")" == manual:* ]]; }
 classify() {   # ci | slurm-only | both (an error) | unlisted (an error)
   local r; r="$(slurm_reason "$1")"
@@ -71,11 +79,21 @@ classify() {   # ci | slurm-only | both (an error) | unlisted (an error)
 mapfile -t ALL < <(discover)
 [ ${#ALL[@]} -gt 0 ] || die "no tests found in $TESTS_DIR"
 
+if [ -n "$SHARD" ]; then
+  [ -z "$ONLY" ] || die "--shard and --only exclude each other"
+  [[ "$SHARD" =~ ^[0-9]+$ ]] || die "--shard needs a number"
+  ONLY="$(shards | awk -v k="$SHARD" '$1 == k { print $2 }' | paste -sd, -)"
+  [ -n "$ONLY" ] || die "ci.yml has no tests in shard $SHARD"
+fi
+
 if [ "$LIST" = 1 ]; then
   bad=0
+  declare -A SHARD_OF=(); while read -r k n; do SHARD_OF[$n]=$k; done < <(shards)
   for n in "${ALL[@]}"; do
+    k="${SHARD_OF[$n]:--}"; [ -z "$SHARD" ] || [ "$k" = "$SHARD" ] || continue
     c="$(classify "$n")"; case "$c" in both | unlisted) bad=1 ;; esac
-    printf '%s\t%s\t%s\t%s\n' "$n" "$c" "$(supports_live "$n" && echo live || echo -)" "$(slurm_reason "$n")"
+    [ "$k" = - ] || k="shard $k"
+    printf '%-18s\t%-10s\t%-7s\t%s\t%s\n' "$n" "$c" "$k" "$(supports_live "$n" && echo live || echo -)" "$(slurm_reason "$n")"
   done
   [ "$bad" = 0 ] || echo "e2e.sh: run every test in .github/workflows/ci.yml or list it in demo/test/slurm-only.txt with a reason (not both)" >&2
   exit "$bad"
@@ -91,16 +109,6 @@ settings_of() {   # KEY=value per line: what the step of ci.yml sets for test $1
         k = index(s, ":"); print substr(s, 1, k - 1) "=" substr(s, k + 3, length(s) - k - 3) } }
   ' "$CI_YML"
 }
-if [ -n "$SHARD" ]; then   # a step of ci.yml names its shard in `if: matrix.shard == N`, before its `run:`
-  [ -z "$ONLY" ] || die "--shard and --only exclude each other"
-  [[ "$SHARD" =~ ^[0-9]+$ ]] || die "--shard needs a number"
-  ONLY="$(awk -v k="$SHARD" '
-    /^ *- name:/ { s = "" }
-    match($0, /matrix\.shard == [0-9]+/) { s = substr($0, RSTART + 16, RLENGTH - 16) + 0 }
-    s == k && match($0, /demo\/test\/[A-Za-z0-9_-]+_test\.mjs/) { print substr($0, RSTART + 10, RLENGTH - 19) }
-  ' "$CI_YML" | paste -sd, -)"
-  [ -n "$ONLY" ] || die "ci.yml has no tests in shard $SHARD"
-fi
 SEL=() SKIPPED=()
 if [ -n "$ONLY" ]; then
   declare -A WANT=()
@@ -214,13 +222,14 @@ for n in "${SEL[@]}"; do
   i=$((i + 1)); mkdir -p "$OUT/$n"; rm -f "$OUT/$n.json"
   set_here=(); [ -z "$SHARD" ] || mapfile -t set_here < <(settings_of "$n")
   echo; echo "=== [$i/${#SEL[@]}] $n${set_here[*]:+ (${set_here[*]})}"
-  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json" "${set_here[@]}")
+  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
   [ -z "$SITE" ] || vars+=(SITE="$SITE")
   [ -z "$LIVE" ] || vars+=(LIVE="$LIVE")
   # the watchdog module puts a time limit on every Playwright call and reports where a hung test was (as in CI); the per-test
-  # limit stays with `timeout` above unless E2E_TEST_MINUTES is set
+  # limit stays with `timeout` above unless E2E_TEST_MINUTES is set, here or by the step of ci.yml
   case "${NODE_OPTIONS:-}" in *watchdog.mjs*) ;; *) [ -f "$ROOT/demo/test/watchdog.mjs" ] && vars+=(NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$ROOT/demo/test/watchdog.mjs") ;; esac
   [ -n "${E2E_TEST_MINUTES:-}" ] || vars+=(E2E_TEST_MINUTES=0)
+  vars+=("${set_here[@]}")
   t0=$(date +%s)
   run_test "$n" "$OUT/$n.log"
   if [ "$rc" != 0 ] && [ "${E2E_RETRY:-1}" != 0 ] && timed_out_only "$OUT/$n.log" "$rc"; then
