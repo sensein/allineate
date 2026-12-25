@@ -167,7 +167,7 @@ check('the message on the image is plain', /^\S.* added to the list\./.test(awai
 
   // ---- a label of one's own, drawn with in one label set and then in another one that lacks its class
   const last = () => q.evaluate(() => { const r = window.__shell.hook().trace.regions().at(-1); return [r.label.text, r.task, r.cls, r.color]; });
-  await q.click('#hw-label'); await q.fill('#trace-label-q', 'hilus'); await wait(() => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text')); await q.click('#trace-label-results button[data-kind="text"]'); await q.keyboard.press('Escape'); await draw(-250, -200); const first = await last();
+  await q.click('#hw-label'); await q.fill('#trace-label-q', 'hilus'); await wait(() => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text')); await q.click('#trace-label-results button[data-kind="text"]'); await draw(-250, -200); const first = await last();
   await q.click('#hw-label'); await q.selectOption('#trace-task', 'tissue'); await q.keyboard.press('Escape'); await q.click('#regionspanel h2'); await sleep(1000); await q.keyboard.press('1'); await draw(-250, 150); const other = await last();
   await q.click('#regions-list .region-head:has-text("hilus")'); await sleep(300); await draw(150, 150); const second = await last(); await q.screenshot({ path: path.join(SHOTS, 'annotate_label_sets.png') });
   check('a label of one\'s own stays the label in another label set, with a class of that set', first.slice(0, 3).join() === 'hilus,regions,5' && other[0] === 'tissue' && second.slice(0, 3).join() === 'hilus,tissue,4', JSON.stringify([first, other, second])); check('and it keeps its color', first[3] === second[3], `${first[3]} ${second[3]}`);
@@ -181,6 +181,26 @@ check('the message on the image is plain', /^\S.* added to the list\./.test(awai
   await q.evaluate(() => { const h = window.__shell.hook(), n = h.core.dimensionNames(), c = h.core.position(), at = (dx, dy) => c.map((v, k) => v + (n[k] === 'x' ? dx : n[k] === 'y' ? dy : 0)); return h.trace.trace([at(-900, -900), at(-600, -900), at(-600, -600)], 'z', {}, { kind: 'polygon', fill: false, meta: { id: 'sf', created: '2099-01-01T00:00:00Z' } }).then(() => true); });
   await wait(() => !!document.querySelector('#regions-list li[data-id="sf"]')); await sleep(600); const early = await listed(); await draw(150, 0); const late = await listed(), added = Object.keys(late).filter((id) => !(id in early));
   check('a new shape is counted after all others, also after one with a time in the future', added.length === 1 && Object.entries(early).every(([id, name]) => late[id] === name), JSON.stringify([early, late]));
+
+  // ---- a class takes the place of a typed label, and Undo brings the label back as it was, before it takes a shape back
+  {
+    const typedText = 'Rand "links", 2. Teil (CA4?) <b>_x', state = () => q.evaluate(() => { const l = window.__shell.currentLabel(), t = window.__shell.hook().trace; return JSON.stringify([l, t.options().label, document.getElementById('trace-task').value, document.querySelector('#hw-label span').textContent, t.shapes().map((s) => s.id)]); });
+    const type = async (text) => { await q.click('#hw-label'); await q.fill('#trace-label-q', text); await wait((s) => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text' && b.textContent.includes(s)), text); await q.click('#trace-label-results button[data-kind="text"]'); await sleep(700); return state(); };
+    const pickClass = async () => { await q.click('#hw-label'); await q.click('#hw-palette .hw-cls[aria-selected="false"]'); await sleep(700); return state(); }, undo = async () => { await q.click('#trace-undo'); await sleep(700); return state(); };
+    const isClass = (s) => { const [l, own] = JSON.parse(s); return l.source === 'list' && own === null; }, shapes = (s) => JSON.parse(s)[4].join();
+    const inList = () => q.evaluate((s) => [document.getElementById('hw-label-pop').hidden, [...document.querySelectorAll('#regions-list .region-head')].some((h) => h.textContent.includes(s))], typedText);
+    const typed = await type(typedText), there = await inList(), chosen = await pickClass(), said = await told(), still = await inList();
+    check('a label chosen with the mouse closes the menu and joins the list, and stays there when a class is chosen', [...there, ...still].every(Boolean), JSON.stringify([there, still]));
+    await q.screenshot({ path: path.join(SHOTS, 'annotate_label_replaced.png') });
+    check('a click on a class replaces a typed label', JSON.parse(typed)[0].text === typedText && JSON.parse(typed)[1].text === typedText && isClass(chosen) && !chosen.includes('Rand'), JSON.stringify([typed, chosen])); check('and the page says so, with an Undo', said.includes(typedText) && /Undo$/.test(said), said);
+    const back1 = await undo(); check('one Undo brings the typed label back, exactly as it was, and takes no shape away', back1 === typed, JSON.stringify([typed, back1])); check('and that is said', (await told()).includes(typedText), await told());
+    await q.click('#trace-redo'); await sleep(700); const again1 = await state(); await q.keyboard.press('Control+z'); await sleep(700); const back2 = await state(); check('Redo chooses the class again, and Ctrl+Z brings the label back', again1 === chosen && back2 === typed, JSON.stringify([again1, back2]));
+    await pickClass(); await q.click('#told button:has-text("Undo")'); await sleep(700); const back3 = await state(); check('so does the Undo on the image', back3 === typed, back3);
+    await q.keyboard.press('1'); await sleep(700); const byKey = await state(); await q.keyboard.press('Control+z'); await sleep(700); const back4 = await state(); check('a class chosen by its number is undone in the same way', isClass(byKey) && back4 === typed, JSON.stringify([byKey, back4]));
+    await pickClass(); await draw(250, -100); const more = await state(), one = await undo(), two = await undo();
+    check('a shape drawn after the class goes first, then the label comes back; older shapes stay', shapes(more).split(',').length === shapes(typed).split(',').length + 1 && one === chosen && two === typed, JSON.stringify([more, one, two]));
+    await pickClass(); const newer = await type('second one'); const kept = JSON.parse(await undo()); check('a label typed after that is not taken away by Undo', JSON.parse(newer)[0].text === 'second one' && kept[0].text === 'second one', JSON.stringify([newer, kept]));
+  }
   await ctx.close();
 }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : `all passed (${wide && wide.planes} planes at the first zoom)`); process.exit(fails ? 1 : 0);

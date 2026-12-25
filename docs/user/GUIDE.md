@@ -351,7 +351,8 @@ Choosing a label does not start drawing.
   it (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
   Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
   example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
-  to the class name. To give another label to a shape that you have, select it and choose the label in its box.
+  to the class name, and so does a click on a class or its number key. **Undo** then brings your typed label back.
+  To give another label to a shape that you have, select it and choose the label in its box.
 - **Undo** and **Redo** step through your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
   they undo your typing. In the middle of a polygon, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
 - **Your name or initials** are stored with each shape and in the files you save. The page asks for them once, at the first save. You can

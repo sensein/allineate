@@ -807,8 +807,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),
       ...tell([...b].filter(([k, e]) => a.has(k) && a.get(k) !== e).map(([, e]) => e), (n) => (what === 'undo' ? `${n ? 'are' : 'is'} as before the last change` : `${n ? 'are' : 'is'} changed again`))].join('; ');
   }
+  // One step of the page that is no shape: a class took the place of a typed label (demo/shell.js). Undo reaches it once all that came after it is
+  // undone, so it never takes a shape back in its place; redo only while nothing else has happened.
+  let aside = null; const place = () => store.depth + making.length + refills + (drawing && drawing.clicks ? drawing.pts.length / 1e6 : 0);
+  const asideNext = (what) => !!aside && aside.store === store && !(drawing && !drawing.clicks) && (aside.undone ? what === 'redo' && aside.rev === store.rev && place() === aside.place : what === 'undo' && place() <= aside.place);
   function step(what) {
     if (drag) { note(`trace: finish the change first (release the button), then ${what}`, `Release the button first, then ${what}.`); return false; }
+    if (asideNext(what)) { Object.assign(aside, { undone: what === 'undo', rev: store.rev, place: place() }); aside[what](); return true; }
     if (drawing) {                                                               // in the middle of a shape: the last point, never an older shape
       if (what === 'undo' && drawing.clicks) takeBack(); else note(`trace: finish the shape first (Enter), or cancel it (Esc), then ${what}`, `Finish the shape first (Enter), or cancel it (Esc). Then ${what}.`, 'hint');
       return false;
@@ -823,7 +828,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const onHandle = (target, at) => { api.reach(at.kind); const h = handleAt(slicePanelAt(target), [at.x, at.y]); return !!h && h.part !== 'inside'; };
   const api = {
     get told() { return told; },
-    get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks); }, get canRedo() { return store.canRedo; },
+    get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo || !!(drawing && drawing.clicks) || asideNext('undo'); }, get canRedo() { return store.canRedo || asideNext('redo'); },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) sel = drag = null; else if (!sel && chosen && opt.on && opt.tool === 'edit' && tool !== 'edit' && store.shapeEdit(chosen)) select(chosen);
       if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, drag an edge to add one, double-click or Delete removes one, drag with Shift to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off', TOOL_HINT[opt.on ? opt.tool : 'pan']); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
@@ -840,6 +845,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** give up a stroke or a drag that began; points that were placed stay */
     drop() { if (drawing && !drawing.clicks) endDrawing(); drag = null; },
     undo() { return step('undo'); }, redo() { return step('redo'); },
+    /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
+    aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
     clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),

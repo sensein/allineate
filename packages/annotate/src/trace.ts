@@ -928,6 +928,10 @@ export class TraceStore {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
   }
+  /** how many steps undo can take back */
+  get depth(): number {
+    return this.at;
+  }
   get canUndo(): boolean {
     return this.at > 0;
   }
