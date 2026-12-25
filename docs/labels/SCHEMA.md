@@ -99,6 +99,8 @@ a hole, a ring inside that hole is an island, and a ring beside the others is an
   half a voxel away from their edge. That is half a voxel of the level that was painted (`volume.level`), which can be coarse: at 8 µm per voxel it is 4 µm.
 - A hole is never stored as a second polygon with `properties.mode = "subtract"`. That records that somebody erased, and it would erase other labels too.
 - `rings_um` in a document marked older than 1.4.0 is an error.
+- A program that changes a polygon writes its `rings_um` back, changed with it or as they were. One that cannot handle rings leaves such a
+  polygon unchanged: writing back `vertices_um` alone would fill the holes and drop the other pieces.
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`. Since 1.1.0 it may also have:
