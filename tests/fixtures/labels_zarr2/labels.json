@@ -104,10 +104,10 @@
   }
  ],
  "schema": "hwseg.labels",
- "schema_version": "1.3.0",
+ "schema_version": "1.4.0",
  "version": {
   "author": "annotator-a",
-  "content_hash": "b91c0b3d56313d8db6c759819bb822b5b58980fb6cc2f250387b70890501ba44",
+  "content_hash": "1e63c1154c00506e7d85493d0ab860fe21bb09f19e30533ceeb717997b65953e",
   "date": "2026-12-15T12:00:00Z",
   "message": "first labels",
   "number": 1,

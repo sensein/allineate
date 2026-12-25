@@ -22,9 +22,8 @@ must reproduce the same rules.
   refuses every document until a verifier exists; local review uses the accepted set without it.
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
 * The label-document conventions it reads and writes (coverage regions, ``<task>__<role>`` set names, ``params.status``
-  and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). An input written in an older
-  version keeps the meaning it was written with (:meth:`hwseg.labels.LabelDocument.from_dict`): for example, a
-  ``properties.complete`` box in it is not coverage.
+  and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). Inputs are of label schema
+  1.4.0 or later: :meth:`hwseg.labels.LabelDocument.from_dict` refuses an older document.
 
 Every default (``ignore`` veto, strict majority, two votes minimum, IoU 0.5, point radius) is a field of
 :class:`MergeParams`, because the annotation lead has not confirmed them yet (design section 11). The values used are
@@ -88,6 +87,8 @@ from hwseg.labels import (
     class_id,
     evaluation_labels,
     is_accepted_consensus,
+    is_outline_only,
+    polygon_rings,
     validate,
     validate_deep,
 )
@@ -566,11 +567,12 @@ def annotation_task(a: Annotation, doc: LabelDocument) -> str | None:
 def is_coverage_annotation(a: Annotation, doc: LabelDocument, task: str | None = None) -> bool:
     """True for the 1.3.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
     ``properties.complete = true`` means "every object of this task inside is annotated". Its task comes from
-    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task."""
+    :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task. An erase outline
+    (``mode = "subtract"``) and a polygon that is not filled (``fill = false``) are never coverage regions."""
     if a.type not in ("box", "polygon") or a.cls != BACKGROUND or a.properties.get("complete") is not True:
         return False
-    if a.properties.get("mode") == "subtract":
-        return False
+    if a.properties.get("mode") == "subtract" or is_outline_only(a):
+        return False                                              # an erase outline, or an outline alone, which has no inside
     t = annotation_task(a, doc)
     return t is not None and (task is None or t == task)
 
@@ -638,14 +640,14 @@ def _in_region_um(p: np.ndarray, a: Annotation, vol: VolumeRef) -> np.ndarray:
     ax = "zyx".index(g["plane"]["axis"])
     others = [i for i in range(3) if i != ax]
     near = np.abs(p[:, ax] - g["plane"]["position_um"]) <= vol.voxel_size_um[ax] / 2.0 + _TOL
-    v = np.asarray(g["vertices_um"], float)
     x, y = p[:, others[0]], p[:, others[1]]
     inside = np.zeros(len(p), bool)
-    for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
-        if y0 == y1:
-            continue
-        crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
-        inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+    for v in polygon_rings(g):
+        for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
+            if y0 == y1:
+                continue
+            crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
+            inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
     return near & inside
 
 
@@ -715,8 +717,8 @@ def objects_from_document(doc: LabelDocument, task: str, author: str, *, set_nam
             continue
         g = a.geometry
         if a.type == "polygon":
-            if a.label_set is not None and a.instance is not None:
-                continue
+            if is_outline_only(a) or (a.label_set is not None and a.instance is not None):
+                continue                                          # an outline that is not filled has no area
             m, region = annotation_mask(a, doc.volume)
             if m is None or not m.any():
                 continue
@@ -1935,7 +1937,7 @@ def crop_to_view(doc: LabelDocument, view: VolumeRef, *, doc_id: str | None = No
         else:
             ax = "zyx".index(g["plane"]["axis"])
             others = [i for i in range(3) if i != ax]
-            v = np.asarray(g["vertices_um"], float)
+            v = np.concatenate(polygon_rings(g))
             pts = np.zeros((len(v), 3))
             pts[:, others] = v
             pts[:, ax] = g["plane"]["position_um"]

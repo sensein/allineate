@@ -57,7 +57,7 @@ LIMITS = {
 shape, provenance records, points per outline), checked before any chunk is decompressed."""
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
 
-_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_SEMVER = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})")         # fullmatch: "$" would accept "1.4.0\n"
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -83,7 +83,7 @@ class ProjectError(ValueError):
 
 
 def _version(v) -> tuple[int, int, int] | None:
-    m = _SEMVER.match(v) if isinstance(v, str) else None
+    m = _SEMVER.fullmatch(v) if isinstance(v, str) else None
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -121,8 +121,9 @@ def _with_url(layer: dict, url: str) -> dict:
 
 
 def encode_params(params: dict) -> str:
-    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams."""
-    raw = json.dumps(params, separators=(",", ":"), ensure_ascii=False).encode()
+    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams; half a character
+    (a lone surrogate) is written as its escape, as there."""
+    raw = L.json_text(params, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -320,7 +321,12 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
         e.append(f"{where}.schema: {L.SCHEMA!r} required")
     v = _version(d.get("schema_version"))
     if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
-        e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
+        e.append(f"{where}.schema_version: {L.OLDEST_VERSION} or later in {L.SCHEMA_VERSION.split('.')[0]}.x required")
+    elif v[:2] > _version(L.SCHEMA_VERSION)[:2]:  # it may hold what this reader would drop, such as the holes of 1.4.0
+        return [(f"{where}.schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads "
+                 f"up to {L.SCHEMA_VERSION}: update hwseg")]
+    elif v < _version(L.OLDEST_VERSION):     # not opened, so that nothing of the project is read in another way
+        return [f"{where}.schema_version: {L.older_error(d['schema_version'])}"]
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
     if not L.positive_ints(shape, 3):         # integers, not 10.0 or true: the caps count shapes as declared (#77)
         e.append(f"{where}.volume.shape: three positive integers required")
@@ -707,7 +713,13 @@ def _strip_view(ng: dict, include_code: bool) -> tuple[dict, list[dict], dict[st
     return ng, runs, code
 
 
+def _well_formed(text: str) -> str:
+    """Half a character (a lone surrogate) -> U+FFFD, as the page's TextEncoder writes it; a pair split in two is one."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def _code_ref(text: str, code: dict[str, str], name: str | None = None) -> dict:
+    text = _well_formed(text)
     b = text.encode()
     if len(b) > LIMITS["code_bytes"]:
         raise ProjectError(f"Python code of {len(b)} bytes (limit {LIMITS['code_bytes']})")
@@ -855,6 +867,11 @@ def _migrate(d: dict) -> bytes:
     return _zip(entries, m["created"])
 
 
+def _printable(text: str) -> str:
+    """Half a character (a lone surrogate) from the file, printed as its escape."""
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m hwseg.project info FILE``: what a project file holds (validated; nothing is run)."""
     argv = sys.argv[1:] if argv is None else argv
@@ -864,9 +881,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         p = read(argv[1])
     except ProjectError as e:
-        print(f"invalid project file: {e}", file=sys.stderr)
+        print(_printable(f"invalid project file: {e}"), file=sys.stderr)
         return 1
-    print("\n".join(p.summary()))
+    print(_printable("\n".join(p.summary())))
     return 0
 
 
