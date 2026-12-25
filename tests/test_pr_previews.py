@@ -287,8 +287,36 @@ def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, cap
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
     assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
-    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in capsys.readouterr().err
+    log = capsys.readouterr().err
+    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in log
     assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
+    # a warning on the run's page, unless it is one of the script's own checks that refused the copy
+    kinds = re.findall(r"^::warning title=(.+?)::pr-2: (\w+), see the log$", log, re.MULTILINE)
+    assert log.count("::warning") == len(kinds) == ("refused: PreviewError" not in log), log
+    assert not kinds or (kinds[0][0] == "Preview left out" and f"refused: {kinds[0][1]}: " in log)
+
+
+def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, monkeypatch, capsys):
+    """It ends green, and publishes the live site, whatever left them out: a fault of this script or copies that are gone."""
+    prs = [_pr(1, "a"), _pr(2, "b"), _pr(3, "new")]   # no CI run has passed for the last one yet
+    runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
+    arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
+    fake = _setup_collect(tmp_path, monkeypatch, prs, runs, arts)
+
+    def warnings():
+        assert pp.main(["previews", "--out", str(tmp_path / "site"), "--manifest", str(tmp_path / "m.json")]) == 0
+        return [line.split("title=")[1] for line in capsys.readouterr().err.splitlines() if line.startswith("::warning ")]
+
+    none = "No previews::none could be collected, although CI has passed for 2 of the pull requests"
+    assert warnings() == []
+    shutil.rmtree(tmp_path / "site")
+    with monkeypatch.context() as m:
+        m.setattr(pp, "link_same", lambda folder, seen: None)   # called with one argument too many: a TypeError for each
+        assert warnings() == ["Preview left out::pr-2: TypeError, see the log", "Preview left out::pr-1: TypeError, see the log", none]
+    fake.artifacts = {}
+    assert warnings() == [none]
+    fake.runs = []
+    assert warnings() == [], "nothing to show yet"
 
 
 def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tmp_path, monkeypatch):
