@@ -122,6 +122,10 @@
   .about-sec h3 { font-size:14px; margin:16px 0 4px; } .about-sec h4 { font-size:13px; margin:10px 0 2px; }
   .about-list { margin:4px 0; padding-left:18px; } .about-entry { margin:3px 0; } .about-name { font-weight:600; }
   .about-meta, .about-note { color:var(--muted); font-size:12px; } .about-note { margin:4px 0; }
+  /* the app's page shows nothing without the styles of the modes (modes.css shows it), but for what it says when they do not come (#426) */
+  html[data-page="app"] body { visibility:hidden; }
+  #hw-css-note { visibility:visible; position:fixed; z-index:100; left:50%; top:30%; transform:translateX(-50%); width:min(26em, 90vw); padding:16px 20px; text-align:center; font:15px/1.4 system-ui, sans-serif; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  #hw-css-note p { margin:0 0 12px; } #hw-css-note button { font:inherit; padding:6px 16px; }
 </style>
 <!-- the styles of the modes: start.js gives the link its address on the app's pages only, so that they are drawn in their mode from the first paint (#367) -->
 <link rel="stylesheet" id="hw-css" blocking="render">
