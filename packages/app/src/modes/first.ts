@@ -99,14 +99,19 @@ export function safeLayout(search: string, hash: string): FirstLayout {
 
 /**
  * The styles of the modes, in the page's `<link id="hw-css">` (demo/index.html): it has no address on the front page, which loads
- * nothing of the app. Given one while the head is read, the page is not drawn before they are there.
+ * nothing of the app. Given one while the head is read, the page is not drawn before they are there: for `wait` ms at most. A
+ * server that does not answer then leaves the page without them (the modes code asks for them again), and the page goes on (#426).
  */
-export function modesCss(): Promise<void> {
+export function modesCss(wait = 3000): Promise<void> {
   const link = document.getElementById('hw-css');
   if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
   return new Promise((done) => {
     link.addEventListener('load', () => done(), { once: true });
     link.addEventListener('error', () => done(), { once: true });
+    setTimeout(() => {
+      if (!link.sheet) link.remove(); // a link that is still loading keeps the page from being drawn
+      done();
+    }, wait);
     link.href = 'modes.css';
   });
 }

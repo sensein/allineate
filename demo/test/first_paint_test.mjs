@@ -119,9 +119,10 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await ctx.close();
 }
 // a preview keeps what it keeps apart from the live site (#377): start.js does that before it reads anything, so a preview is drawn
-// from the review set this tab has open in the preview, not from the one it has open in the live site
+// from the review set this tab has open in the preview, not from the one it has open in the live site. A window of 1300 px: the bar
+// of Review keeps one row while no image is open (#426)
 {
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
   await ctx.addInitScript(WATCH);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push(e.message));
@@ -130,12 +131,29 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
     await p.goto(BASE + 'pr-1/index.html?app=explore');
     const up = await settled(p), f = await p.evaluate(() => window.__painted);
-    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar) };
+    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join() };
   };
   let r = await kept('a-set-of-the-live-site', null);
   check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
   r = await kept(null, 'a-set-of-the-preview');
   check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
+  check('... and the viewer does not move', r.top === '44', JSON.stringify(r));
+  await ctx.close();
+}
+// modes.css that does not answer (#426): the page waits for it a few seconds at most. On the front page, "Open a folder" (as a project
+// file) shows the app on the same page, and waits for the styles first; a card is a link, which loads the app's page.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  await ctx.route(/\/modes\.css$/, () => {});   // never answered
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(BASE + 'index.html'); await p.click('#f-folder');
+  const gone = await p.waitForFunction(() => document.documentElement.dataset.page === 'app' && !!window.__shell && !document.getElementById('front')?.checkVisibility(), null, { timeout: 15000 }).then(() => true, () => false);
+  check('modes.css does not answer: "Open a folder" on the front page still opens the app', gone);
+  await p.goto('about:blank'); await p.goto(link({}), { waitUntil: 'commit' });   // the page never ends loading: the modes code asks again
+  const drawn = await p.waitForFunction(() => window.__painted.length > 0 && !!window.__shell, null, { timeout: 15000 }).then(() => true, () => false);
+  check('modes.css does not answer: the app is drawn all the same', drawn);
   await ctx.close();
 }
 // a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
