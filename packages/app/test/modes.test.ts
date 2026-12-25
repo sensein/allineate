@@ -296,7 +296,7 @@ describe('Review', () => {
       layers: ['x'],
     };
     s = decide(s, { ...rec, decision: 'reject' });
-    s = decide(s, { ...rec, decision: 'accept', view: { position: [1, 2, 3], crossSectionScale: 4 } });
+    s = decide(s, { ...rec, decision: 'accept', view: { position: [1, 2, 3], crossSectionScale: 4, image: 'even' } });
     const saved = JSON.parse(exportReview(s)) as Record<string, unknown>;
     expect(readReview(saved, 3)).toEqual({ ...s, i: 2 });
     expect(readReview({ ...saved, records: [] }, 3).i).toBe(0);
@@ -313,6 +313,7 @@ describe('Review', () => {
     bad({ records: [{ ...r0, note: 'x'.repeat(2001) }] }, /note/);
     bad({ records: [{ ...r0, reviewer: 7 }] }, /reviewer/);
     bad({ records: [{ ...r0, view: { position: [1, 2] } }] }, /view.position/);
+    bad({ records: [{ ...r0, view: { position: [1, 2, 3], image: 'bright' } }] }, /view.image/);
     bad({ records: [{ ...r0, layers: 'x' }] }, /layers/);
     bad({ records: 'all' }, /records/);
   });

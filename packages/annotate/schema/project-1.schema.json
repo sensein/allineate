@@ -371,6 +371,9 @@
                   },
                   "crossSectionScale": {
                     "type": "number"
+                  },
+                  "image": {
+                    "enum": ["even", "stored", "seams", "mixed"]
                   }
                 }
               },

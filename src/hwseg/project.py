@@ -444,6 +444,7 @@ def _with_annotate_settings(ui: dict) -> tuple[dict, list[str]]:
 REVIEW_SCHEMA = "allineate.review/1"
 REVIEW_LIMITS = {"items": 1000, "strips": 200, "reasons": 10, "note": 2000, "reviewer": 200, "layers": 200}
 _DECISIONS = ("accept", "reject", "unsure")
+_IMAGES = ("even", "stored", "seams", "mixed")  # the image a decision was made on (a record's view.image, #273)
 
 
 def review_errors(r: Any) -> list[str]:
@@ -529,6 +530,8 @@ def review_errors(r: Any) -> list[str]:
             v = x.get("view")
             if not isinstance(v, dict) or not nums(v.get("position")) or not scale(v, "crossSectionScale"):
                 e.append(f"{w}.view: {{position, crossSectionScale?}} required")
+            elif "image" in v and v["image"] not in _IMAGES:
+                e.append(f"{w}.view.image: one of {', '.join(_IMAGES)} required")
             ls = x.get("layers")
             if not isinstance(ls, list) or len(ls) > R["layers"] or not all(text(v, 200) for v in ls):
                 e.append(f"{w}.layers: a list of at most {R['layers']} layer names required")

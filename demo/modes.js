@@ -2409,6 +2409,7 @@ function readQueue(text3, dims) {
   });
   return { items, slab };
 }
+var IMAGES = ["even", "stored", "seams", "mixed"];
 function readReview(x, dims) {
   const o = x && typeof x === "object" && !Array.isArray(x) ? x : {};
   if (o.schema !== "allineate.review/1") throw new Error("not a review (allineate.review/1)");
@@ -2433,6 +2434,8 @@ function readReview(x, dims) {
     const scale = view.crossSectionScale;
     if (scale !== void 0 && !(typeof scale === "number" && scale > 0 && Number.isFinite(scale)))
       throw new Error(`${at}: view.crossSectionScale must be a positive number`);
+    const image = view.image;
+    if (image !== void 0 && !IMAGES.includes(image)) throw new Error(`${at}: view.image must be one of ${IMAGES.join(", ")}`);
     if (!Array.isArray(r.layers) || r.layers.length > 200) throw new Error(`${at}: layers must be a list of at most 200 names`);
     records[r.item] = {
       item: r.item,
@@ -2441,7 +2444,11 @@ function readReview(x, dims) {
       note: text3(r.note, 2e3, `${at}: note`),
       reviewer: text3(r.reviewer, 200, `${at}: reviewer`),
       time: text3(r.time, 40, `${at}: time`),
-      view: { position: [...view.position], ...scale !== void 0 ? { crossSectionScale: scale } : {} },
+      view: {
+        position: [...view.position],
+        ...scale !== void 0 ? { crossSectionScale: scale } : {},
+        ...image !== void 0 ? { image } : {}
+      },
       layers: r.layers.map((v, i) => text3(v, 200, `${at}: layer ${i + 1}`))
     };
   });
