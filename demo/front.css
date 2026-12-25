@@ -3,7 +3,8 @@
    text leaves, and some text goes when there is less room (at the end of this file). */
 [data-page="front"] body > :not(#front, #site-label, dialog[open]) { display:none; }
 [data-page="app"] #front { display:none; }
-/* the label of the sandbox and of a preview (issue #377), on every page: at the lower edge, so that nothing above it moves */
+/* the label of the sandbox and of a preview (issue #377): above the front page, whose cards reach the lower edge, and below the app,
+   whose menus open at a fixed distance from the top */
 #site-label { flex:none; order:1; position:sticky; bottom:0; z-index:20; display:flex; flex-wrap:wrap; justify-content:center; gap:0 16px; padding:2px 12px; background:#ffc247; color:#1c1c1a; font-size:13px; line-height:20px; }
 #site-label a { color:inherit; } @media (max-width:760px) { #site-label span { display:none; } }
 [data-page="front"], [data-page="front"] body { height:auto; }

@@ -30,7 +30,7 @@ ctx.on('page', (p) => { p.on('pageerror', (e) => problems.push('pageerror: ' + e
 let bad = 0, n = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) bad++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 700) : '')); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const app = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && document.body.dataset.hwMode); }, null, { timeout: 150000 });
+const app = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && window.__modes); }, null, { timeout: 150000 });
 const frame = (p) => p.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 
 /** the drafts of a page, in each kind of storage, under the names the app gives them */
@@ -107,8 +107,7 @@ for (const [who, base] of nested) {
   const t = await ctx.newPage(); await t.goto(base); await t.waitForSelector('#front'); await t.waitForFunction((w) => document.getElementById('site-label')?.innerText.includes(w), TEXT[who], { timeout: 10000 }).catch(() => {});
   let l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-front.png`) });
   check(`${who}: the front page says what it is, with a link to the live site`, l && l.text.startsWith(TEXT[who]) && l.seen && same(l.links, LINKS[who]), JSON.stringify(l));
-  await t.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await t.waitForTimeout(200);
-  check(`${who}: scrolled down, the label covers nothing of the front page`, await t.evaluate(() => document.getElementById('front').getBoundingClientRect().bottom <= document.getElementById('site-label').getBoundingClientRect().top + 0.5));
+  check(`${who}: it stands above the front page and covers nothing of it`, await t.evaluate(() => { const f = document.getElementById('front').getBoundingClientRect(), b = document.getElementById('site-label')?.getBoundingClientRect(); return !!b && b.bottom <= f.top + 0.5; }));
   await t.goto(base + '?app=explore'); await app(t);
   for (const mode of ['explore', 'annotate', 'review', 'workbench']) { await t.evaluate((m) => window.__modes.setMode(m), mode); await t.waitForTimeout(700); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-${mode}.png`) });
     check(`${who}: the label is seen in ${mode} and covers nothing`, l && l.text.startsWith(TEXT[who]) && l.seen && l.free && l.h < 40, JSON.stringify(l)); }
