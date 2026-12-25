@@ -213,12 +213,13 @@ jobs:
           mkdir "$RUNNER_TEMP/previews" && tar -xf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews"
           python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
       # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
-      # and main's latest site from these artifacts
-      - name: Upload the site (artifact github-pages, used by the e2e shards and deploy)
+      # and main's latest site from these artifacts. Not under the name github-pages: GitHub seems to keep only about 50 of
+      # those, whatever their days (issue #377). scripts/pr_previews.py looks for this name.
+      - name: Upload the site (artifact site, used by the e2e shards and deploy)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with: { path: "${{ runner.temp }}/site", retention-days: 90 }
+        with: { name: site, path: "${{ runner.temp }}/site", retention-days: 90 }
       - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; the e2e shards and deploy print the same line)
-        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
       # the e2e shards and deploy need this job, so neither starts unless the tar they get holds every onnxruntime-web build in ORT_PAIRS
       - name: The artifact holds each onnxruntime-web JS/WASM pair the site loads, as pinned, with its license notice
         run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
@@ -249,10 +250,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: The site from the build job (the artifact deploy publishes)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+        with: { name: site, path: "${{ runner.temp }}/pages" }
       - name: Unpack the site and print its digest
         run: |
-          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
           mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       # Without --with-deps: the runner image already has Chromium's libraries, and the option only added font packages from the
@@ -578,9 +579,9 @@ jobs:
     steps:
       - name: The site from the build job (only to print its digest; deploy-pages publishes the same artifact)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+        with: { name: site, path: "${{ runner.temp }}/pages" }
       - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
-        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
       # The same check as in pr-preview.yml's deploy job (issue #377). Runs on main go one at a time, so it only holds back an
       # older run that somebody runs again. If GitHub does not answer, main's site is published as before.
       - name: Is a newer live site online already? (then nothing is published)
@@ -607,7 +608,9 @@ jobs:
             fi
           done
           echo "no CI run on main after $RUN has published: this deployment is the newest"
+      # The step's name stays, although the artifact is `site`: the check above and pr_previews.py look for it in older runs, too
       - name: Deploy the github-pages artifact
         id: deployment
         if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with: { artifact_name: site }

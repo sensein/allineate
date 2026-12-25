@@ -1,18 +1,18 @@
 """Pull request previews on GitHub Pages (.github/workflows/pr-preview.yml, ci.yml; docs/dev/DEPLOY.md, "PR previews").
 
 Pages serves one artifact per deployment, so every deployment holds the production site at the root and every live preview
-under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``github-pages`` artifacts that
+under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``site`` artifacts that
 CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository. The runtimes
 (Pyodide, ONNX Runtime) are most of a preview. Where the live site of the same deployment has the same files, the preview
 loads them from there and holds no copy (#378).
 
     pr_previews.py production --out SITE
-        The newest CI run on main (push or Run workflow) that published: its github-pages artifact, extracted into SITE
+        The newest CI run on main (push or Run workflow) that published: its `site` artifact, extracted into SITE
         without the pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
     pr_previews.py previews --out FOLDER --manifest FILE
         For each open pull request from a branch of this repository (not a fork, not a bot's) that changes more than
-        texts (docs/, README.md): the newest successful CI run for it, its github-pages artifact extracted into FOLDER/pr-<n>/. Those marked ready come
-        first, then drafts, each the newest first. Writes the manifest, also as FOLDER/pr-previews.json.
+        texts (docs/, README.md): the newest successful CI run for it, its `site` artifact extracted into FOLDER/pr-<n>/. Those
+        marked ready come first, then drafts, each the newest first. Writes the manifest, also as FOLDER/pr-previews.json.
     pr_previews.py place --previews FOLDER --site SITE --manifest FILE
         Moves these previews into the finished SITE, in that order, while the whole site stays within the size budget (Pages
         publishes at most 1 GB). A runtime of which SITE holds the same files is left out, and the preview's vendor/runtime.js
@@ -46,8 +46,9 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
-WORKFLOW = "ci.yml"  # the CI workflow whose github-pages artifact is the site
-ARTIFACT = "github-pages"
+WORKFLOW = "ci.yml"  # the CI workflow whose `site` artifact is the site
+ARTIFACT = "site"  # not github-pages: GitHub seems to keep only about 50 artifacts of that name (#377)
+OLD_ARTIFACT = "github-pages"  # its name until December 2026; can go once main and every open pull request have had a CI run since
 DEPLOY_JOB, DEPLOY_STEP = "Deploy to GitHub Pages", "Deploy the github-pages artifact"  # of ci.yml: what puts main's site online
 MANIFEST = "pr-previews.json"  # kept at the site root: which previews a deployment holds
 MARKER = "<!-- allineate-pr-preview -->"  # the first line of the one comment this script keeps per pull request
@@ -106,10 +107,13 @@ def gh_download(path: str, dest: Path) -> None:
 
 
 def site_artifact(run_id: int, until: str | None = None) -> dict | None:
-    """The run's github-pages artifact, if it has one that has not expired; with `until`, only one that was there by then."""
-    arts = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/artifacts?name={ARTIFACT}&per_page=10")["artifacts"]
-    arts = [a for a in arts if a.get("name") == ARTIFACT and not a.get("expired") and (until is None or a["created_at"] <= until)]
-    return max(arts, key=lambda a: a.get("created_at") or "", default=None)
+    """The run's copy of the site, if it has one that has not expired; with `until`, only one that was there by then."""
+    for name in (ARTIFACT, OLD_ARTIFACT):
+        arts = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/artifacts?name={name}&per_page=10")["artifacts"]
+        arts = [a for a in arts if a.get("name") == name and not a.get("expired") and (until is None or a["created_at"] <= until)]
+        if arts:
+            return max(arts, key=lambda a: a.get("created_at") or "")
+    return None
 
 
 def same_repo(run_or_pr_repo: dict | None) -> bool:
@@ -130,7 +134,7 @@ def _member_path(name: str) -> str | None:
 
 
 def extract_site(zip_path: Path, out: Path, *, skip_previews: bool, max_bytes: int = MAX_ARTIFACT_MB * MB) -> int:
-    """Extract a github-pages artifact (a zip holding artifact.tar) into `out`; returns the bytes extracted.
+    """Extract a site artifact (a zip holding artifact.tar) into `out`; returns the bytes extracted.
 
     Checks before writing anything: the zip holds artifact.tar only, and at most max_bytes; every member of the tar is a
     regular file or directory with a relative path without '..', at most MAX_FILES of them and max_bytes in all.
