@@ -346,7 +346,7 @@ def ucfg(ybank, tmp_path, *over):
     d, _ = ybank
     base = {"data": {"bank_dir": str(d), "manifest": str(d / "manifest.csv.gz"), "sha256sums": str(d / "SHA256SUMS"),
                      "patch": [8, 32, 32], "dense": ["tissue", "nuclei"], "norm": "acquisition"},
-            "model": {"name": "unet3d", "width": 4, "depth": 3, "max_width": 16},
+            "model": {"name": "unet3d", "width": 2, "depth": 3, "max_width": 8},
             "train": {"steps": 6, "batch_size": 4, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 3},
             "augment": [{"name": "flip", "p": 1.0}, {"name": "bias", "p": 0.5}, {"name": "gamma", "p": 0.5}],
             "run": {"root": str(tmp_path / "runs"), "name": "u"}}
