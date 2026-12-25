@@ -42,6 +42,14 @@ check('a hanging test is stopped within its limit, exit 124, with a line naming 
 r = await run(hangTest, { E2E_TEST_MINUTES: '0.02', GITHUB_ACTIONS: 'true' }, { viaNodeOptions: true });
 check('preloaded through NODE_OPTIONS (as in CI), on GitHub Actions it also writes an error annotation',
   !r.killed && r.code === 124 && /^::error title=End-to-end test time limit::hang_test\.mjs did not finish/m.test(r.out) && /^TIMEOUT {2}hang_test\.mjs/m.test(r.err), brief(r));
+const now = () => Date.now() / 1000;
+r = await run(hangTest, { E2E_TEST_MINUTES: '12', E2E_JOB_ENDS: String(now() + 1.5) });
+check('a test that hangs when its job has to end is stopped by name, long before its own limit',
+  !r.killed && r.code === 124 && r.ms >= 1000 && /^TIMEOUT {2}hang_test\.mjs was still running when its job had to end/m.test(r.err), brief(r));
+r = await run(hangTest, { E2E_JOB_ENDS: String(now() - 60) });
+check('   and at once when that time is over', !r.killed && r.code === 124 && r.ms < 3000 && /^TIMEOUT {2}hang_test\.mjs was still running/m.test(r.err), brief(r));
+r = await run(hangTest, { E2E_TEST_MINUTES: '0.02', E2E_JOB_ENDS: String(now() + 600) });
+check('   the test\'s own limit counts when it comes first', !r.killed && r.code === 124 && /within its time limit of 0\.02 min/.test(r.err), brief(r));
 r = await run(quickTest, {});
 check('a test that finishes exits at once with its own status and no watchdog output (the timer is unref\'d)',
   !r.killed && r.code === 0 && r.out === 'done\n' && r.err === '' && r.ms < 3000, brief(r));

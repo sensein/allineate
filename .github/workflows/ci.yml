@@ -227,14 +227,14 @@ jobs:
   e2e_shards:
     # The Playwright tests, split over eight parallel jobs (issue #182: one after another they took 22-28 min and were the
     # whole critical path). Each shard downloads the same site artifact from the build job and runs the test steps whose
-    # `if` names its number; shards are balanced by the step times of recent runs (docs/dev/E2E.md, "Shards"). A test step
+    # `if` names its number; `scripts/e2e.sh --list` lists them (docs/dev/E2E.md, "Shards"). A test step
     # names exactly one shard (tests/test_ci_workflows.py). The aggregate job `e2e` below keeps the one check name.
     name: End-to-end shard ${{ matrix.shard }}/8
     needs: [tree, build]
     # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # the longest shards (7 and 8) run ~18 min, up to 22 on a slow runner; a hang stops at E2E_TEST_MINUTES
+    timeout-minutes: 30   # a shard runs 13-20 min, up to 26 on a slow runner; a hang stops at E2E_TEST_MINUTES or E2E_JOB_ENDS
     strategy:
       fail-fast: false   # every shard reports, so one run shows every failing test
       matrix:
@@ -243,6 +243,8 @@ jobs:
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
     steps:
+      - name: When this job has to end (a test still running then is stopped by name, before the job's time limit; issue 414)
+        run: echo "E2E_JOB_ENDS=$(($(date +%s) + 28 * 60))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
         env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
@@ -278,7 +280,7 @@ jobs:
         if: steps.weightscache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
-      # Each step's `if` names its shard; docs/dev/E2E.md, "Shards", lists them with their times. Smoke comes first in shard 1.
+      # Each step's `if` names its shard; `scripts/e2e.sh --list` lists them. Smoke comes first in shard 1.
       # -- smoke, the preview path, vector shapes, opening files, state checks
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the retired hier_regions model, named by a link, on a small view)
         if: matrix.shard == 1
@@ -534,12 +536,12 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
-      # -- the segmentation runtime test, in shard 5 (~6 min, up to 9 on a slow runner)
+      # -- the segmentation runtime test (~6 min, up to 9 on a slow runner, so a hang is stopped after 12)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@66@240x320" }
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@66@240x320", E2E_TEST_MINUTES: "12" }
         run: node demo/test/runtime_test.mjs
-      # -- the project file test: shard 8 (~2.5 min; model runs regenerated in three fresh profiles on software WebGPU)
+      # -- the project file test (~2.5 min; model runs regenerated in three fresh profiles on software WebGPU)
       - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
