@@ -8284,7 +8284,7 @@ async function installModes(o) {
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
     let head = 0;
-    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    const doc = byId("ng")?.contentDocument;
     for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
       const b = e.getBoundingClientRect();
       if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
