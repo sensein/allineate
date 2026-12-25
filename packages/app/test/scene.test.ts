@@ -364,13 +364,13 @@ describe('the images of a scene', () => {
     const at = async (matrix: number[][]) => {
       const s = readScene({ layers: [layer('a'), layer('b', {}, { matrix, outputDimensions: dims(1e-6) })] });
       const { info } = (await openOmeZarrs([file('b'), file('a')], get, undefined, { scene: placesOf(s) })).opened;
-      return { info, notes: info.notes.filter((t) => /The scene shows/.test(t)) };
+      return { info, notes: info.notes.filter((t) => /Next to/.test(t)) };
     };
     const [x, y, z] = TURN as [number[], number[], number[]];
     expect((await at(TURN)).notes).toEqual([]);
-    expect((await at([y, x, z])).notes).toEqual(['b.ome.zarr: The scene shows it mirrored: check left and right.']);
+    expect((await at([y, x, z])).notes).toEqual(['b.ome.zarr: Next to "a.ome.zarr", shown mirrored: check left and right.']);
     const three = await at(TURN.map((r) => r.map((v) => 3 * v)));
-    expect(three.notes).toEqual(['b.ome.zarr: The scene shows it 3 times as large as its file says.']);
+    expect(three.notes).toEqual(['b.ome.zarr: Next to "a.ome.zarr", shown 3 times as large as the files say.']);
     const middle = applied(three.info.beside![0]!.matrix, [35, 30, 25]);
     // and the size of a pixel is the one on the screen; the other one is given beside it
     expect(pixelsAt(three.info, middle, () => true)!.finest).toMatchObject({ um: expect.closeTo(12, 6) as number, file: 4 });
@@ -416,8 +416,18 @@ describe('the images of a scene', () => {
       ]);
       expect((l.layers as unknown as Layer[]).find((q) => q.name === ADDED)!.annotations[0]!.id).not.toMatch(/^scene/);
     }
-    // the scene file has changed: its old places go
+    // the scene file has changed: its old places go, but not one that a person moved or renamed
     const other = [{ name: 'moved', at: [1, 2, 3] as [number, number, number] }];
+    for (const [change, text] of [
+      [(l: Layer) => (l.annotations[0]!.description = 'mine'), 'mine'],
+      [(l: Layer) => (l.annotations[0]!.point = [1.5, 2.5, 3.5]), 'first target'],
+      // the viewer keeps places as 32-bit numbers
+      [(l: Layer) => (l.annotations[0]!.point = l.annotations[0]!.point.map(Math.fround)), undefined],
+    ] as const) {
+      const l = view(change);
+      expect(placesAgain(l, other, false)).toMatch(text ? /^One mark that is not in the scene file/ : /^$/);
+      expect(names(l)).toEqual([[PLACES, 'moved'], ...(text ? [[ADDED, text]] : [])]);
+    }
     const old = view((l) => l.annotations.push({ id: 'mine', type: 'point', point: [4, 5, 6], description: 'my own' }));
     expect(placesAgain(old, other, false)).toMatch(/^One mark/);
     expect(names(old)).toEqual([
@@ -442,6 +452,28 @@ describe('the images of a scene', () => {
     const none = view();
     expect([placesAgain(none, [], false), names(none)]).toEqual(['', []]);
     expect([placesAgain(none, points, true), names(none)]).toEqual(['', []]);
+  });
+  it('very many marks and layers in a link do not hold the page up', () => {
+    const at = (n: number) => ({ type: 'point', point: [n, 0, 0] });
+    const layers = (k: number, n: number) =>
+      Array.from({ length: k }, (_, i) => ({
+        type: 'annotation',
+        name: PLACES,
+        source: { url: `x${i}` },
+        annotations: Array.from({ length: n }, (_, j) => at(j)),
+      }));
+    for (const [k, n] of [
+      [1, 30000],
+      [3000, 1],
+    ] as const) {
+      const state = { position: [0, 0, 0], crossSectionScale: 1, layers: layers(k, n) as object[] };
+      const t = performance.now();
+      expect(placesAgain(state, [], true)).toMatch(/^30?000 marks|^30000 marks/);
+      expect(performance.now() - t).toBeLessThan(2000);
+      const kept = state.layers as { name: string; annotations: { id: string }[] }[];
+      expect(new Set(kept.map((l) => l.name)).size).toBe(k);
+      expect(new Set(kept[0]!.annotations.map((a) => a.id)).size).toBe(n);
+    }
   });
   it('one that cannot be shown is left out, and said; a link needs all of its images', async () => {
     const s = readScene(made({}, [layer('c'), layer('d'), layer('e'), layer('f')]));

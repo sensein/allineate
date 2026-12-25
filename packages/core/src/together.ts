@@ -258,11 +258,13 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
 }
 /**
  * What a scene file does to an image beside turning and moving it. `um`: the size of its voxels in the view (z, y, x). `tags`, `text`: said when a
- * side is more than 5 % longer or shorter than the file of the image says, and when the image is mirrored: left and right matter in a brain.
+ * side is more than 5 % longer or shorter than the files say, and when the image is mirrored: left and right matter in a brain. The view has the
+ * pixels of the first image (`to`: its name). It can be the one that the scene stretches or mirrors, so the words are about the two together.
  */
 export function reshaped(
   b: Pick<BesideImage, 'how' | 'matrix' | 'voxel' | 'system'>,
   first: Pick<VolumeInfo, 'voxel' | 'system'>,
+  to: string,
 ): { um: VolumeInfo['voxel']; tags: string[]; text: string } {
   const plain = { um: b.voxel, tags: [], text: '' };
   const { voxel } = first;
@@ -279,19 +281,18 @@ export function reshaped(
     return Math.sign(z[0]! * minor(1, 2) - z[1]! * minor(0, 2) + z[2]! * minor(0, 1));
   };
   const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...(!other
+      ? []
+      : evenly
+        ? [`${n(times[2])} times as large as the files say`]
+        : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`]),
+    ...(mirrored ? ['mirrored: check left and right'] : []),
+  ];
   return {
     um: other ? um : b.voxel,
-    tags: [...(other ? [evenly ? `${n(times[2])} times as large` : 'stretched'] : []), ...(mirrored ? ['mirrored'] : [])],
-    text: [
-      !other
-        ? ''
-        : evenly
-          ? `The scene shows it ${n(times[2])} times as large as its file says.`
-          : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
-      mirrored ? 'The scene shows it mirrored: check left and right.' : '',
-    ]
-      .filter(Boolean)
-      .join(' '),
+    tags: [...(other ? [evenly ? `other size: ${n(times[2])} times` : 'other shape'] : []), ...(mirrored ? ['mirrored'] : [])],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(', and ')}.` : '',
   };
 }
 /** all files of an opened image: those of the first one, and of the images beside it */

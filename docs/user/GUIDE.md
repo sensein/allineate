@@ -142,10 +142,12 @@ Some datasets hold scene files: views in which their makers put several images t
 - The bar under the view gives the pixel size of the finest image in the middle of the view, and of the first image, both by name.
 - Only whole images of the same dataset are opened. One that cannot be shown does not stop the others. The page says what it leaves out, and why.
   Lines, boxes, colors and other settings of the scene file are not used.
-- The page says when the scene shows an image mirrored, or in another size than its file says. Check left and right then.
-- When a view needs very many requests or much memory, the page asks before it opens the images. Images that need too much are left out.
+- The page says when the scene shows an image mirrored, or in another size than the files say, next to the first image. It cannot tell which of
+  the two is right. Check left and right then.
+- When a view needs very many requests or much memory, the page asks before it opens the images. It also asks when a hidden image would need
+  them. Images that need too much are left out.
 - A link and a project file bring the scene back, with the places from the scene file. They say so when the scene file has changed since.
-  Points that you add to the layer "scene places" come back in the layer "added places".
+  Points that you add, move or rename in the layer "scene places" come back in the layer "added places".
 
 ##### Align them by hand
 

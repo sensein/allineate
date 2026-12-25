@@ -369,7 +369,7 @@ function laidText(beside, first) {
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
 }
-function reshaped(b, first) {
+function reshaped(b, first, to) {
   const plain = { um: b.voxel, tags: [], text: "" };
   const { voxel } = first;
   if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
@@ -384,13 +384,14 @@ function reshaped(b, first) {
     return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
   };
   const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said2 = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
   return {
     um: other ? um : b.voxel,
-    tags: [...other ? [evenly ? `${n(times[2])} times as large` : "stretched"] : [], ...mirrored ? ["mirrored"] : []],
-    text: [
-      !other ? "" : evenly ? `The scene shows it ${n(times[2])} times as large as its file says.` : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
-      mirrored ? "The scene shows it mirrored: check left and right." : ""
-    ].filter(Boolean).join(" ")
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said2.length ? `Next to "${short(to)}", shown ${said2.join(", and ")}.` : ""
   };
 }
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
@@ -1555,7 +1556,7 @@ async function openOmeZarrs(given, get, id = sha256, how) {
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
           ...beside.flatMap(
-            (b) => [reshaped(b, { voxel, ...systemOf(all[first]) }).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`)
+            (b) => [reshaped(b, { voxel, ...systemOf(all[first]) }, info.name).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`)
           )
         ],
         beside,
@@ -3421,46 +3422,70 @@ function brightnessOf(s, info) {
 var PLACES = "scene places";
 var ADDED = "added places";
 var RED = "#ff5050";
+var marksOf = (l) => list3(l.annotations).map(obj4);
 var inOrder2 = (dimensions, at) => Object.keys(obj4(dimensions)).map((a) => at["zyx".indexOf(a)] ?? 0);
+function sealed(name, point) {
+  let n = 2166136261;
+  for (const c of JSON.stringify([name, list3(point).map((v) => Math.fround(Number(v)))])) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
+  return (n >>> 0).toString(36);
+}
+var ITS = /^scene(\d+)(?:-(\w+))?$/;
 var placesLayer = (state, points) => ({
   type: "annotation",
   name: PLACES,
   // the viewer's own axes: others would move the view (inViewerSpace)
   source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
   annotationColor: RED,
-  annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: inOrder2(state.dimensions, p.at), description: p.name }))
+  annotations: points.map((p, i) => {
+    const point = inOrder2(state.dimensions, p.at);
+    return { type: "point", id: `scene${i}-${sealed(p.name, point)}`, point, description: p.name };
+  })
 });
 function placesAgain(state, points, same) {
   const all = state.layers;
-  const was = all.filter((l) => l.type === "annotation" && l.name === PLACES);
+  const isPlaces = (l) => l.type === "annotation" && l.name === PLACES;
+  const was = all.filter(isPlaces);
   if (!was.length) return "";
   const own = was.map((l) => {
     const axes = obj4(obj4(l.source).transform).outputDimensions ?? state.dimensions;
     const isIts = (a) => {
-      const p = points[Number(/^scene(\d+)$/.exec(String(a.id))?.[1] ?? NaN)];
-      if (!same) return /^scene\d+$/.test(String(a.id));
+      const [, k, seal] = ITS.exec(String(a.id)) ?? [];
+      if (k === void 0 || a.type !== "point") return false;
+      if (!same) return seal === sealed(a.description, a.point);
+      const p = points[Number(k)];
       const [at, q] = [p ? inOrder2(axes, p.at) : [], list3(a.point)];
-      return !!p && a.type === "point" && a.description === p.name && at.every((v, k) => Math.abs(v - Number(q[k])) <= 1e-3 + 1e-6 * Math.abs(v));
+      return !!p && a.description === p.name && at.every((v, n2) => Math.abs(v - Number(q[n2])) <= 1e-3 + 1e-6 * Math.abs(v));
     };
-    return { ...l, annotations: (l.annotations ?? []).filter((a) => !isIts(a)) };
+    return { ...l, annotations: marksOf(l).filter((a) => !isIts(a)) };
   });
   const first = all.indexOf(was[0]);
-  const rest = all.filter((l) => !was.includes(l));
+  const rest = all.filter((l) => !isPlaces(l));
   const its = points.length ? [{ ...placesLayer(state, points), ...was[0].visible === false ? { visible: false } : {} }] : [];
-  let n = 0;
+  const names = new Set(rest.map((l) => l.name));
+  const added = /* @__PURE__ */ new Map();
+  for (const l of rest)
+    if (l.type === "annotation" && new RegExp(`^${ADDED}( \\d+)?$`).test(l.name))
+      added.set(JSON.stringify(l.source), { l, ids: new Set(marksOf(l).map((a) => String(a.id))) });
+  let [n, layer, mark] = [0, 1, 0];
   for (const l of own.filter((q) => q.annotations.length)) {
     n += l.annotations.length;
-    const there = rest.find((q) => q.name === ADDED && JSON.stringify(q.source) === JSON.stringify(l.source));
-    const into = there ?? { ...l, name: ADDED, annotationColor: "#ffd040", annotations: [] };
-    for (let k = 2; !there && rest.some((q) => q.name === into.name); k++) into.name = `${ADDED} ${k}`;
-    const ids = new Set((into.annotations ??= []).map((a) => a.id));
-    for (const a of l.annotations) {
-      let id = String(a.id);
-      for (let k = 0; ids.has(id) || /^scene\d+$/.test(id); k++) id = `added${k}`;
-      ids.add(id);
-      into.annotations.push({ ...a, id });
+    const from = JSON.stringify(l.source);
+    let into = added.get(from);
+    if (!into) {
+      let name = ADDED;
+      while (names.has(name)) name = `${ADDED} ${++layer}`;
+      names.add(name);
+      into = { l: { ...l, name, annotationColor: "#ffd040", annotations: [] }, ids: /* @__PURE__ */ new Set() };
+      added.set(from, into);
+      rest.push(into.l);
     }
-    if (!there) rest.push(into);
+    const marks = into.l.annotations = marksOf(into.l);
+    for (const a of l.annotations) {
+      let id = String(a.id ?? "");
+      while (!id || into.ids.has(id) || ITS.test(id)) id = `added${mark++}`;
+      into.ids.add(id);
+      marks.push({ ...a, id });
+    }
   }
   rest.splice(Math.min(first, rest.length), 0, ...its);
   state.layers = rest;
@@ -3543,7 +3568,7 @@ function pixelsAt(v, at, on) {
     if (!b && k > 0 || !on(i.layer)) return [];
     const back = b && inverse(b.matrix);
     const file = (b ?? v).voxel[2];
-    const um = b ? reshaped(b, v).um[2] : file;
+    const um = b ? reshaped(b, v, "").um[2] : file;
     return um !== null && file !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size)) ? [{ name: names[k], um, beside: i.beside ?? -1, ...um !== file ? { file } : {} }] : [];
   });
   return {
@@ -3619,7 +3644,7 @@ function installLayerList(o) {
           const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : i.how === "scene" ? ["placed by the scene file", "A scene file of the dataset says where it lies. The page does not check it"] : i.how === "space" ? ["placed by its file", "Both files name the same space. The page does not check it"] : null;
           const tool = (text6, title2, onclick) => h("button", { type: "button", title: title2, onclick }, text6);
           const at = i.beside;
-          const { tags, text: text5 } = at !== void 0 && v.voxel ? reshaped(v.beside[at], { ...v, voxel: v.voxel }) : { tags: [], text: "" };
+          const { tags, text: text5 } = at !== void 0 && v.voxel ? reshaped(v.beside[at], { ...v, voxel: v.voxel }, names[0]) : { tags: [], text: "" };
           const place2 = [
             state ? h("span", { className: i.aligned && !i.unchecked ? "ll-hand" : "ll-loose", title: state[1] }, state[0]) : null,
             ...tags.map((t) => h("span", { className: "ll-loose ll-shape", title: text5 }, t)),
@@ -4826,11 +4851,13 @@ function installOpenData(o) {
     if (!back2) throw new ReadError("the scene has fewer than two images that this page can show");
     const all2 = { ...info, scene: sceneOf(s, back2, file) };
     const out = [...left, ...brightnessOf(s, all2).left];
-    const shapes = (all2.beside ?? []).flatMap((b) => {
-      const { text: text5 } = reshaped(b, all2);
-      return text5 ? [`"${all2.scene.names[b.zarr.zarr] ?? b.name}": ${text5}`] : [];
-    });
-    const say2 = [...shapes, leftText(out)].filter(Boolean).join(" ");
+    const nameOf = (zarr, name) => all2.scene.names[zarr ?? ""] ?? name;
+    const shapes = /* @__PURE__ */ new Map();
+    for (const b of all2.beside ?? []) {
+      const { text: text5 } = reshaped(b, all2, nameOf(all2.zarr?.[0]?.zarr, all2.name));
+      if (text5) shapes.set(text5, [...shapes.get(text5) ?? [], `"${nameOf(b.zarr.zarr, b.name)}"`]);
+    }
+    const say2 = [...[...shapes].map(([text5, names]) => `${names.join(", ")}: ${text5}`), leftText(out)].filter(Boolean).join(" ");
     if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all2, dress: (state) => dressed(state, s, back2, all2), say: say2 };
   }

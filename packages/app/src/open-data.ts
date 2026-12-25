@@ -964,11 +964,14 @@ export function installOpenData(o: OpenDataOptions) {
     if (!back) throw new ReadError('the scene has fewer than two images that this page can show');
     const all = { ...info, scene: sceneOf(s, back, file) };
     const out = [...left, ...brightnessOf(s, all).left];
-    const shapes = (all.beside ?? []).flatMap((b) => {
-      const { text } = reshaped(b, all);
-      return text ? [`"${all.scene.names[b.zarr.zarr] ?? b.name}": ${text}`] : [];
-    });
-    const say = [...shapes, leftText(out)].filter(Boolean).join(' ');
+    const nameOf = (zarr: string | undefined, name: string) => all.scene.names[zarr ?? ''] ?? name;
+    // when it is the first image that the scene changes, all others have the same to say
+    const shapes = new Map<string, string[]>();
+    for (const b of all.beside ?? []) {
+      const { text } = reshaped(b, all, nameOf(all.zarr?.[0]?.zarr, all.name));
+      if (text) shapes.set(text, [...(shapes.get(text) ?? []), `"${nameOf(b.zarr.zarr, b.name)}"`]);
+    }
+    const say = [...[...shapes].map(([text, names]) => `${names.join(', ')}: ${text}`), leftText(out)].filter(Boolean).join(' ');
     // the note is short, the log has all of it
     if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all, dress: (state) => dressed(state, s, back, all), say };

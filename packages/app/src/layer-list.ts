@@ -116,7 +116,7 @@ export function pixelsAt(
     if ((!b && k > 0) || !on(i.layer)) return [];
     const back = b && inverse(b.matrix);
     const file = (b ?? v).voxel[2];
-    const um = b ? reshaped(b, v).um[2] : file;
+    const um = b ? reshaped(b, v, '').um[2] : file;
     return um !== null && file !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size))
       ? [{ name: names[k]!, um, beside: i.beside ?? -1, ...(um !== file ? { file } : {}) }]
       : [];
@@ -224,7 +224,8 @@ export function installLayerList(o: LayerListOptions) {
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;
           // that it is mirrored or stretched is said beside where it is from
-          const { tags, text } = at !== undefined && v.voxel ? reshaped(v.beside![at]!, { ...v, voxel: v.voxel }) : { tags: [], text: '' };
+          const { tags, text } =
+            at !== undefined && v.voxel ? reshaped(v.beside![at]!, { ...v, voxel: v.voxel }, names[0]!) : { tags: [], text: '' };
           const place = [
             state ? h('span', { className: i.aligned && !i.unchecked ? 'll-hand' : 'll-loose', title: state[1]! }, state[0]!) : null,
             ...tags.map((t) => h('span', { className: 'll-loose ll-shape', title: text }, t)),
