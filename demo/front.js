@@ -15,6 +15,98 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["compare", "Compare", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out2 = { ...ui };
+  const lost = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out2[key] === void 0 || form(out2[key])) continue;
+    if (out2[key] !== null) lost.push(words);
+    delete out2[key];
+  }
+  return { ui: out2, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list2 = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list2 ?? []).filter(isRecord);
+    if (!list2) problems.push("its list of layers cannot be read");
+    else if (layers.length < list2.length) {
+      const n = list2.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list2 || layers.length < list2.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function readLinkedView(text2) {
+  let saved;
+  try {
+    saved = JSON.parse(text2);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+
 // packages/app/src/modes/pane.ts
 var PANE_KEY = "hw-py-pane";
 var PANE_MIN_W = 300;
@@ -73,8 +165,7 @@ function decodeModes(ui, search) {
   let notice = "";
   if (raw !== void 0) {
     if (isMode(raw)) session.mode = raw;
-    else
-      notice = `This link names an unknown mode${typeof raw === "string" ? ` (${JSON.stringify(raw.slice(0, 40))})` : ""}; opened in Explore.`;
+    else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
   const cm = obj(u.compare);
@@ -170,13 +261,8 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
   return { named, word, again, guest, pending: !!(named || word || again && !other) };
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
-  let ui = null;
-  try {
-    const s = new URLSearchParams(hash.slice(1)).get("s");
-    if (s) ui = JSON.parse(s)?.ui ?? null;
-  } catch {
-  }
-  const { mode, explore } = decodeModes(ui, search).session;
+  const s = new URLSearchParams(hash.slice(1)).get("s");
+  const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
   const review = reviewAsked(search, hash, session);
   const viewLink = /(^|[#&])s=/.test(hash);
   const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");

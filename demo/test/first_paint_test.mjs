@@ -90,7 +90,7 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
   await ctx.close();
 }
-// a link that cannot be read as it should (#369): the app still loads, in Explore, and says what is wrong with the link. And when
+// a link that cannot be read in full (#369): the app still loads, in Explore, and says what is wrong with the link. And when
 // working out the first layout fails (here in start.js only), the app loads too, drawn in plain Explore from the first frame.
 {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
@@ -99,8 +99,8 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(link({ app: { toString: 1 } }));
   await look('a link whose mode is an object', p, { mode: 'explore', view: slab });
-  const notice = await p.textContent('.hw-notice', { timeout: 5000 }).catch(() => '');
-  check('a link whose mode is an object: the page says it names an unknown mode', /unknown mode/.test(notice), notice);
+  const said = await p.evaluate(() => document.getElementById('imagenote').textContent);
+  check('a link whose mode is an object: the page says it cannot read it (#356)', /cannot be read: mode of the page\./.test(said), said);
   await p.addInitScript(() => {
     const get = URLSearchParams.prototype.get;
     URLSearchParams.prototype.get = function (k) {
