@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
@@ -69,12 +69,12 @@ const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
 // 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
-function getSlab(ids, values, later = false) {   // later: its layer is hidden, so its descriptions are read after those of what is on screen
-  if (values === 'places') return getSlab(ids, false, later).then(async (z) => joinSlab(z, z, true));
-  if (values === 'joined') return getSlab(ids, false, later).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
+function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
+  if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
+  if (values === 'joined') return getSlab(ids, false, hidden).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(false, later); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
-  return p;
+  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await (hidden ? behind.read(key, (now) => z.init(false, now)) : z.init()); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  behind.asked(key, hidden); return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
 const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
@@ -102,8 +102,8 @@ const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
 const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
-/** every layer that shows this volume is hidden */
-const isHidden = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !!l.length && l.every((q) => q.visible === false); };
+const shownAs = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !l.length ? 'closed' : l.every((q) => q.visible === false) ? 'hidden' : 'shown'; };
+const behind = new Behind(shownAs, (f) => window.viewer.layerManager.layersChanged.add(f));
 function slabVolume(open) {
   const p = slabProvider(open);
   return { ...p, chunk: (scale, box, info, signal) => { open().then((z) => preview(z, +scale.key, box[4])).catch(() => {}); return wanted.read(Math.max(scale.resolution[0], scale.resolution[1]) / 1000, (s) => p.chunk(scale, box, info, s), signal); } };
@@ -222,7 +222,7 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, isHidden(id)); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, shownAs(id) === 'hidden' ? id : undefined); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
