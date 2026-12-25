@@ -6,19 +6,19 @@
 The goal is a place where people and models agree on the same labels, and where peers can annotate together.
 
 **Status (December 2026): early refactor.** The page works and is deployed at <https://sensein.github.io/allineate/>.
-Every model it offers today has hand-written weights left over from the pilot. None was trained, and none has been
-checked against ground truth, because DANDI 000108 ships no labels. Annotation in the viewer has started (freehand region
-tracing); trained models and collaboration are planned ([`docs/refactor/PLAN.md`](docs/refactor/PLAN.md)) but not built yet. The pilot this grew out of
-is archived in [`pilot/`](pilot/README.md).
+The models it offers are trained drafts for tissue and nuclei. None has been checked against labels of DANDI 000108,
+because it ships none. The pilot's programs with hand-written weights are not offered any more (#177). Annotation in the
+viewer has started (freehand region tracing); collaboration is planned ([`docs/refactor/PLAN.md`](docs/refactor/PLAN.md)) but not built yet.
+The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
 - **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
   a link to a view skips it.
-- **Modes.** The page is laid out in five modes around our own Neuroglancer build (pinned commit), switched from the top
+- **Modes.** The page is laid out in four modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
-  its stains as channels; **Annotate** holds the tracing and shape tools and the regions list; **Compare** puts two sets
-  of layers side by side; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
+  its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
+  tools and the regions list; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
   control, Python on the view and the layer list. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
@@ -62,39 +62,30 @@ The menu is generated from the model registry, [`demo/models/registry.json`](dem
 [`docs/models/STATUS.md`](docs/models/STATUS.md) is generated from the same file, together with the gate results and one
 card per model. A model is **stable** only when every automated gate passes: it covers the whole view, outputs nothing on
 empty, flat, dark or saturated views, stays consistent under brightness / contrast / gamma changes and across pyramid
-levels, and fits a time budget per view. **Experimental** models failed at least one gate, or are held there by hand. They
+levels, and fits a time budget per view. **Experimental** models failed at least one gate, or the gates were not run. They
 are shown only behind "show experimental models", with a warning. **No model is stable today**: the menu shows only "none"
-(and a note pointing to the toggle) until one is. The three hierarchical programs are held at experimental: they are
-hand-written, not validated against labels, and to be replaced (level sets, #188; detectors trained on synthetic data, #157).
-A shared link that names one still works and turns the toggle on.
+(and a note pointing to the toggle) until one is. There is no model for vessels or for cortical regions at the moment.
 
 | Model | Status | Task | Notes |
 |---|---|---|---|
-| `hier_vessels` | experimental | vessels (LEC, CD31) | Hierarchical transformer with hand-written weights. One file for every zoom. Passes its gates, but is held at experimental (see above). |
-| `hier_regions` | experimental | tissue, depth bands, white matter (YO, NN) | Same family, held at experimental. Its gates check the tissue map: white matter counts only toward the IoU, and the depth bands (distance-from-pia bands, not cytoarchitectonic layers) are not gated. |
-| `hier_cells` | experimental | nuclei / somata (YO, NN) | Same family. Fails the pyramid-level gate: cell density changes with the voxel size. |
-| `fable_blobs_v2` | experimental | nuclei / somata (YO, NN) | Hand-written flat program. Fails the empty-view and level gates. |
-| `fable_vessels_v2` | experimental | vessels (LEC, CD31) | Hand-written flat program. Fails the empty-view gate. |
 | `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
 | `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
 | `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
 | `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
 
-Read "stable" narrowly (it applies to a model once one passes; the hierarchical programs pass the gates but are held back):
+Read "stable" narrowly, once a model passes:
 
 - **Stable is not correct.** No gate compares a result with labels, because there are none. A stable model can be wrong in a
   consistent way.
-- **The gates ran on a data-center GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU's default
-  limits (128 MiB, as on many laptops) `hier_vessels` also shows partial results. Only the region models still pass there.
+- **The gates ran on a data-center GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. WebGPU's default limit is
+  128 MiB, as on many laptops.
 - **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
-- **For `hier_regions`, passing the gates means the tissue map.** The level and intensity gates compare tissue fractions. White
-  matter enters only the IoU, and the cortical depth bands are not gated at all.
 
-Retired models are hidden from the menu: the Neurodesk reference models (Cellpose, StarDist, cellfinder, VesselBoost),
-which fail coverage under the hook's tile cap; the pilot's builder programs and their scale variants; earlier
-hand-written programs; `layers`; and the contour-only `regions` entry with its components. Their files stay in
-`demo/models/`, so an old shared link that names one still opens. The model is labeled "retired" and is not re-run
-automatically.
+Retired models are hidden from the menu: every program with hand-written weights (`fable_blobs_v2`, `fable_vessels_v2`,
+`hier_cells`, `hier_vessels`, `hier_regions` since #177, and earlier ones of the pilot), and the Neurodesk reference models
+(Cellpose, StarDist, cellfinder, VesselBoost), which fail coverage under the hook's tile cap. Their files stay in
+`demo/models/`, so an old link or project file that names one still opens, and its result layers are computed as before. The
+model is labeled "retired" and is not re-run automatically.
 
 ## What is in progress (not yet part of the product)
 
@@ -102,7 +93,7 @@ automatically.
 |---|---|---|
 | TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
-| Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded, but it is not in the viewer and was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
+| Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded. The viewer offers it as an experimental model (`unet3d_tissue`, `unet3d_nuclei`); it was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
 | Label schema | Schema v1.3.0 (vector shapes on a plane; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |

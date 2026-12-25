@@ -112,13 +112,13 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
-| 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about, color, align3d | ~15 min |
+| 1 | smoke (first), preview_path, unsaved, state_guard, link_restore, one_panel, vendor, about, color, align3d, scene | ~15 min |
 | 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~15 min |
-| 3 | annotate, ui_modes, first_paint, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings | ~15 min |
+| 3 | annotate, ui_modes, first_paint, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front, slab_mri | ~17 min |
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait | ~15 min |
-| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane, close_fill, open_together | ~14 min |
+| 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane, close_fill, open_together, preview_runtimes | ~16 min |
 | 8 | open_zarr, explore, structures, zoom_out, annotate_layout | ~15 min |
 
 The longest shard, runtime, sets the length of a run: about 17 minutes after the build.
@@ -136,8 +136,8 @@ pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). Th
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
 Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, the `hier_regions` model (experimental, so the test turns on the toggle) runs on a small view (a
-640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
+Python panel as a visitor runs it) finish on the default view, a link that names the retired model `hier_regions` opens with it and
+runs it on a small view, and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 
 If a check fails, the job fails and opens an issue titled "Nightly live-site check is failing", or comments on the open one.

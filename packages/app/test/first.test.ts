@@ -14,13 +14,15 @@ describe('the first layout', () => {
     expect(at('?app=explore')).toEqual({ mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' });
   });
   it('opens the mode a link names, in the view or the query', () => {
-    expect(at('', view({ ui: { app: 'compare' } })).mode).toBe('compare');
+    expect(at('', view({ ui: { app: 'workbench' } })).mode).toBe('workbench');
     expect(at('?app=annotate').mode).toBe('annotate');
     expect(at('?app=workbench', view({ ui: { app: 'review' } })).mode).toBe('review'); // the view's own wins, as in decodeModes
   });
   it('opens Explore for a link without a mode, an unknown one, or one that cannot be read', () => {
     expect(at('', view({ ui: { image: 'x' } })).mode).toBe('explore');
     expect(at('?app=nope').mode).toBe('explore');
+    expect(at('', view({ ui: { app: 'compare' } })).mode).toBe('explore'); // a mode that is gone, in an old link
+    expect(at('?app=compare').mode).toBe('explore');
     expect(at('', '#s=%7Bnot%20json').mode).toBe('explore');
     expect(at('', view(null)).mode).toBe('explore');
   });
@@ -91,7 +93,7 @@ describe('the first layout', () => {
         }
       }
     const long = 'x'.repeat(1e5);
-    for (const k of keys) expect(at('', view({ ui: { app: 'compare', [k]: long } })).mode).toBe(k === 'app' ? 'explore' : 'compare');
+    for (const k of keys) expect(at('', view({ ui: { app: 'annotate', [k]: long } })).mode).toBe(k === 'app' ? 'explore' : 'annotate');
     for (const h of [
       '#s=%',
       '#s=%E0%A4%A',
@@ -110,11 +112,11 @@ describe('the first layout', () => {
   });
   it('reads a link as the shell does: a choice that cannot be read is left out, and a view too deep is not read (#356)', () => {
     const filtered = { explore: { filter: { dataset: '000108' } } };
-    expect(at('', view({ ui: { app: 'compare', ...filtered } }))).toMatchObject({ mode: 'compare', list: 'thumbs' });
+    expect(at('', view({ ui: { app: 'annotate', ...filtered } }))).toMatchObject({ mode: 'annotate', list: 'thumbs' });
     expect(at('', view({ ui: { app: { toString: 1 }, ...filtered } }))).toMatchObject({ mode: 'explore', list: 'thumbs' });
     let deep: unknown = 1;
     for (let i = 0; i <= VIEW_DEPTH; i++) deep = [deep];
-    expect(at('', view({ ui: { app: 'compare', ...filtered, deep } }))).toMatchObject({ mode: 'explore', explore: 'view', list: 'list' });
+    expect(at('', view({ ui: { app: 'annotate', ...filtered, deep } }))).toMatchObject({ mode: 'explore', explore: 'view', list: 'list' });
   });
   it('finds the view at the end of a very long link, and a bare "#s" is no view (#369)', () => {
     expect(at('', '#' + 'x&'.repeat(950_000) + view({ ui: { app: 'annotate' } }).slice(1))).toMatchObject({
@@ -124,13 +126,13 @@ describe('the first layout', () => {
     expect(at('', '#s')).toEqual(at(''));
   });
   it('falls back to plain Explore when the layout cannot be worked out (#369)', () => {
-    expect(safeLayout('?app=compare', '').mode).toBe('compare');
+    expect(safeLayout('?app=annotate', '').mode).toBe('annotate');
     const get = vi.spyOn(URLSearchParams.prototype, 'get').mockImplementation(() => {
       throw new Error('test');
     });
     try {
-      expect(() => firstLayout('?app=compare', '', null, null)).toThrow('test');
-      expect(safeLayout('?app=compare', '')).toEqual(PLAIN);
+      expect(() => firstLayout('?app=annotate', '', null, null)).toThrow('test');
+      expect(safeLayout('?app=annotate', '')).toEqual(PLAIN);
     } finally {
       get.mockRestore();
     }

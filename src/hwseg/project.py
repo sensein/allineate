@@ -769,7 +769,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
                     entries.append((f, base64.b64decode(rec["data"])))
                     a["data"][k] = {"file": f, "sha256": rec["sha256"]}
                 a["encoding"] = "zlib"
-        entries.append((f"labels/{name}/document.json", json.dumps(d, ensure_ascii=False).encode()))
+        entries.append((f"labels/{name}/document.json", L.json_text(d).encode()))
         refs.append({"name": name, "entry": f"labels/{name}/document.json"})
     editor = _code_ref(editor_code, code, "editor") if include_code and editor_code and editor_code.strip() else None
     m = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
@@ -788,7 +788,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
     missing = sorted(referenced - set(code))
     if missing:
         raise ProjectError(f"code entries without their text: {missing}")
-    entries = [(MANIFEST, (json.dumps(m, indent=1, ensure_ascii=False) + "\n").encode())] + entries
+    entries = [(MANIFEST, (L.json_text(m, indent=1) + "\n").encode())] + entries
     entries += [(k, code[k].encode()) for k in sorted(referenced)]
     return m, entries
 

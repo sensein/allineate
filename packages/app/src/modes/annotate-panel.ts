@@ -1,0 +1,545 @@
+// The right panel of Annotate (docs/design/UI-MODES.md): only the annotations. The list is grouped by label, one plain row for each
+// shape, and the selected shape has a box under the list. Built with createElement and textContent only: labels, names and authors can
+// come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
+import { labelKey as key } from '../../../annotate/src/labels.js';
+import { shownText } from '../../../annotate/src/project.js';
+import { icon, labelName, type Region } from './annotate-bars.js';
+import { h } from './dom.js';
+
+export interface Label {
+  text: string;
+  source?: string;
+  list?: string;
+  term?: string;
+  class?: number;
+}
+/** a shape as `regions()` of demo/trace-ui.js gives it */
+export interface PanelRegion extends Region {
+  label: Label;
+  /** typed by a person for this one shape */
+  name?: string;
+  cls: number;
+  task: string;
+  kind: string;
+  mode: string;
+  /** the planes of the image that it fills, first and last */
+  planes: [number, number];
+  here: boolean;
+  drawnHere: boolean;
+  saved: boolean;
+  author?: string;
+  /** when it was drawn (ISO time), as stored; a file may not say it */
+  created?: string;
+  area?: number;
+  length?: number;
+  unit?: 'mm' | 'px';
+}
+const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
+export type Filter = 'all' | 'here' | 'new';
+
+/**
+ * the shapes in the order they were drawn, whatever the order of a file or a link: "Cortex 1" is the same shape before and after a save.
+ * One without a time comes first; at the same time the ids decide
+ */
+export function inOrder(regions: readonly PanelRegion[]): PanelRegion[] {
+  const at = (r: PanelRegion) => Date.parse(r.created ?? '') || 0;
+  return regions
+    .map((r) => ({ r, t: at(r) }))
+    .sort((a, b) => a.t - b.t || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
+    .map((x) => x.r);
+}
+/** the name of each shape: its own, or its label with a number in the order given (see inOrder) */
+export function nameShapes(regions: readonly PanelRegion[]): Map<string, string> {
+  const n = new Map<string, number>();
+  const out = new Map<string, string>();
+  for (const r of regions) {
+    const k = labelKey(r.label);
+    n.set(k, (n.get(k) ?? 0) + 1);
+    out.set(r.id, r.name ?? `${labelName(r.label)} ${n.get(k)}`);
+  }
+  return out;
+}
+
+export interface Group {
+  key: string;
+  label: Label;
+  color: string;
+  /** the number key that makes it current */
+  digit: string | null;
+  current: boolean;
+  /** every shape with this label is hidden */
+  hidden: boolean;
+  /** all its shapes, whatever the filter leaves */
+  ids: string[];
+  rows: PanelRegion[];
+}
+export interface GroupInput {
+  regions: readonly PanelRegion[];
+  current: Label;
+  /** labels that the person added in this tab: they stay without shapes */
+  added: readonly Label[];
+  /** the labels of the label set, in the order of their number keys */
+  classes: readonly Label[];
+  filter: Filter;
+  query: string;
+  /** the color of a label that no shape gives one */
+  colorOf: (l: Label) => string;
+}
+/** the list: labels of the label set first, then the others as they came. A label without shapes is there when it is current or was added */
+export function groupShapes(o: GroupInput): Group[] {
+  const names = nameShapes(o.regions);
+  const by = new Map<string, Group>();
+  const digits = new Map(o.classes.slice(0, 9).map((l, i) => [labelKey(l), String(i + 1)]));
+  const group = (l: Label): Group => {
+    const key = labelKey(l);
+    let g = by.get(key);
+    if (!g) {
+      g = { key, label: l, color: o.colorOf(l), digit: null, current: key === labelKey(o.current), hidden: false, ids: [], rows: [] };
+      by.set(key, g);
+    }
+    return g;
+  };
+  const q = o.query.trim().toLowerCase();
+  const hit = (r: PanelRegion) =>
+    (o.filter === 'all' || (o.filter === 'here' ? r.here : !r.saved)) &&
+    (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
+  // one pass over the shapes: a file can have thousands of them, each with a label of its own
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
+  }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey(l), i]));
+  const place = (g: Group) => places.get(g.key) ?? places.size;
+  const all = [...by.values()].sort((a, b) => place(a) - place(b)); // sort is stable: labels outside the set keep their order
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
+  return q || o.filter !== 'all' ? all.filter((g) => g.rows.length) : all;
+}
+
+const nice = (v: number): string => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2));
+/** 13.4 mm², 850 µm², 2.1 mm, 4200 px² */
+export function sizeText(r: Pick<PanelRegion, 'area' | 'length' | 'unit'>): string {
+  const [v, p] = r.area !== undefined ? [r.area, '²'] : [r.length, ''];
+  if (v === undefined || !Number.isFinite(v)) return '';
+  if (r.unit === 'px') return `${Math.round(v)} px${p}`;
+  const um = p ? v * 1e6 : v * 1e3;
+  return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
+}
+/** a shape that is still being filled says no `fill` yet; a cut-out without its fill cuts nothing */
+const fills = (r: PanelRegion): boolean => !!(r.fill || r.filling);
+export const kindText = (r: PanelRegion): string =>
+  fills(r) ? (r.mode === 'subtract' ? 'cuts out' : 'filled') : r.closed ? 'closed outline' : 'open line';
+export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed ? 'shut' : 'open');
+/** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick */
+export function planeText(r: PanelRegion): string {
+  const [a, b] = r.planes;
+  const thick = b - a > 6 || (!r.drawnHere && b > a);
+  return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
+}
+/**
+ * what is known of a shape, in two short lines. Who drew it is said as it is stored: a name in a file is not checked. It is cut when it
+ * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
+ */
+export function factLines(r: PanelRegion, stain: string): [string, string] {
+  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
+  return [
+    [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : ''].filter(Boolean).join(' · '),
+  ];
+}
+
+export interface PanelDeps {
+  regions(): PanelRegion[] | null;
+  current(): Label;
+  classes(): Label[];
+  classColor(l: Label): string;
+  stain(r: PanelRegion): string;
+  /** the shape whose box is open; null: none */
+  selected(): string | null;
+  /** make a label the one that is drawn next */
+  choose(l: Label): void;
+  go(r: PanelRegion): void;
+  close(): void;
+  edit(id: string, op: Record<string, unknown>): Promise<unknown>;
+  hide(ids: string[], on: boolean): void;
+  showOnly(ids: string[] | null): void;
+}
+export interface AnnotatePanel {
+  list: HTMLElement;
+  box: HTMLElement;
+  /** draw what changed; `force` also when nothing seems to have */
+  render(force?: boolean): void;
+  /** the label of a number key, or null */
+  labelForKey(key: string): Label | null;
+  /** a label the person chose or typed: it stays in the list, also without shapes */
+  add(l: Label): void;
+  colorOf(l: Label): string;
+  /** the name of a shape, as the list has it */
+  nameOf(id: string): string | undefined;
+  dispose(): void;
+}
+
+export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePanel {
+  let filter: Filter = 'all';
+  let query = '';
+  let sig = '';
+  let boxSig = '';
+  let chosen = '';
+  let groups: Group[] = [];
+  let known: Set<string> | null = null; // shapes seen before: a new one flashes once
+  const added: Label[] = [];
+
+  const find = h('input', {
+    type: 'search',
+    id: 'regions-filter',
+    autocomplete: 'off',
+    spellcheck: false,
+    placeholder: 'Find',
+    'aria-label': 'Find an annotation by name, label or plane',
+    oninput: () => {
+      query = find.value;
+      render();
+    },
+  });
+  const filters = h('div', { id: 'regions-show', role: 'group', 'aria-label': 'Which annotations' });
+  const FILTERS: [Filter, string][] = [
+    ['all', 'All'],
+    ['here', 'This plane'],
+    ['new', 'Not saved'],
+  ];
+  const buttons = FILTERS.map(([k, text]) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        dataset: { show: k },
+        onclick: () => {
+          filter = k;
+          render();
+        },
+      },
+      text,
+    ),
+  );
+  filters.append(...buttons);
+  const ul = h('ul', { id: 'regions-list', 'aria-label': 'Annotations by label' });
+  const empty = h('p', { id: 'regions-count', className: 'note', role: 'status' });
+  const list = h('section', { id: 'regionspanel' }, h('header', {}, h('h2', {}, 'Annotations'), find, addButton), filters, ul, empty);
+  const box = h('section', { id: 'hw-shape', 'aria-label': 'The selected shape', hidden: true });
+
+  const colorOf = (l: Label): string => groups.find((g) => g.key === labelKey(l))?.color ?? d.classColor(l);
+  const eye = (off: boolean, what: string, title: string, click: (alt: boolean) => void) => {
+    const b = h(
+      'button',
+      {
+        type: 'button',
+        className: 'region-shown',
+        title,
+        'aria-label': `Show ${what}`,
+        'aria-pressed': String(!off),
+        onclick: (e: MouseEvent) => click(e.altKey),
+      },
+      icon(off ? 'eyeoff' : 'eye'),
+    );
+    return b;
+  };
+  /** the rows on screen and what they were drawn from: with thousands of shapes, a click must not draw them all again */
+  let drawn = new Map<string, { from: string; li: HTMLLIElement }>();
+  /** `rows`: for each row its key, what it is drawn from, and how to draw it */
+  function drawRows(rows: { key: string; from: string; draw: () => HTMLLIElement }[]) {
+    const next = new Map<string, { from: string; li: HTMLLIElement }>();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at); // a row that stays is not taken out: it keeps the keyboard, and its place on the screen
+    }
+  }
+  function headOf(g: Group): HTMLLIElement {
+    const name = labelName(g.label);
+    const li = h('li', { className: 'region-group', dataset: { label: g.key, hidden: g.hidden ? '1' : '0' } });
+    if (g.current) li.dataset.current = '1';
+    const swatch = h('i', { className: 'hw-swatch' });
+    swatch.style.background = g.color;
+    const pick = h(
+      'button',
+      {
+        type: 'button',
+        className: 'region-head',
+        title: g.current ? 'What you draw next gets this label' : `Draw with this label next${g.digit ? ` (${g.digit})` : ''}`,
+        'aria-pressed': String(g.current),
+        onclick: () => {
+          d.choose(g.label);
+          render(true);
+        },
+      },
+      swatch,
+      h('span', { className: 'region-label' }, name),
+      g.current ? h('span', { className: 'region-next' }, 'draws next') : null,
+      g.digit ? h('kbd', {}, g.digit) : null,
+    );
+    li.append(pick);
+    if (g.ids.length)
+      li.append(
+        eye(g.hidden, name, 'Hide or show. With Alt: only this one', (alt) => {
+          if (alt) d.showOnly(g.ids);
+          else d.hide(g.ids, !g.hidden);
+        }),
+      );
+    return li;
+  }
+  function rowOf(r: PanelRegion, name: string, fresh: boolean): HTMLLIElement {
+    const stain = d.stain(r);
+    const li = h('li', { dataset: { id: r.id, hidden: r.hidden ? '1' : '0' } });
+    if (r.chosen) li.setAttribute('aria-current', 'true');
+    if (r.filling) li.dataset.filling = '1';
+    if (fresh) {
+      li.classList.add('new');
+      li.addEventListener('animationend', () => li.classList.remove('new')); // the row stays, and must not flash again
+    }
+    const kind = icon(iconOf(r));
+    kind.style.color = r.color;
+    const go = h(
+      'button',
+      {
+        type: 'button',
+        className: 'region-go',
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r),
+      },
+      kind,
+      h('span', { className: 'region-label' }, name),
+    );
+    if (!r.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
+    const at = `${r.axis} ${r.plane}`;
+    go.append(h('span', { className: 'region-meta' }, r.filling ? `${at} · filling …` : `${at}${stain ? ` · ${stain}` : ''}`));
+    const shown = eye(r.hidden, name, 'Hide or show in this view (H). Files keep it', () => d.hide([r.id], !r.hidden));
+    go.disabled = shown.disabled = !!r.filling;
+    li.append(go, shown);
+    return li;
+  }
+  /** what the person has typed into the name and not finished is kept, also when the box is for another shape next */
+  function commitName() {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement && at.id === 'hw-name' && box.contains(at)) at.blur();
+  }
+  function renderBox(all: PanelRegion[], names: Map<string, string>) {
+    const id = d.selected();
+    const r = (id && all.find((x) => x.id === id && !x.filling)) || null;
+    if (!r) {
+      if (!box.hidden) commitName();
+      box.hidden = true;
+      boxSig = '';
+      box.replaceChildren();
+      return;
+    }
+    const name = names.get(r.id)!;
+    const stain = d.stain(r);
+    const others = all.some((x) => x.id !== r.id && !x.hidden);
+    // the labels to choose from: those of the list, those of its label set, and its own
+    const labels = new Map<string, Label>();
+    for (const l of [...groups.map((g) => g.label), ...d.classes(), r.label])
+      if (l.source !== 'list' || l.list === r.task) labels.set(labelKey(l), l);
+    const now = JSON.stringify([{ ...r, here: 0, chosen: 0 }, name, stain, others, [...labels.keys()]]);
+    if (now === boxSig) return;
+    const at = document.activeElement;
+    const typing = at instanceof HTMLInputElement && at.id === 'hw-name' && box.contains(at);
+    // drawn again when the name is done, or the page's question is answered: the keyboard goes back to the name then
+    if ((typing || document.querySelector('dialog[open]')) && box.dataset.id === r.id) return;
+    if (typing) commitName();
+    const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : '';
+    boxSig = now;
+    box.dataset.id = r.id;
+    const edit = (op: Record<string, unknown>) => {
+      // the box is drawn again also when nothing changed: a name that was cleared is the one after the label again. When it failed
+      // the page says what went wrong, and the box shows what is
+      const after = () => {
+        boxSig = '';
+        render(true);
+      };
+      d.edit(r.id, op).then(after, after);
+    };
+    const input = h('input', {
+      type: 'text',
+      id: 'hw-name',
+      value: name,
+      maxLength: 256,
+      autocomplete: 'off',
+      spellcheck: false,
+      'aria-label': 'Name',
+      title: 'The name of this shape. Leave it empty to name it after its label',
+    });
+    let last = name; // what the page has of this box: a name that is taken again changes nothing
+    const done = () => {
+      const v = input.value.trim();
+      if (v === last) {
+        boxSig = '';
+        return;
+      }
+      last = v;
+      edit({ op: 'name', name: v || null });
+    };
+    input.addEventListener('blur', done);
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      if (e.key === 'Escape') input.value = last;
+      e.stopPropagation();
+      input.blur();
+      render(true);
+    });
+    const select = h('select', { id: 'hw-shape-label', 'aria-label': 'Label', title: 'The label of this shape' });
+    const keys = [...labels.keys()];
+    for (const k of keys) select.append(h('option', { value: k }, labelName(labels.get(k)!)));
+    select.value = labelKey(r.label);
+    select.addEventListener('change', () => edit({ op: 'label', label: labels.get(select.value) }));
+    const color = h('input', {
+      type: 'color',
+      id: 'hw-shape-color',
+      value: r.color,
+      'aria-label': `Color of ${labelName(r.label)}`,
+      title: 'Color of the label, for all its shapes',
+    });
+    color.addEventListener('change', () => edit({ op: 'color', color: color.value }));
+    if (r.loaded)
+      for (const x of [input, select, color]) {
+        x.disabled = true;
+        x.title = 'Loaded from a file: cannot be edited yet';
+      }
+    const [what, who] = factLines(r, stain);
+    box.replaceChildren(
+      h(
+        'div',
+        { className: 'hw-line' },
+        input,
+        h('button', { type: 'button', id: 'hw-shape-close', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => d.close() }, '✕'),
+      ),
+      h('div', { className: 'hw-line' }, select, color),
+      h('p', { id: 'hw-facts' }, what, h('br'), `${who} · `, r.saved ? 'saved' : h('span', { className: 'hw-warn' }, 'not saved')),
+      h(
+        'div',
+        { className: 'hw-line' },
+        h(
+          'button',
+          { type: 'button', id: 'hw-shape-hide', title: 'In this view (H)', onclick: () => d.hide([r.id], !r.hidden) },
+          r.hidden ? 'Show' : 'Hide',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'hw-shape-only',
+            title: others ? 'Hide all others' : 'Show all shapes again',
+            onclick: () => d.showOnly(others ? [r.id] : null),
+          },
+          others ? 'Only this' : 'Show all',
+        ),
+      ),
+    );
+    box.hidden = false;
+    if (held) document.getElementById(held)?.focus({ preventScroll: true });
+  }
+  function render(force = false) {
+    const found = d.regions(); // null: no view yet, or another one is being opened
+    if (!found) known = null;
+    const all = inOrder(found ?? []);
+    const names = nameShapes(all);
+    const shown = groupShapes({
+      regions: all,
+      current: d.current(),
+      added,
+      classes: d.classes(),
+      filter,
+      query,
+      colorOf: d.classColor,
+    });
+    const unsaved = all.filter((r) => !r.saved).length;
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id)!;
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh),
+        };
+      }),
+    ]);
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join('\n');
+    let fresh = ''; // one that was just drawn, not many of a link or a file
+    if (force || now !== sig) {
+      sig = now;
+      // the labels of the whole list, for the keys and the colors, whatever the filter leaves
+      groups =
+        filter === 'all' && !query.trim()
+          ? shown
+          : groupShapes({
+              regions: all,
+              current: d.current(),
+              added,
+              classes: d.classes(),
+              filter: 'all',
+              query: '',
+              colorOf: d.classColor,
+            });
+      buttons.forEach((b, i) => {
+        const [k, text] = FILTERS[i]!;
+        const n = k === 'all' ? all.length : k === 'new' ? unsaved : 0;
+        b.textContent = n || k === 'all' ? `${text} ${n}` : text;
+        b.setAttribute('aria-pressed', String(filter === k));
+      });
+      const at = document.activeElement as HTMLElement | null;
+      const li = at && ul.contains(at) ? at.closest('li') : null;
+      const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at!.classList[0]! } : null; // the control that has the keyboard keeps it
+      const news = known ? all.filter((r) => !known!.has(r.id)) : [];
+      if (news.length === 1) fresh = news[0]!.id;
+      const top = ul.scrollTop;
+      drawRows(lines);
+      ul.scrollTop = top;
+      if (held && !ul.contains(document.activeElement)) {
+        const same = [...ul.children].find((x) => {
+          const s = (x as HTMLElement).dataset;
+          return held.id ? s.id === held.id : s.label === held.label;
+        });
+        same?.querySelector<HTMLElement>(`.${held.cls}`)?.focus({ preventScroll: true });
+      }
+      empty.textContent = !all.length
+        ? 'Nothing here yet. Pick Freehand or Polygon and draw on the image.'
+        : shown.some((g) => g.rows.length)
+          ? ''
+          : 'Nothing here.';
+      if (found) known = new Set(all.map((r) => r.id));
+      const id = all.find((r) => r.chosen)?.id ?? '';
+      if (id !== chosen) {
+        chosen = id;
+        keepSeen();
+      }
+    }
+    renderBox(all, names);
+  }
+  const keepSeen = () => ul.querySelector('li[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  const resized = new ResizeObserver(keepSeen); // the marked row stays on screen when the list gets lower
+  resized.observe(ul);
+
+  return {
+    list,
+    box,
+    render,
+    labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
+    add(l) {
+      if (!added.some((x) => labelKey(x) === labelKey(l))) added.push(l);
+      render(true);
+    },
+    colorOf,
+    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
+    dispose: () => resized.disconnect(),
+  };
+}

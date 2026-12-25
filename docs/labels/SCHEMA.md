@@ -96,7 +96,7 @@ free-form `properties`. Since 1.1.0 it may also have:
 |---|---|
 | label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
 | author | who drew it (the provenance record's `annotator` says who exported it) |
-| created | when it was drawn, ISO 8601 date-time |
+| created | when it was drawn, ISO 8601 date-time. When another shape has a later time (the clock of its computer was ahead), just after that: shapes are numbered in this order |
 
 A 1.1 reader keeps annotation keys it does not know and writes them back.
 
@@ -138,8 +138,14 @@ at different places are not merged. `params` is free-form, so no version changes
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
-its class color. Polygons of
+may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+
+- `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
+- `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
+  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  file that is saved without the annotator's name.
+
+Polygons of
 1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
@@ -230,7 +236,7 @@ are stored; chunk keys follow the zarr v2 convention, so each one maps to a zarr
 <name>.labels/
   labels.json         manifest: everything except annotations; per array the chunk list with sha256 per chunk
   annotations.json    the annotation list, canonical JSON (sorted keys, one field per line)
-  arrays/<set>/labels zarr v2 array (DirectoryStore, "." separator, empty chunks not written)
+  arrays/<set>/labels zarr v2 array (a directory, "." separator, blosc lz4, empty chunks not written)
   arrays/<set>/prov   zarr v2 array (semantic sets only)
 ```
 
@@ -276,6 +282,32 @@ says it was made by ...", and nothing verifies it.
 - `commit(doc, author, message)` records a version: `content_hash` is the sha256 of the canonical JSON content
   (version and history excluded), `parent` is the previous version's hash, `number` increments. `verify_version`
   checks the content still matches and the chain is unbroken.
+- **What the hash covers.** A version's `content_hash` covers the document **as it was written**: the canonical JSON
+  (sorted keys, one-space indent, numbers as written; half a character, a lone surrogate such as `\ud83d`, stays that
+  escape, as JavaScript's `JSON.stringify` writes it) of everything but `version` and `history`, its own `schema_version`
+  included. `stored_hash(d)` computes it for a stored document, and `verify_stored(d)` checks a stored document against
+  its version and chain. The page computes the same (`labelContentHash` and `labelVersionHolds` in
+  `packages/annotate/src/project.ts`), so a document verifies alike in both readers.
+- **Versions across schema versions (issue #261).** `hwseg.labels` holds and writes a document in its own form: its
+  `SCHEMA_VERSION`, older documents migrated (Compatibility below), unknown top-level keys under `extra`, chunks
+  re-encoded. When it reads a document whose stored version held, and that form differs from the stored one, it records
+  the change as a version, the way a save without names does ([docs/project/SCHEMA.md](../project/SCHEMA.md), "Names"):
+  `number` + 1, `parent` the stored hash, `content_hash` the hash of the new form, `author` `hwseg.labels`
+  (`REREAD_AUTHOR`; not a person, so a save without names keeps it), `date` the stored version's date (so reading a file
+  twice gives the same document), and the message `read as label schema 1.3.0 (written as 1.0.0); the version held as
+  written`. So a document saved by an older library verifies with a newer one, what the newer one writes verifies in both
+  readers, and the chain shows each rewrite. Nothing needs regenerating at a schema bump: the next reader adds its own
+  version on top.
+- A document whose stored version did not hold keeps that version, and does not verify (`stored_version_held` is
+  `False`) until it is committed. That is so even when reading undid the edit, for example a class removed from the
+  `classes` table, which the library always writes in full: an edited file never verifies, whichever library reads it.
+- `content_hash()`, `equals()` and `diff()` compare documents in the library's form, so a migrated document equals the
+  same content written by the current library. A content hash recorded outside the document (a gold-set manifest entry,
+  `hwseg.merge.gold_problems`) is of that form too, and changes at a schema bump.
+- Test fixtures written by older libraries (`tests/test_label_versions.py`): `tests/fixtures/labels/legacy-1.0.json`,
+  `legacy-1.1.json` and `legacy-1.2.json`, made by `scripts/make_legacy_label_fixtures.py` from `src/hwseg/labels.py` at
+  older commits, and `legacy-1.3.json`, legacy-1.0 read and written back by 1.3.0. Each holds what a later version reads
+  differently. They are never regenerated for a bump.
 - `diff(a, b)` reports added, removed and changed provenance records, annotations and instances, and per label set the
   changed chunks, the number of changed voxels and the class transitions (`"cortex->white_matter": 50`).
 

@@ -1,8 +1,9 @@
 // The app is drawn in the mode it stays in from its first paint (issue #367): a dataset opened from the front page showed the old
 // sidebar, all the controls as in Workbench, until the modes code was there. Each frame from the click until the viewer is ready is
 // looked at, on a wide and on a narrow window: the mode is the one the page stays in, the sidebar is never there, and the viewer
-// does not move. Also for the front page's "Explore" link, a link that names a mode, a link without one, a reload, and "back" then
-// another dataset. What the front page passes on (the dataset, its view) is what opens. A link that cannot be read still opens the app.
+// does not move. Also for the front page's "Explore" link, a link that names a mode, a link without one, an old link to Compare, a
+// reload, and "back" then another dataset. What the front page passes on (the dataset, its view) is what opens. A link that cannot be
+// read still opens the app. A preview is drawn from what it keeps, not from what the live site keeps.
 // Env: SITE=<assembled tree>; SHOT_DIR; PORT; RESULT_JSON
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -11,7 +12,7 @@ const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', 
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const srv = http.createServer((q, r) => {
-  const u = q.url.split('?')[0].split('#')[0];
+  const u = q.url.split('?')[0].split('#')[0].replace(/^\/pr-1(?=\/)/, '');   // the same build as a pull request's preview
   let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   // a little latency, as on a network: the gap between the first paint and the modes code is what this test looks at
@@ -53,8 +54,8 @@ const look = async (name, p, { mode, still = true, view = null }) => {
   check(`${name}: ${remote ? 'the modes code is there' : 'the viewer gets ready'}`, ok);
   check(`${name}: every frame shows ${mode}, none the sidebar (${f.length} frames, the top bar from frame ${f.findIndex((x) => x.bar) + 1})`, f.length > 1 && !wrong.length,
     wrong.slice(0, 3).map((x) => `${x.t} ms: ${x.modes ? x.mode : 'no modes'}${x.sidebar ? ', the sidebar' : ''}${x.pressed ? ', pressed ' + x.pressed : ''}`).join('; '));
-  // the viewer keeps its place (to a pixel: fonts); in Compare and Annotate their bars come with the modes code and move it up or down
-  // (in Annotate, a narrow window moves it up by about 48 px): its left edge and its width stay
+  // the viewer keeps its place (to a pixel: fonts); in Annotate its bar comes with the modes code and moves it up or down (on a
+  // narrow window up, by about 48 px): its left edge and its width stay
   const at = f[0]?.main, moved = f.filter((x) => x.main.some((v, i) => (still || i !== 1) && Math.abs(v - at[i]) > 1));
   check(`${name}: the viewer ${still ? 'does not move' : 'keeps its left edge and its width'} from the first frame on (${at})`, f.length > 1 && !moved.length,
     moved.slice(0, 3).map((x) => `${x.t} ms: ${x.main}`).join('; '));
@@ -86,7 +87,9 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   v = await click(card(2)); await look(`${size}, back, then another dataset`, p, { mode: v.ui.app || 'explore', view: v });
   await first(); await Promise.all([p.waitForEvent('framenavigated'), p.click('.f-top nav a[href="?app=explore"]')]);
   await look(`${size}, the front page's Explore link`, p, { mode: 'explore' });
-  await p.goto('about:blank'); await p.goto(link({ app: 'compare' })); await look(`${size}, a link that names Compare`, p, { mode: 'compare', still: false });
+  await p.goto('about:blank'); await p.goto(link({ app: 'compare' })); await look(`${size}, an old link that names Compare, a mode that is gone`, p, { mode: 'explore', view: slab });
+  const said = await p.textContent('#hw-status .hw-notice').catch(() => '');
+  check(`${size}, an old link that names Compare: the page says it opened in Explore`, /unknown mode \("compare"\); opened in Explore/.test(said), said);
   await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
   await ctx.close();
@@ -113,6 +116,26 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   const loads = await ready(p), f = await p.evaluate(() => window.__painted);
   check('the first layout fails: the app still loads', loads);
   check('the first layout fails: it is drawn in plain Explore, without the sidebar', f.length > 1 && f.every((x) => x.modes && x.mode === 'explore' && !x.sidebar), JSON.stringify(f[0]));
+  await ctx.close();
+}
+// a preview keeps what it keeps apart from the live site (#377): start.js does that before it reads anything, so a preview is drawn
+// from the review set this tab has open in the preview, not from the one it has open in the live site
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const kept = async (live, preview) => {   // the review set this tab has open, as the browser holds it
+    await p.goto(BASE + 'version.json');
+    await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
+    await p.goto(BASE + 'pr-1/index.html?app=explore');
+    const up = await settled(p), f = await p.evaluate(() => window.__painted);
+    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar) };
+  };
+  let r = await kept('a-set-of-the-live-site', null);
+  check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
+  r = await kept(null, 'a-set-of-the-preview');
+  check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
   await ctx.close();
 }
 // a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn

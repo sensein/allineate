@@ -26,7 +26,9 @@ CHECK = next(s for s in STEPS if s.get("id") == "newest")
 
 FAKE_GH = '''#!{python}
 import json, os, subprocess, sys
-api, path, flag, jq = sys.argv[1:]      # `gh api PATH --jq EXPR`, a GET; anything else fails here
+args = sys.argv[1:]
+paginate = "--paginate" in args and not args.remove("--paginate")
+api, path, flag, jq = args      # `gh api [--paginate] PATH --jq EXPR`, a GET; anything else fails here
 assert (api, flag) == ("api", "--jq") and os.environ["GH_TOKEN"], sys.argv
 state = os.environ["STATE"]
 with open(state + ".calls", "a") as f:
@@ -38,10 +40,11 @@ if table["fail"] == "always" or n in table["fail"]:
     sys.exit("gh: Server Error (HTTP 502)")
 base = path.split("?")[0]
 if base.endswith("/workflows/ci.yml/runs"):
-    assert "branch=main" in path
-    out = {{"workflow_runs": table["runs"]}}
+    query = dict(q.split("=") for q in path.split("?")[1].split("&"))
+    assert query["branch"] == "main"
+    out = {{"workflow_runs": [r for r in table["runs"] if r["event"] == query["event"]][:int(query["per_page"])]}}
 else:
-    assert "filter=all" in path, "every attempt counts"
+    assert "filter=all" in path and paginate, "every attempt counts"
     out = {{"jobs": table["jobs"].get(base.split("/")[-2], [])}}
 sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(out), text=True).returncode)
 '''
@@ -76,7 +79,7 @@ def _ci(rid, event="push"):
 def _deploy(step="success", status="completed", name=pp.DEPLOY_JOB):
     """A job as the API lists it; the job itself is green also when its deploy step was held back."""
     return {"id": 1, "name": name, "status": status, "conclusion": "success" if status == "completed" else None,
-            "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": pp.DEPLOY_STEP, "conclusion": step}]}
+            "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": pp.DEPLOY_STEP, "conclusion": step, "completed_at": "2026-12-23T00:00:00Z"}]}
 
 
 @pytest.mark.parametrize("jobs, newer", [
@@ -100,10 +103,23 @@ def test_holds_back_only_when_a_later_run_on_main_has_published(tmp_path, jobs, 
 
 def test_asks_again_when_github_fails_once_and_never_guesses(tmp_path):
     runs, jobs = [_ci(12), _ci(10)], {12: [_deploy()]}
-    for i, (fail, want) in enumerate([([1], 12), ([1, 2, 4, 5], 12), ("always", None), ([1, 2, 3], None), ([2, 3, 4], None)]):
+    # calls: 1 the pushes, 2 the runs by hand, 3 the jobs of run 12; each is tried three times
+    for i, (fail, want) in enumerate([([1], 12), ([1, 2, 4, 5], 12), ([4, 5], 12), ("always", None), ([1, 2, 3], None), ([2, 3, 4], None), ([3, 4, 5], None)]):
         (tmp_path / str(i)).mkdir()
         code, newer, log = _check(tmp_path / str(i), 10, runs, jobs, fail)
         assert newer == want and (code == 0) == bool(want), (fail, log)   # no answer: the step fails, so nothing is published
+
+
+def test_a_list_without_any_main_run_is_no_answer(tmp_path):
+    """Its own run, at least, is on it."""
+    code, newer, log = _check(tmp_path, 10, [_ci(9)], {})
+    assert code != 0 and newer is None and "not even 10" in log
+
+
+def test_a_forks_branch_named_main_hides_nothing(tmp_path):
+    runs = [*(_ci(i, "pull_request") for i in range(200, 90, -1)), _ci(12), _ci(10)]
+    code, newer, log = _check(tmp_path, 10, runs, {12: [_deploy()]})
+    assert (code, newer) == (0, 12), log
 
 
 @pytest.mark.parametrize("run", ["", "main", "10; echo"])
@@ -136,8 +152,8 @@ def test_december_23_would_not_have_gone_back(tmp_path, monkeypatch, case):
     # the site the preview run put together: the same choice as it made then
     runs, jobs = _as_of(case["assembled_at"])
     monkeypatch.setenv("GH_REPO", REPO)
-    monkeypatch.setattr(pp, "on_main", lambda sha: True)
-    monkeypatch.setattr(pp, "gh_json", lambda path: {"jobs": jobs[int(path.split("/")[-2])]} if "/jobs?" in path else {"workflow_runs": runs})
+    monkeypatch.setattr(pp, "on_branch", lambda sha, branch: True)
+    monkeypatch.setattr(pp, "gh_json", lambda path, paginate=False: jobs[int(path.split("/")[-2])] if "/jobs?" in path else {"workflow_runs": runs})
     assert pp.latest_main_run()["id"] == case["held"]
     # right before it published: held back in the two cases that went back, and not in the others
     code, newer, log = _check(tmp_path, case["held"], *_as_of(case["publish_at"]))

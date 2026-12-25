@@ -144,6 +144,12 @@ export const APART_SHADER = `#uicontrol invlerp value
 void main() {
   emitRGB(color * value());
 }`;
+/** One gray channel in which 0 stands for "no data" and lets the images under it through (BesideImage.hollow). */
+export const HOLLOW_SHADER = `#uicontrol invlerp value
+void main() {
+  if (float(toRaw(getDataValue())) == 0.0) discard;
+  emitGrayscale(value());
+}`;
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
 export const ownFileShader = (s: string): string | null =>
@@ -151,6 +157,7 @@ export const ownFileShader = (s: string): string | null =>
     colorShader(false),
     colorShader(true),
     APART_SHADER,
+    HOLLOW_SHADER,
     ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
   ].find((p) => squashed(p) === squashed(s)) ?? null;
 
@@ -167,6 +174,7 @@ function imageLayers(
   name: (c: number) => string,
   opacity = 1,
   stack = false,
+  hollow = false,
 ) {
   const n = v.channels.length;
   const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
@@ -202,7 +210,7 @@ function imageLayers(
       // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
       ...(at.place ? { ...at.place(0), opacity } : {}),
       tab: 'rendering',
-      shader: fileShader(n, v.rgb, stack),
+      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
       ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
     },
   ];
@@ -258,6 +266,8 @@ export function fileNgState(
           null,
           (c) => besideName(i, c),
           covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow,
         ),
       ),
     ],

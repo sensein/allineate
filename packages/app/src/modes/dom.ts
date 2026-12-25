@@ -38,7 +38,10 @@ export function adopt(into: HTMLElement, ids: readonly string[]): void {
   for (const id of ids) for (const n of controlNodes(id)) into.append(n);
 }
 
-/** Set a select / input the shell owns and let the shell react as if the person had changed it. */
+/**
+ * Set a select / input the shell owns and let the shell react as if the person had changed it. A list without that value keeps what it
+ * has: set to a value that it does not offer it would be empty, and the shell would go on with no value at all.
+ */
 export function setControl(id: string, value: string | boolean): void {
   const el = byId<HTMLInputElement | HTMLSelectElement>(id);
   if (!el) return;
@@ -47,6 +50,7 @@ export function setControl(id: string, value: string | boolean): void {
     el.checked = value;
   } else {
     if (el.value === String(value)) return;
+    if (el instanceof HTMLSelectElement && ![...el.options].some((o) => o.value === value)) return;
     el.value = String(value);
   }
   el.dispatchEvent(new Event('change'));

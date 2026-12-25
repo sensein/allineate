@@ -133,6 +133,11 @@ function sanitizeLabel(lab, isClass = () => true) {
 }
 var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
 var shapeColor = (c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null;
+function shapeName(n) {
+  if (typeof n !== "string") return null;
+  const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+  return t.slice(0, LABEL_MAX).trim() || null;
+}
 function shapeId(rand = Math.random) {
   let s = "s";
   for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
@@ -206,7 +211,8 @@ function shapeMeta(s) {
     author: s.author,
     created: s.created,
     ...s.params ? { params: s.params } : {},
-    ...s.color ? { color: s.color } : {}
+    ...s.color ? { color: s.color } : {},
+    ...s.name ? { name: s.name } : {}
   };
 }
 function shapeFromMeta(m, name, isClass = () => true) {
@@ -229,7 +235,8 @@ function shapeFromMeta(m, name, isClass = () => true) {
     author: typeof m.author === "string" ? m.author.slice(0, LABEL_MAX) : "",
     created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
     ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {},
-    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {}
+    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {},
+    ...shapeName(m.name) ? { name: shapeName(m.name) } : {}
   };
 }
 function axisIndices(names) {
@@ -537,6 +544,13 @@ var TraceStore = class {
     this.commit(list);
     return true;
   }
+  /** Change several edits in place, as one undo step. `f` returns an edit that stays as it is unchanged. False if none changed. */
+  replaceEach(f) {
+    const list = this.edits.map(f);
+    if (list.every((e, i) => e === this.edits[i])) return false;
+    this.commit(list);
+    return true;
+  }
   /** Remove edit `id`: one undo step. False if there is no such edit. */
   remove(id) {
     if (!this.edits.some((e) => e.id === id)) return false;
@@ -560,6 +574,10 @@ var TraceStore = class {
   clear(task) {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
+  }
+  /** how many steps undo can take back */
+  get depth() {
+    return this.at;
   }
   get canUndo() {
     return this.at > 0;
@@ -663,6 +681,7 @@ export {
   shapeGlobal,
   shapeId,
   shapeMeta,
+  shapeName,
   simplifyClosed,
   simplifyOpen,
   strokeEdit,

@@ -83,6 +83,6 @@
  "pass": true,
  "strip": "LEC 150 strip 5 (36e6018a-b9cc-4969-b29b-b75935f97c82)",
  "cpu_seconds_per_view_python": 0.8091714382171631,
- "decided_status": "experimental",
- "reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)"
+ "decided_status": "retired",
+ "reason": "hand-written weights; a trained model is to replace it, issue #177"
 }

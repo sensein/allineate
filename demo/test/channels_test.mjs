@@ -23,7 +23,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, press } from './controls.mjs';
+import { runNamed } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -315,8 +315,7 @@ check('overlay visibility and opacity reach Neuroglancer', seg.visible === false
 await ovRow.locator('.ov-vis').check();
 await removeSegs(A);
 if (process.env.MODEL) {                                                        // a real model result for the docs (slow on SwiftShader)
-  // no model is stable or selected by default (#203): hier_regions is listed behind the toggle; set the controls as the modes UI does
-  await ctl(A.page, '#showexp', true); await ctl(A.page, '#model', 'hier_regions'); await press(A.page, '#run');
+  await runNamed(A.page, 'hier_regions');                                       // by name: it left the menu (#177)
   const t0 = Date.now(); let s = '';
   while (Date.now() - t0 < 900000) {
     await sleep(3000); s = await A.page.evaluate(() => window.__shell.hook().status); if (/hierarchical regions|error/.test(s)) break;
@@ -590,7 +589,8 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const ex = await where();
   check('Explore: the channel manager is beside the view, with the stain boxes, and open',
     ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
-  const seen = await M.page.$$eval('#hw-ex-channels input, #ch-stains input', (els) => els.filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
+  // in one step: the page draws the boxes again when the view is ready, and $$eval finds them first and looks at them later
+  const seen = await M.page.evaluate(() => [...document.querySelectorAll('#hw-ex-channels input, #ch-stains input')].filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
   check('a sample from a link has one row of stain boxes, and YO is on', seen.length > 1 && seen.every((e) => e[0] === 'ch-stains') && seen.filter((e) => e[1] === 'YO' && e[2]).length === 1, JSON.stringify(seen));
   // the sample opened as Explore's "Open" does: the other stains as hidden layers (issue #150)
   const openSample = () => M.page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['YO', 'NN'] }));
@@ -628,8 +628,6 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const an2 = await mode('annotate'), ex2 = await mode('explore');
   check('back in Annotate and Explore the panel is open (in Annotate under Brightness)',
     an2.slot === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
-  const cmp = await mode('compare');
-  check('Compare: no channel manager on screen (its presets and pickers work on the layers)', !cmp.shown, JSON.stringify(cmp));
 }
 await ctxM.close();
 

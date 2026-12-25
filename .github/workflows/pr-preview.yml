@@ -1,9 +1,10 @@
 name: PR previews
 # Each open pull request from a branch of this repository gets a preview at <site>/pr-<n>/ (docs/dev/DEPLOY.md, "PR previews").
-# Pages serves one artifact per deployment, so each deployment holds the production site (the github-pages artifact of the
-# newest CI run on main that published) and every live preview (the github-pages artifact of each open pull request's latest
-# successful CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out
-# at the next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
+# Pages serves one artifact per deployment, so each deployment holds the production site (the `site` artifact of the newest
+# CI run on main that published) and every live preview (the `site` artifact of each open pull request's latest successful
+# CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out at the
+# next deployment. While the branch `staging` exists, its newest successful CI run is the sandbox at <site>/staging/ (issue #377),
+# collected in the same way. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
 # workflow_run workflows run from the default branch's copy of this file, so it acts once on main. A merged pull request
 # drops out when main's CI completes (its workflow_run run redeploys); one closed without merging drops out at the next
 # deployment of any kind, at the latest the daily run.
@@ -38,7 +39,8 @@ jobs:
       github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]' &&
-      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == 'main')))
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == 'main' ||
+      github.event.workflow_run.head_branch == 'staging')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: { contents: read, actions: read, pull-requests: read }
@@ -56,10 +58,13 @@ jobs:
         run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
       # After a deployment from main this deploys again, although main's site already carries the previews (ci.yml, previews
       # job): those are as old as the start of main's run, and a preview deployment may have been held back meanwhile (deploy job).
-      - name: Every open pull request's preview, under pr-<n>/
+      - name: The sandbox, and every open pull request's preview, as its CI run built it
+        timeout-minutes: 10
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+      - name: The sandbox and the previews into the site, without the runtimes this production site has too
         id: previews
-        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
-      - name: Upload the site (artifact github-pages)
+        run: python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
+      - name: Upload the site (artifact github-pages, deploy-pages' default; not the name of CI's copies, which have to last)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: "${{ runner.temp }}/site", retention-days: 1 }
       - name: Digest of the site artifact
@@ -93,12 +98,15 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
           get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
-          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
-            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
-          for id in $later; do
-            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
-              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
-            if [ "$online" != 0 ]; then
+          # this run and the later ones; by event, because a fork's pull requests can come from a branch named main, too
+          runs="$(for event in push workflow_dispatch; do get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=$event&per_page=100" \
+            --jq '.workflow_runs[] | select(.id >= (env.RUN | tonumber)) | .id' || exit 1; done)"
+          [ -n "$runs" ] || { echo "::error::GitHub lists no CI run on main, not even $RUN"; exit 1; }
+          for id in $runs; do
+            [ "$id" != "$RUN" ] || continue
+            online="$(get --paginate "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success")) | .id')"
+            if [ -n "$online" ]; then
               echo "newer=$id" >> "$GITHUB_OUTPUT"
               text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
               echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
