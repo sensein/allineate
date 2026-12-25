@@ -90,13 +90,32 @@ export function virtualRequestOf(url: string, scope: string): VolumeRequest | nu
   return m ? toRequest(m) : null;
 }
 
-const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, 'g');
+const VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, 'g');
 /**
- * Point the virtual volume URLs in a text (a Neuroglancer state as JSON) at this site and this page's token, whatever
- * host and token they name (a link made in another tab, on another host, or before tokens existed).
+ * Point the virtual volume URLs in a text (a Neuroglancer state as JSON, or in its URL-safe form with single quotes) at this
+ * site and this page's token, whatever host and token they name (a link made in another tab, on another host, or before
+ * tokens existed).
  */
 export function withPageToken(text: string, site: string, token: string): string {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+}
+
+/**
+ * Layers a person allowed, with this page's token in the sources that are this site's own volumes (`<site>virtual/...`, as
+ * classifySource writes them) and nowhere else: a source on another site loads from the address the person saw, whatever is in it,
+ * and never carries the token.
+ */
+export function layersWithPageToken<L>(layers: readonly L[], site: string, token: string): L[] {
+  const own = new URL('virtual/', site).href;
+  const point = (url: unknown) =>
+    typeof url === 'string' && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf('://') + 3).startsWith(own)
+      ? withPageToken(url, site, token)
+      : url;
+  const source = (s: unknown) => (s && typeof s === 'object' && 'url' in s ? { ...s, url: point(s.url) } : point(s));
+  return layers.map((l) => {
+    const from = (l as { source?: unknown }).source;
+    return from === undefined ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
 }
 
 /** `withPageToken` for a Neuroglancer URL hash (`#!` + the state as JSON, raw or percent-encoded); other hashes unchanged. */

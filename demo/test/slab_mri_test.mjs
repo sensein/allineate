@@ -121,14 +121,19 @@ try {
   { const cdp = await page.context().newCDPSession(page), T = (g) => page.evaluate(`(() => { const t = window.__shell.hook().trace; return ${g}; })()`), form = () => T('JSON.stringify(t.shapes()[0].vertices)'), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join());
     await page.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 90000 }); await page.click('#hw-rail button[data-tool="edit"]'); const box = (i) => f().locator('.hwv').nth(i).boundingBox(), mid = async (i) => { const b = await box(i); return [b.x + b.width / 2, b.y + b.height / 2]; };
     await page.mouse.click(...await mid(1)); await page.waitForTimeout(600);
-    const corner = async (i) => { const q = await f().locator('[data-trace-edit] circle').first().boundingBox(), [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
+    const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
+      const [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
     const touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
+    // what the page got during a drag, and where the image went: printed when a check here fails
+    await ng(page).evaluate(() => { const got = window.__got = [], at = window.__hwNg.core.viewer.navigationState.position; at.changed.add(() => got.push([...at.value].slice(0, 2).map(Math.round).join()));
+      for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) window.addEventListener(t, (e) => got.push(t + (e.target.isConnected ? '' : ' (its view is gone)')), true); });
     for (const how of ['mouse', 'finger']) for (const i of [0, 1]) {
       if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
-      const [x, y] = await corner(i), was = await form(), before = await at();
+      const [x, y] = await corner(i), was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
       if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, { steps: 8 }); await page.mouse.up(); } else { await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k, y + 4 * k]]); await page.waitForTimeout(20); } await touch('touchEnd', []); }
       if (i) await page.waitForFunction((v) => JSON.stringify(window.__shell.hook().trace.shapes()[0].vertices) !== v, was, { timeout: 30000 }).catch(() => {}); else await page.waitForTimeout(2500);
       check(i ? `but in the view of the stains it does (${how})` : `a corner dragged in the MRI stays, the image moves (${how})`, i ? (await form()) !== was && (await at()) === before : (await form()) === was && (await at()) !== before, `${before} to ${await at()}, ${(await form()) === was ? 'same shape' : 'changed'}`);
+      if (fails > failed) console.log('  the page got: ' + (await ng(page).evaluate(() => window.__got.join(', '))));
     }
     // the buttons for a finger do not lie where the next points go: the first point here is in the lower half
     await page.click('#hw-rail button[data-tool="polygon"]'); const m = await mid(1), h = (await page.locator('#ng').boundingBox()), low = [m[0], h.y + h.height * 0.75]; await touch('touchStart', [low]); await touch('touchEnd', []); await page.waitForSelector('#draft:not([hidden])', { timeout: 10000 }); const d = await page.locator('#draft').boundingBox();

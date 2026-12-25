@@ -351,10 +351,11 @@ await B.page.click('#rv-close');
 check('B: the editor shows the code in Workbench', await B.page.isVisible('#pycode'), `mode ${await modeOf(B.page)}`);
 // the shapes in Annotate's regions list, marked as loaded from a file
 await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
-await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
+// the page draws the list in the same turn as it opens Annotate, so no time counts here, however busy the page is with the model (#268)
+const listB = await B.page.waitForFunction(() => document.getElementById('regionspanel').dataset.live === '1', null, { timeout: 180000 }).then(() => true, () => false);
 const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.textContent));
-check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
-  JSON.stringify(rowsB));
+check('B: the regions list shows the four shapes from the file, with their labels', listB && rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
+  `${listB ? '' : 'Annotate did not open; '}${JSON.stringify(rowsB)}`);
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
 check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist || hregB)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);

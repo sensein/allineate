@@ -29,6 +29,8 @@ export class Zarr implements VolumeLike {
   bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
+  /** ms for one read of a metadata file; then it is tried again */
+  static metaLimit: number;
   base: string;
   stat: { inflight: number; chunks: number; bytes: number };
   /** chunks being fetched (shared by every caller of the same chunk) */
