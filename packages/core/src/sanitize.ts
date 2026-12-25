@@ -5,6 +5,7 @@
 // checkRunParams() checks the run parameters inside `virtual/seg/<id>` URLs against the run schema it shares with the job
 // runtime (runschema.ts: legacy, tiled and exported-network runs); the page checks them again, with the volume's real geometry,
 // before it computes anything. Pure: no DOM, no network.
+import { deeperThan, VIEW_DEPTH } from './shared-view.js';
 import type { ImageSource, LayerSpec } from './layers.js';
 import { NG_SHADER, ownFileShader } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
@@ -937,6 +938,7 @@ export function parseNgHash(hash: string): NgHash {
   } catch {
     return { kind: 'refused', reason: 'the state is not JSON' };
   }
+  if (deeperThan(state, VIEW_DEPTH)) return { kind: 'refused', reason: `the state is nested too deeply (more than ${VIEW_DEPTH} levels)` };
   return isObj(state) ? { kind: 'state', state, merge } : { kind: 'refused', reason: 'not a Neuroglancer state (an object)' };
 }
 

@@ -10,8 +10,12 @@
   var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
   var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
   function withPageToken(text, site2, token2) {
-    return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token2}/${kind}/`, site2).href}`);
+    return text.replace(
+      sourceStarts(text),
+      (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token2}/${kind}/`, site2).href}`
+    );
   }
+  var sourceStarts = (text) => new RegExp(`(?<=^|(?<!\\\\)${/["']/.exec(text)?.[0] ?? '"'})${VIRTUAL_SOURCE.source}`, "g");
   function hashWithPageToken(hash2, site2, token2) {
     if (!hash2.startsWith("#!")) return hash2;
     const raw = hash2.slice(2);
