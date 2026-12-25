@@ -4999,7 +4999,7 @@ Cancel, and press "Save my answers" to keep them.`
     void keep();
   }
   function say(patch) {
-    if (!canAnswer()) return;
+    if (!canAnswer() && (patch.name !== void 0 || patch.outline !== void 0)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
     render2();
