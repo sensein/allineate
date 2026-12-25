@@ -36,6 +36,7 @@ import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
+import { safeLayout } from './first.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -48,7 +49,6 @@ import {
   type PaneState,
   LIST_KEY,
   nextListWidth,
-  parseListWidth,
   stepListWidth,
   type ListWidth,
 } from './pane.js';
@@ -303,10 +303,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let linkSlab: ReviewSlab | null = null; // the slab a link's queue belongs to: the first one on screen
   const { shell } = o;
 
-  await new Promise<void>((res) => {
-    const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
-    document.head.append(link);
-  });
+  // the page has them already: start.js loads them in its head, to draw the page in its mode from the first paint (#367)
+  if (![...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
+    await new Promise<void>((res) => {
+      const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
+      document.head.append(link);
+    });
   document.body.classList.add('hw-modes');
   const app = byId('app')!;
 
@@ -542,11 +544,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const listSplit = h('div', { className: 'hw-list-split', role: 'group', 'aria-label': 'Width of the left panel' }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
   let listWidth: ListWidth = 'list';
-  try {
-    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
-  } catch {
-    /* private mode */
-  }
   const LIST_TEXT: Record<ListWidth, string> = { list: 'Show the full panel', thumbs: 'Show thumbnails only', closed: 'Close the panel' };
   function applyListWidth() {
     document.body.dataset.hwList = listWidth;
@@ -2249,9 +2246,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
-  let tick = 0;
-  setInterval(() => {
-    const c = core();
+  /** the line in the top bar that names the data on screen. What it says decides the rows of the bar in a small window (#367) */
+  function renderDataLine() {
     const cur = shell.current;
     const strip = byId<HTMLSelectElement>('strip');
     const modeSel = byId<HTMLSelectElement>('mode');
@@ -2267,6 +2263,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       session.mode === 'annotate' && !image && !none
         ? `${at.sub} · ${at.sample}${at.mode === 'strip' ? ` · ${where}` : ''}${cur ? '' : ' …'}`
         : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
+  }
+  let tick = 0;
+  setInterval(() => {
+    const c = core();
+    renderDataLine();
     syncReview();
     renderSave();
     if (!c) return;
@@ -2314,14 +2315,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     tick++;
   }, 400);
 
-  // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
-  // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.
-  const viewLink = /(^|[#&])s=/.test(location.hash);
-  if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has('explore'))
-    listWidth = viewLink ? 'thumbs' : 'list';
+  // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog).
+  // The list's width and the rest are as the page was drawn from its first paint (first.ts, #367).
+  const first = safeLayout(o.search, location.hash);
+  listWidth = first.list;
   applyListWidth();
-  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id|data)=/.test(o.search) ? 'view' : 'browse');
+  explore.show(first.explore);
   render();
+  // the line in the bar from the start, and at once when the shell says what it opens in place of a slab (a link to an image)
+  renderDataLine();
+  new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
     get mode() {
