@@ -26,7 +26,7 @@
 # step that runs now, so after a failure the one that failed; NG_SKIP_PATCHES names patches to leave out (space between), to
 # try an upstream pull request that does the same.
 set -euo pipefail
-NG_COMMIT="${NG_COMMIT:-547848ac653071f5b0d4600d18d6117bb1eb0967}"
+NG_COMMIT="${NG_COMMIT:-7785746bf23bd05438b27b76a4efe7be4909235c}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; SRC="${NG_SRC:-$ROOT/build/ng-src}"; OUT="${NG_DIST:-$ROOT/build/ng-dist}"
 REMOTE="${NG_REMOTE:-https://github.com/google/neuroglancer}"
 ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"; PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"
