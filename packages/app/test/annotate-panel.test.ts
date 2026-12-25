@@ -82,6 +82,31 @@ describe('the list by label', () => {
   });
 });
 
+describe('text and numbers of shapes that a file or a link can bring', () => {
+  it('groups thousands of shapes, each with a label of its own, in one pass', () => {
+    // compared with a tenth of them, so that a slow computer does not fail it: one pass takes about ten times as long, a pass for
+    // each label a hundred times
+    const many = (n: number) => Array.from({ length: n }, (_, i) => shape(`s${i}`, { source: 'text', text: `label ${i}` }));
+    const time = (n: number) => {
+      const of = many(n);
+      let best = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const t = performance.now();
+        expect(groups(of).length).toBe(n + 1);
+        best = Math.min(best, performance.now() - t);
+      }
+      return best;
+    };
+    time(1000);
+    expect(time(10000) / time(1000)).toBeLessThan(40);
+  });
+  it('cuts a long author, and shows characters that would turn the line around', () => {
+    const r = shape('a', cortex, { drawnHere: false, loaded: true });
+    expect(factLines({ ...r, author: 'x'.repeat(5000) }, '')[1]).toBe(`by ${'x'.repeat(80)}... · from a file`);
+    expect(factLines({ ...r, author: 'ab\u202eelif a morf\u2028' }, '')[1]).toBe('by ab?elif a morf? · from a file');
+  });
+});
+
 describe('what the box says', () => {
   it('gives sizes in units that fit', () => {
     expect(sizeText({ area: 13.42, unit: 'mm' })).toBe('13.4 mm²');

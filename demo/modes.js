@@ -63,6 +63,167 @@ function setLayersVisible(viewer, names, visible) {
   return changed;
 }
 
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
+var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
+
+// packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
+
+// packages/core/src/host.ts
+var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
+
+// packages/core/src/zarrimage.ts
+var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
+// packages/core/src/chunkvalues.ts
+var VIEW_PIXELS = 512 * 512;
+
+// packages/core/src/color.ts
+var COLOR_DEFAULT = {
+  black: 0,
+  white: 1,
+  brightness: 0,
+  contrast: 1,
+  gamma: 1,
+  saturation: 1,
+  gray: 0,
+  invert: 0
+};
+var KEYS = Object.keys(COLOR_DEFAULT);
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+
+// packages/core/src/sanitize.ts
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
+var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
+
+// packages/annotate/src/zip.ts
+var DEFAULT_ZIP_LIMITS = { maxEntries: 5e4, maxEntryBytes: 256 << 20, maxTotalBytes: 1 << 30, maxRatio: 1e3 };
+var CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+// packages/annotate/src/project.ts
+var PROJECT_LIMITS = {
+  /** the file itself */
+  fileBytes: 512 << 20,
+  entries: 5e4,
+  /** uncompressed ZIP entries, one and all */
+  entryBytes: 256 << 20,
+  totalBytes: 1 << 30,
+  /** uncompressed / compressed, deflated ZIP entries (made by other tools; ours are stored) */
+  ratio: 1e3,
+  /** project.json, each label document.json, and a label file (JSON), checked before it is read */
+  jsonBytes: 64 << 20,
+  /** levels of nested lists and objects in any JSON of the file */
+  jsonDepth: 256,
+  /**
+   * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
+   * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
+   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   */
+  labelBytes: 256 << 20,
+  labelDocs: 16,
+  annotationsPerDoc: 2e5,
+  /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
+  labelSets: 64,
+  chunks: 5e4,
+  chunkVoxels: 256 ** 3,
+  provenance: 65535,
+  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  outlinePoints: 1e4,
+  codeBytes: 1 << 20,
+  runs: 64,
+  layers: 100,
+  /** annotations in the Neuroglancer state's annotation layers, all together */
+  viewAnnotations: 2e5
+};
+var SET_NAME_MAX = 64;
+var NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
+var NAME_RULE = `letters, digits, _ and -, 1 to ${SET_NAME_MAX} characters`;
+var enc = new TextEncoder();
+function shownText(s, max = 80) {
+  const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
+  return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
+}
+
 // packages/app/src/compare/align.ts
 var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
 function readAlign(x) {
@@ -190,15 +351,16 @@ function chipText(s) {
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
 }
 function toolText(s) {
+  const short = (name) => shownText(name, 40);
   if (s.tool === "edit")
     return s.selected ? {
-      title: `${s.name ?? labelName(s.selected.label)} selected`,
+      title: `${short(s.name ?? labelName(s.selected.label))} selected`,
       text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
   return {
-    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${s.label}${s.fill && s.cut ? ", cut out" : ""}`,
+    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${short(s.label)}${s.fill && s.cut ? ", cut out" : ""}`,
     text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
   };
 }
@@ -315,26 +477,21 @@ function groupShapes(o) {
     }
     return g;
   };
-  for (const r of o.regions) {
-    const g = group(r.label);
-    if (!g.ids.length) g.color = r.color;
-    g.ids.push(r.id);
-  }
-  for (const l of [...o.added, o.current]) group(l);
-  const place = (g) => o.classes.findIndex((l) => labelKey2(l) === g.key);
-  const all = [...by2.values()].sort((a2, b) => {
-    const [i, j] = [place(a2), place(b)];
-    return (i < 0 ? 99 : i) - (j < 0 ? 99 : j);
-  });
-  let next = digits.size;
-  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
   const q = o.query.trim().toLowerCase();
   const hit = (r) => (o.filter === "all" || (o.filter === "here" ? r.here : !r.saved)) && (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ""} ${r.plane}`.toLowerCase().includes(q));
-  for (const g of all) {
-    const mine = o.regions.filter((r) => labelKey2(r.label) === g.key);
-    g.hidden = mine.length > 0 && mine.every((r) => r.hidden);
-    g.rows = mine.filter(hit);
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
   }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey2(l), i]));
+  const place = (g) => places.get(g.key) ?? places.size;
+  const all = [...by2.values()].sort((a2, b) => place(a2) - place(b));
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
   return q || o.filter !== "all" ? all.filter((g) => g.rows.length) : all;
 }
 var nice = (v) => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toPrecision(2);
@@ -354,10 +511,10 @@ function planeText(r) {
   return `${r.axis === "z" ? "plane" : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a2} to ${b})` : ""}`;
 }
 function factLines(r, stain) {
-  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${r.author}` : "no name given";
+  const who = r.drawnHere ? "by you" : r.author && r.author !== "anonymous" ? `by ${shownText(r.author)}` : "no name given";
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(" · "),
-    [r.label.term, who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
+    [r.label.term && shownText(r.label.term), who, r.loaded ? "from a file" : ""].filter(Boolean).join(" · ")
   ];
 }
 function annotatePanel(d, addButton) {
@@ -422,6 +579,21 @@ function annotatePanel(d, addButton) {
     );
     return b;
   };
+  let drawn = /* @__PURE__ */ new Map();
+  function drawRows(rows) {
+    const next = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at);
+    }
+  }
   function headOf(g) {
     const name = labelName(g.label);
     const li = h("li", { className: "region-group", dataset: { label: g.key, hidden: g.hidden ? "1" : "0" } });
@@ -460,12 +632,20 @@ function annotatePanel(d, addButton) {
     const li = h("li", { dataset: { id: r.id, hidden: r.hidden ? "1" : "0" } });
     if (r.chosen) li.setAttribute("aria-current", "true");
     if (r.filling) li.dataset.filling = "1";
-    if (fresh) li.classList.add("new");
+    if (fresh) {
+      li.classList.add("new");
+      li.addEventListener("animationend", () => li.classList.remove("new"));
+    }
     const kind = icon(iconOf(r));
     kind.style.color = r.color;
     const go = h(
       "button",
-      { type: "button", className: "region-go", title: `${name}: ${kindText(r)}, ${planeText(r)}. Go to it`, onclick: () => d.go(r) },
+      {
+        type: "button",
+        className: "region-go",
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r)
+      },
       kind,
       h("span", { className: "region-label" }, name)
     );
@@ -607,12 +787,19 @@ function annotatePanel(d, addButton) {
       colorOf: d.classColor
     });
     const unsaved = all.filter((r) => !r.saved).length;
-    const now = JSON.stringify([
-      shown.map((g) => ({ ...g, rows: g.rows.map((r) => ({ ...r, here: 0, stain: d.stain(r), name: names.get(r.id) })) })),
-      all.length,
-      unsaved,
-      filter
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id);
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh)
+        };
+      })
     ]);
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join("\n");
+    let fresh = "";
     if (force || now !== sig) {
       sig = now;
       groups = filter === "all" && !query.trim() ? shown : groupShapes({
@@ -634,11 +821,11 @@ function annotatePanel(d, addButton) {
       const li = at && ul.contains(at) ? at.closest("li") : null;
       const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at.classList[0] } : null;
       const news = known ? all.filter((r) => !known.has(r.id)) : [];
-      const fresh = news.length === 1 ? news[0].id : "";
+      if (news.length === 1) fresh = news[0].id;
       const top = ul.scrollTop;
-      ul.replaceChildren(...shown.flatMap((g) => [headOf(g), ...g.rows.map((r) => rowOf(r, names.get(r.id), r.id === fresh))]));
+      drawRows(lines);
       ul.scrollTop = top;
-      if (held) {
+      if (held && !ul.contains(document.activeElement)) {
         const same = [...ul.children].find((x) => {
           const s = x.dataset;
           return held.id ? s.id === held.id : s.label === held.label;
@@ -880,9 +1067,9 @@ function sidecarRows(json) {
   }
   return rows;
 }
-var DANDI_API = "https://api.dandiarchive.org";
+var DANDI_API2 = "https://api.dandiarchive.org";
 var API_HOST = "api.dandiarchive.org";
-var LISTING = `${DANDI_API}/api/dandisets/000108/versions/draft/assets/`;
+var LISTING = `${DANDI_API2}/api/dandisets/000108/versions/draft/assets/`;
 var LISTING_MAX_PAGES = 50;
 var listingUrl = (glob) => `${LISTING}?page_size=1000&glob=${encodeURIComponent(glob)}`;
 function nextListingUrl(next) {
@@ -1210,111 +1397,6 @@ function tellApart(name, names) {
   const all = names.map((n) => new Set(parts(n)));
   return parts(name).filter((t) => !all.every((s) => s.has(t))).join(" ");
 }
-
-// packages/core/src/source.ts
-var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
-var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
-var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
-var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
-
-// packages/core/src/volumes.ts
-var VOLUME_KINDS = ["slab", "seg", "vol"];
-var KINDS = VOLUME_KINDS.join("|");
-var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
-var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
-var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
-var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
-
-// packages/core/src/host.ts
-var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
-
-// packages/core/src/zarrimage.ts
-var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
-
-// packages/core/src/align3d.ts
-var HAND_POINTS = 100;
-var FAR = 1e7;
-function readHand(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
-  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
-  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
-  const points = o.points.map(
-    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
-  );
-  if (!points.every(Boolean)) return void 0;
-  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
-}
-
-// packages/core/src/chunkvalues.ts
-var VIEW_PIXELS = 512 * 512;
-
-// packages/core/src/color.ts
-var COLOR_DEFAULT = {
-  black: 0,
-  white: 1,
-  brightness: 0,
-  contrast: 1,
-  gamma: 1,
-  saturation: 1,
-  gray: 0,
-  invert: 0
-};
-var KEYS = Object.keys(COLOR_DEFAULT);
-
-// packages/core/src/csp.ts
-var DATA = "https://dandiarchive.s3.amazonaws.com";
-var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
-var ONTOLOGY = "https://www.ebi.ac.uk";
-var DANDI_API2 = "https://api.dandiarchive.org";
-var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
-var SHELL = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // the page's <style> block and style attributes
-  "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API2],
-  "frame-src": ["'self'"],
-  "worker-src": ["'self'"],
-  ...LOCKED
-};
-var NG = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "style-src": ["'self'", "'unsafe-inline'"],
-  // Neuroglancer sets inline styles
-  "img-src": ["'self'", "data:", "blob:"],
-  "font-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-var WORKER = {
-  "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'", DATA, ...WEIGHTS],
-  "worker-src": ["'self'", "blob:"],
-  ...LOCKED
-};
-
-// packages/core/src/sanitize.ts
-var TRACE_OUTLINE_SHADER = `void main() {
-  if (prop_trace_hidden() > 0.5) discard;
-  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
-  int a = int(prop_trace_axis());
-  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
-    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
-    float na = dot(n, uSubspaceMatrix[a]);
-    if (dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && na * na < 0.98 * dot(n, n)) discard;
-    float d = uModelClipBounds[a] - prop_trace_plane();
-    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
-  }
-}`;
-var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
-var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
 // packages/app/src/dandi.ts
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
@@ -3021,7 +3103,7 @@ var IN_PLANE = { z: ["y", "x"], y: ["z", "x"], x: ["z", "y"] };
 var COLORS = ["#ffb000", "#4dc3ff", "#ff6a4d", "#7ddc5a", "#e78bff", "#ffe14d", "#5ef0c8", "#ff8fb3", "#9db4ff", "#d6a36a"];
 var ID_TEXT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 var ID2 = { test: (s) => ID_TEXT.test(s) && !(s in {}) };
-var NAME = /^[A-Za-z0-9]{1,40}$/;
+var NAME2 = /^[A-Za-z0-9]{1,40}$/;
 var UUID5 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var isObj3 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e9;
@@ -3111,14 +3193,14 @@ function readReviewSet(text3) {
     if (kind === "slab") {
       const named = (k) => {
         const s = str2(o, k, w, 40, true) ?? "";
-        if (s && !NAME.test(s)) bad(`${w}.${k}`, "letters and digits only");
+        if (s && !NAME2.test(s)) bad(`${w}.${k}`, "letters and digits only");
         return s;
       };
       const stains = {};
       if (!isObj3(o.stains) || !Object.keys(o.stains).length) bad(`${w}.stains`, "missing");
       else
         for (const [st, ids] of Object.entries(o.stains)) {
-          const ok = NAME.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
+          const ok = NAME2.test(st) && Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && ids.every((q) => typeof q === "string" && UUID5.test(q));
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
