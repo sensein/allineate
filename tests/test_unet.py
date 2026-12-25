@@ -576,6 +576,9 @@ def test_train_batch_norm_in_log_units_and_reevaluate(ybank, tmp_path):
     re = again["splits"]["heldout_slab"]
     assert re["dense"]["tissue"]["dice"] == pytest.approx(ev["dense"]["tissue"]["dice"])
     assert re["balanced_accuracy"] == pytest.approx(ev["balanced_accuracy"])
+    # a number that any change of the weights moves (the Dice above is the same for every network that calls all tissue)
+    before, after = (s["consistency"]["tile"]["tissue_prob_mean_abs_diff"] for s in (ev, re))
+    assert after == pytest.approx(before) and before > 0
     with pytest.raises(ValueError, match="config hash"):
         R.reevaluate(rdir, overrides=["model.norm=instance"], log=lambda *a: None)
 
