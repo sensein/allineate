@@ -2330,6 +2330,52 @@ var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 var stepListWidth = (w, by2) => LIST_WIDTHS[LIST_WIDTHS.indexOf(w) + by2] ?? w;
 var nextListWidth = (w) => LIST_WIDTHS[(LIST_WIDTHS.indexOf(w) + 1) % LIST_WIDTHS.length];
 
+// packages/app/src/modes/first.ts
+var OPEN_KEY = "hw-review-set";
+var GUEST_KEY = "hw-review-guest";
+var read = (s, key) => {
+  try {
+    return s?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+};
+var storage = (name) => {
+  try {
+    return globalThis[name];
+  } catch {
+    return null;
+  }
+};
+function reviewAsked(search, hash, session = storage("sessionStorage")) {
+  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
+  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
+  const again = read(session, OPEN_KEY);
+  const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+  const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
+  return { named, word, again, guest, pending: !!(named || word || again && !other) };
+}
+function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+  let ui = null;
+  try {
+    const s = new URLSearchParams(hash.slice(1)).get("s");
+    if (s) ui = JSON.parse(s)?.ui ?? null;
+  } catch {
+  }
+  const { mode, explore } = decodeModes(ui, search).session;
+  const review = reviewAsked(search, hash, session);
+  const viewLink = /(^|[#&])s=/.test(hash);
+  const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+  return {
+    mode: review.pending ? "review" : mode,
+    explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+    list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
+    review: review.pending ? "set" : "queue",
+    guest: review.guest,
+    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+  };
+}
+
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
 var DECISION_KEYS = { a: "accept", r: "reject", u: "unsure" };
@@ -3602,8 +3648,6 @@ function whereText(name, f, all) {
 }
 
 // packages/app/src/structures/panel.ts
-var OPEN_KEY = "hw-review-set";
-var GUEST_KEY = "hw-review-guest";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
 var STAIN_NAMES = { YO: "nuclei", NN: "neurons", LEC: "vessels", NPY: "NPY", SST: "SST", CR: "calretinin" };
@@ -4204,8 +4248,8 @@ Cancel, and press "Save my answers" to keep them.`
     if (await openText(text3, sum, who)) address(null);
   }
   async function openText(text3, sum, who) {
-    const { set: read, problems } = readReviewSet(text3);
-    if (!read) {
+    const { set: read2, problems } = readReviewSet(text3);
+    if (!read2) {
       complain(problems);
       return false;
     }
@@ -4217,7 +4261,7 @@ Cancel, and press "Save my answers" to keep them.`
     const old = who ? await keptReview(who) : await lastReview(hash);
     goes++;
     card.hidden = true;
-    [set, sha] = [read, hash];
+    [set, sha] = [read2, hash];
     setText = text3;
     answers = newAnswers(now(), reviewer.value.trim());
     saved = true;
@@ -4225,7 +4269,7 @@ Cancel, and press "Save my answers" to keep them.`
     refused.clear();
     if (old) {
       try {
-        answers = readAnswers(old.answers, read, hash);
+        answers = readAnswers(old.answers, read2, hash);
         saved = old.saved;
         facts.images = JSON.parse(old.answers).images ?? {};
         reviewer.value = answers.reviewer;
@@ -4236,7 +4280,7 @@ Cancel, and press "Save my answers" to keep them.`
     const others_ = [];
     for (const k of notes_)
       try {
-        const a2 = readAnswers(localStorage.getItem(k) ?? "", read, hash);
+        const a2 = readAnswers(localStorage.getItem(k) ?? "", read2, hash);
         if (!Object.keys(a2.by).length) continue;
         if (!old && !Object.keys(answers.by).length) answers = { ...answers, reviewer: a2.reviewer };
         if (!samePerson(a2.reviewer, answers.reviewer)) {
@@ -4272,10 +4316,10 @@ Cancel, and press "Save my answers" to keep them.`
         let all = a2;
         if (now_)
           try {
-            all = mergeAnswers(readAnswers(now_.answers, read, hash), a2);
+            all = mergeAnswers(readAnswers(now_.answers, read2, hash), a2);
           } catch {
           }
-        return keptAs(hash, read, all, false, now_?.at ?? 0);
+        return keptAs(hash, read2, all, false, now_?.at ?? 0);
       }).catch(() => kept2 = false);
     if (kept2) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {
@@ -4476,7 +4520,7 @@ Cancel, and press "Save my answers" to keep them.`
     try {
       for (const q of levelCounts()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
-        let [have, asked] = [Infinity, Infinity];
+        let [have, asked2] = [Infinity, Infinity];
         if (before?.get(q) !== q.frameNumber)
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
@@ -4485,9 +4529,9 @@ Cancel, and press "Save my answers" to keep them.`
               missing += q.value[row * q.numBins * 2 + q.numBins + k];
             }
             if (here && !missing) have = Math.min(have, voxel);
-            asked = Math.min(asked, voxel);
+            asked2 = Math.min(asked2, voxel);
           }
-        layers.push({ have, asked });
+        layers.push({ have, asked: asked2 });
       }
     } catch {
     }
@@ -5282,18 +5326,12 @@ Cancel, and press "Save my answers" to keep them.`
     else return false;
     return true;
   }
-  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get("review") ?? "")?.[0] ?? null;
-  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
-  let again = null;
-  guest = !!(named || word);
+  const { named, word, again, pending, ...asked } = reviewAsked(o.search, o.hash);
+  guest = asked.guest;
   try {
-    again = sessionStorage.getItem(OPEN_KEY);
-    if (guest) sessionStorage.setItem(GUEST_KEY, "1");
-    else guest = !!again && !!sessionStorage.getItem(GUEST_KEY);
+    if (named || word) sessionStorage.setItem(GUEST_KEY, "1");
   } catch {
   }
-  const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
-  const pending = !!(named || word || again && !other);
   const drop = (e) => {
     const f = e.dataTransfer?.files?.[0];
     if (!active || !f || !/\.json$/i.test(f.name)) return;
@@ -5438,10 +5476,11 @@ async function installModes(o) {
   let exportedRecords = review.records;
   let linkSlab = null;
   const { shell } = o;
-  await new Promise((res) => {
-    const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
-    document.head.append(link);
-  });
+  if (![...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
+    await new Promise((res) => {
+      const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
+      document.head.append(link);
+    });
   document.body.classList.add("hw-modes");
   const app = byId("app");
   const modeButtons = /* @__PURE__ */ new Map();
@@ -5643,10 +5682,6 @@ async function installModes(o) {
   const listSplit = h("div", { className: "hw-list-split", role: "group", "aria-label": "Width of the left panel" }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
   let listWidth = "list";
-  try {
-    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
-  } catch {
-  }
   const LIST_TEXT = { list: "Show the full panel", thumbs: "Show thumbnails only", closed: "Close the panel" };
   function applyListWidth() {
     document.body.dataset.hwList = listWidth;
@@ -7113,11 +7148,10 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
-  const viewLink = /(^|[#&])s=/.test(location.hash);
-  if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has("explore"))
-    listWidth = viewLink ? "thumbs" : "list";
+  const first = firstLayout(o.search, location.hash);
+  listWidth = first.list;
   applyListWidth();
-  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id|data)=/.test(o.search) ? "view" : "browse");
+  explore.show(first.explore);
   render2();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {

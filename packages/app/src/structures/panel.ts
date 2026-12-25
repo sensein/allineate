@@ -4,6 +4,7 @@
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
 import { byId, download, h } from '../modes/dom.js';
+import { GUEST_KEY, OPEN_KEY, reviewAsked } from '../modes/first.js';
 import { boxOf, createOverlay, onPlane, thickness, type DrawnShape, type Overlay, type OverlayViewer } from './overlay.js';
 import {
   AXES,
@@ -125,9 +126,6 @@ export interface StructuresApi {
   readonly state: { set: ReviewSet | null; sha256: string; answers: Answers | null; chosen: string | null; ready: boolean };
 }
 
-const OPEN_KEY = 'hw-review-set';
-/** this tab was opened with a review link */
-const GUEST_KEY = 'hw-review-guest';
 const LAYOUT_OF: Record<Axis, string> = { z: 'xy', y: 'xz', x: 'yz' };
 /** the axis that runs down the screen in each cut (Neuroglancer: x-y has y, x-z has z, y-z has y) */
 const DOWN: Record<Axis, Axis> = { z: 'y', y: 'z', x: 'y' };
@@ -1980,19 +1978,14 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
 
   // ------------------------------------------------------------ what the address asks for
-  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get('review') ?? '')?.[0] ?? null;
-  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
-  let again: string | null = null;
-  guest = !!(named || word);
+  // the same as the page was drawn from its first paint (modes/first.ts, #367)
+  const { named, word, again, pending, ...asked } = reviewAsked(o.search, o.hash);
+  guest = asked.guest;
   try {
-    again = sessionStorage.getItem(OPEN_KEY);
-    if (guest) sessionStorage.setItem(GUEST_KEY, '1');
-    else guest = !!again && !!sessionStorage.getItem(GUEST_KEY);
+    if (named || word) sessionStorage.setItem(GUEST_KEY, '1');
   } catch {
     /* private mode */
   }
-  const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
-  const pending = !!(named || word || (again && !other));
   // a set dropped on the page: before the handler of project files sees it
   const drop = (e: DragEvent) => {
     const f = e.dataTransfer?.files?.[0];

@@ -14,7 +14,7 @@ await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'te
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const newPage = async (url) => {
   const p = await ctx.newPage(); p.leaving = 0; p.on('dialog', (d) => { if (d.type() === 'beforeunload') { p.leaving++; d.dismiss(); return; } browserDialogs.push(d.message().slice(0, 200)); d.accept(); }); p.on('pageerror', (e) => { fails++; console.log('FAIL  page error: ' + e.message); });
-  await p.goto(url); await p.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 }); return p;
+  await p.goto(url); await p.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); return p;
 };
 const shown = (p, stain) => p.waitForFunction((s) => { const c = window.__shell.current, h = window.__shell.hook(); return !!(c && c.at.stain === s && h && h.ready && h.trace && h.core.layerSourceUrls().length); }, stain, { timeout: 90000 }).then(() => sleep(1200));
 const to = async (p, stain) => { await p.evaluate(([s, at]) => { window.__shell.openSample({ ...at, stain: s }); }, [stain, AT]); };
