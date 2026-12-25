@@ -32,10 +32,12 @@ import json
 import math
 import os
 import re
+import shutil
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from itertools import product
+from itertools import pairwise, product
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -46,6 +48,8 @@ SCHEMA_VERSION = "1.3.0"
 # marked MERGE_RULES or later. An older document keeps its meaning: see _from_1_2 and LabelDocument.from_dict.
 MERGE_RULES = (1, 3, 0)
 LEGACY_1_2 = "legacy_1_2"  # where reading a document older than 1.3.0 moves what 1.3.0 would read differently
+# The author of the version LabelDocument.from_dict records when it rewrites a document whose stored version held (#261)
+REREAD_AUTHOR = SCHEMA
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
@@ -609,6 +613,9 @@ class LabelDocument:
         self.label_sets: dict[str, LabelSet] = {}
         self.annotations: dict[str, Annotation] = {}
         self.provenance: dict[int, Provenance] = {}
+        # whether the version held in the form the document was read from (verify_stored; issue #261): None when it was
+        # not read, or had no version, or was committed since. verify_version is false while it is False.
+        self.stored_version_held: bool | None = None
         self.version: dict | None = None
         self.history: list[dict] = []
         self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
@@ -780,6 +787,10 @@ class LabelDocument:
 
     @classmethod
     def from_dict(cls, d: dict, *, deep: bool = True) -> LabelDocument:
+        """Read a document dict (the JSON form). An older version is migrated (see ``_from_1_0`` ... ``_from_1_2``). When
+        its stored version held (:func:`verify_stored`) and the document in this library's form differs from the stored
+        one, a version records the change, so it still verifies (:func:`_record_reread`; issue #261). When it did not
+        hold, the document does not verify until it is committed (``stored_version_held``)."""
         errs = validate(d)
         if errs:
             raise SchemaError(errs)
@@ -815,21 +826,42 @@ class LabelDocument:
             errs = validate_deep(doc)
             if errs:
                 raise SchemaError(errs)
+        doc.stored_version_held = _record_reread(doc, d)
         return doc
 
     def copy(self) -> LabelDocument:
-        return LabelDocument.from_dict(self.to_dict())
+        out = LabelDocument.from_dict(self.to_dict())
+        out.stored_version_held = self.stored_version_held
+        return out
 
     def content_hash(self) -> str:
-        return hashlib.sha256(canonical_json(self.to_dict(include_version=False)).encode()).hexdigest()
+        """The hash of this document in the form this library writes (its ``SCHEMA_VERSION``): what :func:`commit` records
+        and :func:`verify_version` checks. :func:`stored_hash` gives a stored document's own."""
+        return stored_hash(self.to_dict(include_version=False))
 
     def equals(self, other: LabelDocument) -> bool:
         return self.content_hash() == other.content_hash()
 
 
 def canonical_json(obj) -> str:
-    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly."""
-    return json.dumps(obj, sort_keys=True, indent=1, separators=(",", ": "), ensure_ascii=False) + "\n"
+    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly; see :func:`json_text`."""
+    return json_text(obj, sort_keys=True, indent=1, separators=(",", ": ")) + "\n"
+
+
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def json_text(obj, **kw) -> str:
+    """``json.dumps(obj, ensure_ascii=False, **kw)`` that is always valid UTF-8: half a character (a lone surrogate, which
+    JSON holds as ``"\\ud83d"``) stays that escape, as JavaScript's ``JSON.stringify`` writes it. So the page and this
+    library write and hash the same text, and a text holding one does not stop the hash or the writer (issue #261)."""
+    t = json.dumps(obj, ensure_ascii=False, **kw)
+    try:
+        t.encode()
+    except UnicodeEncodeError:
+        t = t.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")  # a pair split in two is one
+        t = _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m[0]):04x}", t)
+    return t
 
 
 # --------------------------------------------------------------------------------------------- validation
@@ -1283,20 +1315,82 @@ def commit(doc: LabelDocument, author: str, message: str, date: str | None = Non
     doc.version = {"number": (parent["number"] + 1) if parent else 1, "content_hash": h,
                    "parent": parent["content_hash"] if parent else None, "author": author,
                    "date": date or _now(), "message": message}
+    doc.stored_version_held = None
     return doc.version
 
 
 def verify_version(doc: LabelDocument) -> bool:
-    """True if the current content matches the recorded version hash and the history chain is consistent."""
-    if doc.version is None:
+    """True if the current content matches the recorded version hash and the history chain is consistent. A document read
+    from a file verifies exactly when the file does (:func:`verify_stored`), also one of an older schema version: reading
+    records the migration as a version (:func:`_record_reread`; docs/labels/SCHEMA.md, "Versions and diffs"). One whose
+    file did not verify stays unverified until it is committed, even when reading it undid the edit (a class removed from
+    the class table, which this library always writes in full)."""
+    if doc.stored_version_held is False or not isinstance(doc.version, dict) \
+            or doc.content_hash() != doc.version.get("content_hash"):
         return False
-    if doc.content_hash() != doc.version["content_hash"]:
+    return _chain_holds(doc.history, doc.version)
+
+
+def stored_hash(d: dict) -> str:
+    """The content hash of a document dict as it is stored: SHA-256 of its canonical JSON without ``version`` and
+    ``history``, with its own ``schema_version`` (issue #261). A version's ``content_hash`` is this hash of the document as
+    it was written. Equal to :meth:`LabelDocument.content_hash` for a document this library writes, and to
+    ``labelContentHash`` in packages/annotate/src/project.ts for any document."""
+    return hashlib.sha256(canonical_json({k: v for k, v in d.items() if k not in ("version", "history")})
+                          .encode()).hexdigest()
+
+
+def verify_stored(d: Any) -> bool:
+    """:func:`verify_version` for a document dict as it is stored, before a reader migrates it: its :func:`stored_hash`
+    matches its recorded version and the history chain is consistent. The page's check is the same
+    (``labelVersionHolds`` in packages/annotate/src/project.ts)."""
+    ver, hist = (d.get("version"), d.get("history", [])) if isinstance(d, dict) else (None, None)
+    if not isinstance(ver, dict) or not isinstance(hist, list):
         return False
-    chain = doc.history + [doc.version]
-    for prev, cur in zip(chain, chain[1:]):
-        if cur["parent"] != prev["content_hash"] or cur["number"] != prev["number"] + 1:
+    return stored_hash(d) == ver.get("content_hash") and _chain_holds(hist, ver)
+
+
+def _chain_holds(history: list, version: dict) -> bool:
+    """Each version names the previous one's hash as its parent and numbers one more; the first has no parent."""
+    chain = [*history, version]
+    if not all(isinstance(v, dict) for v in chain):
+        return False
+    for prev, cur in pairwise(chain):
+        if cur.get("parent") != prev.get("content_hash") or not _is_count(prev.get("number")) \
+                or cur.get("number") != prev["number"] + 1:
             return False
-    return chain[0]["parent"] is None
+    return chain[0].get("parent") is None
+
+
+def _is_count(n: Any) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool)
+
+
+def _record_reread(doc: LabelDocument, d: dict) -> bool | None:
+    """Record a version when reading changed the form of a document whose stored version held (issue #261). Returns
+    whether it held (:func:`verify_stored`), or None for a document without a version.
+
+    A version's hash covers the document as it was written, with its own ``schema_version``. This library holds and writes
+    a document in its own form: ``schema_version`` is its ``SCHEMA_VERSION``, an older version is migrated, unknown
+    top-level keys go to ``extra``, chunks are re-encoded. When that form differs from the stored one, and the stored
+    version held, the change becomes a new version, as a save without names records one (docs/project/SCHEMA.md, "Names"):
+    ``number`` + 1, ``parent`` the stored hash, ``content_hash`` the hash of this form, author ``REREAD_AUTHOR``, the stored
+    version's date (the content dates from then, and reading a file twice gives the same document) and a message naming both
+    schema versions. So the document verifies here, and so does what this library writes of it, also after the next schema
+    bump. A stored version that did not hold is left as it was."""
+    if not isinstance(doc.version, dict):
+        return None
+    if not verify_stored(d):
+        return False
+    old = doc.version
+    h = doc.content_hash()
+    if h != old["content_hash"] and _is_count(old.get("number")):
+        doc.history.append(copy.deepcopy(old))
+        doc.version = {"number": old["number"] + 1, "content_hash": h, "parent": old["content_hash"],
+                       "author": REREAD_AUTHOR, "date": copy.deepcopy(old.get("date")),
+                       "message": f"read as label schema {SCHEMA_VERSION} (written as {d.get('schema_version')}); "
+                                  "the version held as written"}
+    return True
 
 
 def diff(a: LabelDocument, b: LabelDocument) -> dict:
@@ -1350,6 +1444,21 @@ def _diff_ids(a: dict, b: dict) -> dict:
 # --------------------------------------------------------------------------------------------- directory store
 
 
+def _empty_array(path: str, arr: SparseLabelArray) -> Path:
+    """Make ``path`` a zarr v2 array without chunks, and return ``path``. ``.zarray`` is written here, not by zarr, so it
+    is the same, byte for byte, whichever version of zarr writes the chunks: what zarr 2.18 wrote.
+
+    A ``Path``, not a text: zarr 3.4 reads a text as an address, and cuts it at a "#" or "?" in a folder's name."""
+    shutil.rmtree(path, ignore_errors=True)
+    os.makedirs(path)
+    meta = {"zarr_format": 2, "shape": list(arr.shape), "chunks": list(arr.chunks), "dtype": arr.dtype.str, "order": "C",
+            "fill_value": 0, "filters": None, "dimension_separator": ".",
+            "compressor": {"id": "blosc", "cname": "lz4", "clevel": 5, "shuffle": 1, "blocksize": 0}}
+    with open(os.path.join(path, ".zarray"), "w") as f:
+        json.dump(meta, f, indent=4, sort_keys=True)
+    return Path(path)
+
+
 def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
     """Write ``doc`` as a directory: labels.json (manifest + chunk hashes), annotations.json, zarr v2 arrays.
 
@@ -1366,9 +1475,7 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         entry = {"task": ls.task, "kind": ls.kind, "arrays": {}}
         arrays = {"labels": ls.labels} | ({"prov": ls.prov} if ls.kind == "semantic" else {})
         for an, arr in arrays.items():
-            apath = os.path.join(path, "arrays", name, an)
-            z = zarr.open_array(apath, mode="w", shape=arr.shape, chunks=arr.chunks, dtype=arr.dtype,
-                                fill_value=0, write_empty_chunks=False, dimension_separator=".")
+            z = zarr.open_array(_empty_array(os.path.join(path, "arrays", name, an), arr), mode="r+")
             for key, ch in arr.data.items():
                 z[arr.chunk_slices(key)] = ch
             entry["arrays"][an] = {"path": f"arrays/{name}/{an}", "dtype": arr.dtype.name, "shape": list(arr.shape),
@@ -1380,8 +1487,6 @@ def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
         manifest["label_sets"][name] = entry
     # drop arrays of label sets that no longer exist
     for stale in set(os.listdir(os.path.join(path, "arrays"))) - set(doc.label_sets):
-        import shutil
-
         shutil.rmtree(os.path.join(path, "arrays", stale))
     with open(os.path.join(path, "labels.json"), "w") as f:
         f.write(canonical_json(manifest))
@@ -1405,10 +1510,10 @@ def read_store(path: str | os.PathLike) -> LabelDocument:
         s = {"task": entry["task"], "kind": entry["kind"]}
         for an, meta in entry["arrays"].items():
             arr = SparseLabelArray(meta["shape"], meta["chunks"], meta["dtype"])
-            z = zarr.open_array(os.path.join(path, meta["path"]), mode="r")
+            z = zarr.open_array(Path(path, meta["path"]), mode="r")
             if list(z.shape) != meta["shape"] or list(z.chunks) != meta["chunks"] or z.dtype.name != meta["dtype"]:
                 raise SchemaError(f"{meta['path']}: zarr metadata disagrees with labels.json")
-            stored = {k for k in z.store.keys() if re.match(r"^\d+(\.\d+)*$", k)}
+            stored = {k for k in os.listdir(os.path.join(path, meta["path"])) if re.match(r"^\d+(\.\d+)*$", k)}
             if stored != set(meta["chunk_sha256"]):
                 raise SchemaError(f"{meta['path']}: chunk files {sorted(stored ^ set(meta['chunk_sha256']))[:5]} "
                                   "disagree with labels.json")

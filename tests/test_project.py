@@ -510,3 +510,20 @@ def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
         f[doc] = json.dumps(d).encode()
     with pytest.raises(P.ProjectError, match=why):
         P.read(rezip(project_bytes(labels={"trace": with_sets(LONGEST[:1])}), rename))
+
+
+def test_half_a_character_in_a_project_file_is_read_and_written():
+    """Half a character (a lone surrogate, "\\ud83d" in JSON) in a label document and in the manifest: the writer keeps it
+    as its escape, as the page does, and the version of the document holds when the file is read again."""
+    d = copy.deepcopy(LABELS)
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)
+    data = project_bytes(labels={"trace": d}, title="half \ud83d")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = {n: z.read(n).decode("utf-8") for n in ("project.json", "labels/trace/document.json")}
+    assert all("half \\ud83d" in t for t in entries.values())
+    p = P.read(data)
+    assert p.manifest["title"] == "half \ud83d" and L.verify_version(p.labels["trace"])
+    assert p.labels["trace"].to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji"
+    other = rezip(data, _with_doc(lambda x: None))                # the document written by another writer: all escapes
+    assert L.verify_version(P.read(other).labels["trace"])
