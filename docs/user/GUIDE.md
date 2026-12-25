@@ -257,7 +257,8 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Stains**: a view for each stain, and one with all of them in color. With more than three stains, the first three have a view, and
   the page says which are left out.
 - **MRI and photo**: the MRI of the same brain, cut in the plane of the slab, the photo of the cut face, and the stains. For most slabs of
-  MITU01. The button says **MRI** or **Photo** when a slab has only one of them.
+  MITU01. The button says **MRI** or **Photo** when a slab has only one of them. The MRI is coarse at first, and gets sharp when the stains
+  are there.
   An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
