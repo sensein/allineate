@@ -2246,6 +2246,24 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];

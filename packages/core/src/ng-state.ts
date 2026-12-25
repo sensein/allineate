@@ -3,6 +3,7 @@
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
 import { colorShader, isColorStack } from './color.js';
+import { FILE_CHANNELS_MAX, grayShader, windowControl, type ValueWindow } from './gray.js';
 import { besideSource, zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { BesideImage } from './together.js';
 import type { Exposure, ImageLayerSpec, SourceSpec } from './layers.js';
@@ -120,44 +121,15 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
 
 // ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
 
-export const FILE_CHANNELS_MAX = 8;
-/** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */
-export function fileShader(channels: number, rgb: boolean, stack = false): string {
-  if (rgb) return colorShader(stack);
-  if (channels === 1) return '#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}';
-  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
-  return [
-    ...k.map(
-      (i) =>
-        `#uicontrol invlerp value${i}(channel=${i})\n#uicontrol vec3 color${i} color(default="#ffffff")\n#uicontrol bool show${i} checkbox(default=true)`,
-    ),
-    'void main() {',
-    '  vec3 v = vec3(0.0);',
-    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
-    '  emitRGB(min(v, vec3(1.0)));',
-    '}',
-  ].join('\n');
-}
-/** The shader of one channel that is a layer of its own, added to the others (VolumeInfo.apart). */
-export const APART_SHADER = `#uicontrol invlerp value
-#uicontrol vec3 color color(default="#ffffff")
-void main() {
-  emitRGB(color * value());
-}`;
-/** One gray channel in which 0 stands for "no data" and lets the images under it through (BesideImage.hollow). */
-export const HOLLOW_SHADER = `#uicontrol invlerp value
-void main() {
-  if (float(toRaw(getDataValue())) == 0.0) discard;
-  emitGrayscale(value());
-}`;
+/** The shader of an opened image: a color image, or one or more gray channels added up in their colors. */
+export const fileShader = (channels: number, rgb: boolean, stack = false): string => (rgb ? colorShader(stack) : grayShader(channels));
 const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** The shader of fileShader() that `s` is, whitespace aside, or null. Load the text given back: in `s` a missing line break can turn code into a comment. */
 export const ownFileShader = (s: string): string | null =>
   [
     colorShader(false),
     colorShader(true),
-    APART_SHADER,
-    HOLLOW_SHADER,
+    grayShader(1, true),
     ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
   ].find((p) => squashed(p) === squashed(s)) ?? null;
 
@@ -166,54 +138,40 @@ const fromPage = (url: string, dims: Record<string, [number, string]>, channels:
 /** whether an image takes up a good part of the one it lies on */
 const covers = (b: BesideImage, v: Pick<VolumeInfo, 'size'>): boolean =>
   [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k]![c]!) * b.size[c]!, 0) > 0.4 * v.size[k]!);
+type Channels = Pick<VolumeInfo, 'channels' | 'rgb' | 'apart'>;
+/** The shader controls that an image opens with, for each of its layers. `windows`: per channel, null where nothing was measured. */
+export function openedControls(v: Channels, windows: readonly (ValueWindow | null)[] | null): Record<string, unknown>[] {
+  const all = v.channels.slice(0, FILE_CHANNELS_MAX);
+  const colors = channelColors(v);
+  const value = (key: string, w: ValueWindow | null | undefined) => (w ? { [key]: windowControl(w) } : {});
+  // a photo has 8 bits per color
+  if (v.apart) return all.map((_, i) => ({ ...value('value', v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
+  if (v.rgb) return [{}];
+  if (all.length === 1) return [value('value', windows?.[0])];
+  return [Object.assign({}, ...all.map((_, i) => ({ ...value(`value${i}`, windows?.[i]), [`color${i}`]: colors[i] })))];
+}
 /** The layers of one image: one, or one for each channel (VolumeInfo.apart). */
 function imageLayers(
-  v: Pick<VolumeInfo, 'channels' | 'rgb' | 'apart'>,
+  v: Channels,
   at: { source: SourceSpec; place?: (c: number) => object },
-  windows: readonly (readonly [number, number])[] | null,
+  windows: readonly ValueWindow[] | null,
   name: (c: number) => string,
   opacity = 1,
   stack = false,
   hollow = false,
 ) {
   const n = v.channels.length;
-  const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
-  // three channels without colors of their own: red, green and blue, as the small pictures of the list
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (v.apart)
-    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: 'image',
-      name: name(i),
-      source: at.source,
-      ...at.place?.(i),
-      tab: 'rendering',
-      opacity,
-      ...(i ? { blend: 'additive' } : {}),
-      shader: APART_SHADER,
-      shaderControls: {
-        ...(v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {}),
-        color: v.rgb ? RGB_COLORS[i]! : (c.color ?? colors[i % colors.length]),
-      },
-    }));
-  const controls: Record<string, unknown> = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
-  return [
-    {
-      type: 'image',
-      name: name(0),
-      source: at.source,
-      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...(at.place ? { ...at.place(0), opacity } : {}),
-      tab: 'rendering',
-      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
-      ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
-    },
-  ];
+  return openedControls(v, windows).map((controls, i) => ({
+    type: 'image',
+    name: name(i),
+    source: at.source,
+    // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+    ...(at.place ? { ...at.place(i), opacity } : {}),
+    tab: 'rendering',
+    ...(i ? { blend: 'additive' } : {}),
+    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
+  }));
 }
 
 /**
@@ -225,7 +183,7 @@ export function fileNgState(
   v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype' | 'zarr' | 'apart' | 'beside'>,
   url: string,
   panel: { width: number; height: number },
-  windows: readonly (readonly [number, number])[] | null = null,
+  windows: readonly ValueWindow[] | null = null,
 ) {
   const dim = (u: number | null): [number, string] => (u === null ? [1, ''] : [um(u), 'm']);
   const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
@@ -279,3 +237,11 @@ export const apartName = (i: number): string => (i ? `image, channel ${i + 1}` :
 export const besideName = (i: number, c = 0): string => `image ${i + 2}${c ? `, channel ${c + 1}` : ''}`;
 const RGB_COLORS = ['#ff0000', '#00ff00', '#0000ff'];
 const CHANNEL_COLORS = ['#ffffff', '#ff40ff', '#40ff40', '#40a0ff', '#ffd040', '#ff6040', '#40ffff', '#a080ff'];
+/** the color that each channel opens with: that of its file, or one of ours; a single channel is white */
+function channelColors(v: Channels): string[] {
+  const n = v.channels.length;
+  if (n === 1 && !v.apart) return ['#ffffff'];
+  // three channels without colors of their own: red, green and blue, as the small pictures of the list
+  const colors = v.rgb || (n === 3 && v.channels.every((c) => !c.color)) ? RGB_COLORS : CHANNEL_COLORS;
+  return v.channels.map((c, i) => (!v.rgb && c.color) || colors[i % colors.length]!);
+}

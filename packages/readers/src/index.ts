@@ -7,6 +7,7 @@ import {
   volumeInfoJson,
   type Box3,
   type FileRef,
+  type ValueWindow,
   type VolumeInfo,
   type VolumeLevel,
   type VolumeProvider,
@@ -40,7 +41,7 @@ export class ImageHandle {
     return this.reader.call({ op: 'read', image: this.image, level, box });
   }
   /** per channel, where most values of plane `z` lie */
-  window(z: number): Promise<[number, number][]> {
+  window(z: number): Promise<ValueWindow[]> {
     return this.reader.call({ op: 'window', image: this.image, z });
   }
   /** the planes on screen, or soon, in the order they matter: they are decoded first */

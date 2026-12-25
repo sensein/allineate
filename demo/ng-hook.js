@@ -14,8 +14,8 @@ import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
-  applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, openedControls, partVolumes, pixelsIn, valueWindow,
+  applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, FILE_CHANNELS_MAX, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
@@ -128,7 +128,7 @@ const openImages = () => { try { const m = window.parent !== window && window.pa
 const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })), (id) => { const m = openImages(); return m && m.get(id); });
 // an OME-Zarr (issue #242) is read by Neuroglancer itself: this page only has its description. `image` in the address of this page says which image it shows
 const OWN_IMAGE = new URLSearchParams(location.search).get('image');
-const ownZarr = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im && im.info.zarr ? im.info : null; };
+const imageNow = () => { const m = OWN_IMAGE && openImages(), im = m && m.get(OWN_IMAGE); return im ? im.info : null; }, ownZarr = () => { const im = imageNow(); return im && im.zarr ? im : null; };
 const isFirst = (source) => readsImage(source, ownZarr());                       // of images that are open together (#242), the one that labels and tracing belong to
 const zarrOpened = (source) => { const z = ownZarr(); return z && (isFirst(source) || besideOf(source, z) >= 0) ? z.id : null; };
 async function fileSource(id) {                                                 // as openSource gives a slab: levels with their factor per axis, no origin
@@ -863,31 +863,43 @@ async function lookAtSlide(z) {
   const o = ownZarr(), l = o && o.zarr.length > 1 && zarrLayer(); if (!l || zarrSeen.has(z) || !o.zarr[z] || openParts(l.live) !== o.zarr.length) return; zarrSeen.add(z);
   try { await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { part: z, chunks: 1 }); } catch (e) { zarrBad.set(z, zarrWhy(e)); }
 }
+/** the layers of an opened image, by name; `beside`: which of those beside the first one, -1 for the first */
+const layersOf = (im, beside) => (im.apart ? im.channels.slice(0, FILE_CHANNELS_MAX) : [0]).map((_, c) => (beside < 0 ? apartName(c) : besideName(beside, c)));
+const controlsOf = (name) => core.layers().find((l) => l.name === name)?.shaderControls || {};
+// how each image opened, for "Reset": the controls of its layers. `window` in the address: with what was measured (given: by the app page before
+// this one started; auto: here; beside: here too, but the first one has that of a scene file). Without it a link or a file brought its own
+const openedAs = new Map(), WINDOW = new URLSearchParams(location.search).get('window');
+/** the measured values become black and white of the layers that have none (`all`: of all layers); what the person set meanwhile stays */
+function setWindows(im, beside, w, was, all) {
+  const names = layersOf(im, beside), fresh = openedControls(im, w), values = (k) => (all || !was[k].value ? Object.fromEntries(Object.entries(fresh[k]).filter(([key]) => key.startsWith('value'))) : {});
+  names.forEach((n, k) => { const set = values(k); if (Object.keys(set).length && core.layers().some((l) => l.name === n)) core.patchLayer(n, { shaderControls: { ...controlsOf(n), ...set } }); });
+  openedAs.set(beside, was.map((c, k) => ({ ...c, ...values(k) })));
+}
+const OPEN_CHUNKS = [48, 24];                                                   // read for the brightness of the first image, and of one beside it
 async function startZarr() {
-  const o = ownZarr(); let l; if (!o) { zarrReady = true; return; }
+  const o = ownZarr(), im = imageNow(); let l;
+  if (!o) { zarrReady = true; if (!im || WINDOW === null) return; while (!core.layers().some((q) => q.name === apartName(0))) await new Promise((r) => setTimeout(r, 100)); openedAs.set(-1, layersOf(im, -1).map(controlsOf)); return; }
   for (;;) { l = zarrLayer(); const bad = l && sourceProblem(l.live); if (bad) { zarrBad.set(0, { why: `the viewer cannot open it (${bad.slice(0, 200)})`, lasting: true }); zarrReady = true; return; } if (l && openParts(l.live) >= o.zarr.length) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).get('window') === 'auto' && !o.rgb;   // 'beside': a scene file gave this one its own
+  const auto = WINDOW === 'auto' && !o.rgb, was = layersOf(o, -1).map(controlsOf);   // 'beside': a scene file gave this one its own
   try {
-    const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? 48 : 4 });
-    const now = core.layers().find((q) => q.name === l.spec.name);
-    if (auto && o.apart) w.forEach((r, c) => { const q = core.layers().find((k) => k.name === apartName(c)); if (q && r) core.patchLayer(q.name, { shaderControls: { ...q.shaderControls, value: { range: r } } }); });   // a layer per channel
-    else if (auto && now) core.patchLayer(now.name, { shaderControls: { ...now.shaderControls, ...Object.fromEntries(w.flatMap((r, c) => (r ? [[o.channels.length > 1 ? `value${c}` : 'value', { range: r }]] : []))) } });
+    const w = await valueWindows(l.live, o.zarr.map((p) => p.axes), o.channels.length, { chunks: auto ? OPEN_CHUNKS[0] : 4 });
+    if (WINDOW !== null) setWindows(o, -1, auto ? w : null, was, auto);
   } catch (e) { zarrBad.set(0, zarrWhy(e)); if (o.zarr.length > 1) { zarrBad.clear(); zarrSeen.clear(); } }
   zarrReady = true;
 }
-startZarr();
+startZarr().finally(() => { if (!openedAs.has(-1)) openedAs.set(-1, null); });
 /** the images beside the first one: their brightness, and why one cannot be shown (by layer) */
 const besideBad = new Map();
 async function startBeside(b, i) {
-  const names = (b.apart ? b.channels : [0]).map((_, c) => besideName(i, c)), say = (why) => names.forEach((n) => besideBad.set(n, why)); let l;
+  const names = layersOf(b, i), say = (why) => names.forEach((n) => besideBad.set(n, why)); let l;
   for (;;) { l = zarrLayer(names[0]); const bad = l && sourceProblem(l.live); if (bad) return say(`the viewer cannot open it (${bad.slice(0, 200)})`); if (l && openParts(l.live)) break; await new Promise((r) => setTimeout(r, 100)); }
-  const auto = new URLSearchParams(location.search).has('window') && !b.rgb;
+  const auto = WINDOW !== null && !b.rgb, was = names.map(controlsOf);
   try {
-    const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? 24 : 4 });
-    if (auto) names.forEach((n, k) => { const q = core.layers().find((x) => x.name === n); if (q?.shaderControls?.value?.range) return; const set = (b.apart ? [[w[k], 'value']] : w.map((r, c) => [r, b.channels.length > 1 ? `value${c}` : 'value'])).filter(([r]) => r); if (q && set.length) core.patchLayer(n, { shaderControls: { ...q.shaderControls, ...Object.fromEntries(set.map(([r, key]) => [key, { range: r }])) } }); });
+    const w = await valueWindows(l.live, [b.zarr.axes], b.channels.length, { chunks: auto ? OPEN_CHUNKS[1] : 4 });
+    if (WINDOW !== null) setWindows(b, i, auto ? w : null, was, false);
   } catch (e) { say(zarrWhy(e).why); }
 }
-if (ownZarr()) (ownZarr().beside || []).forEach(startBeside);
+if (ownZarr()) (ownZarr().beside || []).forEach((b, i) => startBeside(b, i).finally(() => { if (!openedAs.has(i)) openedAs.set(i, null); }));
 window.__hwNg.layerProblem = (name) => besideBad.get(name) || (name === 'image' && zarrBad.get(0) || {}).why || '';
 /** Neuroglancer's own controls of a layer: opens them, or closes them when they are those of this layer */
 window.__hwNg.adjustLayer = (name) => { const s = viewer.selectedLayer, m = viewer.layerManager.managedLayers.find((q) => q.name === name); if (!m) return; const same = s.visible && s.layer === m; s.layer = m; s.visible = !same; };
@@ -901,33 +913,47 @@ window.__hwNg.imageState = () => {
 };
 /** the color around the image; `hex`: another one */
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
-// ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
+// ---- how an opened image is shown (packages/core/src/color.ts, gray.ts): the settings are the controls of its layers; a color stack has them per contrast
 const LOOK_PIXELS = 512 * 512;
-/** the same for image `i` beside the first one: the part of it under the view, from the corners of the view in its own pixels */
-async function lookBeside(i, gray, whole) {
-  const info = ownZarr(), b = info && info.beside && info.beside[i], back = b && inverse(b.matrix); if (!back || !b.rgb || b.apart) return null;
-  const n = core.dimensionNames(), p = core.position(), r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, half = Math.hypot(r.width, r.height) / 2 * xPerPixel(core.state()), [z, y, x] = ['z', 'y', 'x'].map((k) => p[n.indexOf(k)]);
-  const at = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [z, y + v * half, x + u * half])), box = (k) => (at ? [Math.max(0, Math.min(...at.map((q) => q[k]))), Math.min(b.size[k], Math.max(...at.map((q) => q[k])))] : [0, b.size[k]]);
-  const [ys, xs] = [box(1), box(2)]; if (!(ys[1] > ys[0] && xs[1] > xs[0])) return null;
-  const got = await pixelsIn(zarrLayer(besideName(i))?.live, [b.zarr.axes], 0, 3, { x: xs, y: ys, z: at ? applied(back, [z, y, x])[0] : b.size[0] / 2 }); return colorLook(got.data, got.n, /16/.test(b.dtype) ? 65535 : 255, gray);
-}
-/** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
-  if (beside >= 0) return lookBeside(beside, gray, whole);
-  const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
-  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
-  const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
-  const turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? Math.hypot(panel.width, panel.height) : a) / 2 * perPx, rows = info.voxel[1] && info.voxel[2] ? info.voxel[2] / info.voxel[1] : 1;
-  const box = (k, half, most) => { const c = p[n.indexOf(k)], r = whole ? [0, most] : [Math.max(0, c - half), Math.min(most, c + half)]; return r[1] > r[0] ? r : null; };
-  const x = box('x', side(panel.width), nx), y = box('y', side(panel.height) * rows, ny); if (!x || !y) return null;
-  let got; const z = Math.max(0, Math.min(info.size[0] - 1, plane)), stack = isColorStack(info);
-  if (info.zarr) got = await pixelsIn(zarrLayer()?.live, info.zarr.map((k) => k.axes), stack ? z : 0, 3, { x, y, z: stack ? 0 : z });
-  else {
-    const h = await fileVolumes.handle(id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
-    const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0]));
-    if (area(L) <= 0) return null; const data = await h.read(l, [...at(L), zl, zl + 1]); got = { data, n: area(L) };
+/** the part of an opened image under the view, in its own pixels, or all of it (`whole`): { im, x, y, z }; null: nothing of it is in view. `beside`: which of those beside the first one, -1: the first */
+function partInView(beside, plane, whole) {
+  const info = imageNow(), im = info && beside >= 0 ? info.beside && info.beside[beside] : info; if (!im) return null;
+  const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), at = (k) => p[n.indexOf(k)], r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, slant = Math.hypot(r.width, r.height);
+  let x, y, z;
+  if (beside >= 0) {                                                            // from the corners of the view
+    const back = inverse(im.matrix), half = slant / 2 * perPx; if (!back) return null;
+    const ends = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [at('z'), at('y') + v * half, at('x') + u * half])), box = (k) => (ends ? [Math.max(0, Math.min(...ends.map((q) => q[k]))), Math.min(im.size[k], Math.max(...ends.map((q) => q[k])))] : [0, im.size[k]]);
+    y = box(1); x = box(2); z = whole ? im.size[0] / 2 : applied(back, [at('z'), at('y'), at('x')])[0];
+  } else {
+    const q = st.crossSectionOrientation, [ny, nx] = (im.planes && im.planes[plane] && im.planes[plane].size) || [im.size[1], im.size[2]], turned = Array.isArray(q) && (q[0] || q[1] || q[2]), side = (a) => (turned ? slant : a) / 2 * perPx, rows = im.voxel[1] && im.voxel[2] ? im.voxel[2] / im.voxel[1] : 1;
+    const box = (k, half, most) => (whole ? [0, most] : [Math.max(0, at(k) - half), Math.min(most, at(k) + half)]);
+    x = box('x', side(r.width), nx); y = box('y', side(r.height) * rows, ny); z = Math.max(0, Math.min(im.size[0] - 1, plane));
   }
-  return colorLook(got.data, got.n, /16/.test(info.dtype) ? 65535 : 255, gray);
+  return x[1] > x[0] && y[1] > y[0] ? { im, x, y, z } : null;
+}
+/** its pixels, `n` per channel, one channel after the other; `only`: this channel alone */
+async function pixelsInView(beside, { plane, whole = false, only }) {
+  const v = partInView(beside, plane, whole); if (!v) return null; const { im, x, y, z } = v, count = im.channels.length;
+  if (beside >= 0) return { im, ...await pixelsIn(zarrLayer(besideName(beside))?.live, [im.zarr.axes], 0, count, { x, y, z, only }) };
+  if (im.zarr) { const stack = isColorStack(im); return { im, ...await pixelsIn(zarrLayer()?.live, im.zarr.map((k) => k.axes), stack ? z : 0, count, { x, y, z: stack ? 0 : z, only }) }; }
+  const h = await fileVolumes.handle(im.id), at = (L) => [x, y].flatMap((r, i) => { const f = L.factor[2 - i]; return [Math.floor(r[0] / f), Math.min(L.shape[2 - i], Math.ceil(r[1] / f))]; }), area = (L) => { const b = at(L); return (b[1] - b[0]) * (b[3] - b[2]); };
+  const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0])), n = area(L); if (n <= 0) return null;
+  const data = await h.read(l, [...at(L), zl, zl + 1]); return { im, n, data: only === undefined ? data : data.subarray(only * n, (only + 1) * n) };
+}
+/** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
+  const got = await pixelsInView(beside, { plane, whole }); if (!got || !got.im.rgb || got.im.apart) return null;
+  return colorLook(got.data, got.n, /16/.test(got.im.dtype) ? 65535 : 255, gray);
+};
+/** black and white point that suit a gray channel, from its pixels in view: [black, white, lowest, highest]; null: nothing of it is in view */
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0 } = {}) => { const got = await pixelsInView(beside, { plane, only: channel }); return got && valueWindow(got.data, 0.005, 0.998); };
+/** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
+window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);
+window.__hwNg.measureOpened = async (beside = -1) => {
+  const info = imageNow(), im = beside < 0 ? info : info.beside[beside], n = im.channels.length; let w = null;
+  if (!im.rgb) w = beside >= 0 ? await valueWindows(zarrLayer(besideName(beside))?.live, [im.zarr.axes], n, { chunks: OPEN_CHUNKS[1] }) : im.zarr ? await valueWindows(zarrLayer()?.live, im.zarr.map((p) => p.axes), n, { chunks: OPEN_CHUNKS[0] })
+    : await (await fileVolumes.handle(im.id)).window(im.shape === 'volume' ? Math.floor(im.size[0] / 2) : 0);
+  openedAs.set(beside, openedControls(im, w)); return openedAs.get(beside);
 };
 // each slide of a stack shows the settings of its contrast. The slides of an OME-Zarr stack are drawn one by one, so also side by side; those of
 // other files are one volume with one set of controls, which follows the plane of the view

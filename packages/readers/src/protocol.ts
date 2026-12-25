@@ -1,5 +1,5 @@
 // Messages between a page and its reader worker.
-import type { Box3, FileRef, VolumeLevel } from '@hwseg/core';
+import type { Box3, FileRef, ValueWindow, VolumeLevel } from '@hwseg/core';
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { Input, Samples } from './types.js';
 
@@ -19,7 +19,7 @@ export interface ReaderResults {
   open: OpenReply;
   read: Samples;
   look: null;
-  window: [number, number][];
+  window: ValueWindow[];
   fingerprint: FileRef;
   close: null;
 }
