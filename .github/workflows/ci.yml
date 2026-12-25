@@ -390,6 +390,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
+      - name: The first paint is in the mode the page stays in (every frame from a click on the front page until the viewer is ready, wide and narrow; issue #367; about two minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/first_paint_test.mjs
       - name: Python pane beside the viewer (collapse / expand by mouse and keyboard, resize by arrows and drag, Neuroglancer follows, stored per browser, opened by a link with code, below the viewer in one column; issue #218)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

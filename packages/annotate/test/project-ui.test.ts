@@ -3,7 +3,7 @@
 // replaces only the shown one; leaving one out needs the person's OK.
 import fs from 'node:fs';
 import { resolveObjectURL } from 'node:buffer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installProject, modeAfterLoad, type ProjectUi, type ProjectUiHook } from '@legacy/project-ui.js';
 import { labelContentHash, parseJsonText, readProject, setMember, stringifyJsonText, writeProject } from '../src/index.js';
 
@@ -87,6 +87,18 @@ let project: ProjectUi;
 /** listeners project-ui.js put on the document (drag and drop), and the class names it put on the body */
 let docListeners: Record<string, (e: unknown) => void>;
 let bodyClasses: Set<string>;
+/** the frame of the image: the listeners in it, and an event on it goes on to the document */
+let frame: ReturnType<typeof newFrame>;
+const newFrame = () => {
+  const inside: Record<string, (e: unknown) => void> = {};
+  const f = {
+    tagName: 'IFRAME',
+    inside,
+    contentWindow: { addEventListener: (type: string, h: (e: unknown) => void) => void (inside[type] = h) },
+    dispatchEvent: (e: { type: string }) => docListeners[e.type]!(Object.assign(e, { target: f })),
+  };
+  return f;
+};
 /** the modes UI as project-ui.js drives it: the modes it was asked to show */
 let modesAsked: string[];
 let withModes: boolean;
@@ -140,11 +152,12 @@ beforeEach(() => {
     addEventListener: (type: string, f: (e: unknown) => void) => {
       docListeners[type] = f;
     },
-    body: { classList: { add: (c: string) => bodyClasses.add(c), remove: (c: string) => bodyClasses.delete(c) } },
+    body: { classList: { toggle: (c: string, on: boolean) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } },
   };
+  frame = newFrame();
   current = hookWith(new FakeTrace());
   installProject({
-    $: el,
+    $: (id: string) => (id === 'ng' ? frame : el(id)),
     hook: () => current,
     uiState: () => ({}),
     restore: async () => {},
@@ -327,6 +340,59 @@ describe('project file in the modes UI', () => {
     expect(project.last?.ok, project.last?.msg).toBe(true);
     expect(project.last?.msg).toMatch(/^loaded two-documents\.allineate\.zip/);
     expect(await hashOf(trace().loaded!)).toBe(await hashOf(FIRST));
+  });
+
+  it('a file dropped on the image is handed to the page, in the frame of a later view too; other drags stay with the viewer (#402)', async () => {
+    g.DragEvent = class {
+      relatedTarget = null;
+      constructor(type: string, init: object) {
+        Object.assign(this, init, { type, preventDefault: () => {} });
+      }
+    };
+    for (const later of [false, true]) {
+      if (later) docListeners.load!({ target: (frame = newFrame()) });
+      const inFrame = (type: string, f: File | null) => {
+        const e = {
+          ...dragEvent(f),
+          type,
+          stopped: false,
+          preventDefault: () => (e.prevented = true),
+          stopPropagation: () => (e.stopped = true),
+        };
+        frame.inside[type]!(e);
+        return [e.prevented, e.stopped];
+      };
+      expect(inFrame('dragover', null)).toEqual([false, false]);
+      expect(bodyClasses.has('proj-drop')).toBe(false);
+      const f = await file([{ name: 'trace', text: FIRST }]);
+      expect(inFrame('dragover', f)).toEqual([true, true]);
+      expect(bodyClasses.has('proj-drop')).toBe(true);
+      expect(inFrame('drop', f)).toEqual([true, true]);
+      expect(bodyClasses.has('proj-drop')).toBe(false);
+      await settle();
+      expect(project.last?.ok, project.last?.msg).toBe(true);
+      expect(await hashOf(trace().loaded!)).toBe(await hashOf(FIRST));
+      trace().clear();
+    }
+    delete g.DragEvent;
+  });
+
+  it('a drag that leaves the window is over, and one that ends without a word after a second', async () => {
+    vi.useFakeTimers();
+    try {
+      docListeners.dragover!(dragEvent(new File([''], 'a.json')));
+      vi.advanceTimersByTime(900);
+      docListeners.dragover!(dragEvent(new File([''], 'a.json')));
+      vi.advanceTimersByTime(900);
+      expect(bodyClasses.has('proj-drop')).toBe(true);
+      vi.advanceTimersByTime(200);
+      expect(bodyClasses.has('proj-drop')).toBe(false);
+      docListeners.dragover!(dragEvent(new File([''], 'a.json')));
+      docListeners.dragleave!(dragEvent(null)); // out of the window
+      expect(bodyClasses.has('proj-drop')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a drop on a file input (Load labels, a review queue) or of text is left alone', async () => {
