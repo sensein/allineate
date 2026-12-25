@@ -15,6 +15,7 @@ import { cutAxis, Joins, layByHand, parseSlabId, volumeIdOf, withSlabValues, wit
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
+import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
@@ -988,6 +989,29 @@ $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.l
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
+// Annotate's settings in a project file (issue #253): the label set, class and stroke as the tracing controls hold them, fill,
+// simplification, smoothing, edit tolerance, the label for new shapes, the ontologies searched, and the shapes hidden in the list of
+// annotations (not the tool: Annotate always opens with Select). Loading checks them (project.js, readAnnotateSettings) and applies
+// what this page accepts.
+function annotateSettings() {
+  const t = traceApi(), hidden = t && t.regions ? t.regions().filter((r) => r.hidden).map((r) => r.id) : [];
+  return { task: $('trace-task').value, cls: +$('trace-cls').value, stroke: $('trace-mode').value, fill: $('trace-fill').checked,
+    simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, edit_tol: +$('trace-edit-tol').value, label: picked ? { ...picked } : null,
+    ontologies: $('trace-label-ont').value, hidden };
+}
+/** a project file's `ui`: a link's, plus Annotate's settings (links never carry or apply those: applyUi runs for links too) */
+const projectUi = () => { const u = uiState(); return { ...u, annotate: { ...(u.annotate || {}), ...annotateSettings() } }; };
+function applyAnnotateSettings(raw) {
+  const an = readAnnotateSettings(raw).settings;
+  const pick = (id, v) => { if (v === undefined || ![...$(id).options].some((o) => o.value === String(v))) return false; $(id).value = String(v); return true; };
+  if (!Object.keys(an).length) return;
+  if (pick('trace-task', an.task)) fillTraceCls();
+  for (const [id, k] of [['trace-cls', 'cls'], ['trace-mode', 'stroke'], ['trace-simplify', 'simplify'], ['trace-smooth', 'smooth'], ['trace-edit-tol', 'edit_tol'], ['trace-label-ont', 'ontologies']]) pick(id, an[k]);
+  if (an.fill !== undefined) $('trace-fill').checked = an.fill;
+  if (an.label !== undefined) { picked = an.label ? { ...an.label } : null; if (picked) delete picked.class; }   // its class is the selected one
+  if (window.__modes && window.__modes.restoreAnnotate) window.__modes.restoreAnnotate(raw);
+  showLabel(); syncTrace();
+}
 
 // ---- the list of annotations (issue #149): one short row per shape with its color, label, plane and stain, whether it is saved, a box to
 // show it and a button to delete it. A click on a row goes to the shape and chooses it; the chosen row also has what else is known, Relabel
@@ -1193,7 +1217,7 @@ function openedSlab() {
 }
 window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
