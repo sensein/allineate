@@ -100,9 +100,9 @@ minutes instead of 8). Agents merging pull requests follow the same order. Mergi
 still works; `main` then runs the full suite.
 
 On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
-before `build` uploads the site, and `build` copies them in as data, so a deployment from `main` keeps them. On pull
-requests that job does nothing. Its folder always holds `pr-previews.json`, so no previews is not an error. If
-collecting, uploading or downloading fails, `build` goes on without previews. `build`, the e2e jobs and `deploy` name the
+before `build` uploads the site, and `build` puts them in as data (`pr_previews.py place`), so a deployment from `main`
+keeps them. On pull requests that job does nothing. Its tar always holds `pr-previews.json`, so no previews is not an
+error. If collecting, uploading, downloading or placing fails, `build` goes on without previews. `build`, the e2e jobs and `deploy` name the
 jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
 the previews.
 
@@ -111,15 +111,30 @@ the previews.
 Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
 (`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). One comment on the pull request gives the link and is
 edited in place. The preview is updated after each push that passes CI, and removed once the pull request closes:
-when `main`'s CI completes after a merge, or at the next deployment (at the latest the daily run) otherwise. Pull requests from forks and from Dependabot get no preview.
+when `main`'s CI completes after a merge, or at the next deployment (at the latest the daily run) otherwise. Pull requests from forks and from Dependabot get no preview, nor do those that change only `docs/` and
+Markdown files at the top (README.md, CONTRIBUTING.md), because none of that is on the site.
 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
 `github-pages` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
 API; a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
 each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
-merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
+merged into its base. When a `main` run is run again, its new artifact is used only once that attempt has published it, so
+no build goes online before its tests end. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
+
+**What a preview does not hold.** The runtimes (`vendor/<name>/<version>/`: Pyodide, ONNX Runtime) are 81 of a site's 105 MB
+(Dec 2026). `pr_previews.py place` compares each of them, byte for byte, with the live site of the same deployment. If all
+its files are the same, the preview has no copy and loads the live site's. If anything differs, the preview keeps its own,
+whole. So a preview never uses parts of two versions, and nothing from a pull request gets into the live site's files.
+- **How the page knows.** All addresses of runtimes come from `runtimeDir()` and `runtimeUrl()` in `demo/vendor/runtime.js`.
+  In such a preview that file is renamed to `runtime.own.js`, and a small `runtime.js` before it gives the live site's
+  address for what is shared. The versions, sizes and hashes the page checks stay the preview's own.
+- **When `main` changes a runtime,** the comparison is with the new live site in that very deployment, so every preview
+  built before gets its own copy back. It is smaller again after its next CI run with `main` merged in. A preview that was
+  open or in the browser's cache (10 minutes) at that moment may report a runtime file as not found; a reload helps.
+- **By itself.** The `github-pages` artifact of a pull request's CI run is a whole site and runs alone. Only the copy in a
+  deployment needs the live site above it.
 
 - **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
   After a `main` deployment it deploys again, because the previews in that deployment are as old as the start of `main`'s
@@ -145,11 +160,13 @@ that is both a file and a directory. A malformed or failed artifact skips only i
 - **Never back to an older live site.** A preview run can assemble before a `main` deployment and get its turn after it.
   So both `deploy` jobs look right before they publish: if a newer CI run on `main` has published, they publish nothing,
   stay green, and say in the log and the run's summary what was held back. The preview run that follows `main`'s CI then
-  publishes the newest site with every preview. The same check holds back an older `main` run that is run again. To go
-  back to an earlier version, revert the change on `main`. If GitHub does not answer the check, a preview deployment
-  fails and publishes nothing, while `main` publishes as before.
-- **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
-  recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
+  publishes the newest site with every preview. The same check holds back an older `main` run that is run again (not
+  one from before 25 December 2026, which runs again with the workflow of its time). To go back to an earlier version,
+  revert the change on `main`. If GitHub does not answer the check, a preview deployment fails and publishes nothing,
+  while `main` publishes as before.
+- **Size.** Pages publishes at most 1 GB. The live site is 105 MB and a preview 24 MB, or 105 MB with runtimes of its own
+  (Dec 2026). Previews are included until the site reaches 950 MB, with 200 MB kept for production: room for about 30.
+  Pull requests marked ready come first, then drafts, each the most recently built first. Those left out get a
   "not deployed" comment and come back as space frees up.
 - **Artifacts expire** after 90 days. A pull request with no successful CI run in that time loses its preview until
   its next push. If `main`'s latest artifact has expired, the workflow fails and says so. Re-run CI on `main` to fix it.
@@ -161,7 +178,9 @@ previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volum
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
 page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
 link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
-`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile.
+`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile. `preview_runtimes_test.mjs` (shard 7) runs
+Python and a network in a preview that shares the runtimes and in one that changed Pyodide. Both put the previews in
+with the script that deploys.
 
 **Trust model.** Only branches of this repository get previews, so only people with write access can publish one. A
 preview is served on the production origin, `https://sensein.group`, by decision for now. It shares the live site's
