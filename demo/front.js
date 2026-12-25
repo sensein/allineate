@@ -101,9 +101,8 @@ function decodeModes(ui, search) {
 }
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
-  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
-  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
+  { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -113,8 +112,8 @@ var KEY_LIST = [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
       ["Esc", "cancel the shape; once more: back to Select"],
-      ["1 to 9", "choose a class"],
-      ["A or S", "add, or subtract"]
+      ["1 to 9", "choose a label"],
+      ["A or S", "close and fill: add, or cut out"]
     ]
   },
   {
@@ -122,7 +121,8 @@ var KEY_LIST = [
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
       ["Shift + drag", "move the selected shape"],
-      ["Delete", "delete the chosen point; with Shift: the shape"],
+      ["Delete", "delete the selected shape, or the point you chose"],
+      ["H", "hide or show the selected shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
@@ -131,7 +131,8 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "next plane, plane before"],
+      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["F", "next stain"],
       ["M", "hide or show model results"],
       ["I", "even illumination on or off"]
     ]

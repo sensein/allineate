@@ -333,6 +333,17 @@ export function simplifyOpen(points: readonly (readonly [number, number])[], tol
   return p.filter((_, k) => keep[k]);
 }
 
+/** a line drawn by hand this long (points), whose ends are this near on screen (pixels), is meant as an outline */
+export const SHUT = { points: 12, px: 16, longer: 4 };
+/** a line that ends where it began is closed: its ends are near each other, and it went clearly further than that (`reach`: a finger may miss by more) */
+export function endsAtStart(line: readonly (readonly number[])[], reach = 1): boolean {
+  const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+  if (line.length <= SHUT.points) return false;
+  const gap = far(line[0]!, line.at(-1)!);
+  const length = line.slice(1).reduce((n, q, i) => n + far(line[i]!, q), 0);
+  return gap <= SHUT.px * reach && length > SHUT.px && length > SHUT.longer * gap;
+}
+
 /**
  * What a key does while vertices are being placed by clicks: Enter finishes (when there are enough vertices), Escape cancels,
  * Backspace removes the last vertex (cancels when none would be left). null: the key is not ours.
@@ -775,6 +786,7 @@ const farthestFromFirst = (p: readonly V2[]): number => {
  *   move:     vertex i to v            insert: a new vertex v before index i (so it becomes vertex i)
  *   delete:   vertex i                 translate: every vertex by d = [da, db]
  *   simplify: Douglas-Peucker, tolerance tol voxels       close / open: convert between a closed shape and an open line
+ *   fill:     a closed shape gets its area, or is an outline only
  */
 export type ShapeOp =
   | { op: 'move'; i: number; v: V2 }
@@ -783,7 +795,8 @@ export type ShapeOp =
   | { op: 'translate'; d: V2 }
   | { op: 'simplify'; tol: number }
   | { op: 'close'; fill: boolean }
-  | { op: 'open' };
+  | { op: 'open' }
+  | { op: 'fill'; fill: boolean };
 
 export function applyShapeOp(
   s: Pick<Shape, 'kind' | 'closed' | 'fill' | 'vertices'>,
@@ -824,6 +837,9 @@ export function applyShapeOp(
     case 'open':
       if (!s.closed) return { error: 'the shape is already open' };
       return { kind: 'line', closed: false, fill: false, vertices: vs };
+    case 'fill':
+      if (!s.closed) return { error: 'an open line has no area: close it first' };
+      return { ...same, fill: o.fill, vertices: vs };
   }
 }
 
