@@ -3,7 +3,7 @@
 // idle there and stops a cancelled request. So a cancel waits for one plane's share of the work, not the whole slab. A fake
 // WebGPU device records what is submitted: every thread of every dispatch still runs exactly once, in order.
 import fs from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HierGPU, parseHier, planSteps, type HierDispatch, type HierProgram } from '@legacy/hier.js';
 import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { onDevice } from '../src/backends/local.js';
@@ -222,9 +222,9 @@ describe('plain programs in steps: a tile was one step of up to a minute with so
   const runs = (passes: Pass[]) => {
     const out: { name: string; u: string; from: number; to: number }[] = [];
     for (const p of passes) {
-      const u = p.u.filter((_, i) => i !== 17).join();
-      const [from, one] = [p.u[17]!, p.name === 'gsum' || p.name === 'gfin'];
-      const to = one ? from : from + p.groups[0] * 64;
+      const u = p.u.filter((_, i) => i !== 17 && i !== 18).join();
+      const [from, to, one] = [p.u[17]!, p.u[18]!, p.name === 'gsum' || p.name === 'gfin'];
+      if (!one) expect(p.groups).toEqual([Math.min(65535, Math.ceil((to - from) / 64)), Math.ceil(Math.ceil((to - from) / 64) / 65535)]);
       const prev = out[out.length - 1];
       if (prev && !one && prev.name === p.name && prev.u === u && prev.to === from) prev.to = to;
       else out.push({ name: p.name, u, from, to });
@@ -241,41 +241,92 @@ describe('plain programs in steps: a tile was one step of up to a minute with so
       const many = fakeDevice();
       const zc = dims[0]! >> 1;
       await engine(one.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc, { steps: 1 });
-      await engine(many.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc);
+      await engine(many.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc, { between: () => {}, longest: 0 });
       expect(one.submits).toHaveLength(1);
       expect(many.submits.length).toBeGreaterThan(10);
       expect(many.submits.length).toBeLessThanOrEqual(16);
-      expect(many.log.every((e) => e === 'submit')).toBe(true);
       expect(runs(many.submits.flat())).toEqual(runs(one.submits.flat()));
-      for (const p of many.submits.flat()) expect(p.groups[0]).toBeLessThanOrEqual(65535);
+      // nobody asks between the steps: no reason to have any
+      const plain = fakeDevice();
+      await engine(plain.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc);
+      expect(plain.log).toEqual(['submit']);
+      expect(plain.submits).toEqual(one.submits);
     });
   }
 
-  it('a tile larger than one dispatch can cover goes on where the pass before ended', async () => {
+  it('a tile larger than one row of a dispatch goes out in two rows of one pass, and ends at its last token', async () => {
     const f = fakeDevice();
-    const dims = [1, 2100, 2100];
-    await engine(f.dev).run(read('fable_exposure'), new Float32Array(2100 * 2100), dims, [2.5, 1.2, 1.2], 0, { steps: 1 });
+    const n = 2100 * 2100;
+    await engine(f.dev).run(read('fable_exposure'), new Float32Array(n), [1, 2100, 2100], [2.5, 1.2, 1.2], 0, { steps: 1 });
     const embed = f.submits.flat().filter((p) => p.name === 'embed');
-    expect(embed.map((p) => [p.u[17], p.groups[0]])).toEqual([
-      [0, 65535],
-      [65535 * 64, Math.ceil((2100 * 2100 - 65535 * 64) / 64)],
-    ]);
+    expect(embed.map((p) => [p.u[17], p.u[18], p.groups])).toEqual([[0, n, [65535, 2]]]);
   });
 
-  it('on a fast device the steps after the first go out together: one wait, and the same work', async () => {
+  describe('a wait costs time on a fast device: a tile goes out in as few steps as its time allows', () => {
     const vol = new Float32Array(5 * 90 * 130);
-    const go = async (opts: object) => {
-      const f = fakeDevice();
-      let waits = 0;
-      const between = () => void waits++;
-      await engine(f.dev).run(read('fable_blobs_v2'), vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { between, ...opts });
-      return { waits, submits: f.submits.length, work: runs(f.submits.flat()) };
+    /** tiles of one program, one after the other, on a device that takes `ms` for a whole tile */
+    const tiles = async (ms: number[], opts: object = {}) => {
+      const now = vi.spyOn(performance, 'now');
+      try {
+        const f = fakeDevice();
+        const prog = read('fable_blobs_v2');
+        const eng = engine(f.dev);
+        const whole = fakeDevice();
+        await engine(whole.dev).run(read('fable_blobs_v2'), vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { steps: 1 });
+        const work = (ps: Pass[]) => ps.filter((p) => p.name === 'mlp' || p.name === 'attn').reduce((a, p) => a + (p.u[18]! - p.u[17]!), 0);
+        const total = work(whole.submits.flat());
+        let t = 0;
+        let per = 0;
+        now.mockImplementation(() => t);
+        const submit = f.dev.queue.submit;
+        f.dev.queue.submit = (cmds: Pass[][]) => {
+          submit(cmds);
+          t += (per * work(cmds.flat())) / total;
+        };
+        const out = [];
+        for (const one of ms) {
+          const from = f.submits.length;
+          let waits = 0;
+          per = one;
+          await eng.run(prog, vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { between: () => void waits++, ...opts });
+          out.push({ waits, submits: f.submits.slice(from) });
+        }
+        return { out, whole: whole.submits };
+      } finally {
+        now.mockRestore();
+      }
     };
-    const [fast, slow] = [await go({ longest: 1e6 }), await go({ longest: 0 })];
-    expect([fast.waits, fast.submits]).toEqual([1, 2]);
-    expect(slow.waits).toBe(slow.submits - 1);
-    expect(slow.submits).toBeGreaterThan(10);
-    expect(fast.work).toEqual(slow.work);
+
+    it('the first tile of a program starts with a single step, and the rest goes out whole', async () => {
+      const { out, whole } = await tiles([60]);
+      expect(out[0]!.waits).toBe(1);
+      expect(runs(out[0]!.submits.flat())).toEqual(runs(whole.flat()));
+      // the parts of a dispatch are together again: at most one dispatch is in two parts
+      expect(out[0]!.submits.flat().length).toBeLessThanOrEqual(whole.flat().length + 1);
+    });
+
+    it('the next tile goes out as before there were steps: one submit, no wait', async () => {
+      const { out, whole } = await tiles([60, 60, 200]);
+      for (const one of out.slice(1)) {
+        expect(one.waits).toBe(0);
+        expect(one.submits).toEqual(whole);
+      }
+    });
+
+    it('on a slow device each step stays short, so that a cancel does not wait for the tile', async () => {
+      const { out, whole } = await tiles([40000, 40000]);
+      for (const one of out) {
+        expect(one.waits).toBe(one.submits.length - 1);
+        expect(one.submits.length).toBeGreaterThan(10);
+        expect(runs(one.submits.flat())).toEqual(runs(whole.flat()));
+      }
+    });
+
+    it('a tile that becomes slow is in steps again from the next one on', async () => {
+      const { out } = await tiles([60, 60, 1000, 1000]);
+      expect(out.map((o) => o.waits).slice(1, 3)).toEqual([0, 0]);
+      expect(out[3]!.waits).toBeGreaterThanOrEqual(2); // 1 s in steps of about 250 ms
+    });
   });
 
   it('a throw between two steps submits nothing more and frees the buffers of the tile', async () => {
