@@ -747,12 +747,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
   /** answers that nothing keeps are not dropped without a question */
   const mayDrop = (): boolean => {
-    const n = set && answers && !kept && !saved ? Object.keys(answers.by).length : 0;
+    const all = set && answers && !kept && !saved ? Object.keys(answers.by) : [];
+    const last = all.filter((id) => pendingIds.has(id)); // the others were kept before
+    const what =
+      last.length && last.length < all.length
+        ? `This browser did not keep your last answers (${last.map((id) => byIdOf(id)?.label.text ?? id).join(', ')}), and they`
+        : `This browser keeps nothing, and ${all.length} answers`;
     return (
-      !n ||
-      window.confirm(
-        `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?\n\nCancel, and press "Save my answers" to keep them.`,
-      )
+      !all.length ||
+      window.confirm(`${what} are not in a file yet. Go on without them?\n\nCancel, and press "Save my answers" to keep them.`)
     );
   };
   window.addEventListener('beforeunload', (e) => {
@@ -911,6 +914,30 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return [];
     }
   };
+  const noteAt = (k: string): string => {
+    try {
+      return localStorage.getItem(k) ?? '';
+    } catch {
+      return '';
+    }
+  };
+  /** What other tabs of this person noted and did not bring into the store: a tab that is closed right after a letter has no time for that. */
+  function takeNotes(): [string, string][] {
+    const read: [string, string][] = [];
+    for (const k of noteKeys(sha)) {
+      if (k === `${NOTE}${sha}:${tab}`) continue;
+      try {
+        const text = noteAt(k);
+        const a = readAnswers(text, set!, sha);
+        if (!answers || !samePerson(a.reviewer, answers.reviewer)) continue;
+        answers = mergeAnswers(answers, a);
+        read.push([k, text]);
+      } catch {
+        /* not a note that can be read */
+      }
+    }
+    return read;
+  }
   const keptAs = (id: string, of: ReviewSet, a: Answers, saved_: boolean, at: number): KeptReview => {
     const p = progress(of, a, showing);
     return {
@@ -999,7 +1026,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     flush();
     clearTerm();
     const it = set;
-    if (pendingIds.size) await writing; // the last words too
+    if (pendingIds.size) {
+      saveNote.textContent = 'One moment: your last answers are being kept.';
+      await writing;
+    }
     if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
@@ -1026,8 +1056,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (await settleName()) return; // another person: there is nothing of theirs to save yet
     if (!set || !answers) return;
     flush();
+    const read = takeNotes();
     await keep(); // with what another tab answered
     if (!set || !answers) return;
+    if (kept) for (const [k, text] of read) if (noteAt(k) === text) dropNote(k);
+    if (read.length) render();
     const who = (answers.reviewer || 'answers').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), 'application/json');
     saved = true;
