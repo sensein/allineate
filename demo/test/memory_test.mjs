@@ -14,13 +14,21 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
 const ng = (page) => page.frames().find((f) => /\/ng\/index/.test(f.url()));
 const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).mri.url.split('|')[0];
-const PIECE = /\/slab\/[^/]+\/\d+\/\d+-\d+_/, waits = new Map();                     // the pieces of the slab that the viewer waits for: the request and when it was sent
 async function open(look) {
   const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
   await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes
   // the next `n` parts of images cannot be read into memory
   await ctx.addInitScript(() => { const read = Response.prototype.arrayBuffer, s = (window.__noRoom = { n: 0, failed: 0 }); Response.prototype.arrayBuffer = function () { if (s.n > 0 && /\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) { s.n--; s.failed++; return Promise.reject(new RangeError('Out of memory')); } return read.call(this); }; });
-  ctx.on('request', (r) => { if (PIECE.test(r.url())) waits.set(r, Date.now()); }); for (const e of ['requestfinished', 'requestfailed']) ctx.on(e, (r) => waits.delete(r));
+  // the parts of the slab that the service worker asked the page for: how many wait for an answer now, waited together at most, and the longest wait
+  await ctx.addInitScript(() => {
+    const s = window.__parts = { wait: new Set(), most: 0, longest: 0 }, sw = navigator.serviceWorker; if (!sw) return; const add = sw.addEventListener;
+    sw.addEventListener = (type, f, ...o) => add.call(sw, type, type !== 'message' ? f : (e) => {
+      const port = e.ports[0]; if (!e.data || e.data.kind !== 'virtual' || e.data.which !== 'slab') return f.call(sw, e);
+      const me = { since: Date.now() }, send = port.postMessage; s.wait.add(me); s.most = Math.max(s.most, s.wait.size);
+      port.postMessage = (...a) => { s.wait.delete(me); s.longest = Math.max(s.longest, Date.now() - me.since); return send.apply(port, a); };
+      return f.call(sw, e);
+    }, ...o);
+  });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01&stain=NN&sample=99`);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && window.__shell.current && window.__modes); }, null, { timeout: 180000 }); return page;
 }
@@ -52,10 +60,11 @@ try {
   check('the page says it in plain words', await until(async () => await said(page) === TEXT, 5000), await said(page)); await page.screenshot({ path: path.join(SHOTS, 'memory.png') });
   await page.click('#told button', { timeout: 5000 }).catch(() => {}); check('and it goes with OK', await said(page) === '', await said(page));
   // and while parts are read, wait in the line, or are put aside because the view went to a coarser level (#442)
-  await page.waitForTimeout(5500); let most = 0; const count = setInterval(() => { most = Math.max(most, waits.size); }, 50);
-  await short(page, 12); await zoom(page, 1 / 4); await until(async () => await failed(page) > 3, 60000); await zoom(page, 64); await short(page, 6); await page.waitForTimeout(3000); await zoom(page, 1 / 64);
-  check('memory runs out while parts are put aside: the image comes', await whole(page)); clearInterval(count);
-  check('every part the viewer asked for was answered', await until(() => !waits.size, 30000) && most > 10, `${most} waited together, ${waits.size} still wait, ${Math.max(0, ...[...waits.values()].map((t) => Date.now() - t))} ms`);
+  await page.waitForTimeout(5500); const parts = () => ng(page).evaluate(() => { const { wait, most, longest } = window.__parts; return { wait: wait.size, most, longest }; }); await ng(page).evaluate(() => { window.__parts.most = 0; });
+  await ng(page).evaluate(() => { const c = window.__hwNg.core, i = (k) => c.dimensionNames().indexOf(k), p = c.position(), b = c.viewer.coordinateSpace.value.bounds.upperBounds; c.moveTo({ x: p[i('x')] + 0.12 * b[i('x')], y: p[i('y')] + 0.12 * b[i('y')] }); });   // where nothing is read yet
+  await short(page, 12); await zoom(page, 2); await until(async () => await failed(page) > 3, 60000); await zoom(page, 32); await short(page, 6); await page.waitForTimeout(3000); await zoom(page, 1 / 32);
+  check('memory runs out while parts are put aside: the image comes', await whole(page));
+  const all = await until(async () => !(await parts()).wait, 30000), p = await parts(); check('every part the viewer asked for was answered, and soon', all && p.most > 10 && p.longest < 60000, `${p.most} waited together, ${p.longest} ms at most, ${p.wait} still wait`);
   await page.waitForTimeout(5500); await short(page, 5); await zoom(page, 1 / 2); await until(async () => await failed(page) === 5, 60000); await whole(page); await page.waitForTimeout(1000);
   const log = await lines(page); check('it is said once, also when it happens again', await said(page) === '' && log.filter((l) => l.includes(TEXT)).length === 1, `${await said(page)} | ${log.filter((l) => l.includes(TEXT)).length} lines`);
   check('and there is no line for each read', !log.some((l) => /request failed|could not read/i.test(l)), log.filter((l) => /request failed|could not read/i.test(l)).slice(0, 2).join(' / '));
