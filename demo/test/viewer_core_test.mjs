@@ -210,7 +210,7 @@ const paint = (t, s, dx, dy, cls) => t.frame.evaluate(async ([s, dx, dy, cls]) =
   const tr = window.__hwNg.trace, st = window.__hwNg.core.state(), keys = Object.keys(st.dimensions), pos = st.position;
   const ix = keys.indexOf('x'), iy = keys.indexOf('y'), at = (x, y) => keys.map((k, q) => (q === ix ? x : q === iy ? y : pos[q]));
   const cx = pos[ix] + dx, cy = pos[iy] + dy;
-  const r = await tr.trace([at(cx - s, cy - s), at(cx + s, cy - s), at(cx + s, cy + s), at(cx - s, cy + s)], 'z', { task: 'regions', cls, mode: 'add' });
+  const r = await tr.trace([at(cx - s, cy - s), at(cx + s, cy - s), at(cx + s, cy + s), at(cx - s, cy + s)], 'z', { task: 'regions', cls, mode: 'add' }, { fill: true });
   return { ok: !!r, status: tr.status, doc: tr.info().doc, counts: tr.counts('regions'), bounds: tr.bounds('regions') };
 }, [s, dx, dy, cls]);
 /** the source URL of a tab's painted layer (without precomputed://) */

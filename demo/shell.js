@@ -393,7 +393,7 @@ const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab';
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null;                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = isSlab(current) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null; const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate',
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = isSlab(current) ? { stains: stainsOf(current), first: current.at.stain, ...besideOf(current).has } : null; const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); } });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); }
 // The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
@@ -848,11 +848,16 @@ try {
 const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
 let toldN = 0, tellTimer = 0;
-function tell(text, kind = '') {
-  const el = $('told'); el.textContent = text; el.dataset.kind = kind; el.hidden = !text; clearTimeout(tellTimer);
-  if (text && kind !== 'hint') tellTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 9000 : 4000);
+/** a message on the image. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
+function tell(text, kind = '', id = '') {
+  const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  el.replaceChildren(text);
+  if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
+  if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
+  el.dataset.kind = kind; el.hidden = !text; clearTimeout(tellTimer);
+  if (text && kind !== 'hint') tellTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 9000 : kind === 'added' || kind === 'undo' ? 6000 : 4000);
 }
-function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind); } }
+function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'quiet'); tell(`${String(e.message || e).replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message || e) ? '' : '.'}`, 'error'); } };
@@ -1026,7 +1031,7 @@ function regionRow(r) {
   }, 'Type a name of your own');
   const del = btn('×', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }), 'Delete it (Ctrl or Cmd + Z brings it back)'); del.setAttribute('aria-label', `Delete ${r.label.text}`);
   if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'Loaded from a file: cannot be edited yet'; }
-  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
+  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' && (r.fill || r.filling) ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
   const state = node('span', 'region-saved', r.saved ? '' : '●', { title: r.saved ? 'Saved' : 'Not saved yet' }); state.setAttribute('role', 'img'); state.setAttribute('aria-label', state.title); state.dataset.saved = r.saved ? '1' : '0';
   if (r.filling) { li.dataset.filling = '1'; go.lastChild.textContent = `${r.axis} ${r.plane} · being filled …`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
   tools.append(more, relabel, rename); li.append(color, go, state, shown, del, tools);
@@ -1043,7 +1048,7 @@ function renderRegions(force = false) {
   list.replaceChildren(...rows.map((r) => regionRow(r)));
   if (held) { const li = [...list.children].find((x) => x.dataset.id === held[0]), el = li && li.querySelector('.' + held[1]); if (el) el.focus({ preventScroll: true }); }
   $('regions-find').hidden = all.length < 6 && !q && !here;
-  $('regions-count').textContent = !all.length ? 'None yet. Choose a label above, then draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
+  $('regions-count').textContent = !all.length ? 'None yet. Pick Freehand or Polygon, choose a label, and draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
   $('regions-n').textContent = all.length ? String(all.length) : '';
   const id = now ? now.id : ''; if (id !== chosenRow) { chosenRow = id; const li = list.querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }
 }
@@ -1191,7 +1196,7 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

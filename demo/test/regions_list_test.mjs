@@ -78,7 +78,7 @@ await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).so
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').dataset.live = '1'; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-fill', true);
 await ctl(page, '#trace-annotator', 'tester-a'); await page.dispatchEvent('#trace-annotator', 'change');
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const Z = await frame.evaluate(() => { const v = window.viewer, idx = v.navigationState.pose.displayDimensions.value.displayDimensionIndices, names = Array.from(v.coordinateSpace.value.names);

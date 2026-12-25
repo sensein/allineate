@@ -523,7 +523,10 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
       if (e.type !== 'keydown') return false;
       if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if ((k === 'delete' || k === 'backspace') && w.picked !== null) api.remove();
+      else if (k === 'delete' || k === 'backspace') {
+        // never on to the drawing tools: they would delete the shape that is chosen there
+        if (w.picked !== null) api.remove();
+      }
       // letters are the keys of tools and of the viewer: a layer or a plane must not change here
       else return /^[a-z0-9]$/.test(k);
       return true;

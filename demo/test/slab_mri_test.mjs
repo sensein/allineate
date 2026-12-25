@@ -114,6 +114,7 @@ try {
   const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
   await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
+  { const w = await f().locator('.hwv-what').first().boundingBox(), c = await page.locator('#hw-chip').boundingBox(); check('the line about the tool leaves what the MRI says about its place free', !!w && !!c && c.y >= w.y + w.height && c.y < w.y + w.height + 30, JSON.stringify([w, c])); }
   check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
   await drag(1); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
   // a shape is changed in the views of stains only: in the MRI a drag on its corner moves the image, with the mouse and with a finger
@@ -139,10 +140,16 @@ try {
   await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
   const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#export-dialog-named')]), J = JSON.parse(fs.readFileSync(await file.path(), 'utf8')), g = await page.evaluate(() => window.__shell.current);
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
-  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  // the model's work is the image in the viewer (one pass, in software here), so the viewer has one small size whatever the bars leave: about 320 x 10 px under the
+  // bar of the view, some 9,000 voxels. A window of 640 x 480 left 640 x 4 px at first and 640 x 56 px with other bars, eleven times the work (as in smoke_test.mjs)
+  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000);
   const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
   for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
   const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
+  // no result: was it started, how much image does it work on, and can one press Run
+  if (!/hierarchical regions/.test(ran || '')) console.log('INFO ', JSON.stringify(await page.evaluate((t) => { const h = window.__shell.hook(), e = document.getElementById('run'), b = e.getBoundingClientRect(), top = b.width ? document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) : null;
+    return { runs: h.runs, busy: h.busy, events: (h.events || []).filter((v) => v.t >= t).slice(-8).map((v) => v.msg), panels: [...h.core.viewer.display.panels].map((q) => { const r = q.element.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join('x'); }),
+      run: { disabled: e.disabled, inert: !!e.closest('[inert]'), box: [b.x, b.y, b.width, b.height].map(Math.round), top: top && (top.id || top.tagName) } }; }, since)));
   check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
   await page.context().close();
 

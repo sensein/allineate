@@ -6,6 +6,7 @@
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -49,7 +50,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 async function fresh(at, more = {}) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, ...more }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `align3d_${name}.png`) }), said = (p) => p.textContent('#od-say');
 async function pick(p, ...names) {
-  await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+  await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent('#od-open'); await p.click('#od-open'); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
 }
 /** the first image is there and on screen; what the page says about the images */
@@ -128,6 +129,16 @@ await A.click('#layerlist button:has-text("Back to the file")'); await sleep(150
 check('"Back to the file\'s place" is a change too', /how you aligned the images/.test(await other(A, true))); U = await up(A, 'whole'); check('the next image starts with nothing to save', (await counted(A)) === 0, await counted(A)); await start(A); await shot(A, 'slide_start'); const ON = [[0.5, 20.5, 25.5], [0.5, 180.5, 40.5], [0.5, 100.5, 220.5], [0.5, 40.5, 180.5]]; still = true;
 for (const q of ON) { still = (await mark(A, 1, [0.5, q[1] / 10, q[2] / 10])) && still; still = (await mark(A, 0, onWhole(q, [1, 1, 1], SLIDE))) && still; } I = await info(A); check('a slide: four pairs, nothing moved', still && I.pairs === 4 && I.fit.rms < 5, JSON.stringify(I)); await A.click('#al3-done'); await sleep(2500); R = await lies(A);
 { const q = [0.5, 120.5, 90.5], want = brain(put(SLIDE, [0, 120, 90])), [v] = await held(A, 'image 2', [xyz(onWhole(q, [1, 1, 1], SLIDE))], 0.05); check('it lies in the volume at its angle', R.how === 'hand' && near(v, [want], 45), JSON.stringify([v, want])); await shot(A, 'slide'); }
+
+// ---- Delete is the alignment's own key: the shape that is chosen in Annotate stays
+{ const K = await fresh(`${URL0}?app=annotate`); await K.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(K, 'block_XPCT', 'whole_XPCT'); await up(K, 'whole'); await K.waitForFunction(() => { const h = window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 60000 });
+  const made = await K.evaluate(async () => { const h = window.__shell.hook(), v = h.core.viewer, c = [...v.position.value], names = h.core.dimensionNames(), at = (dx, dy) => c.map((q, i) => q + (names[i] === 'x' ? dx : names[i] === 'y' ? dy : 0)); await h.trace.trace([at(-6, -6), at(6, -6), at(6, 6), at(-6, 6)], 'z', {}, { kind: 'polygon', fill: true }); const s = h.trace.shapes().at(-1); if (s) h.trace.select(s.id); return s && s.id; });
+  const left = () => K.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.shapes().map((s) => s.id), t.selection() && t.selection().id]); }), was = await left(); check('a shape is chosen before the alignment', !!made && was === JSON.stringify([[made], made]), was);
+  await start(K); await mark(K, 1, inView(PTS[0])); await mark(K, 0, onWhole(PTS[0])); const pairs = async () => (await info(K)).pairs; check('a pair is marked and none is chosen, and the shape is there', (await pairs()) === 1 && (await left()) === was, await left());
+  for (const k of ['Delete', 'Backspace']) { await K.keyboard.press(k); await sleep(1200); } check('Delete in the image leaves the shape and the pair', (await left()) === was && (await pairs()) === 1, await left());
+  await K.focus('#al3-see').catch(() => {}); await K.evaluate(() => { document.activeElement.blur(); window.focus(); }); for (const k of ['Delete', 'Backspace']) { await K.keyboard.press(k); await sleep(1200); } check('   and beside it, too', (await left()) === was && (await pairs()) === 1, await left());
+  await K.evaluate(() => { const i = document.createElement('input'); i.id = 'a-field'; document.getElementById('align3d').append(i); i.focus(); }); await K.keyboard.type('abc'); await K.keyboard.press('Backspace'); check('in a field it takes a letter', (await K.inputValue('#a-field')) === 'ab' && (await pairs()) === 1, await K.inputValue('#a-field')); await K.evaluate(() => document.getElementById('a-field').remove());
+  await K.click('#al3-pair-1'); await sleep(300); await K.keyboard.press('Delete'); await sleep(300); check('with a pair chosen, it removes the pair only', (await pairs()) === 0 && (await left()) === was, await left()); await K.context().close(); }
 
 // ---- fingers: one marks, two move and zoom one view, the planes have a slider
 { const T = await fresh(`${URL0}?app=annotate`, { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: true }); await T.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(T, 'block_XPCT', 'whole_XPCT'); await up(T, 'whole'); await start(T);
