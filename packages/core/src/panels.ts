@@ -188,7 +188,8 @@ export function fillGroups(
   layers: readonly { name: string }[],
 ): void {
   const all = [...((spec.subsets ?? []) as Iterable<Subset>)];
-  if (all.length !== groups.length) return;
+  // the layout is not the one of these groups (yet): every group keeps all layers, as Neuroglancer drops one that no group has
+  if (all.length !== groups.length) groups = all.map(() => layers.map((l) => l.name));
   const now = new Map(layers.map((l) => [l.name, l]));
   all.forEach((s, i) => {
     const has = s.layerManager.managedLayers;

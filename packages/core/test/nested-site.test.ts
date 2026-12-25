@@ -208,7 +208,9 @@ describe('the pages', () => {
   it('start.js is the first script of index.html, and does so first', () => {
     expect(/<script[^>]*>/.exec(read('demo/index.html'))![0]).toBe('<script src="start.js">');
     const code = read('packages/app/src/front/start.ts').replace(/^(?:\/\/|import ).*$/gm, '');
-    expect(code.trim()).toMatch(/^const site = keepStorageApart\(window\);/);
+    // only the check for https comes before (issue #405), and it touches no storage
+    expect(code.trim()).toMatch(/^needSecureAddress\(window\);.*\n+const site = keepStorageApart\(window\);/);
+    expect(read('packages/app/src/front/secure.ts')).not.toMatch(/storage|indexedDB|BroadcastChannel|cookie|caches/i);
   });
 
   // everything a page can keep in a browser that keepStorageApart does not cover, and every storage in a worker, where it does not run

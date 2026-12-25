@@ -82,6 +82,8 @@ export interface ReviewShell {
   toggleEven?(): void;
   /** the slab on screen as a set names one; null while it is not there */
   readonly openedSlab?: OpenedSlab | null;
+  /** a dropped file that is a label or project file: loaded as on the other pages (#357); false: it is not one */
+  takeFile?(f: File): Promise<boolean>;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike & OverlayViewer;
@@ -2209,14 +2211,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
   const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
   const pending = !!(named || word || (again && !other));
-  // a set dropped on the page: before the handler of project files sees it
+  // a set dropped on the page: before the handler of project files sees it. A label or project file goes to that loading (#357)
   const drop = (e: DragEvent) => {
     const f = e.dataTransfer?.files?.[0];
     if (!active || !f || !/\.json$/i.test(f.name)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     document.body.classList.remove('proj-drop');
-    void openFile(f);
+    void (async () => {
+      if (!(await o.shell.takeFile?.(f))) await openFile(f);
+    })();
   };
   document.addEventListener('drop', drop, true);
   void renderKept();

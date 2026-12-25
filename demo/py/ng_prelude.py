@@ -498,8 +498,9 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}. Older documents (1.0) have no kind, label, author or created: a polygon is then a filled
-        freehand region labelled with its class from its label set's list. Re-export starts from the document itself
+        vertices, prov, params}. A polygon without kind, label, author or created (one of another tool) is a filled
+        freehand region labelled with its class from its label set's list. A document older than label schema 1.4.0 is
+        refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export starts from the document itself
         (`document(..., base=d)`), so nothing here needs to be complete."""
         from hwseg import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
@@ -538,13 +539,16 @@ class trace:
             kind = a.properties.get("kind") if traced else None
             if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
                 kind = "freehand" if a.type == "polygon" else "line"
-            fill = a.properties.get("fill", True) if traced else True
+            fill = a.properties.get("fill", True)                       # false: an outline alone, as hwseg.labels reads it
             label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
                  "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
                  "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
                  "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
                  "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+            if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
+                o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
+                              for r in a.geometry["rings_um"]]
             if a.properties.get("params"):
                 o["params"] = a.properties["params"]
             c = a.properties.get("color")

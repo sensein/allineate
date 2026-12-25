@@ -167,7 +167,7 @@ def test_the_tests_of_a_shard_have_the_settings_of_ci():
         got = dict(x.split("=", 1) for x in r.stdout.splitlines())
         assert got == want, test.group(1)
         seen[test.group(1)] = got
-    assert seen["runtime"] == {"COVER": "hier_regions@24"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
+    assert seen["runtime"] == {"COVER": "hier_regions@66@240x320"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
 
 
 # ---- the steps that write, with a stand-in for gh
