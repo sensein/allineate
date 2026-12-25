@@ -4,7 +4,7 @@
   (npm install scripts included) can then read it. No checkout keeps it.
 - Building Neuroglancer runs third-party code (its build tools and dependencies; `npm ci --ignore-scripts` keeps their
   install scripts from running, test_ci_pins.py). Only the `build` job does that, with a read-only token and no secrets.
-  It uploads the assembled site as the `github-pages` artifact.
+  It uploads the assembled site as the artifact `site`.
 - e2e tests that artifact and deploy publishes it with actions/deploy-pages (`pages: write`, `id-token: write`, the
   `github-pages` environment). Deploy checks nothing out and runs no repository code, npm or build, so no job that runs
   third-party code holds a write token, and the deployed site is the one this run built and tested.
@@ -34,7 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 CI = ROOT / ".github/workflows/ci.yml"
 PREVIEW = ROOT / ".github/workflows/pr-preview.yml"
-PAGES_ARTIFACT = "github-pages"   # the default name of upload-pages-artifact, download-artifact here and deploy-pages
+SITE_ARTIFACT = "site"   # what CI calls its copy of the site; not github-pages, of which GitHub keeps only about 50 (issue #377)
 SITE = "${{ runner.temp }}/site"
 # commands that run code from packages (npm install scripts, build tools, Playwright, pip) or build Neuroglancer
 THIRD_PARTY = re.compile(r"\bnpm (ci|install|i|run|exec|test)\b|\bnpx\b|\bnode\b|build_neuroglancer\.sh|assemble_pages\.sh|pip install|uv (sync|pip)")
@@ -185,7 +185,7 @@ def test_build_job_assembles_and_uploads_the_site():
     assert re.search(r'assemble_pages\.sh "\$RUNNER_TEMP/site"', _runs(build))
     uploads = _steps_using(build, "actions/upload-pages-artifact")
     assert len(uploads) == 1 and uploads[0]["with"]["path"] == SITE, uploads
-    assert uploads[0]["with"].get("name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert uploads[0]["with"].get("name") == SITE_ARTIFACT and uploads[0]["with"]["retention-days"] == 90
     assert 'sha256sum "$RUNNER_TEMP/artifact.tar"' in _runs(build), "the build job prints the artifact digest"
 
 
@@ -195,7 +195,7 @@ def test_e2e_tests_the_build_artifact():
     runs = _runs(e2e)
     assert "build_neuroglancer.sh" not in runs and "assemble_pages.sh" not in runs, "e2e must not build its own site"
     downloads = _steps_using(e2e, "actions/download-artifact")
-    assert len(downloads) == 1 and downloads[0]["with"]["name"] == PAGES_ARTIFACT, downloads
+    assert len(downloads) == 1 and downloads[0]["with"]["name"] == SITE_ARTIFACT, downloads
     tar = downloads[0]["with"]["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP") + "/artifact.tar"
     assert f'sha256sum "{tar}"' in runs, "e2e prints the digest of the artifact it tests"
     assert f'tar -xf "{tar}" -C "$RUNNER_TEMP/site"' in runs, "e2e unpacks the artifact where the tests read the site"
@@ -249,19 +249,37 @@ def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
     actions = [str(s["uses"]).split("@")[0] for s in deploy["steps"] if "uses" in s]
     assert actions == ["actions/download-artifact", "actions/deploy-pages"], actions
     deploys = _steps_using(deploy, "actions/deploy-pages")
-    assert (deploys[0].get("with") or {}).get("artifact_name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert deploys[0]["with"] == {"artifact_name": SITE_ARTIFACT}, "it publishes the copy that was tested"
     assert deploys[0]["id"] == "deployment"
-    assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == PAGES_ARTIFACT
+    assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == SITE_ARTIFACT
     check = _newest_check(deploy)
     runs = [str(s["run"]) for s in deploy["steps"] if "run" in s and s is not check]
-    assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (github-pages/artifact.tar)#\''], runs
+    assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (site/artifact.tar)#\''], runs
     deploy["steps"].remove(check)
     assert not _mentions_a_token(deploy), "deploy-pages takes github.token by default; only the check may be given it"
 
 
+def test_the_previews_come_from_the_artifact_that_ci_uploads():
+    """pr_previews.py looks for CI's copy by its name. No other upload has that name, and none that has to last is called
+    github-pages: only the site with every preview, which its own run publishes at once."""
+    names = re.findall(r'^(?:OLD_)?ARTIFACT = "(.+?)"', (ROOT / "scripts/pr_previews.py").read_text(), re.MULTILINE)
+    assert names == [SITE_ARTIFACT, "github-pages"], "the new name, then the old one"
+    uploads = {}
+    for path in WORKFLOWS:
+        for job in _load(path)["jobs"].values():
+            for s in job.get("steps", []):
+                if _uses(s, "actions/upload-pages-artifact") or _uses(s, "actions/upload-artifact"):
+                    default = "github-pages" if _uses(s, "actions/upload-pages-artifact") else "artifact"
+                    uploads.setdefault(s["with"].get("name", default), []).append((path.name, s["with"].get("retention-days")))
+    assert uploads[SITE_ARTIFACT] == [("ci.yml", 90)], uploads
+    assert uploads["github-pages"] == [("pr-preview.yml", 1)], uploads
+    publish = _steps_using(_preview()["jobs"]["deploy"], "actions/deploy-pages")
+    assert [s.get("with") for s in publish] == [None], "it publishes the artifact with the default name, its own run's"
+
+
 def test_the_three_jobs_print_the_same_digest_line():
     jobs = _jobs()
-    label = "| sed 's#  .*#  site artifact (github-pages/artifact.tar)#'"
+    label = "| sed 's#  .*#  site artifact (site/artifact.tar)#'"
     for job_id in ("build", "e2e_shards", "deploy"):
         assert label in _runs(jobs[job_id]), job_id
 

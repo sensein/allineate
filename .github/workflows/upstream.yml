@@ -72,7 +72,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
-      # not under the name github-pages: no job that deploys may take this site for ours
+      # not under the name site, nor github-pages: no job that deploys may take this site for ours
       - name: Pack the site
         run: mkdir -p "$RUNNER_TEMP/pack" && tar -cf "$RUNNER_TEMP/pack/site.tar" -C "$RUNNER_TEMP/site" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

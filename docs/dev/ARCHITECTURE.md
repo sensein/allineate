@@ -475,7 +475,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
   `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
-- **Deploy**: CI's `build` job uploads the assembled tree as the `github-pages` artifact; `deploy` publishes it with
+- **Deploy**: CI's `build` job uploads the assembled tree as the artifact `site`; `deploy` publishes it with
   `actions/deploy-pages` from `main` only after the Python, JavaScript (including build check, typecheck, lint, unit
   tests) and end-to-end jobs pass (`docs/dev/DEPLOY.md`; the Pages source must be "GitHub Actions").
 
