@@ -29,7 +29,7 @@ async function open(url, answer) {
     const keys = [...text.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).filter((k) => { const [, id, file] = k.match(/^zarr\/([0-9a-f-]{36})\/(.*)$/); return !answer(id, file); });
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
   });
-  await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
+  await page.goto(url); await page.waitForFunction(() => !!window.__modes, null, { timeout: 60000 });
   return page;
 }
 const viewer = (p) => p.waitForFunction(() => { const h = window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, null, { timeout: 90000 }).then(() => true, () => false);

@@ -23,7 +23,7 @@ async function open(url, rules = {}) {
     if (q && q.wait) await sleep(q.wait);
     await (q && q.status ? r.fulfill({ status: q.status, headers: { 'access-control-allow-origin': '*' }, body: '<Error/>' }) : r.continue()).catch(() => {});
   });
-  await p.goto(url); await p.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 }); return p;
+  await p.goto(url); await p.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); return p;
 }
 const shown = (p, stain) => p.waitForFunction((s) => { const c = window.__shell.current, h = window.__shell.hook(); return !!(c && (!s || c.at.stain === s) && h && h.ready && h.core && h.core.layerSourceUrls().length); }, stain, { timeout: 90000 }).then(() => true, () => false);
 const pick = (p, v) => p.evaluate((v_) => { for (const [id, x] of Object.entries(v_)) { const e = document.getElementById(id); e.value = x; e.dispatchEvent(new Event('change', { bubbles: true })); } }, v);

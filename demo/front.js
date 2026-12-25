@@ -15,6 +15,188 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 
+// packages/app/src/modes/pane.ts
+var PANE_KEY = "hw-py-pane";
+var PANE_MIN_W = 300;
+var PANE_MIN_H = 160;
+var defaultPane = () => ({ open: true, w: 0, h: 0 });
+var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+function parsePane(raw) {
+  const d = defaultPane();
+  if (!raw) return d;
+  try {
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== "object") return d;
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+  } catch {
+    return d;
+  }
+}
+var LIST_KEY = "hw-explore-panel";
+var LIST_WIDTHS = ["list", "thumbs", "closed"];
+var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
+
+// packages/app/src/modes/state.ts
+var MODES = ["explore", "annotate", "compare", "review", "workbench"];
+var isMode = (x) => typeof x === "string" && MODES.includes(x);
+var LINK_KEYS = ["position", "zoom", "plane"];
+var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
+var EXPLORE_ORDERS = ["position", "section", "date"];
+var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
+var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
+var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
+function newSession(mode = "explore") {
+  return {
+    mode,
+    layouts: {},
+    annotate: { ...DEFAULT_ANNOTATE },
+    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
+    review: null,
+    explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
+  };
+}
+var strings = (x) => (Array.isArray(x) ? x : typeof x === "string" ? [x] : []).filter((s) => typeof s === "string").slice(0, 64);
+var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var parsed = (x) => {
+  try {
+    return x ? JSON.parse(x) : void 0;
+  } catch {
+    return void 0;
+  }
+};
+var int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi ? x : null;
+function decodeModes(ui, search) {
+  const q = new URLSearchParams(search);
+  const u = obj(ui);
+  const raw = u.app ?? q.get("app") ?? void 0;
+  const session = newSession();
+  let notice = "";
+  if (raw !== void 0) {
+    if (isMode(raw)) session.mode = raw;
+    else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
+  }
+  const an = obj(u.annotate);
+  if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) session.annotate.cls = cls;
+  if (an.stroke === "add" || an.stroke === "subtract") session.annotate.stroke = an.stroke;
+  if (typeof an.blind === "boolean") session.annotate.blind = an.blind;
+  const cm = obj(u.compare);
+  session.compare.a = strings(cm.a);
+  session.compare.b = strings(cm.b);
+  if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
+  const rv = obj(u.review);
+  const seed = int(rv.seed, 0, 2 ** 31 - 1);
+  if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+  const ex = obj(u.explore ?? parsed(q.get("explore")));
+  session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+  session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+  const wanted = obj(ex.filter);
+  for (const k of EXPLORE_FILTERS) {
+    const v = wanted[k];
+    if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+  }
+  return { session, notice };
+}
+var TOOLS = [
+  { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
+  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
+  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
+];
+var KEY_LIST = [
+  { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
+  {
+    title: "While you draw",
+    keys: [
+      ["Enter", "finish the shape"],
+      ["Backspace", "take back the last point"],
+      ["Esc", "cancel the shape; once more: back to Select"],
+      ["1 to 9", "choose a class"],
+      ["A or S", "add, or subtract"]
+    ]
+  },
+  {
+    title: "Changes",
+    keys: [
+      ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
+      ["Shift + drag", "move the selected shape"],
+      ["Delete", "delete the chosen point; with Shift: the shape"],
+      ["Ctrl or Cmd + S", "save the project"]
+    ]
+  },
+  {
+    title: "The image",
+    keys: [
+      ["Space + drag", "always moves the image; so does the middle button"],
+      ["Ctrl + wheel", "zoom (or pinch)"],
+      ["Wheel or , .", "next plane, plane before"],
+      ["M", "hide or show model results"],
+      ["I", "even illumination on or off"]
+    ]
+  }
+];
+
+// packages/app/src/modes/first.ts
+var OPEN_KEY = "hw-review-set";
+var GUEST_KEY = "hw-review-guest";
+var read = (s, key) => {
+  try {
+    return s?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+};
+var storage = (name) => {
+  try {
+    return globalThis[name];
+  } catch {
+    return null;
+  }
+};
+function reviewAsked(search, hash, session = storage("sessionStorage")) {
+  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
+  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
+  const again = read(session, OPEN_KEY);
+  const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+  const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
+  return { named, word, again, guest, pending: !!(named || word || again && !other) };
+}
+function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+  let ui = null;
+  try {
+    const s = new URLSearchParams(hash.slice(1)).get("s");
+    if (s) ui = JSON.parse(s)?.ui ?? null;
+  } catch {
+  }
+  const { mode, explore } = decodeModes(ui, search).session;
+  const review = reviewAsked(search, hash, session);
+  const viewLink = /(^|[#&])s=/.test(hash);
+  const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+  return {
+    mode: review.pending ? "review" : mode,
+    explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+    list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
+    review: review.pending ? "set" : "queue",
+    guest: review.guest,
+    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+  };
+}
+function modesCss() {
+  const link = document.getElementById("hw-css");
+  if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
+  return new Promise((done) => {
+    link.addEventListener("load", () => done(), { once: true });
+    link.addEventListener("error", () => done(), { once: true });
+    link.href = "modes.css";
+  });
+}
+function drawFirst(body, l) {
+  body.classList.add("hw-modes");
+  Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
+  if (l.guest) body.dataset.hwGuest = "1";
+}
+
 // packages/app/src/front/address.ts
 var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
 function wantsFront(at) {
@@ -24,17 +206,17 @@ function wantsFront(at) {
 var FRONT_TITLE = "Allineate: See, Annotate, Train";
 
 // packages/app/src/front/featured.ts
-var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var list = (x) => Array.isArray(x) ? x : [];
 var text = (x) => typeof x === "string" ? x.trim() : "";
 var num = (x) => typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0;
 var picture = (x) => /^featured\/[\w-]+\.webp$/.test(text(x)) ? text(x) : "";
 var web = (x) => {
-  const o = obj(x);
+  const o = obj2(x);
   const url = URL.canParse(text(o.url)) ? new URL(text(o.url)) : null;
   return text(o.name) && url?.protocol === "https:" ? { name: text(o.name), url: url.href } : null;
 };
-function size(bytes) {
+function size2(bytes) {
   const units = ["bytes", "kB", "MB", "GB", "TB", "PB"];
   let n = bytes;
   let i = 0;
@@ -45,10 +227,10 @@ function size(bytes) {
   return `${n < 9.95 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
 function dataset(x) {
-  const row = obj(x);
-  const o = obj(row.front);
-  const pic = obj(o.picture);
-  const view = obj(o.view);
+  const row = obj2(x);
+  const o = obj2(row.front);
+  const pic = obj2(o.picture);
+  const view = obj2(o.view);
   const license = web({ name: row.license, url: o.license_url });
   const archive = web(o.archive);
   const href = view.v === 1 ? `index.html#s=${encodeURIComponent(JSON.stringify(view))}` : "";
@@ -61,10 +243,10 @@ function dataset(x) {
       src: picture(pic.src),
       alt: text(pic.alt),
       um: num(pic.um),
-      marks: list(pic.marks).map(obj).map((m) => ({ text: text(m.text), x: num(m.x), y: num(m.y) })).filter((m) => m.text)
+      marks: list(pic.marks).map(obj2).map((m) => ({ text: text(m.text), x: num(m.x), y: num(m.y) })).filter((m) => m.text)
     },
     what: [text(o.species), text(o.modality), stains.join(", ")].filter(Boolean).join(" · "),
-    amount: [text(o.samples), text(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size(o.bytes) : ""].filter(Boolean).join(" · "),
+    amount: [text(o.samples), text(o.voxel), typeof o.bytes === "number" && o.bytes > 0 ? size2(o.bytes) : ""].filter(Boolean).join(" · "),
     citation: [row.citation, ...list(o.cite_also)].map(text).filter(Boolean),
     note: text(o.note),
     href
@@ -79,10 +261,10 @@ function dataset(x) {
   };
 }
 function readFeatured(x) {
-  const o = obj(x);
+  const o = obj2(x);
   const datasets = list(o.datasets).map(dataset).filter((d) => !!d);
-  const z = obj(obj(o.front).zoom);
-  const steps = list(z.steps).map(obj).map((s) => ({ src: picture(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
+  const z = obj2(obj2(o.front).zoom);
+  const steps = list(z.steps).map(obj2).map((s) => ({ src: picture(s.src), um: num(s.um), text: text(s.text) })).filter((s) => s.src && s.um);
   const of = datasets.some((d) => d.id === z.dataset) ? text(z.dataset) : "";
   return { datasets, zoom: of && steps.length ? { dataset: of, caption: text(z.caption), steps } : null };
 }
@@ -199,7 +381,9 @@ function zoom(f) {
 var entered = null;
 function enter() {
   return entered ??= (async () => {
+    await modesCss();
     history.pushState(null, "", "?app=explore");
+    drawFirst(document.body, firstLayout(location.search, location.hash));
     document.documentElement.dataset.page = "app";
     document.title = APP_TITLE;
     await import("./shell.js");

@@ -16,7 +16,7 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 async function load(ui) {
   const page = await browser.newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(link(ui)); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
-  await page.waitForFunction(() => !!document.body.dataset.hwMode, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => !!window.__modes, null, { timeout: 30000 }).catch(() => {});
   const s = await page.evaluate(() => ({ mode: document.body.dataset.hwMode, model: document.getElementById('model').value, exp: document.getElementById('showexp').checked, auto: document.getElementById('auto').checked,
     notice: window.__shell.linkNotice, options: [...document.getElementById('model').options].map((o) => o.value).filter(Boolean), note: document.getElementById('modelnote').textContent, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
   await page.close(); return { ...s, errs };
