@@ -47,6 +47,9 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/answer.ts
+var STALLED = 6e4;
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -1298,28 +1301,50 @@ async function withSize(ref, get = (...a) => fetch(...a)) {
   return { ...ref, size: r?.ok ? Number(r.headers.get("content-length")) : 0 };
 }
 var RemoteFile = class {
-  constructor(ref, get = (...a) => fetch(...a), wait = WAIT) {
+  constructor(ref, get = (...a) => fetch(...a), wait = WAIT, stalled = STALLED) {
     this.get = get;
     this.wait = wait;
+    this.stalled = stalled;
     if (!DANDI_BLOB.test(ref.url)) throw new ReadError(`${ref.name}: only files of the DANDI archive are read`);
     if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
     ({ name: this.name, size: this.size, url: this.url } = ref);
   }
   get;
   wait;
+  stalled;
   name;
   size;
   url;
   blocks = /* @__PURE__ */ new Map();
+  /** when the last bytes came: a large request, and one that waits for a connection behind others of this file, may take longer */
+  heard = 0;
+  /** the bytes of an answer, `length` of them; it ends early when more come */
+  async bytes(r, length) {
+    const b = new Uint8Array(length);
+    let n = 0;
+    const body = r.body.getReader();
+    for (; ; ) {
+      const { done, value: value2 } = await body.read();
+      if (done) return { b, n };
+      this.heard = Date.now();
+      if (n + value2.length <= length) b.set(value2, n);
+      n += value2.length;
+    }
+  }
   async request(from, to) {
     for (let t = 0; ; t++) {
       let why;
+      const give = new AbortController();
+      const start = Date.now();
+      const watch = setInterval(() => {
+        if (Date.now() - Math.max(start, this.heard) > this.stalled) give.abort(new Error("no answer"));
+      }, this.stalled / 12);
       try {
-        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: give.signal });
         if (r.status === 206 || r.status === 200 && from === 0 && to === this.size) {
-          const b = new Uint8Array(await r.arrayBuffer());
-          if (b.length === to - from) return b;
-          why = `${b.length} bytes instead of ${to - from}`;
+          const { b, n } = await this.bytes(r, to - from);
+          if (n === to - from) return b;
+          why = `${n} bytes instead of ${to - from}`;
         } else {
           if (r.status === 404 || r.status === 200)
             throw new ReadError(
@@ -1330,6 +1355,8 @@ var RemoteFile = class {
       } catch (e) {
         if (e instanceof ReadError) throw e;
         why = e.message;
+      } finally {
+        clearInterval(watch);
       }
       if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
       await new Promise((r) => setTimeout(r, this.wait[t]));

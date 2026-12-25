@@ -2,6 +2,7 @@
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
 import {
+  STALLED,
   textUpTo,
   ZARR_BASE,
   zarrIdOf,
@@ -32,12 +33,13 @@ async function jsonUpTo(r: Response, most: number): Promise<unknown> {
     throw new DandiError('it is not JSON, or it is damaged');
   }
 }
-/** JSON from the API; a failure that may pass is tried again */
+/** JSON from the API; a failure that may pass is tried again, and so is a request without an answer */
 export const getJson: Get = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why: string;
     try {
-      const r = await fetch(url, { headers: { accept: 'application/json' }, ...(signal ? { signal } : {}) });
+      const limit = AbortSignal.timeout(STALLED);
+      const r = await fetch(url, { headers: { accept: 'application/json' }, signal: signal ? AbortSignal.any([signal, limit]) : limit });
       if (r.ok) return await (most === undefined ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError('the archive does not have it');
       if (r.status === 401 || r.status === 403) throw new DandiError('it is not public (embargoed)');

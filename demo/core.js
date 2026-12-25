@@ -1411,6 +1411,7 @@ var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(sour
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
 
 // packages/core/src/answer.ts
+var STALLED = 6e4;
 async function textUpTo(r, most) {
   const from = r.body?.getReader();
   if (!from) return "";
@@ -4177,6 +4178,7 @@ export {
   SAME,
   SHELL,
   SPREAD,
+  STALLED,
   STATE_LIMITS,
   SegmentationStore,
   StripJoin,

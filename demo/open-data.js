@@ -61,6 +61,7 @@ function imageLevels(v) {
 }
 
 // packages/core/src/answer.ts
+var STALLED = 6e4;
 async function textUpTo(r, most) {
   const from = r.body?.getReader();
   if (!from) return "";
@@ -2015,7 +2016,8 @@ var getJson = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why;
     try {
-      const r = await fetch(url, { headers: { accept: "application/json" }, ...signal ? { signal } : {} });
+      const limit = AbortSignal.timeout(STALLED);
+      const r = await fetch(url, { headers: { accept: "application/json" }, signal: signal ? AbortSignal.any([signal, limit]) : limit });
       if (r.ok) return await (most === void 0 ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError("the archive does not have it");
       if (r.status === 401 || r.status === 403) throw new DandiError("it is not public (embargoed)");

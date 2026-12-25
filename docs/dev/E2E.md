@@ -119,9 +119,9 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
 | 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait, structures | ~15 min |
 | 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane, close_fill, open_together, preview_runtimes | ~16 min |
-| 8 | open_zarr, explore, slab_mri, zoom_out, annotate_layout | ~15 min |
+| 8 | open_zarr, explore, slab_mri, zoom_out, annotate_layout | ~19 min (one run of 25 December, with the photo) |
 
-The longest shard, runtime, sets the length of a run: about 17 minutes after the build.
+The longest shard sets the length of a run: 17 to 20 minutes after the build.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
