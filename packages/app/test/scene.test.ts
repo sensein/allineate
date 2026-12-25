@@ -355,6 +355,21 @@ describe('the images of a scene', () => {
     expect(pixelsAt(v, [-5, 1, 1], () => true)!.finest).toBeNull();
     expect(pixelsAt({ ...v, beside: undefined }, at, () => true)).toBeNull();
   });
+  it('another size than that of its file, and left for right, are said', async () => {
+    const at = async (matrix: number[][]) => {
+      const s = readScene({ layers: [layer('a'), layer('b', {}, { matrix, outputDimensions: dims(1e-6) })] });
+      const { info } = (await openOmeZarrs([file('b'), file('a')], get, undefined, { scene: placesOf(s) })).opened;
+      return { info, notes: info.notes.filter((t) => /The scene shows/.test(t)) };
+    };
+    const [x, y, z] = TURN as [number[], number[], number[]];
+    expect((await at(TURN)).notes).toEqual([]);
+    expect((await at([y, x, z])).notes).toEqual(['b.ome.zarr: The scene shows it mirrored: check left and right.']);
+    const three = await at(TURN.map((r) => r.map((v) => 3 * v)));
+    expect(three.notes).toEqual(['b.ome.zarr: The scene shows it 3 times as large as its file says.']);
+    const middle = applied(three.info.beside![0]!.matrix, [35, 30, 25]);
+    // and the size of a pixel is the one on the screen; the other one is given beside it
+    expect(pixelsAt(three.info, middle, () => true)!.finest).toMatchObject({ um: expect.closeTo(12, 6) as number, file: 4 });
+  });
   it('a link names the scene file, not the places', async () => {
     const { v } = await opened();
     const s = specOf(v);

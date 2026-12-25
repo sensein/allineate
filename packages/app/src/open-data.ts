@@ -5,6 +5,7 @@ import {
   contentChange,
   filesIn,
   inverse,
+  reshaped,
   zarrIdOf,
   type Collection,
   type CollectionItem,
@@ -955,9 +956,13 @@ export function installOpenData(o: OpenDataOptions) {
     if (!back) throw new ReadError('the scene has fewer than two images that this page can show');
     const all = { ...info, scene: sceneOf(s, back, file) };
     const out = [...left, ...brightnessOf(s, all).left];
-    const say = leftText(out);
+    const shapes = (all.beside ?? []).flatMap((b) => {
+      const { text } = reshaped(b, all);
+      return text ? [`"${all.scene.names[b.zarr.zarr] ?? b.name}": ${text}`] : [];
+    });
+    const say = [...shapes, leftText(out)].filter(Boolean).join(' ');
     // the note is short, the log has all of it
-    if (say !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
+    if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all, dress: (state) => dressed(state, s, back, all), say };
   }
   /** opens the images of a scene file together, each where the scene puts it */

@@ -11,6 +11,7 @@ import {
   layTogether,
   SAME,
   placedBy,
+  reshaped,
   share,
   textUpTo,
   zarrIdOf,
@@ -705,7 +706,9 @@ export async function openOmeZarrs(
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
-          ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`)),
+          ...beside.flatMap((b) =>
+            [reshaped(b, { voxel, ...systemOf(all[first]!) }).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`),
+          ),
         ],
         beside,
         ...systemOf(all[first]!),

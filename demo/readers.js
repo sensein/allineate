@@ -224,6 +224,30 @@ function laidText(beside, first) {
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
 }
+function reshaped(b, first) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  return {
+    um: other ? um : b.voxel,
+    tags: [...other ? [evenly ? `${n(times[2])} times as large` : "stretched"] : [], ...mirrored ? ["mirrored"] : []],
+    text: [
+      !other ? "" : evenly ? `The scene shows it ${n(times[2])} times as large as its file says.` : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
+      mirrored ? "The scene shows it mirrored: check left and right." : ""
+    ].filter(Boolean).join(" ")
+  };
+}
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -1333,7 +1357,9 @@ async function openOmeZarrs(given, get, id = sha256, how) {
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
-          ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
+          ...beside.flatMap(
+            (b) => [reshaped(b, { voxel, ...systemOf(all[first]) }).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`)
+          )
         ],
         beside,
         ...systemOf(all[first])
