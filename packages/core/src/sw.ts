@@ -12,6 +12,7 @@ import { replyText, RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeR
 
 interface FetchEventLike {
   request: Request;
+  clientId: string;
   respondWith(r: Promise<Response>): void;
 }
 interface WorkerScope {
@@ -103,7 +104,7 @@ sw.addEventListener('fetch', (e) => {
   }
   e.respondWith(
     router
-      .route(req, e.request.signal) // Neuroglancer gives up the chunks a view left behind
+      .route(req, e.request.signal, e.clientId) // Neuroglancer gives up the chunks a view left behind
       .then(toResponse)
       .catch(
         (err: unknown) =>
