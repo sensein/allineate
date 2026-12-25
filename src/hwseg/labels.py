@@ -842,8 +842,24 @@ class LabelDocument:
 
 
 def canonical_json(obj) -> str:
-    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly."""
-    return json.dumps(obj, sort_keys=True, indent=1, separators=(",", ": "), ensure_ascii=False) + "\n"
+    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly; see :func:`json_text`."""
+    return json_text(obj, sort_keys=True, indent=1, separators=(",", ": ")) + "\n"
+
+
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def json_text(obj, **kw) -> str:
+    """``json.dumps(obj, ensure_ascii=False, **kw)`` that is always valid UTF-8: half a character (a lone surrogate, which
+    JSON holds as ``"\\ud83d"``) stays that escape, as JavaScript's ``JSON.stringify`` writes it. So the page and this
+    library write and hash the same text, and a text holding one does not stop the hash or the writer (issue #261)."""
+    t = json.dumps(obj, ensure_ascii=False, **kw)
+    try:
+        t.encode()
+    except UnicodeEncodeError:
+        t = t.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")  # a pair split in two is one
+        t = _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m[0]):04x}", t)
+    return t
 
 
 # --------------------------------------------------------------------------------------------- validation
