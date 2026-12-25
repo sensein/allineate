@@ -5,7 +5,7 @@
 #   scripts/e2e.sh --all               also the manual diagnostics (demo/test/slurm-only.txt, reason "manual: ..."), skipped otherwise
 #   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), live support, reason
 #   scripts/e2e.sh --only smoke,trace  run only these tests (names without _test.mjs; the fixed order is kept; manual ones too)
-#   scripts/e2e.sh --shard 3           run only the tests of that shard of CI (.github/workflows/ci.yml)
+#   scripts/e2e.sh --shard 3           run only the tests of that shard of CI (.github/workflows/ci.yml), with the settings they have there
 #   scripts/e2e.sh --live URL          run the tests that support a deployed site (they read LIVE) against URL; builds nothing
 #   scripts/e2e.sh --live local        the same against the local tree, assembled and served on 127.0.0.1
 #   scripts/e2e.sh --serve             assemble the local tree and serve it on 127.0.0.1 until interrupted
@@ -82,6 +82,15 @@ if [ "$LIST" = 1 ]; then
 fi
 
 # ---- selection
+settings_of() {   # KEY=value per line: what the step of ci.yml sets for test $1 (COVER, PS, ...), without the paths of its runner
+  awk -v t="demo/test/$1_test.mjs" '
+    /^ *- name:/ { e = "" }
+    /^ *env: *\{/ { e = $0 }
+    /^ *run:/ && index($0, t) {
+      while (match(e, /[A-Z_0-9]+: "[^"]*"/)) { s = substr(e, RSTART, RLENGTH); e = substr(e, RSTART + RLENGTH); if (index(s, "${{")) continue
+        k = index(s, ":"); print substr(s, 1, k - 1) "=" substr(s, k + 3, length(s) - k - 3) } }
+  ' "$CI_YML"
+}
 if [ -n "$SHARD" ]; then   # a step of ci.yml names its shard in `if: matrix.shard == N`, before its `run:`
   [ -z "$ONLY" ] || die "--shard and --only exclude each other"
   [[ "$SHARD" =~ ^[0-9]+$ ]] || die "--shard needs a number"
@@ -203,8 +212,9 @@ run_test() {   # $1 name, $2 log: sets rc
 declare -A RETRIED=()
 for n in "${SEL[@]}"; do
   i=$((i + 1)); mkdir -p "$OUT/$n"; rm -f "$OUT/$n.json"
-  echo; echo "=== [$i/${#SEL[@]}] $n"
-  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
+  set_here=(); [ -z "$SHARD" ] || mapfile -t set_here < <(settings_of "$n")
+  echo; echo "=== [$i/${#SEL[@]}] $n${set_here[*]:+ (${set_here[*]})}"
+  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json" "${set_here[@]}")
   [ -z "$SITE" ] || vars+=(SITE="$SITE")
   [ -z "$LIVE" ] || vars+=(LIVE="$LIVE")
   # the watchdog module puts a time limit on every Playwright call and reports where a hung test was (as in CI); the per-test
