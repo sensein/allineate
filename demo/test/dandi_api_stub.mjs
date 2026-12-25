@@ -12,12 +12,15 @@
 // or context closes, a request that no stub has yet gets a moment (CLOSE_WAIT) to reach one; one that has not by then
 // went out, or was taken by another route, and is counted. A page that closes by itself (window.close) is not waited for:
 // a request of its own still under way then is not counted, since it cannot be told from one that the route held.
+// The same for a request that its page gives up (an abort, a reload, the frame that asked is removed) before the route called a
+// stub: it ends with ERR_ABORTED and never left the browser. One that ends so within DROP_WAIT of its start, more than the route
+// needs to reach a stub even on a busy machine, is not counted; a real one given up that soon is missed.
 // Importing this module lets Playwright route the service worker's requests too (the variable is read as a worker starts).
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 
 export const DANDI_API = 'https://api.dandiarchive.org';
 const EMPTY = JSON.stringify({ count: 0, next: null, previous: null, results: [] });
-const CLOSE_WAIT = 2000;
+const CLOSE_WAIT = 2000, DROP_WAIT = 500;
 const states = new WeakMap();
 const all = [];
 const toApi = (r) => r.url().startsWith(DANDI_API + '/');
@@ -27,13 +30,16 @@ export async function stubDandiApi(ctx, serve = null) {
   let s = states.get(ctx);
   if (!s) {
     const had = new WeakSet(), open = new Set();   // the requests a stub was called for; those that no stub has and that go on
+    const born = new WeakMap();
     s = { stubbed: 0, seen: 0, live: [], had, open };
     states.set(ctx, s); all.push(s);
-    ctx.on('request', (r) => { if (toApi(r)) { s.seen++; open.add(r); } });
+    ctx.on('request', (r) => { if (toApi(r)) { s.seen++; open.add(r); born.set(r, Date.now()); } });
     const ended = (r) => {
       if (!toApi(r)) return;
       open.delete(r);
-      if (!had.has(r)) s.live.push(r.url() + (r.failure() ? ` (${r.failure().errorText})` : ''));
+      const failed = r.failure()?.errorText, after = Date.now() - born.get(r);
+      if (had.has(r) || (failed === 'net::ERR_ABORTED' && after < DROP_WAIT)) return;   // a stub had it, or the page gave it up first
+      s.live.push(r.url() + (failed ? ` (${failed}, after ${after} ms)` : ''));
     };
     ctx.on('requestfinished', ended);
     ctx.on('requestfailed', ended);
