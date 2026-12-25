@@ -106,9 +106,9 @@ still works; `main` then runs the full suite.
 On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
 before `build` uploads the site, and `build` puts them in as data (`pr_previews.py place`), so a deployment from `main`
 keeps them. On pull requests that job does nothing. Its tar always holds `pr-previews.json`, so no previews is not an
-error. If collecting, uploading, downloading or placing fails, `build` goes on without previews. `build`, the e2e jobs and `deploy` name the
-jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
-the previews.
+error. If collecting, uploading, downloading or placing fails, or collecting takes more than 10 minutes, `build` goes on
+without previews. `build`, the e2e jobs and `deploy` name the jobs they need in their conditions, so a failed `previews` job
+never skips them: a production deployment never waits on the previews.
 
 ## The sandbox
 
@@ -120,8 +120,8 @@ they go to `main` (#377). There is a sandbox as long as that branch exists. With
   the sandbox stays as it was.
 - It is collected and placed as the previews are (below): from the `site` artifact of the newest successful run on `staging`
   whose commit is still on the branch, without the runtimes that the live site has too. It gets its space before the previews.
-- When its newest copy is missing, the one before is used. When none is left, the rest is published without the sandbox, and
-  the run shows a warning. **Run workflow** (CI, branch `staging`) makes a new one.
+- When its newest copy is missing, the one before is used, up to five. When none is left, the rest is published without the
+  sandbox, and the run shows a warning. **Run workflow** (CI, branch `staging`) makes a new one.
 - **Nothing from `staging` goes live by itself.** Only runs on `main` deploy, `ci_vouch.py` trusts only pull requests into
   `main`, and the copy goes into the folder `staging/` only, which is left out when the live site is read back.
 - To remove the sandbox, delete the branch. The next deployment has none.
@@ -233,9 +233,18 @@ sandbox "Sandbox" with its commit (`version.json`), with a link to the live site
 go by the address of the page, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
 checks the storage, the label, links and project files with one site at all three addresses.
 
-**Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits
-`main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
+**Settings.** The previews need none beyond those above: the Pages source is "GitHub Actions", and the `github-pages`
+environment admits `main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
 branch's copy of the file, so previews start once `pr-preview.yml` is on `main`.
+
+For the sandbox, a person with admin rights sets this up once (#377, step 4):
+
+1. Create the branch `staging` from `main`.
+2. Protect `main` and `staging`: changes through pull requests only, CI must pass, no force-push, no deletion. Without the last
+   one, the button "Delete branch" after a merge of `staging` into `main` removes the sandbox.
+3. Keep `main` as the default branch: GitHub takes the workflow that publishes the previews and the sandbox from there.
+4. Only `main` may publish: keep it the only branch in **Settings > Environments > github-pages**.
+5. Make no tag with the name of a branch (`main`, `staging`): GitHub could take it for the branch.
 
 To try a preview locally, serve an assembled site under both paths:
 `SITE=/tmp/site node demo/test/preview_path_test.mjs`, or `PREVIEW_SITE=<other tree>` for a different preview.

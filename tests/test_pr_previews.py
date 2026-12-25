@@ -345,12 +345,18 @@ def _staging(rid, n, **kw):
     return {**_run(rid, "staging", n, "2026-12-01T00:00:00Z"), "event": "push", "pull_requests": [], **kw}
 
 
-def _sandbox(tmp_path, monkeypatch, runs, arts, branches=("main", "staging"), broken=None, on_branch=None):
+def _sandbox(tmp_path, monkeypatch, runs, arts, branches=("main", "staging"), broken=None, on_branch=None, large=None):
     """Collects with one pull request open. Returns what is in the folder, the manifest and the fake."""
+    def write(path, dest):
+        if f"/{large}/" in path:
+            _zip(dest, _tar(SITE + [("./newer.txt", b"x"), ("./large.bin", b"x" * 20000)]))
+        else:
+            (_broken("damaged data") if f"/{broken}/" in path else fake.download)(path, dest)
+
     arts = {rid: [{"id": 100 + rid, "name": pp.ARTIFACT, "expired": False}] for rid in arts}
     fake = _setup_collect(tmp_path, monkeypatch, [_pr(1, "a")], [_run(11, "a", 1, "2026-12-01T00:00:00Z"), *runs], arts)
-    fake.branches, fake.on_main, good = branches, on_branch, fake.download
-    monkeypatch.setattr(pp, "gh_download", lambda path, dest: (_broken("damaged data") if f"/{broken}/" in path else good)(path, dest))
+    fake.branches, fake.on_main = branches, on_branch
+    monkeypatch.setattr(pp, "gh_download", write)
     out = tmp_path / "previews"
     shutil.rmtree(out, ignore_errors=True)
     assert pp.main(["previews", "--out", str(out), "--manifest", str(tmp_path / "m.json")]) == 0
@@ -379,6 +385,24 @@ def test_an_older_copy_of_the_sandbox_is_used_when_the_newest_is_missing_or_dama
     got, m, _ = _sandbox(tmp_path, monkeypatch, runs, [11])   # none left: the rest goes on, and the run says so
     assert got == {"pr-1": "111"} and "staging" not in m
     assert capsys.readouterr().err.count("::warning title=No sandbox::") == 1
+
+
+@pytest.mark.parametrize("older", [True, False])
+def test_nothing_stays_of_a_copy_of_the_sandbox_that_is_too_large(tmp_path, monkeypatch, capsys, older):
+    monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes
+    monkeypatch.setattr(pp, "TOTAL_MB", 14000)
+    got, m, _ = _sandbox(tmp_path, monkeypatch, [_staging(21, 5), _staging(22, 6)], [11, 22] + [21] * older, large=122)
+    assert got == {"pr-1": "111"} | ({"staging": "121"} if older else {}) and ("staging" in m) is older
+    assert not list((tmp_path / "previews").rglob("newer.txt")) and not list((tmp_path / "previews").rglob("large.bin"))
+    assert pp.tar_bytes(tmp_path / "previews") <= 14000   # what ci.yml hands to its build job
+    assert ("::warning title=No sandbox::" in capsys.readouterr().err) is not older
+
+
+def test_only_the_newest_five_runs_on_staging_are_looked_through(tmp_path, monkeypatch):
+    got, _, fake = _sandbox(tmp_path, monkeypatch, [_staging(n, n) for n in range(21, 28)], [11, 21, 22])
+    assert got == {"pr-1": "111"}
+    asked = {int(p.split("/runs/")[1].split("/")[0]) for p in fake.asked if "/artifacts?" in p}
+    assert asked - {11} == {23, 24, 25, 26, 27}
 
 
 @pytest.mark.parametrize("branches", [("main",), ("main", "staging-notes")])
@@ -494,6 +518,15 @@ def test_the_sandbox_gets_its_space_before_the_previews_and_shares_runtimes_too(
     assert (site / "staging" / PY / "a.wasm").read_bytes() == b"newer" * 99 and not (site / "staging" / ORT).exists()
     assert {k: v for k, v in _files(site).items() if not k.startswith("staging/") and k != pp.MANIFEST} == LIVE
     assert json.loads((site / pp.MANIFEST).read_text()) == m
+
+
+def test_a_sandbox_without_room_is_left_out_with_a_warning(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pp, "MB", 1)
+    monkeypatch.setattr(pp, "RESERVE_MB", 0)
+    monkeypatch.setattr(pp, "TOTAL_MB", pp.tar_bytes(_tree(tmp_path / "live", LIVE)) + 5000)
+    code, site, m = _place(tmp_path, {1: {"index.html": b"preview"}, "staging": {"index.html": b"x" * 9000}})
+    assert code == 0 and [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [] and "staging" not in m
+    assert not (site / "staging").exists() and capsys.readouterr().err.count("::warning title=No sandbox::") == 1
 
 
 def test_a_live_site_with_a_new_runtime_shares_nothing_older(tmp_path):

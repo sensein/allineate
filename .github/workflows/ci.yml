@@ -139,6 +139,8 @@ jobs:
         id: collect
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         continue-on-error: true
+        # a slow step ends before its job does: it only leaves out the previews
+        timeout-minutes: 10
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
           python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
@@ -148,6 +150,7 @@ jobs:
         id: upload
         if: steps.collect.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 3
         with: { name: pr-previews, path: "${{ runner.temp }}/pr-previews.tar", retention-days: 1, if-no-files-found: ignore }
 
   build:
