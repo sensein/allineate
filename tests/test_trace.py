@@ -373,6 +373,37 @@ def test_shapes_export_and_load_identically(ng):
         assert o["vertices"] == s["vertices"] if s["kind"] != "freehand" else np.allclose(o["vertices"], s["vertices"])
 
 
+def test_an_outline_without_a_fill_marks_nothing_in_python_either(ng):
+    # the page writes no voxels for a closed shape with fill off; burned into labels again, in a merge or as coverage,
+    # hwseg reads the exported polygon the same way: no voxels, no object, no coverage
+    from hwseg import merge as M
+    edits = [shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6], [6, 1]], index=6, fill=False, sid="outline"),
+             shape(ng, "regions", 6, "polygon", [[10, 10], [10, 16], [16, 16]], index=6, sid="filled")]
+    doc = L.LabelDocument.from_dict(json.loads(L.canonical_json(ng.trace.document(VOLUME, edits, annotator="t").to_dict())))
+    page = doc.label_sets["regions"].labels.get()
+    assert int((page > 0).sum()) == int(edits[1]["data"].sum()) > 0                 # the page: the filled shape alone
+    doc.erase("regions", (slice(None),) * 3)
+    assert doc.rasterize_annotation("outline", "regions") == 0
+    assert doc.rasterize_annotation("filled", "regions") > 0
+    objs = M.objects_from_document(doc, "regions", "t")
+    assert all(o.id != "outline" for o in objs) and any(o.id == "filled" for o in objs)
+    doc.annotations["outline"].properties.update(complete=True)
+    doc.annotations["outline"].cls = L.class_id("background")
+    assert not M.is_coverage_annotation(doc.annotations["outline"], doc)
+
+
+def test_an_outline_from_another_tool_loads_as_an_outline(ng):
+    # fill false means an outline alone for any polygon in hwseg.labels; the page shows it that way too
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    org = float(VOLUME["origin_um"][0])
+    for aid, props in (("plain", {"fill": False}), ("other", {"fill": "no"}), ("none", {})):
+        doc.add_annotation("polygon", "cortex", p, {"plane": {"axis": "z", "position_um": org},
+                                                    "vertices_um": [[3.0, 3.0], [3.0, 30.0], [30.0, 30.0]]}, ann_id=aid, properties=props)
+    _, _, outlines = ng.trace.load(doc.to_dict())
+    assert {o["id"]: o["fill"] for o in outlines} == {"plain": False, "other": True, "none": True}
+
+
 @pytest.mark.parametrize("dz", [0.0043, 0.0002, 1.0])
 def test_a_line_lies_on_its_plane_however_thin(ng, dz):
     vol = {**VOLUME, "voxel_size_um": [dz, 0.0043, 0.0043], "origin_um": [dz / 2, 0.00215, 0.00215]}

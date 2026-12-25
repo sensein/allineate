@@ -518,6 +518,30 @@ def test_rings_need_their_version_and_count_together():
     assert any("10404 points in 3 rings" in e for e in L.validate(d))
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), True, "4", None, [4]])
+def test_ring_points_that_are_not_finite_numbers_are_refused(bad):
+    # Python's json module reads NaN and Infinity, so a file can bring them: a ring holds finite numbers only
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    next(x for x in d["annotations"] if x["id"] == "r")["geometry"]["rings_um"][0][1][0] = bad
+    d = json.loads(json.dumps(d))
+    assert any("rings_um: a list of rings" in e for e in L.validate(d))
+    with pytest.raises(L.SchemaError, match="rings_um"):
+        L.LabelDocument.from_dict(d)
+
+
+def test_many_small_rings_count_against_the_point_limit():
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = doc.to_dict()
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    g["rings_um"] = [[[0, 0], [0, 2], [2, 0]]] * 3332                              # 4 + 9996 points: at the limit
+    assert L.validate(d) == []
+    g["rings_um"] = g["rings_um"] + [[[0, 0], [0, 2], [2, 0]]]                      # 4 + 9999 points in 3334 rings
+    assert any("10003 points in 3334 rings (limit 10000)" in e for e in L.validate(d))
+
+
 def test_rasterize_polygon_and_box():
     doc = make_doc()
     doc.add_label_set("tissue", "tissue", (4, 16, 16))

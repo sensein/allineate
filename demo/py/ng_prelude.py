@@ -536,7 +536,7 @@ class trace:
             kind = a.properties.get("kind") if traced else None
             if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
                 kind = "freehand" if a.type == "polygon" else "line"
-            fill = a.properties.get("fill", True) if traced else True
+            fill = a.properties.get("fill", True)                       # false: an outline alone, as hwseg.labels reads it
             label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
                  "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,

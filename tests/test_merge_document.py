@@ -617,3 +617,17 @@ def test_the_merge_reads_holes_and_pieces():
     assert [bool(full[0, int(y), int(x)]) for _, y, x in at] == [True, False, True, False]
     view = L.VolumeRef((1, 6, 6), (1.0, 1.0, 1.0), origin_um=(0.0, 13.0, 13.0))
     assert len(M.crop_to_view(doc, view).annotations) == 1
+
+
+def test_an_outline_that_is_not_filled_is_no_coverage_region():
+    # an outline alone has no inside, so it says nothing about where its author looked (docs/labels/SCHEMA.md, traced shapes)
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]]}
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True, "task": "regions",
+                                                                                      "fill": False})]
+    assert not M.is_coverage_annotation(a, doc) and not M.coverage_mask(doc, "regions").any()
+    assert not M.author_coverage(doc, "regions").any()
+    a.properties["fill"] = True
+    assert M.is_coverage_annotation(a, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81
