@@ -68,6 +68,24 @@ export const WORKER: Policy = {
   ...LOCKED,
 };
 
+/**
+ * Does `policy` let a page at `self` fetch from `url`? Host sources as the policies here use them: 'self', https://host and
+ * https://*.host. For telling the person that a site stays out of reach whatever they allow (issue #119); the browser decides.
+ */
+export function mayConnect(policy: Policy, url: string, self: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy['connect-src'] ?? policy['default-src'] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith('.' + m[3]!) : u.host === m[3]);
+  });
+}
+
 /** Directives a policy delivered in a <meta> element may not carry (the browser ignores them there). */
 export const HEADER_ONLY = ['frame-ancestors', 'report-uri', 'report-to', 'sandbox'] as const;
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin';

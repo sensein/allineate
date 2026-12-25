@@ -291,6 +291,28 @@ describe('strips the archive does not hold completely', () => {
   };
   afterEach(() => void vi.unstubAllGlobals());
 
+  it('a metadata read that never answers is given up and read again, so the slab opens with every strip (#268)', async () => {
+    const { metaLimit, retryDelays } = Zarr,
+      whole = archive({}),
+      asked: string[] = [];
+    Zarr.metaLimit = 30;
+    Zarr.retryDelays = [0, 0, 0];
+    try {
+      vi.stubGlobal('fetch', (url: string, o?: { signal?: AbortSignal }) => {
+        asked.push(url.slice(-10));
+        if (asked.length > 1) return whole(url);
+        return new Promise((_, no) => o?.signal?.addEventListener('abort', () => no(o.signal!.reason as Error)));
+      });
+      const s = new Slab(['a', 'b'].map(u));
+      await s.init();
+      expect(s.ids).toEqual(['a', 'b'].map(u));
+      expect(s.lacks).toEqual([]);
+      expect(asked.filter((x) => x === asked[0]).length).toBe(2);
+    } finally {
+      Zarr.metaLimit = metaLimit;
+      Zarr.retryDelays = retryDelays;
+    }
+  });
   it('a slab leaves them out and says which; the others keep their places', async () => {
     vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'c/0/.zarray': 403, 'd/.zattrs': 'no scale' }));
     const s = new Slab(['a', 'b', 'c', 'd', 'e'].map(u));
