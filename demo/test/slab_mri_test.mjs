@@ -113,7 +113,7 @@ try {
   const n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
   const drag = async (i, down = 0) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2 + down]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
-  // the note about thick planes lies over the first view, in a small or narrow window over most of it. It steps back while the view answers a press, and comes back after
+  // the note about thick planes lies over the first view, in a small or narrow window over most of it, and the line about the tool above it. Both step back while the view answers a press, and come back after
   { const big = page.viewportSize(), note = () => page.evaluate(() => { const e = document.getElementById('hw-coarse'); return !e.hidden && getComputedStyle(e).visibility === 'visible'; });
     for (const [width, height] of [[1280, 720], [600, 900]]) { await page.setViewportSize({ width, height }); await page.waitForSelector('#hw-coarse:not([hidden])', { timeout: 60000 }); await page.waitForTimeout(1500);
       // the answer stands there for 2.5 s from the press on, and on a busy machine a drag takes longer: looked for while the drag runs
