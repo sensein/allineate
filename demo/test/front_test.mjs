@@ -21,7 +21,7 @@ const open = async (url, viewport = { width: 1440, height: 900 }, scheme = 'ligh
   await p.goto(url); return p;
 };
 const front = (p) => p.waitForSelector('#front', { timeout: 20000 }).then(() => p.waitForLoadState('networkidle'));
-const shell = (p) => p.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 90000 }).then(() => true, () => false);
+const shell = (p) => p.waitForFunction(() => !!window.__modes, null, { timeout: 90000 }).then(() => true, () => false);
 const sees = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }, sel);
 
 // 1. the bare address
