@@ -301,6 +301,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/strips_test.mjs
+      - name: A stain that was hidden comes when it is wanted, also when the archive is slow (about a minute)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/hidden_stain_test.mjs
       - name: Slabs with strips missing in the archive (the others are shown, the page names them; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -309,10 +313,6 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/latest_choice_test.mjs
-      - name: A stain that was hidden comes when it is wanted, also when the archive is slow (about a minute)
-        if: matrix.shard == 7
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/hidden_stain_test.mjs
       - name: Unsaved labels and review decisions (the page asks before another slab, the queue stays with its slab; about two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
