@@ -179,6 +179,14 @@ function simplifyOpen(points, tol) {
   }
   return p.filter((_, k) => keep[k]);
 }
+var SHUT = { points: 12, px: 16, longer: 4 };
+function endsAtStart(line, reach = 1) {
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (line.length <= SHUT.points) return false;
+  const gap = far(line[0], line.at(-1));
+  const length = line.slice(1).reduce((n, q, i) => n + far(line[i], q), 0);
+  return gap <= SHUT.px * reach && length > SHUT.px && length > SHUT.longer * gap;
+}
 function draftKey(key, kind, vertices) {
   if (key === "Escape") return "cancel";
   if (key === "Enter") return vertices >= minVertices(kind) ? "finish" : "short";
@@ -484,6 +492,9 @@ function applyShapeOp(s, o) {
     case "open":
       if (!s.closed) return { error: "the shape is already open" };
       return { kind: "line", closed: false, fill: false, vertices: vs };
+    case "fill":
+      if (!s.closed) return { error: "an open line has no area: close it first" };
+      return { ...same, fill: o.fill, vertices: vs };
   }
 }
 var TraceStore = class {
@@ -613,6 +624,7 @@ export {
   CURIE_RE,
   IRI_RE,
   SHAPE_KINDS,
+  SHUT,
   TraceStore,
   applyShapeOp,
   axisIndices,
@@ -622,6 +634,7 @@ export {
   displayToGlobal,
   displayToViewport,
   draftKey,
+  endsAtStart,
   factorAt,
   fallbackLabel,
   fractionalTransform,

@@ -596,3 +596,18 @@ def test_outline_colors_round_trip(ng):
     _, _, outlines = ng.trace.load(d)
     got = {o["id"]: o for o in outlines}
     assert got["sred"]["color"] == "#ff0000" and "color" not in got["sbad"]
+
+
+def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
+    """Half a character (a lone surrogate, "\\ud83d" in JSON) in a text of a label file: the page loads the file, its
+    version holds, and the export writes the text back as that escape (hwseg.labels.json_text, issue #261)."""
+    d = json.loads((pathlib.Path(__file__).resolve().parent / "fixtures" / "project" / "labels-small.json").read_text())
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)
+    text = json.dumps(d)
+    vol, blocks, outlines = ng.trace.load(json.loads(text))
+    assert blocks and outlines
+    out = ng.trace.document_js(json.dumps(vol), "[]", b"", "tracer", None, text)
+    assert '"notes": "half \\ud83d of an emoji"' in out and out.encode()
+    back = L.LabelDocument.from_dict(json.loads(out))
+    assert back.to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji" and back.version == d["version"]

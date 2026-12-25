@@ -541,9 +541,38 @@ async function readZip(bytes, limits = DEFAULT_ZIP_LIMITS, inflate = streamInfla
   return out;
 }
 
+// packages/annotate/src/trace.ts
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
 // packages/annotate/src/project.ts
 var PROJECT_SCHEMA = "hwseg.project";
-var PROJECT_VERSION = "1.0.0";
+var PROJECT_VERSION = "1.1.0";
 var LABELS_SCHEMA = "hwseg.labels";
 var LABELS_VERSION = "1.4.0";
 var PROJECT_MANIFEST = "project.json";
@@ -886,6 +915,55 @@ function chunkBytes(a, key) {
   for (let i = 0; i < 3; i++) n *= Math.min(a.chunks[i], a.shape[i] - idx[i] * a.chunks[i]);
   return n;
 }
+var ANNOTATE_CHOICES = {
+  simplify: [0, 0.5, 1, 2],
+  smooth: [0, 1, 2],
+  edit_tol: [0.5, 1, 2, 4],
+  ontologies: ["uberon,cl", "uberon", "cl", ""]
+};
+var SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+var SETTING_KEYS = ["task", "cls", "stroke", "blind", "fill", "simplify", "smooth", "edit_tol", "label", "ontologies", "hidden"];
+var ONLY_FILES = ["fill", "simplify", "smooth", "edit_tol", "label", "ontologies"];
+function readAnnotateSettings(x) {
+  const settings = {};
+  const dropped = [];
+  if (x === void 0) return { settings, dropped };
+  if (!isObj(x)) return { settings, dropped: ["view.ui.annotate: an object required"] };
+  const one = (k, ok, v, why) => {
+    if (x[k] === void 0) return;
+    if (ok) settings[k] = v;
+    else dropped.push(`view.ui.annotate.${k}: ${why}`);
+  };
+  const choice = (k) => one(k, ANNOTATE_CHOICES[k].includes(x[k]), x[k], `one of ${JSON.stringify(ANNOTATE_CHOICES[k])}`);
+  one("task", typeof x.task === "string" && x.task.length <= 40, x.task, "a label set name (at most 40 characters)");
+  one("cls", Number.isInteger(x.cls) && x.cls >= 0 && x.cls <= 255, x.cls, "a class id from 0 to 255");
+  one("stroke", x.stroke === "add" || x.stroke === "subtract", x.stroke, "add or subtract");
+  one("blind", typeof x.blind === "boolean", x.blind, "true or false");
+  one("fill", typeof x.fill === "boolean", x.fill, "true or false");
+  choice("simplify");
+  choice("smooth");
+  choice("edit_tol");
+  choice("ontologies");
+  const lab = x.label === null ? null : sanitizeLabel(x.label);
+  one("label", x.label === null || !!lab && lab.source !== "list", lab, "null, or an ontology or free-text label (label schema 1.2)");
+  if (x.hidden !== void 0) {
+    const ids = Array.isArray(x.hidden) ? x.hidden : null;
+    const ok = (ids ?? []).filter((id) => typeof id === "string" && SHAPE_ID.test(id));
+    if (!ids || ids.length > PROJECT_LIMITS.annotationsPerDoc)
+      dropped.push(`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`);
+    else {
+      settings.hidden = [...new Set(ok)];
+      if (ok.length < ids.length) dropped.push(`view.ui.annotate.hidden: ${ids.length - ok.length} entries that are not shape ids`);
+    }
+  }
+  return { settings, dropped };
+}
+function withAnnotateSettings(ui) {
+  if (ui.annotate === void 0) return { ui, dropped: [] };
+  const { settings, dropped } = readAnnotateSettings(ui.annotate);
+  const rest = isObj(ui.annotate) ? Object.fromEntries(Object.entries(ui.annotate).filter(([k]) => !SETTING_KEYS.includes(k))) : {};
+  return { ui: { ...ui, annotate: { ...rest, ...settings } }, dropped };
+}
 var isTracedShape = (a) => isObj(a) && isObj(a.properties) && a.properties.tool === "trace" && ["line", "polygon", "freehand"].includes(a.properties.kind);
 var annotationsList = (doc) => (doc.annotations ?? []).filter(isObj);
 var shapesText = (n) => n ? `${n} traced shape${n === 1 ? "" : "s"} (lines, polygons, freehand regions)` : "no traced shapes";
@@ -912,6 +990,23 @@ function summarizeLabels(name, doc) {
 async function labelContentHash(tree) {
   if (tree.t !== "obj") throw new ProjectError("a label document must be an object");
   return sha256Hex(canonicalJsonText({ t: "obj", e: tree.e.filter(([k]) => k !== "version" && k !== "history") }));
+}
+var REREAD_AUTHOR = LABELS_SCHEMA;
+var REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+async function labelVersionHolds(tree) {
+  const ver = member(tree, "version");
+  const hist = member(tree, "history") ?? { t: "arr", e: [] };
+  if (ver?.t !== "obj" || hist.t !== "arr" || !hist.e.every((v) => v.t === "obj")) return false;
+  if (await labelContentHash(tree) !== strOf(member(ver, "content_hash"))) return false;
+  const value = (n) => n === void 0 || n.t === "lit" && n.v === null ? null : n.t === "str" ? n.v : `\0${canonicalJsonText(n)}`;
+  const count = (v) => {
+    const n = member(v, "number");
+    return n?.t === "num" && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return value(member(chain[0], "parent")) === null && chain.every(
+    (v, i) => !i || value(member(v, "parent")) === value(member(chain[i - 1], "content_hash")) && count(v) === count(chain[i - 1]) + 1
+  );
 }
 var ANON = "anonymous";
 var ANONYMIZED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
@@ -943,8 +1038,9 @@ async function anonymize(tree, date) {
     else p.e = p.e.filter(([k]) => k !== "params");
   }
   for (const a of list(member(tree, "annotations"))) changed = anon(a, "author") || changed;
-  anon(ver, "author");
-  for (const h of list(member(tree, "history"))) anon(h, "author");
+  const anonVersion = (v) => strOf(member(v, "author")) === REREAD_AUTHOR || anon(v, "author");
+  anonVersion(ver);
+  for (const h of list(member(tree, "history"))) anonVersion(h);
   const n = Number(number?.t === "num" ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, "history");
@@ -955,13 +1051,15 @@ async function anonymize(tree, date) {
 }
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
-  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
+  const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
 function keptIdentifiers(doc) {
   const prov = doc.provenance ?? [];
   const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
+  const byLibrary = (v) => v?.author === REREAD_AUTHOR && typeof v.message === "string" && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === "text" && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {}).map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP)).filter((id) => id && id !== CANDIDATE_SET)
@@ -1253,6 +1351,9 @@ async function readProject(bytes, opts = {}) {
   const m = manifest;
   const used = /* @__PURE__ */ new Set([PROJECT_MANIFEST]);
   const warnings = [];
+  const kept = withAnnotateSettings(m.view.ui);
+  m.view.ui = kept.ui;
+  for (const d of kept.dropped) warnings.push(`a setting was left out (${d})`);
   const code = /* @__PURE__ */ new Map();
   for (const ref of [...m.model_runs.map((r) => r.code), m.editor_code]) {
     if (!ref || code.has(ref.entry)) continue;
@@ -1373,11 +1474,18 @@ function describeProject(p) {
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? "s" : ""} (${py.join(", ")}): not run until you approve it`);
   if (m.editor_code) lines.push(`Python editor code (${m.editor_code.bytes} bytes): never run on load`);
+  const an = readAnnotateSettings(m.view.ui.annotate).settings;
+  const hid = an.hidden?.length ?? 0;
+  if (ONLY_FILES.some((k) => an[k] !== void 0) || hid)
+    lines.push(
+      `Annotate settings${an.label ? ` (label "${shownText(an.label.text)}")` : ""}` + (hid ? `, ${hid} shape${hid > 1 ? "s" : ""} hidden in the list of annotations` : "")
+    );
   const strip = m.model_runs.filter((r) => r.code_stripped).length;
   if (strip) lines.push(`${strip} Python run${strip > 1 ? "s" : ""} saved without code (not shown)`);
   return [...lines, ...p.warnings];
 }
 export {
+  ANNOTATE_CHOICES,
   ANONYMIZED_MESSAGE,
   LABELS_SCHEMA,
   LABELS_VERSION,
@@ -1388,6 +1496,7 @@ export {
   PROJECT_SUFFIX,
   PROJECT_VERSION,
   ProjectError,
+  REREAD_AUTHOR,
   SET_NAME_MAX,
   SIGNING_PARAMS,
   TRACE,
@@ -1402,9 +1511,11 @@ export {
   keptIdentifiers,
   labelContentHash,
   labelDocBytes,
+  labelVersionHolds,
   listProject,
   migrateProject,
   parseVersion,
+  readAnnotateSettings,
   readProject,
   resolveView,
   runParamsOf,

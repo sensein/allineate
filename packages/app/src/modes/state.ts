@@ -25,7 +25,7 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
     layout: 'keep',
     ui: { showTopBar: null, showLayerPanel: null },
   },
-  annotate: { label: 'Annotate', hint: 'Trace regions plane by plane', layout: 'xy', ui: { showTopBar: null, showLayerPanel: false } },
+  annotate: { label: 'Annotate', hint: 'Trace regions plane by plane', layout: 'xy', ui: { showTopBar: false, showLayerPanel: false } },
   compare: { label: 'Compare', hint: 'Two linked views side by side', layout: 'compare', ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: 'Review',
@@ -135,12 +135,7 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
     if (isMode(raw)) session.mode = raw;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
-  const an = obj(u.annotate);
-  if (typeof an.task === 'string' && an.task.length <= 40) session.annotate.task = an.task;
-  const cls = int(an.cls, 0, 255);
-  if (cls !== null) session.annotate.cls = cls;
-  if (an.stroke === 'add' || an.stroke === 'subtract') session.annotate.stroke = an.stroke;
-  if (typeof an.blind === 'boolean') session.annotate.blind = an.blind;
+  session.annotate = decodeAnnotate(u.annotate);
   const cm = obj(u.compare);
   session.compare.a = strings(cm.a);
   session.compare.b = strings(cm.b);
@@ -157,6 +152,22 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
     if (typeof v === 'string' && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
   }
   return { session, notice };
+}
+
+/**
+ * Annotate's state from a link or a project file (`ui.annotate`): each field is checked, and a missing or malformed one keeps
+ * its value in `base`. Project files also keep the tracing tool, label and hidden shapes there (issue #253); the shell applies
+ * those (packages/annotate/src/project.ts, readAnnotateSettings).
+ */
+export function decodeAnnotate(x: unknown, base: AnnotateState = DEFAULT_ANNOTATE): AnnotateState {
+  const an = obj(x);
+  const out: AnnotateState = { ...base };
+  if (typeof an.task === 'string' && an.task.length <= 40) out.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) out.cls = cls;
+  if (an.stroke === 'add' || an.stroke === 'subtract') out.stroke = an.stroke;
+  if (typeof an.blind === 'boolean') out.blind = an.blind;
+  return out;
 }
 
 /** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). */
@@ -185,9 +196,8 @@ export interface Tool {
 }
 export const TOOLS: readonly Tool[] = [
   { name: 'Select', id: 'edit', key: 'v', how: 'drag to move the image, click a shape to select it, drag its points' },
-  { name: 'Freehand', id: 'freehand', key: 'd', how: 'drag around a region' },
-  { name: 'Polygon', id: 'polygon', key: 'p', how: 'click the corners; Enter or a double-click finishes' },
-  { name: 'Line', id: 'line', key: 'l', how: 'drag, or click the points; Enter finishes' },
+  { name: 'Freehand', id: 'freehand', key: 'd', how: 'drag to draw a line; end where you started to close it' },
+  { name: 'Polygon', id: 'polygon', key: 'p', how: 'click the corners; Enter ends, the first corner closes' },
 ];
 /** The list of keys in Annotate (the ? key). The tools come from TOOLS, so that the list and the keys are one. */
 export const KEY_LIST: readonly { title: string; keys: readonly (readonly [string, string])[] }[] = [
@@ -198,8 +208,8 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
       ['Enter', 'finish the shape'],
       ['Backspace', 'take back the last point'],
       ['Esc', 'cancel the shape; once more: back to Select'],
-      ['1 to 9', 'choose a class'],
-      ['A or S', 'add, or subtract'],
+      ['1 to 9', 'choose a label'],
+      ['A or S', 'close and fill: add, or cut out'],
     ],
   },
   {
@@ -207,7 +217,8 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     keys: [
       ['Ctrl or Cmd + Z', 'undo; with Shift: do it again'],
       ['Shift + drag', 'move the selected shape'],
-      ['Delete', 'delete the chosen point; with Shift: the shape'],
+      ['Delete', 'delete the selected shape, or the point you chose'],
+      ['H', 'hide or show the selected shape'],
       ['Ctrl or Cmd + S', 'save the project'],
     ],
   },
@@ -216,7 +227,8 @@ export const KEY_LIST: readonly { title: string; keys: readonly (readonly [strin
     keys: [
       ['Space + drag', 'always moves the image; so does the middle button'],
       ['Ctrl + wheel', 'zoom (or pinch)'],
-      ['Wheel or , .', 'next plane, plane before'],
+      ['Wheel or , .', 'plane before, next plane; with Shift + , . ten planes'],
+      ['F', 'next stain'],
       ['M', 'hide or show model results'],
       ['I', 'even illumination on or off'],
     ],

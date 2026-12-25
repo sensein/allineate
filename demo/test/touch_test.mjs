@@ -35,11 +35,19 @@ await tap(100, -60); await p.tap('#draft-back'); check('Undo point takes back th
 await p.tap('#draft-finish'); check('Finish closes the polygon', await shapes(2), await T('t.status')); check('and the buttons are gone', await p.isHidden('#draft'));
 await tap(-60, 60); await tap(20, 60); await tap(20, 120); await tap(-58, 66); check('a tap near the first point closes it, too', await shapes(3), await T('t.status'));
 await tap(100, 60); await tap(180, 60); await tap(180, 130); await touch('touchStart', [at(110, 140)]); await touch('touchEnd', []); await sleep(120); await touch('touchStart', [at(116, 143)]); await touch('touchEnd', []); check('and so does a double tap', await shapes(4) && (await T('t.shapes()[3].vertices.length')) === 4, await T('t.shapes().map((s) => s.vertices.length)'));
-await tap(-60, 180); await p.tap('#draft-cancel'); check('Cancel drops it', (await placing()) === 0 && !(await T('t.info().drawing')));
+await tap(-60, 180);
+{ // begun in the lower half: the buttons go to the top, and cover none of the bars there, also not the note on coarse labels, held either way
+  const over = () => p.evaluate(async () => { const note = document.getElementById('hw-coarse'), was = [note.hidden, [...note.childNodes]], out = []; for (const coarse of [false, true]) {
+    note.hidden = !coarse; if (coarse) { const t = document.createElement('p'), b = document.createElement('button'); t.textContent = 'Labels here are 32 planes thick. Zoom in for finer labels. This holds for each shape that you draw until you clear them. '.repeat(2); b.textContent = 'Go on'; note.replaceChildren(t, b); }   // measured at once: the page hides the note again
+    const box = (e) => e.getBoundingClientRect(), d = box(document.getElementById('draft')); out.push({ note: note.offsetHeight, top: Math.round(d.top), high: Math.round(d.height), up: document.getElementById('draft').classList.contains('up'), half: d.bottom < box(document.getElementById('ng')).top + box(document.getElementById('ng')).height / 2, over: ['hw-chip', 'hw-fl', 'hw-fr', 'hw-track', 'hw-coarse'].filter((i) => { const e = document.getElementById(i), r = e && box(e); return r && r.width && d.left < r.right && r.left < d.right && d.top < r.bottom && r.top < d.bottom; }) }); }
+    note.hidden = was[0]; note.replaceChildren(...was[1]); return out; });
+  const a = await over(); await p.screenshot({ path: path.join(SHOTS, 'touch_draft_up.png') }); await p.setViewportSize({ width: 834, height: 1194 }); await sleep(500); const b = await over(); await p.screenshot({ path: path.join(SHOTS, 'touch_draft_up_834.png') }); await p.setViewportSize({ width: 1194, height: 834 }); await sleep(500);
+  check('the buttons of a shape begun in the lower half cover no bar', [a[1], b[1]].every((x) => x.note > 60) && [...a, ...b].every((x) => x.up && x.half && x.high < 60 && !x.over.length), JSON.stringify([a, b])); }
+await p.tap('#draft-cancel'); check('Cancel drops it', (await placing()) === 0 && !(await T('t.info().drawing')));
 
 // ---- a gesture that begins like a stroke leaves nothing
 await tool('freehand'); await pinch(-150, 60, 60, 90); await sleep(600); check('two fingers with Freehand draw nothing', (await T('t.shapes().length')) === 4 && !(await T('t.info().drawing'))); await pinch(-150, 60, 90, 60);
-await tool('line'); await drag([-200, 170], [-90, 190]); check('Line draws a line', await shapes(5) && (await T('t.shapes()[4].kind')) === 'line', await T('t.status'));
+await drag([-200, 170], [-90, 190]); check('an open stroke is kept as a line', await shapes(5) && (await T('t.shapes()[4].kind')) === 'line', await T('t.status'));
 { const a = await where(); await tool('edit'); await drag([0, 0], [70, 40]); const b = await where(); check('one finger with Select moves the image, not the plane', b.at.join() !== a.at.join() && (await plane()) === z0 && b.zoom === a.zoom, JSON.stringify([a, b])); await drag([70, 40], [0, 0]); }
 
 // ---- two fingers turn the image only when they mean it

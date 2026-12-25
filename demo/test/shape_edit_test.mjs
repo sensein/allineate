@@ -1,6 +1,6 @@
 // Shape editing (issue #147), end to end through the shell's "Trace regions" controls in the 4-panel layout. A polygon on the
 // x-y panel: select it with the "edit" tool, drag one vertex, press on an edge to insert a vertex, double-click to delete it,
-// Delete removes a chosen vertex (only Shift+Delete or the button deletes a whole shape), drag inside to move the whole shape; a freehand region simplified with the Simplify button; a
+// Delete removes a chosen vertex, or the shape when none is chosen, drag inside to move the whole shape; a freehand region simplified with the Simplify button; a
 // polygon turned into an open line and back (Open / close); a shape deleted; a polygon on the x-z panel edited and still bound to
 // its plane. After each edit the fill follows (the painted layer, as the service worker serves it, holds exactly the shape's
 // voxels) and each edit is one undo step: undo walks back through every step and redo forward again. A reload keeps the edited
@@ -203,10 +203,13 @@ check('the edited x-z shape fills its own plane only', !!planeOnly && (planeOnly
 // ---------------------------------------------------------------- delete a shape (button), then undo every step back to the first, redo forward
 await page.mouse.click(Z.cx + 70, Z.cy + 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh.id, 5000);
-// Delete / Backspace with no vertex chosen leave the shape alone; Shift+Delete deletes it (undone here), then the button
-const noSel = await T(); await page.keyboard.press('Backspace'); await page.keyboard.press('Delete'); await new Promise((r) => setTimeout(r, 400)); st = await T();
-check('Delete / Backspace with no vertex chosen do not delete the shape', st.rev === noSel.rev && st.shapes.some((q) => q.id === fh.id) && /Shift\+Delete/.test(st.status), st.status);
-rev = st.rev; await page.keyboard.press('Shift+Delete'); await waitRev(rev); st = await T();
+// Delete with no point chosen deletes the shape, and Shift+Delete too (both undone here), then the button
+rev = (await T()).rev; await page.keyboard.press('Delete'); await waitRev(rev); st = await T();
+check('Delete with no point chosen deletes the selected shape', st.info.last.op === 'remove' && !st.shapes.some((q) => q.id === fh.id), st.status);
+rev = st.rev; await press(page, '#trace-undo'); await waitRev(rev);
+await page.mouse.click(Z.cx + 70, Z.cy + 60);
+await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh.id, 5000);
+rev = (await T()).rev; await page.keyboard.press('Shift+Delete'); await waitRev(rev); st = await T();
 check('Shift+Delete deletes the selected shape', st.info.last.op === 'remove' && !st.shapes.some((q) => q.id === fh.id), st.status);
 rev = st.rev; await press(page, '#trace-undo'); await waitRev(rev); st = await T();
 check('... and undo brings it back', same(st.shapes, steps[steps.length - 1].shapes), `${st.shapes.length} shapes`);

@@ -15,9 +15,10 @@
 import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@hwseg/core';
 import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText, toJsonNode, type JsonNode } from './jsontext.js';
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
+import { sanitizeLabel, type ShapeLabel } from './trace.js';
 
 export const PROJECT_SCHEMA = 'hwseg.project';
-export const PROJECT_VERSION = '1.0.0';
+export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
 /** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
 export const LABELS_VERSION = '1.4.0';
@@ -542,6 +543,90 @@ function chunkBytes(a: ArrayJson, key: string): number {
   return n;
 }
 
+// ---------------------------------------------------------------------------------------------------- Annotate's settings
+
+/** The choices of Annotate's menus (demo/index.html): outline simplification and the edit tolerance in label voxels, smoothing passes, ontologies searched. */
+export const ANNOTATE_CHOICES = {
+  simplify: [0, 0.5, 1, 2],
+  smooth: [0, 1, 2],
+  edit_tol: [0.5, 1, 2, 4],
+  ontologies: ['uberon,cl', 'uberon', 'cl', ''],
+} as const;
+const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in
+ * shared links). 1.1.0 (issue #253, project files only): whether closed shapes fill, outline simplification and smoothing,
+ * the edit tolerance, the label for new shapes (an ontology term or free text; null: the class's own label), the ontologies
+ * searched, and the shapes hidden in the list of annotations (ids in the label document the page shows).
+ */
+export interface AnnotateSettings {
+  task?: string;
+  cls?: number;
+  stroke?: 'add' | 'subtract';
+  blind?: boolean;
+  fill?: boolean;
+  simplify?: number;
+  smooth?: number;
+  edit_tol?: number;
+  label?: ShapeLabel | null;
+  ontologies?: string;
+  hidden?: string[];
+}
+const SETTING_KEYS = ['task', 'cls', 'stroke', 'blind', 'fill', 'simplify', 'smooth', 'edit_tol', 'label', 'ontologies', 'hidden'];
+/** the settings only a project file keeps (links keep the first four) */
+const ONLY_FILES = ['fill', 'simplify', 'smooth', 'edit_tol', 'label', 'ontologies'] as const;
+
+/**
+ * Annotate's settings from a project file or a link (`ui.annotate`), each one checked: a value this page does not accept is
+ * left out and named in `dropped`, so a file with a broken setting still loads with the default for it. The 1.0.0 keys get
+ * the modes UI's own checks (packages/app/src/modes/state.ts, decodeAnnotate). Keys this version does not know are not
+ * settings and are not returned.
+ */
+export function readAnnotateSettings(x: unknown): { settings: AnnotateSettings; dropped: string[] } {
+  const settings: AnnotateSettings = {};
+  const dropped: string[] = [];
+  if (x === undefined) return { settings, dropped };
+  if (!isObj(x)) return { settings, dropped: ['view.ui.annotate: an object required'] };
+  const one = <T>(k: keyof AnnotateSettings, ok: boolean, v: T, why: string) => {
+    if (x[k] === undefined) return;
+    if (ok) (settings as Record<string, unknown>)[k] = v;
+    else dropped.push(`view.ui.annotate.${k}: ${why}`);
+  };
+  const choice = (k: keyof typeof ANNOTATE_CHOICES) =>
+    one(k, (ANNOTATE_CHOICES[k] as readonly unknown[]).includes(x[k]), x[k], `one of ${JSON.stringify(ANNOTATE_CHOICES[k])}`);
+  one('task', typeof x.task === 'string' && x.task.length <= 40, x.task, 'a label set name (at most 40 characters)');
+  one('cls', Number.isInteger(x.cls) && (x.cls as number) >= 0 && (x.cls as number) <= 255, x.cls, 'a class id from 0 to 255');
+  one('stroke', x.stroke === 'add' || x.stroke === 'subtract', x.stroke, 'add or subtract');
+  one('blind', typeof x.blind === 'boolean', x.blind, 'true or false');
+  one('fill', typeof x.fill === 'boolean', x.fill, 'true or false');
+  choice('simplify');
+  choice('smooth');
+  choice('edit_tol');
+  choice('ontologies');
+  const lab = x.label === null ? null : sanitizeLabel(x.label);
+  one('label', x.label === null || (!!lab && lab.source !== 'list'), lab, 'null, or an ontology or free-text label (label schema 1.2)');
+  if (x.hidden !== undefined) {
+    const ids = Array.isArray(x.hidden) ? x.hidden : null;
+    const ok = (ids ?? []).filter((id): id is string => typeof id === 'string' && SHAPE_ID.test(id));
+    if (!ids || ids.length > PROJECT_LIMITS.annotationsPerDoc)
+      dropped.push(`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`);
+    else {
+      settings.hidden = [...new Set(ok)];
+      if (ok.length < ids.length) dropped.push(`view.ui.annotate.hidden: ${ids.length - ok.length} entries that are not shape ids`);
+    }
+  }
+  return { settings, dropped };
+}
+
+/** `view.ui` with its Annotate settings as readAnnotateSettings accepts them; other keys of `ui.annotate` are kept as written. */
+function withAnnotateSettings(ui: Record<string, unknown>): { ui: Record<string, unknown>; dropped: string[] } {
+  if (ui.annotate === undefined) return { ui, dropped: [] };
+  const { settings, dropped } = readAnnotateSettings(ui.annotate);
+  const rest = isObj(ui.annotate) ? Object.fromEntries(Object.entries(ui.annotate).filter(([k]) => !SETTING_KEYS.includes(k))) : {};
+  return { ui: { ...ui, annotate: { ...rest, ...settings } }, dropped };
+}
+
 // ---------------------------------------------------------------------------------------------------- building
 
 export interface AssetRow {
@@ -653,6 +738,42 @@ export async function labelContentHash(tree: JsonNode): Promise<string> {
   return sha256Hex(canonicalJsonText({ t: 'obj', e: tree.e.filter(([k]) => k !== 'version' && k !== 'history') }));
 }
 
+/**
+ * The author of the version hwseg.labels records when it reads a document whose stored version held in another form (an
+ * older label schema it migrates, issue #261; `REREAD_AUTHOR` in hwseg.labels). It names the library, not a person: a save
+ * without names keeps it, and it counts as no name.
+ */
+export const REREAD_AUTHOR = LABELS_SCHEMA;
+/** The message of that version, as hwseg.labels writes it: the library's words, not free text. */
+const REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+
+/**
+ * hwseg.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
+ * of the document with its own schema_version) and the history chain is unbroken: each version names the previous one's
+ * hash as its parent and numbers one more, and the first has no parent. A version's hash covers the document as it was
+ * written, so a document of an older label schema verifies here as it is; what hwseg.labels writes after reading it carries
+ * the version recording that change (docs/labels/SCHEMA.md, "Versions and diffs").
+ */
+export async function labelVersionHolds(tree: JsonNode): Promise<boolean> {
+  const ver = member(tree, 'version');
+  const hist = member(tree, 'history') ?? { t: 'arr', e: [] };
+  if (ver?.t !== 'obj' || hist.t !== 'arr' || !hist.e.every((v) => v.t === 'obj')) return false;
+  if ((await labelContentHash(tree)) !== strOf(member(ver, 'content_hash'))) return false;
+  const value = (n: JsonNode | undefined): string | null =>
+    n === undefined || (n.t === 'lit' && n.v === null) ? null : n.t === 'str' ? n.v : `\u0000${canonicalJsonText(n)}`;
+  const count = (v: JsonNode): number => {
+    const n = member(v, 'number');
+    return n?.t === 'num' && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return (
+    value(member(chain[0], 'parent')) === null &&
+    chain.every(
+      (v, i) => !i || (value(member(v, 'parent')) === value(member(chain[i - 1], 'content_hash')) && count(v) === count(chain[i - 1]!) + 1),
+    )
+  );
+}
+
 const ANON = 'anonymous';
 /** The version record when names leave a document (the date is the save's). */
 export const ANONYMIZED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
@@ -669,9 +790,9 @@ const CANDIDATE_SET = 'candidate';
 
 /**
  * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
- * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous", and the
- * NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes it). What stays is
- * listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
+ * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous" (but REREAD_AUTHOR,
+ * the library), and the NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes
+ * it). What stays is listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
  * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
@@ -699,8 +820,9 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     else p.e = p.e.filter(([k]) => k !== 'params');
   }
   for (const a of list(member(tree, 'annotations'))) changed = anon(a, 'author') || changed;
-  anon(ver, 'author');
-  for (const h of list(member(tree, 'history'))) anon(h, 'author');
+  const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
+  anonVersion(ver);
+  for (const h of list(member(tree, 'history'))) anonVersion(h);
   const n = Number(number?.t === 'num' ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, 'history');
@@ -712,15 +834,16 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
 
 /**
  * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
- * "anonymous", or a NAME_PARAMS key.
+ * "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
  */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
+  const byPerson = (v: unknown) => named(v) && v !== REREAD_AUTHOR;
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
     annotationsList(doc).some((a) => named(a.author)) ||
-    named(doc.version?.author) ||
-    (doc.history ?? []).some((h) => named(h?.author))
+    byPerson(doc.version?.author) ||
+    (doc.history ?? []).some((h) => byPerson(h?.author))
   );
 }
 
@@ -734,7 +857,10 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   const prov = doc.provenance ?? [];
   const said = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
+  // the message of a version the library recorded on reading is the library's, not free text
+  const byLibrary = (v: { author?: unknown; message?: unknown } | null | undefined) =>
+    v?.author === REREAD_AUTHOR && typeof v.message === 'string' && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === 'text' && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {})
@@ -1075,6 +1201,9 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
   const m = manifest as ProjectManifest;
   const used = new Set<string>([PROJECT_MANIFEST]);
   const warnings: string[] = [];
+  const kept = withAnnotateSettings(m.view.ui); // Annotate's settings (1.1.0): each one checked, a broken one left out
+  m.view.ui = kept.ui;
+  for (const d of kept.dropped) warnings.push(`a setting was left out (${d})`);
   // code: present, within limits, matching its hash, UTF-8
   const code = new Map<string, string>();
   for (const ref of [...m.model_runs.map((r) => r.code), m.editor_code]) {
@@ -1215,6 +1344,13 @@ export function describeProject(p: Project): string[] {
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? 's' : ''} (${py.join(', ')}): not run until you approve it`);
   if (m.editor_code) lines.push(`Python editor code (${m.editor_code.bytes} bytes): never run on load`);
+  const an = readAnnotateSettings(m.view.ui.annotate).settings;
+  const hid = an.hidden?.length ?? 0;
+  if (ONLY_FILES.some((k) => an[k] !== undefined) || hid)
+    lines.push(
+      `Annotate settings${an.label ? ` (label "${shownText(an.label.text)}")` : ''}` +
+        (hid ? `, ${hid} shape${hid > 1 ? 's' : ''} hidden in the list of annotations` : ''),
+    );
   const strip = m.model_runs.filter((r) => r.code_stripped).length;
   if (strip) lines.push(`${strip} Python run${strip > 1 ? 's' : ''} saved without code (not shown)`);
   return [...lines, ...p.warnings];
