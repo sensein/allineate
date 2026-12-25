@@ -152,7 +152,7 @@ function unsavedCount() {
 }
 let answer = () => {};                                                          // settles the question that is open
 $('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
-$('leave').onclose = () => answer($('leave').returnValue === 'go');              // Escape: stay
+$('leave').onclose = () => { if (!$('leave').open) answer($('leave').returnValue === 'go'); };   // Escape: stay. Still open: a late event of the question before (#414)
 /** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
 function ask(why, what) {
   answer(null);                                                                  // not possible by hand: the question covers the page
@@ -989,7 +989,7 @@ let nameAsked = false;
 async function askName(t) {
   if (nameAsked || traceOpts().annotator !== 'anonymous' || !t || !t.unsigned || !t.unsigned()) return true;
   const d = $('who'); if (d.open) return false; d.returnValue = ''; $('who-name').value = ''; d.showModal(); $('who-name').focus();
-  await new Promise((r) => { d.onclose = r; }); if (d.returnValue !== 'save') return false;
+  await new Promise((r) => { d.onclose = () => { if (!d.open) r(); }; }); if (d.returnValue !== 'save') return false;
   nameAsked = true; const name = $('who-name').value.trim();
   if (name) { $('trace-annotator').value = name; $('trace-annotator').onchange(); t.sign(name); }
   return true;
