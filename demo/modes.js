@@ -6532,6 +6532,7 @@ async function installModes(o) {
     plusBtn
   );
   const regions = annots.list;
+  new MutationObserver(() => regions.dataset.live === "1" && annots.render()).observe(regions, { attributeFilter: ["data-live"] });
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -7873,6 +7874,8 @@ async function installModes(o) {
     at.blur();
     at.focus({ preventScroll: true });
   }
+  byId("proj-save")?.addEventListener("click", finishName, true);
+  document.addEventListener("close", finishName, true);
   function onCommand(e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
@@ -7888,7 +7891,6 @@ async function installModes(o) {
       if (session.mode === "review" && structures.open) {
         if (!e.repeat) structures.save();
       } else if (!e.repeat && project.offsetParent) {
-        finishName();
         byId("proj-save")?.click();
       }
     } else if (undo) t.undo?.();

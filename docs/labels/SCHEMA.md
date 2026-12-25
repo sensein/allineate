@@ -96,7 +96,7 @@ free-form `properties`. Since 1.1.0 it may also have:
 |---|---|
 | label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
 | author | who drew it (the provenance record's `annotator` says who exported it) |
-| created | when it was drawn, ISO 8601 date-time |
+| created | when it was drawn, ISO 8601 date-time. When another shape has a later time (the clock of its computer was ahead), just after that: shapes are numbered in this order |
 
 A 1.1 reader keeps annotation keys it does not know and writes them back.
 

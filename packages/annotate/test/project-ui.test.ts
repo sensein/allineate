@@ -94,6 +94,7 @@ let modesAsked: string[];
 let withModes: boolean;
 /** what the page showed on the image, and the label documents it was asked about before a save */
 let shown: string[];
+let close: () => void;
 let asked: string[][];
 let mayNames: boolean;
 /** code for the Python editor that a load offered to the review panel (shell.js) */
@@ -148,7 +149,10 @@ beforeEach(() => {
       asked.push(texts);
       return mayNames;
     },
-    failed: (text: string) => shown.push(text),
+    failed: (text, read) => {
+      shown.push(text);
+      close = read;
+    },
     banner: { log: () => {} },
     assets: [],
     offerEditorCode: (code: string, source: string) => offered.push({ code, source }),
@@ -361,7 +365,7 @@ describe('project file in the modes UI', () => {
 });
 
 describe('what a person sees of a save', () => {
-  it('shows on the image that it failed, and why, until the next try', async () => {
+  it('shows on the image that it failed, and why, until one works', async () => {
     trace().paint();
     trace().exportJson = async () => {
       throw new Error('KeyError: 0');
@@ -371,7 +375,29 @@ describe('what a person sees of a save', () => {
     expect(shown.at(-1)).toBe('The file was not saved: KeyError: 0.');
     expect(downloads).toHaveLength(0);
     trace().exportJson = async () => FIRST;
+    mayNames = false;
+    await project.save(); // not saved: the person said no
+    expect(shown.at(-1)).toBe('The file was not saved: KeyError: 0.');
+    mayNames = true;
     await save();
+    expect(shown.at(-1)).toBe('');
+  });
+  it('a file that cannot be opened is said next to a save that failed, until the person has read both', async () => {
+    trace().paint();
+    trace().exportJson = async () => {
+      throw new Error('no room');
+    };
+    await project.save();
+    await project.load(new File([new Uint8Array(10)], 'other.zip'));
+    expect(shown.at(-1)).toMatch(/^The file was not saved: no room\. The file was not opened: /);
+    trace().exportJson = async () => FIRST;
+    await project.load(new File([FIRST], 'labels.json'));
+    expect(project.last?.msg).toMatch(/^loaded labels/);
+    expect(shown.at(-1)).toBe('The file was not saved: no room.'); // the work is still in no file
+    await project.load(new File([new Uint8Array(10)], 'other.zip'));
+    close();
+    mayNames = false;
+    await project.save();
     expect(shown.at(-1)).toBe('');
   });
   it('shows a file that cannot be opened, cut and with its invisible characters shown', async () => {
