@@ -38,16 +38,19 @@ export function agreedSize(sizes) {
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
-async function meta(url, later = false) {   // later: after the other reads that wait for a connection
+// `later`: a signal. Until it fires, the read stays behind the others that wait for a connection, without a limit, since that wait would count.
+// Then it is asked again like any other, which is no failure: the browser cannot move a read that waits (issue #371).
+async function meta(url, later) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
+    const behind = later && !later.aborted;
     try {
-      const r = await fetch(url, later ? { priority: 'low' } : undefined);
+      const r = await fetch(url, behind ? { priority: 'low', signal: later } : { signal: AbortSignal.timeout(Zarr.metaLimit) });   // a connection that stalls gives no error by itself: the slab would never open (#268)
       if (r.ok) return await r.json();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
-    } catch (e) { if (e.lacks) throw e; err = e.message; }
+    } catch (e) { if (e.lacks) throw e; if (behind && later.aborted) { t--; continue; } err = e.message; }
     if (t >= d.length) throw new Error(`could not read the strip's metadata (${err}); try again`);
     await new Promise((res) => setTimeout(res, d[t]));
   }
@@ -80,12 +83,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
+  static metaLimit = 60000;                // ms for one read of a metadata file, the wait for a free connection included; none for a read behind the others
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
   }
   /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies and for a small picture; the levels between stay empty */
-  async init(ends = false, later = false) {
+  async init(ends = false, later) {   // later: as for meta
     try { await this._init(ends, later); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
   async _init(ends, later) {
@@ -220,7 +224,7 @@ export class Slab {
   get stat() { const t = { inflight: 0, chunks: 0, bytes: 0 }; for (const m of this.members) { t.inflight += m.stat.inflight; t.chunks += m.stat.chunks; t.bytes += m.stat.bytes; } return t; }
   get net() { return this.members.reduce((a, m) => a + m.net, 0); }
   get bytes() { return this.members.reduce((a, m) => a + m.bytes, 0); }
-  async init(ends = false, later = false) {   // as for Zarr.init
+  async init(ends = false, later) {   // as for Zarr.init
     // a strip the archive does not hold completely is left out; any other failure fails the slab
     const got = await Promise.allSettled(this.members.map((m) => m.init(ends, later))), bad = got.find((g) => g.status === 'rejected' && !(g.reason && g.reason.lacks));
     if (bad) throw bad.reason;

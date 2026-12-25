@@ -24,7 +24,7 @@ export const percentileWindow = (v, p0 = 0.02, p1 = 0.997) => { const s = Float3
 // attention are computed over the field of view and nothing outside it); depth context (z slab) is still included.
 // hier1 programs (demo/hier.js): input = raw log(I+1) (no display window / exposure), z context limited to meta.zhalo_um.
 export { haloOf };   // defined in plan.js (pure run planning, shared with the acceptance gates)
-// opts.between (hier programs on the GPU): called between the steps of the GPU work (HierGPU.run, issue #163); throwing stops the tile there.
+// opts.between (programs on the GPU): called between the steps of the GPU work (HierGPU.run, GPUEngine.run, issue #163); throwing stops the tile there.
 async function runAny(engine, prog, vol, dims, sp, zc, zhi, between = null) {
   const plane = dims[1] * dims[2], names = Object.keys(prog.out).filter((n) => !prog.hier || prog.out[n][0] === 0);
   if (prog.hier) {
@@ -32,7 +32,7 @@ async function runAny(engine, prog, vol, dims, sp, zc, zhi, between = null) {
     if (dims[0] * dims[1] * dims[2] > 400000) throw new Error('tile too large for CPU reference');
     const o = runHierCPU(prog, vol, dims, sp), out = {}; for (const k of names) out[k] = o[k].subarray(zc * plane, (zhi + 1) * plane); return out;
   }
-  if (engine) return engine.run(prog, vol, dims, sp, zc, { zhi });
+  if (engine) return engine.run(prog, vol, dims, sp, zc, { zhi, ...(between ? { between } : {}) });
   if (dims[0] * dims[1] * dims[2] > 150000) throw new Error('tile too large for CPU reference');
   const o = runCPU(prog, vol, dims, sp), out = {}; for (const k in o) out[k] = o[k].subarray(zc * plane, (zhi + 1) * plane); return out;
 }

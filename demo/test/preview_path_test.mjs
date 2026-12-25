@@ -40,7 +40,7 @@ function watch(pg) {
   pg.on('requestfinished', (q) => net.open.delete(q));
   pg.on('requestfailed', (q) => { net.open.delete(q); net.failed.push({ t: Date.now(), url: q.url().slice(0, 100), error: (q.failure() || {}).errorText }); });
   pg.on('response', (r) => {
-    const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)}`);
+    const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)} ${r.headers()['x-reason'] || ''}`);
     // a frame of one site asking for the other site's virtual volumes
     const f = r.frame && r.frame(), fu = (f && f.url()) || '';
     if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);

@@ -1,5 +1,6 @@
 // UI modes (issue #19): mode state, the mode in links, switching plans, the Compare layout, the Annotate keys, Review.
 import { describe, expect, it } from 'vitest';
+import { readableView } from '../../core/src/shared-view.js';
 import { isValidLayout, setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
 import {
   MODES,
@@ -67,6 +68,22 @@ describe('the mode in links', () => {
       expect(back.annotate).toEqual(s.annotate);
       expect(back.compare).toEqual(s.compare);
       expect(back.review).toEqual(s.review);
+    }
+  });
+  it('is among the choices that a link is read for: nothing that the page writes is left out', () => {
+    for (const m of MODES) {
+      const s = newSession(m);
+      s.compare = { a: ['x'], b: ['y'], link: ['position'] };
+      s.review = { seed: 1234, i: 6 };
+      s.explore = { group: ['subject'], order: 'date', filter: { region: 'cortex' } };
+      const ui = JSON.parse(JSON.stringify(encodeModes(s))) as Record<string, unknown>;
+      expect(Object.keys(ui).sort()).toEqual(['annotate', 'app', 'compare', 'explore', 'review']);
+      expect(readableView({ ui })).toEqual({ view: { ui }, problems: [] });
+      for (const key of Object.keys(ui)) {
+        const read = readableView({ ui: { ...ui, [key]: [{ toString: 1, valueOf: 1 }] } });
+        expect(read.problems).toHaveLength(1);
+        expect(decodeModes(read.view!.ui, '').session.mode).toBe(key === 'app' ? 'explore' : m); // and what is left opens
+      }
     }
   });
   it('drops malformed per-mode state instead of trusting it', () => {
