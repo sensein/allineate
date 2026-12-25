@@ -7,8 +7,8 @@
 Inputs (committed): docs/models/gates/coverage.json (coverage.mjs), content.json (content.py, Slurm), gpu_time.json (gpu_time.mjs, Slurm GPU).
 Trained models get their content.json entry from the evaluation harness (python -m hwseg.evaluate run ... --gate-content docs/models/gates/content.json
 --gate-model-id ID; mapping in src/hwseg/evaluate/report.py), and docs/models/eval/<id>/card-section.md, when present, is appended to the card.
-Decision rule (issue #6): coverage fails -> retired; a directive holds the model at experimental; every gate passes -> stable; anything else (a failing or unmeasured gate) -> experimental.
-Entries retired by decision of the issue itself (builder variants, the contour-only 'regions' entry) stay retired whatever the gates say."""
+Decision rule (issue #6): coverage fails -> retired; every gate passes -> stable; anything else (a failing or unmeasured gate) -> experimental.
+Entries retired by decision (builder variants, the contour-only 'regions' entry, the programs with hand-written weights) stay retired whatever the gates say."""
 import argparse
 import json
 import sys
@@ -23,11 +23,9 @@ CARDS = ROOT / "docs/models/cards"
 STATUS = ROOT / "docs/models/STATUS.md"
 EVAL = ROOT / "docs/models/eval"            # <id>/card-section.md written by python -m hwseg.evaluate (issue #16)
 REG = ROOT / "demo/models/registry.json"
-DIRECTIVE_RETIRED = {"regions": "contour-only regions entry (retired by issue #6)"}
-# Held at experimental whatever the gates say: the hand-written hierarchical programs pass their gates but are not validated against
-# labels, and are to be replaced (level sets, #188; detectors trained on synthetic data, #157).
-_HAND_WRITTEN = "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)"
-DIRECTIVE_EXPERIMENTAL = {"hier_regions": _HAND_WRITTEN, "hier_vessels": _HAND_WRITTEN}
+_HAND_WRITTEN = "hand-written weights; a trained model is to replace it, issue #177"
+DIRECTIVE_RETIRED = {"regions": "contour-only regions entry (retired by issue #6)",
+                     **{k: _HAND_WRITTEN for k in ("fable_blobs_v2", "fable_vessels_v2", "hier_cells", "hier_vessels", "hier_regions")}}
 ND_NOTE = ("The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per"
            " padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference"
            " models pass coverage (checked with coverage.mjs).")
@@ -72,8 +70,6 @@ def gate_report(m, reg, cov, content, gpu):
         w = g["coverage"].get("worst", {})
         rep["decided_status"] = "retired"
         rep["reason"] = f"fails coverage: at {w.get('um_per_px')} um/px (a zoom the viewer accepts) only {w.get('tiles_run')} of {w.get('tiles_needed')} tiles are run"
-    elif m["id"] in DIRECTIVE_EXPERIMENTAL:
-        rep["decided_status"], rep["reason"] = "experimental", DIRECTIVE_EXPERIMENTAL[m["id"]]
     elif rep["pass"]:
         rep["decided_status"], rep["reason"] = "stable", "all gates pass"
     else:
@@ -178,7 +174,7 @@ def status_md(reg, reps):
           "- Time excludes streaming chunks from S3, the exposure program and labelling, and was measured on one data-centre GPU. Laptop GPUs are slower and may grant smaller buffers: with"
           " WebGPU default limits (128 MiB) the coverage plans of the cell and vessel programs fail (`low_limits` in `coverage.json`).",
           "- Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs"
-          " fail coverage (only the region models pass), so on such a device even the stable hier_vessels would show partial results.",
+          " fail coverage (only the region models pass).",
           "- Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run. "
           + ND_NOTE,
           "- For region models the levels and intensity densities use the tissue fraction; white matter is in the IoU but not in the density ratio, and the cortical depth"

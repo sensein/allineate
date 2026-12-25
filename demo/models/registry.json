@@ -112,8 +112,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "fable (hand-written weights)",
-   "status": "experimental",
-   "status_reason": "gates not passed: empty (fail), levels (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "pyramid levels 0-1 only: every scale is gated off from level 2 up",
     "needs the exposure program for its input window"
@@ -166,8 +166,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "fable (hand-written weights)",
-   "status": "experimental",
-   "status_reason": "gates not passed: empty (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "pyramid levels 0-1 only",
     "LEC stain only was looked at"
@@ -272,8 +272,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates not passed: levels (fail)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -323,8 +323,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -379,8 +379,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "experimental",
-   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
+   "status": "retired",
+   "status_reason": "hand-written weights; a trained model is to replace it, issue #177",
    "limits": [
     "no ground truth: not validated against labels"
    ],

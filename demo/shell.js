@@ -70,7 +70,7 @@ function fillModels() {
   $('diam').value = DIAM[st] || 10; showDiam();
 }
 // opened images (#269, #242): no model was made for them, and the page says so where a model is chosen and in the information about the image
-const NO_MODELS = 'None of the models applies to this image. All of them (cells, nuclei, vessels, tissue, regions, layers) were made for the light-sheet slabs of DANDI 000108.';
+const NO_MODELS = 'None of the models applies to this image. All of them were made for the light-sheet slabs of DANDI 000108.';
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = current && current.image ? NO_MODELS : !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let linkPlaces = '';                                                          // version of the corrected places that the opened view was made with (#295)
@@ -1201,7 +1201,7 @@ function applyUi(ui, pick = {}) {
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
       MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
     if (![...$('model').options].some((o) => o.value === linkModel.id)) $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
-    notice = `This link uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is kept for this link only and is not re-run automatically.`;
+    notice = `This link or project file uses the retired model "${linkModel.label}" (${linkModel.status_reason}). The menu lists it for this view only. You can run it here; it does not run by itself.`;
   }
   if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
   else if (ui.model) notice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
