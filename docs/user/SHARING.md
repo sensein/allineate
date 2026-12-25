@@ -20,7 +20,8 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);
 - Python annotation layers with every point;
-- traced outlines with their label set, class and mode (the labels are filled again from them).
+- traced outlines with their label set, class and mode (the labels are filled again from them), and the **names that somebody typed** for
+  single shapes. They are free text: **Share** says so first, once for each name, and you can cancel.
 
 It does not carry your name, the time, labels loaded from a file, or the hidden `hwseg detections` layer.
 
@@ -86,6 +87,7 @@ or the full code of its shader. Characters that hide or reorder text are marked 
 - for your labels, the **annotator name** you gave (it stands in the menu ▾ beside **Save**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
+- how many shapes have a **name that somebody typed**. It is free text and goes with the file as written, also with **Omit my current name**. The same holds for links and project files, so do not name a shape after a person;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.

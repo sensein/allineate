@@ -329,7 +329,7 @@ Click **Annotate** in the top bar (or on the sample's panel). The tools are in o
 the label, what the tool can do, undo and redo, and the planes. The line at the upper left of the image says what to do next. The list of
 your annotations is on the right, or under the image in a tall window. **List** hides it.
 
-![Annotate: the tools in one bar over the image, three freehand regions on one x-y plane, and the labels and the list of annotations on the right.](img/annotate.jpg)
+![Annotate: the tools in one bar over the image, three shapes on one x-y plane, one of them filled and selected, and the annotations by label on the right. The scale bar is 5 mm.](img/annotate.jpg)
 
 **Draw a shape.** Each shape is bound to the plane you draw it on.
 
@@ -369,7 +369,8 @@ Choosing a label does not start drawing.
   it (UBERON for anatomy and CL for cell types, by default). Type two or more letters and pick one, or press
   Enter for the first suggestion. Esc closes the list. Anything else you type becomes a free-text label. A term is stored with its id (for
   example `UBERON:0000956`) and the ontology release, so it reloads without the network. **Use the class label** goes back
-  to the class name, and **Relabel** in the list gives the current label to the chosen shape.
+  to the class name, and so does a click on a class or its number key. **Undo** then brings your typed label back.
+  To give another label to a shape that you have, select it and choose the label in its box.
 - **Undo** and **Redo** step through your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd on a Mac). The keys work wherever you clicked last. In a text field
   they undo your typing. In the middle of a polygon, Ctrl+Z takes back the last point. Shapes of a loaded file or link stay.
 - **Your name or initials** are stored with each shape and in the files you save. The page asks for them once, at the first save. You can
@@ -381,29 +382,31 @@ takes a few seconds, because Python is loaded for it.
 
 **Edit a shape.** With **Select**, click a shape on its own plane, or its row in the list. It shows its points. Drag a point to move it, drag the outline to add
 one, and double-click a point (or choose it and press Delete) to remove it. Hold Shift and drag to move the whole shape. A drag without Shift moves the image. Esc ends the selection.
-**Delete** in the bar (or the key Delete when no point is chosen) removes the whole shape. The other buttons stand under the list: **Simplify** removes
+**Delete** in the bar (or the key Delete when no point is chosen) removes the whole shape. **•••** has what is seldom needed for the selected shape: **Simplify** removes
 points, and **Open / close** turns a polygon into a line and back. Each edit is one undo step.
 
-**The list of annotations** is in the right panel. Each shape has one row: its color, its label, the plane and the
-stain it was drawn on, an orange dot while it is not saved, an eye to show or hide it, and × to delete it (on a touch screen, in the chosen row).
+**The annotations** are in the right panel, grouped by label. The heading of a label has its color, its name, its number key and an eye.
+Under it, each shape has one row: what kind it is (a wavy line, an outline or a filled area), its name, an orange dot while it is not saved,
+the plane and the stain it was drawn on, and an eye.
 
-<img src="img/regions.png" width="420" alt="The list of annotations: three shapes, each with its color, label, plane and stain. The chosen
-one also shows its kind and author, and the buttons Relabel and Rename.">
+<img src="img/regions.png" width="280" alt="The annotations, grouped by label, and the box of the selected shape with its name, label, color, plane, stain and area.">
 
-- Click a row to go to its shape. The shape gets a white border. With **Select**, the click also selects it.
-- A shape that you draw, or choose in the image with **Select**, marks its row.
-- The chosen row also shows the kind, the term and the author, with **Relabel** (gives it the current label) and **Rename** (free text).
-- Click the color to change it. Hiding is for this view only: exports and links keep every shape.
-- With six shapes or more, you can search by label, or list only the shapes on the plane in view.
+- Click a heading, or press its number, to draw with that label next. The tool stays as it is. **＋** adds a label.
+- Click a row to go to its shape and select it. A shape that you draw, or select in the image, marks its row.
+- The eye hides a shape or shows it, and the eye of a heading does so for all shapes with that label. With Alt, only that label is shown.
+- **This plane** lists only the shapes on the plane in view, and **Not saved** those that no file holds yet. **Find** searches names, labels and planes.
+- The selected shape has a box under the list, with its name, label, color, plane, stain, size and who drew it. A color belongs to the
+  label, so all its shapes change. Type a name if you need one, or leave it empty to have the shape named after its label. A name is free text and is saved in files and links.
+- **Hide** and **Only this** are for this view only. Exports and links keep every shape.
 
 The plane numbers in the list, in the messages and under the image are the same: planes of the image. Outlines have the color of
-their class until you give them another one.
+their class until you give the label another one.
 
 **Zoom in before the first shape.** The first shape decides from the zoom how fine the labels are, also from plane to plane. Zoomed
 out, each shape fills many planes of the image, and shapes on planes nearby lie on top of each other. The page warns you on the image
 when a shape would fill eight planes or more, and **Zoom in** goes to a zoom at which it fills fewer. If you already drew shapes that
-are too thick, undo them all and zoom in, or save your work and use **Clear**. The list shows the planes that a thick shape fills,
-such as `z 1129 (1120 to 1151)`. After you load a file, a shape is
+are too thick, undo them all and zoom in, or save your work and use **Clear**. The box shows the planes that a thick shape fills,
+such as "plane 1129 (fills 1120 to 1151)". After you load a file, a shape is
 called by the middle of the planes that it fills, and its row shows them.
 
 **On the image.** At the lower left are the stains, **Brightness** (colors, brightness and even illumination) and **Views** (the
@@ -444,7 +447,7 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
-Shapes loaded from a project or a label file cannot be edited yet: their rows in the regions list say "from a file".
+Shapes loaded from a project or a label file cannot be edited yet: their box says "from a file".
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 

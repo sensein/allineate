@@ -55,6 +55,7 @@ check('with no shape begun, the corner button still changes the panels, and draw
 await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.click('#hw-rail button[data-tool="edit"]'); await page.waitForTimeout(500);
 check('typed text that was not chosen is said not to be the label', /"claustrum" is typed but not chosen/.test(await page.textContent('#trace-label-current')), await page.textContent('#trace-label-current'));
 await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.press('#trace-label-q', 'Enter'); const picked = () => page.evaluate(() => window.__shell.hook().trace.options().label?.text);
-const chosen = await picked(); for (const t of ['polygon', 'freehand']) await page.click(`#hw-rail button[data-tool="${t}"]`); await page.keyboard.press('2'); await page.waitForTimeout(300);
-check('a chosen label stays when the tool and the class change', !!chosen && chosen === await picked(), `${chosen} -> ${await picked()}`);
+const chosen = await picked(); for (const t of ['polygon', 'freehand']) await page.click(`#hw-rail button[data-tool="${t}"]`); await page.waitForTimeout(300);
+check('a chosen label stays when the tool changes', !!chosen && chosen === await picked(), `${chosen} -> ${await picked()}`);
+{ await page.keyboard.press('2'); await page.waitForTimeout(1000); const now = await page.evaluate(() => window.__shell.currentLabel().text), key = await page.evaluate(() => [...document.querySelectorAll('#regions-list .region-head')].map((e) => e.textContent)); check('a number chooses the label that the list shows with it', now !== chosen && !(await picked()) && key.some((t) => t.toLowerCase().includes(now.toLowerCase().replaceAll('_', ' ')) && /draws next2$/.test(t)), `${now} | ${key.join(' / ')}`); }
 await done();

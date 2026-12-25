@@ -19,7 +19,7 @@ await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitFo
 const py = (code) => p.evaluate((c) => window.__shell.hook().runPython(c), code), slow = () => p.evaluate((s) => { window.__slow = window.__shell.hook().runPython(`import asyncio\nawait asyncio.sleep(${s})`); }, HOLD);
 const o = await (await p.$('#ng')).boundingBox(), at = (dx, dy) => [o.x + o.width / 2 + dx, o.y + o.height / 2 + dy], edits = () => p.evaluate(() => window.__shell.hook().trace.info().edits);
 async function draw(dx, dy, r = 60) { await freehand(p); await p.mouse.move(...at(dx + r, dy)); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(...at(dx + r * Math.cos(k * 0.52), dy + r * Math.sin(k * 0.52)), { steps: 2 }); await p.mouse.up(); }
-const seen = () => p.evaluate(() => { const l = document.getElementById('ng').contentDocument.querySelector('[data-trace-draft]'); return { rows: document.querySelectorAll('#regions-list li').length, filling: document.querySelectorAll('#regions-list li[data-filling]').length, outline: !!l && l.style.display !== 'none', edits: window.__shell.hook().trace.info().edits }; });
+const seen = () => p.evaluate(() => { const l = document.getElementById('ng').contentDocument.querySelector('[data-trace-draft]'); return { rows: document.querySelectorAll('#regions-list li[data-id]').length, filling: document.querySelectorAll('#regions-list li[data-filling]').length, outline: !!l && l.style.display !== 'none', edits: window.__shell.hook().trace.info().edits }; });
 await filled(p); check('Python runs', (await py('print(1)')).ok);
 
 // ---- a project saved right after the stroke
