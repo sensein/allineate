@@ -672,6 +672,19 @@ def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
     assert job["env"]["NODE_OPTIONS"].endswith("demo/test/watchdog.mjs"), "the per-test time limit applies in every shard"
 
 
+def test_a_test_that_hangs_is_named_before_the_job_ends_in_every_shard():
+    """The job's own time limit would stop a shard without saying which test hung. So each shard says at its start when it has to
+    end, with time left for the report and the screenshots, and demo/test/watchdog.mjs stops a test by then (issue #414)."""
+    job = _shard_job()
+    says = [i for i, s in enumerate(job["steps"]) if "E2E_JOB_ENDS" in str(s)]
+    assert says == [0] and "if" not in job["steps"][0], "the first step of every shard, and no other"
+    ends = int(re.search(r"\+ (\d+) \* 60\)\)\" >> \"\$GITHUB_ENV\"$", job["steps"][0]["run"])[1])
+    assert ends + 2 <= job["timeout-minutes"], (ends, job["timeout-minutes"])
+    limits = {TEST_RUN.findall(s["run"])[0]: s.get("env", {}).get("E2E_TEST_MINUTES") for s in job["steps"] if TEST_RUN.search(str(s.get("run", "")))}
+    assert {n: v for n, v in limits.items() if v is not None} == {"runtime": "12"} and "E2E_TEST_MINUTES" not in job["env"], limits
+    assert "E2E_JOB_ENDS" in (ROOT / "demo/test/watchdog.mjs").read_text()
+
+
 def test_the_aggregate_job_keeps_the_check_name_and_fails_unless_every_shard_passed(tmp_path):
     import subprocess
 
