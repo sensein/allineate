@@ -507,12 +507,14 @@ def test_rings_that_are_not_rings_are_refused(rings):
         make_doc().add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": rings})
 
 
-def test_rings_need_their_version_and_count_together():
+def test_rings_count_together_and_an_older_document_is_refused():
     doc = make_doc()
     doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
     d = doc.to_dict()
     assert L.validate(d) == []
-    assert any("rings_um: needs schema_version 1.4.0" in e for e in L.validate({**d, "schema_version": "1.3.0"}))
+    for v in ("1.3.0", "1.3.9", "1.0.0"):                                          # rings or not: not opened (#357)
+        assert L.validate({**d, "schema_version": v}) == [f"schema_version: {L.older_error(v)}"]
+    assert L.OLDEST_VERSION == "1.4.0" and L.validate({**d, "schema_version": "1.4.7"}) == []
     g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
     g["rings_um"] = [HOLE * 1300] * 2                                               # 4 + 2 x 5200 points
     assert any("10404 points in 3 rings" in e for e in L.validate(d))

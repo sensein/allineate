@@ -31,17 +31,20 @@ if (F.fr) {
 } else check('fresh page ready', false);
 await F.ctx.close();
 
-// a label document of schema 1.0.0 (no lines, no kind / fill / label / author / created): polygons load as filled freehand regions
-const old = JSON.parse(text); old.schema_version = '1.0.0';
-old.annotations = old.annotations.filter((a) => a.type === 'polygon' && a.properties.fill).map(({ label, author, created, ...a }) => ({ ...a, properties: { mode: a.properties.mode, tool: 'trace', level: a.properties.level } }));   // eslint-disable-line no-unused-vars
+// polygons without kind / fill / label / author / created (of another tool) load as filled freehand regions; the same file
+// marked with label schema 1.0.0 is not opened (#357): the page says why and loads nothing
+const bare = JSON.parse(text);
+bare.annotations = bare.annotations.filter((a) => a.type === 'polygon' && a.properties.fill).map(({ label, author, created, ...a }) => ({ ...a, properties: { mode: a.properties.mode, tool: 'trace', level: a.properties.level } }));   // eslint-disable-line no-unused-vars
 F = await fresh();
 if (F.fr) {
-  const r = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(old)), g = await T(F.p), want = shapes.filter((s) => s.closed && s.fill);
+  const said = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t).then(() => '', (e) => String((e && e.message) || e)), JSON.stringify({ ...bare, schema_version: '1.0.0' }));
+  check('a label file of schema 1.0.0 is not opened: the page gives the reason and loads nothing', /earlier version of the label format \(1\.0\.0\).*The file is unchanged/.test(said) && (await T(F.p)).shapes.length === 0, said);
+  const r = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), JSON.stringify(bare)), g = await T(F.p), want = shapes.filter((s) => s.closed && s.fill);
   const asOld = want.map(({ params, ...s }) => ({ ...s, kind: 'freehand', created: '', author: doc.provenance[0].annotator }));   // eslint-disable-line no-unused-vars
-  check('a 1.0.0 document still loads: its polygons as filled freehand regions with labels from their class', r.outlines === want.length && same(g.shapes, asOld)
+  check('polygons without kind, label, author or created load as filled freehand regions with labels from their class', r.outlines === want.length && same(g.shapes, asOld)
     && g.shapes.every((s) => s.author === doc.provenance[0].annotator), firstDiff(g.shapes, asOld));
-  await visibility(F.p, F.fr, g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis) === i), g.info.grid, '1.0.0 document');
-} else check('fresh page ready (1.0.0 document)', false);
+  await visibility(F.p, F.fr, g.shapes.filter((s, i, a) => a.findIndex((q) => q.axis === s.axis) === i), g.info.grid, 'polygons of another tool');
+} else check('fresh page ready (polygons of another tool)', false);
 await F.ctx.close();
 
 // ---------------------------------------------------------------- shared links: this one, and one from before shapes

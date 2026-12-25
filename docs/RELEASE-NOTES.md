@@ -5,6 +5,13 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Outlines with holes and separate pieces; older label files are not opened (label format 1.4.0, issue #152)
+
+An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made
+before this (label format older than 1.4.0), and project files that hold one, are not opened.** There was no release
+before, so they are not converted. The page and `hwseg` say why and do not change the file. Shapes you draw, links and
+review sets are not affected: no label file is kept in the browser. See [SCHEMA.md](labels/SCHEMA.md#compatibility).
+
 ### Strips of a slab are joined where they fit together (issue #295)
 
 With even illumination on, a slab shows its strips at measured places, and the sharper of two strips where they overlap. The overlaps

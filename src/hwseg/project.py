@@ -324,6 +324,8 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
     elif v[:2] > _version(L.SCHEMA_VERSION)[:2]:  # it may hold what this reader would drop, such as the holes of 1.4.0
         return [(f"{where}.schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads "
                  f"up to {L.SCHEMA_VERSION}: update hwseg")]
+    elif v < _version(L.OLDEST_VERSION):     # not opened, so that nothing of the project is read in another way
+        return [f"{where}.schema_version: {L.older_error(d['schema_version'])}"]
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
     if not L.positive_ints(shape, 3):         # integers, not 10.0 or true: the caps count shapes as declared (#77)
         e.append(f"{where}.volume.shape: three positive integers required")

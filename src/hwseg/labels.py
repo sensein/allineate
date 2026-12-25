@@ -42,12 +42,10 @@ import numpy as np
 
 SCHEMA = "hwseg.labels"
 SCHEMA_VERSION = "1.4.0"
-# The annotation-merge conventions (issue #25; docs/labels/SCHEMA.md, "Conventions added in 1.3.0") apply to documents
-# marked MERGE_RULES or later. An older document keeps its meaning: see _from_1_2 and LabelDocument.from_dict.
-MERGE_RULES = (1, 3, 0)
-# A polygon may have more rings (geometry.rings_um) from this version on.
-RING_RULES = (1, 4, 0)
-LEGACY_1_2 = "legacy_1_2"  # where reading a document older than 1.3.0 moves what 1.3.0 would read differently
+# The oldest label format this library opens. 1.4.0 changed what an outline marks (holes and separate pieces, and a
+# polygon without its fill marks nothing), and there is no release before it, so an older document is refused with a
+# message, not read in another way (docs/labels/SCHEMA.md, "Compatibility").
+OLDEST_VERSION = "1.4.0"
 # The author of the version LabelDocument.from_dict records when it rewrites a document whose stored version held (#261)
 REREAD_AUTHOR = SCHEMA
 PROJECT_SCHEMA = "hwseg.project"
@@ -733,7 +731,7 @@ class LabelDocument:
             raise SchemaError(f"annotation id {aid} exists")
         a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
                        dict(properties or {}), copy.deepcopy(label), author, created)
-        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um, RING_RULES)
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", self.volume.voxel_size_um)
         if errs:
             raise SchemaError(errs)
         self.annotations[aid] = a
@@ -795,7 +793,7 @@ class LabelDocument:
 
     @classmethod
     def from_dict(cls, d: dict, *, deep: bool = True) -> LabelDocument:
-        """Read a document dict (the JSON form). An older version is migrated (see ``_from_1_0`` ... ``_from_1_2``). When
+        """Read a document dict (the JSON form); one older than :data:`OLDEST_VERSION` is refused (:func:`validate`). When
         its stored version held (:func:`verify_stored`) and the document in this library's form differs from the stored
         one, a version records the change, so it still verifies (:func:`_record_reread`; issue #261). When it did not
         hold, the document does not verify until it is committed (``stored_version_held``)."""
@@ -803,9 +801,8 @@ class LabelDocument:
         if errs:
             raise SchemaError(errs)
         doc = cls(VolumeRef.from_dict(d["volume"]), doc_id=d["doc_id"])
-        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for p in d["provenance"]:
-            doc.provenance[p["id"]] = Provenance.from_dict(_from_1_2_provenance(p) if v < MERGE_RULES else p)
+            doc.provenance[p["id"]] = Provenance.from_dict(p)
         for name, e in d["label_sets"].items():
             labels = SparseLabelArray.from_dict(e["labels"])
             if e["kind"] == "semantic":
@@ -816,20 +813,12 @@ class LabelDocument:
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
         for a in d["annotations"]:
-            if v < (1, 1, 0):
-                a = _from_1_0(a, doc.volume.voxel_size_um)
-            if v < (1, 2, 0):
-                a = _from_1_1(a)
-            if v < MERGE_RULES:
-                a = _from_1_2(a)
             doc.annotations[a["id"]] = Annotation.from_dict(a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
         for k in set(d) - _KNOWN_KEYS:  # keys of another program: keep them
             doc.extra[k] = copy.deepcopy(d[k])
-        if v < MERGE_RULES:
-            _legacy_set_names(doc)
         if deep:
             errs = validate_deep(doc)
             if errs:
@@ -875,6 +864,13 @@ def json_text(obj, **kw) -> str:
 # --------------------------------------------------------------------------------------------- validation
 
 
+def older_error(version: str) -> str:
+    """What a reader says of a label document older than :data:`OLDEST_VERSION`: it is not opened, and the file stays as it is."""
+    return (f"made with an earlier version of the label format ({version}); this version opens label files of "
+            f"{OLDEST_VERSION} or later only, since {OLDEST_VERSION} changed what an outline marks (holes and separate "
+            "pieces). The file is unchanged.")
+
+
 def _parse_version(v) -> tuple[int, int, int] | None:
     m = re.match(r"^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$", str(v))  # no part of 5000 digits, which int() refuses
     return tuple(int(x) for x in m.groups()) if m else None
@@ -901,11 +897,10 @@ def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
     return 1e-3 * max(1.0, abs(pos))
 
 
-def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
-    """The 1.1.0 rules (vector shapes, #145). label / author / created and a polyline's plane are checked on every
+def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
+    """The rules of vector shapes (1.1.0, #145). label / author / created and a polyline's plane are checked on every
     annotation; properties.kind / fill only on traced shapes (properties.tool == "trace"), since properties stay free-form
-    for every other tool. Documents older than 1.1.0 skip these checks (see validate). ``rules``: the schema version whose
-    label rules apply (1.2.0 checks a label's term, IRI and ontology, #148)."""
+    for every other tool."""
     e = []
     props = a.get("properties", {})
     if isinstance(props, dict) and props.get("tool") == "trace":
@@ -918,7 +913,7 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> l
                 e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
         if "fill" in props and not isinstance(props["fill"], bool):
             e.append(f"{where}.properties.fill: true or false required")
-    e += _validate_label(a.get("label"), f"{where}.label", rules)
+    e += _validate_label(a.get("label"), f"{where}.label")
     for k in ("author", "created"):
         if k in a and not (isinstance(a[k], str) and a[k]):
             e.append(f"{where}.{k}: non-empty string required")
@@ -936,91 +931,7 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> l
     return e
 
 
-def _from_1_0(a: dict, voxel_size_um=None) -> dict:
-    """Read a 1.0 annotation so that writing it back as 1.1.0 stays valid: in 1.0 the keys label / author / created,
-    a polyline's geometry.plane and a traced shape's properties.kind / fill had no meaning, so any that break the 1.1.0
-    rules are moved, unchanged, to ``extra["legacy_1_0"]`` instead of being dropped."""
-    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
-        return a
-    a = copy.deepcopy(a)
-    keep = {}
-    for k in ("label", "author", "created"):
-        if k in a and _shape_errors({k: a[k]}, "a", rules=(1, 1, 0)):
-            keep[k] = a.pop(k)
-    props = a.get("properties")
-    if isinstance(props, dict) and props.get("tool") == "trace":
-        for k in ("kind", "fill"):
-            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a",
-                                            rules=(1, 1, 0)):
-                keep.setdefault("properties", {})[k] = props.pop(k)
-    g = a.get("geometry")
-    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
-        keep.setdefault("geometry", {})["plane"] = g.pop("plane")
-    if keep:
-        a["legacy_1_0"] = {**a.get("legacy_1_0", {}), **keep} if isinstance(a.get("legacy_1_0"), dict) else keep
-    return a
-
-
-def _from_1_1(a: dict) -> dict:
-    """Read a 1.1 annotation so that writing it back as 1.2.0 stays valid: 1.2.0 checks a label's term (a CURIE), IRI
-    (absolute http(s)) and, for an ontology label, that it names its IRI and ontology (#148). A 1.1 label that breaks these
-    rules is moved, unchanged, to ``extra["legacy_1_1"]["label"]`` (the annotation then has no label; readers derive one
-    from its class) instead of being dropped."""
-    if not isinstance(a, dict) or "label" not in a or not _validate_label(a["label"], "label", (1, 2, 0)):
-        return a
-    a = copy.deepcopy(a)
-    old = a.get("legacy_1_1")
-    a["legacy_1_1"] = {**(old if isinstance(old, dict) else {}), "label": a.pop("label")}
-    return a
-
-
-def _from_1_2_provenance(p: dict) -> dict:
-    """Read a provenance record of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning.
-    Before 1.3.0 every consensus record was truth; since 1.3.0 only one whose ``params.status`` is ``"accepted"`` is
-    (the annotation-merge conventions, #25). So a consensus record gets that status, and ``params["legacy_1_2"]`` holds
-    the status it had, unchanged (``{}`` when it had none; a status meant nothing before 1.3.0). The key also marks the
-    status as set on reading, not given by a reviewer in a merge; the merge's gold gate needs a signed acceptance anyway."""
-    if not isinstance(p, dict) or p.get("source") != "consensus":
-        return p
-    prm = p.get("params") if isinstance(p.get("params"), dict) else {}
-    if prm.get("status") == ACCEPTED:
-        return p
-    old = prm.get(LEGACY_1_2)
-    moved = {**(old if isinstance(old, dict) else {}), **({"status": prm["status"]} if "status" in prm else {})}
-    return {**copy.deepcopy(p), "params": {**copy.deepcopy(prm), "status": ACCEPTED, LEGACY_1_2: moved}}
-
-
-def _from_1_2(a: dict) -> dict:
-    """Read an annotation of a document older than 1.3.0 so that writing it back as 1.3.0 keeps its meaning: since 1.3.0
-    a ``box`` or ``polygon`` of class ``background`` with ``properties.complete = true`` is a coverage region (#25);
-    before, ``properties`` were free-form and that meant nothing. Such a ``complete`` is moved, unchanged, to
-    ``extra["legacy_1_2"]["properties"]``."""
-    props = a.get("properties") if isinstance(a, dict) else None
-    if not (isinstance(props, dict) and props.get("complete") is True and a.get("type") in ("box", "polygon")
-            and a.get("class") == CLASS_BY_ID[BACKGROUND].name):
-        return a
-    a = copy.deepcopy(a)
-    old = a.get(LEGACY_1_2) if isinstance(a.get(LEGACY_1_2), dict) else {}
-    moved = old.get("properties") if isinstance(old.get("properties"), dict) else {}
-    a[LEGACY_1_2] = {**old, "properties": {**moved, "complete": a["properties"].pop("complete")}}
-    return a
-
-
-def _legacy_set_names(doc: LabelDocument) -> None:
-    """Label set names with ``__`` in a document older than 1.3.0, where ``__`` meant nothing, are listed in
-    ``doc.extra["legacy_1_2"]["set_names"]``: :func:`is_merge_set_name` reads them as plain sets, also after the document
-    is written back as 1.3.0."""
-    names = sorted(n for n in doc.label_sets if MERGE_SET_SEP in n)
-    if not names:
-        return
-    if not isinstance(doc.extra, dict):
-        doc.extra = {}
-    old = doc.extra.get(LEGACY_1_2)
-    old = old if isinstance(old, dict) else {}
-    doc.extra[LEGACY_1_2] = {**old, "set_names": sorted(set(old.get("set_names") or []) | set(names))}
-
-
-def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
+def _validate_annotation(a: Any, where: str, voxel_size_um=None) -> list[str]:
     e = []
     if not isinstance(a, dict):
         return [f"{where}: must be an object"]
@@ -1039,8 +950,7 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
     else:
         if "mode" in props and props["mode"] not in ("add", "subtract"):
             e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
-    if strict:
-        e += _shape_errors(a, where, voxel_size_um, rules)
+    e += _shape_errors(a, where, voxel_size_um)
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]
@@ -1062,9 +972,7 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
             e.append(f"{where}.geometry.vertices_um: >= 3 2-D vertices required")
         if "rings_um" in g:
             rs = g["rings_um"]
-            if rules < RING_RULES:
-                e.append(f"{where}.geometry.rings_um: needs schema_version 1.4.0 or later")
-            elif not (isinstance(rs, list) and rs and all(
+            if not (isinstance(rs, list) and rs and all(
                     isinstance(r, list) and len(r) >= 3 and all(_is_num_list(v, 2) for v in r) for r in rs)):
                 e.append(f"{where}.geometry.rings_um: a list of rings, each of >= 3 2-D vertices, required")
     elif t == "box":
@@ -1106,11 +1014,10 @@ CURIE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}")  #
 IRI_RE = re.compile(r"https?://[^\s\"'<>]{1,2040}")
 
 
-def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
+def _validate_label(lab: Any, where: str) -> list[str]:
     """A label record (1.1.0): {source: list|ontology|text, text, list?, class?, term?, iri?, ontology?, version?}.
     Since 1.2.0 (#148): ``term`` is a CURIE and ``iri`` an absolute http(s) IRI; an ontology label carries ``term``,
-    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048.
-    ``rules``: the schema version whose rules apply (a 1.1 document is checked as 1.1 was)."""
+    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048."""
     if lab is None:
         return []
     if not isinstance(lab, dict):
@@ -1130,18 +1037,17 @@ def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
     if "class" in lab and not (isinstance(lab["class"], int) and not isinstance(lab["class"], bool)
                                and lab["class"] in CLASS_BY_ID and lab["class"] != UNLABELED):
         e.append(f"{where}.class: a class id required")
-    if tuple(rules) >= (1, 2, 0):
-        for k in ("text", "list", "term", "ontology", "version", "iri"):
-            if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
-                e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
-        if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
-            e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
-        if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
-            e.append(f"{where}.iri: an absolute http(s) IRI required")
-        if lab.get("source") == "ontology":
-            for k in ("iri", "ontology"):
-                if not lab.get(k):
-                    e.append(f"{where}.{k}: required for an ontology label")
+    for k in ("text", "list", "term", "ontology", "version", "iri"):
+        if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
+            e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
+    if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
+        e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
+    if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
+        e.append(f"{where}.iri: an absolute http(s) IRI required")
+    if lab.get("source") == "ontology":
+        for k in ("iri", "ontology"):
+            if not lab.get(k):
+                e.append(f"{where}.{k}: required for an ontology label")
     return e
 
 
@@ -1162,7 +1068,8 @@ def validate(d: Any) -> list[str]:
 
     Hand-written (no jsonschema dependency); the rules are the ones in docs/labels/SCHEMA.md.
     A document of another major version, or of a newer minor version, is refused: what it adds could change what is labeled
-    (a hole, say), so it is not guessed at. A newer patch version is accepted. Unknown keys go to ``extra``."""
+    (a hole, say), so it is not guessed at. A newer patch version is accepted. A document older than :data:`OLDEST_VERSION`
+    is refused with a message (:func:`older_error`). Unknown keys go to ``extra``."""
     if not isinstance(d, dict):
         return ["document must be an object"]
     e: list[str] = limit_errors(d)
@@ -1178,8 +1085,8 @@ def validate(d: Any) -> list[str]:
     elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
         return [(f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
                  f"{SCHEMA_VERSION}: update hwseg")]
-    strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
-    rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
+    elif v < _parse_version(OLDEST_VERSION):
+        return [f"schema_version: {older_error(d['schema_version'])}"]
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
     vol = d.get("volume")
@@ -1276,7 +1183,7 @@ def validate(d: Any) -> list[str]:
     else:
         ids = set()
         for i, a in enumerate(anns):
-            e += _validate_annotation(a, f"annotations[{i}]", strict, vox, rules)
+            e += _validate_annotation(a, f"annotations[{i}]", vox)
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")
@@ -1347,8 +1254,8 @@ def commit(doc: LabelDocument, author: str, message: str, date: str | None = Non
 
 def verify_version(doc: LabelDocument) -> bool:
     """True if the current content matches the recorded version hash and the history chain is consistent. A document read
-    from a file verifies exactly when the file does (:func:`verify_stored`), also one of an older schema version: reading
-    records the migration as a version (:func:`_record_reread`; docs/labels/SCHEMA.md, "Versions and diffs"). One whose
+    from a file verifies exactly when the file does (:func:`verify_stored`), also one of a newer patch version: reading
+    records the change of form as a version (:func:`_record_reread`; docs/labels/SCHEMA.md, "Versions and diffs"). One whose
     file did not verify stays unverified until it is committed, even when reading it undid the edit (a class removed from
     the class table, which this library always writes in full)."""
     if doc.stored_version_held is False or not isinstance(doc.version, dict) \
@@ -1367,7 +1274,7 @@ def stored_hash(d: dict) -> str:
 
 
 def verify_stored(d: Any) -> bool:
-    """:func:`verify_version` for a document dict as it is stored, before a reader migrates it: its :func:`stored_hash`
+    """:func:`verify_version` for a document dict as it is stored, before a reader rewrites it: its :func:`stored_hash`
     matches its recorded version and the history chain is consistent. The page's check is the same
     (``labelVersionHolds`` in packages/annotate/src/project.ts)."""
     ver, hist = (d.get("version"), d.get("history", [])) if isinstance(d, dict) else (None, None)
@@ -1397,8 +1304,8 @@ def _record_reread(doc: LabelDocument, d: dict) -> bool | None:
     whether it held (:func:`verify_stored`), or None for a document without a version.
 
     A version's hash covers the document as it was written, with its own ``schema_version``. This library holds and writes
-    a document in its own form: ``schema_version`` is its ``SCHEMA_VERSION``, an older version is migrated, unknown
-    top-level keys go to ``extra``, chunks are re-encoded. When that form differs from the stored one, and the stored
+    a document in its own form: ``schema_version`` is its ``SCHEMA_VERSION`` (a newer patch version is written as this one),
+    unknown top-level keys go to ``extra``, chunks are re-encoded. When that form differs from the stored one, and the stored
     version held, the change becomes a new version, as a save without names records one (docs/project/SCHEMA.md, "Names"):
     ``number`` + 1, ``parent`` the stored hash, ``content_hash`` the hash of this form, author ``REREAD_AUTHOR``, the stored
     version's date (the content dates from then, and reading a file twice gives the same document) and a message naming both
@@ -1656,19 +1563,14 @@ ACCEPTED = "accepted"  # SCHEMA.md 1.3.0: params.status of a consensus record a 
 def is_accepted_consensus(p: Provenance) -> bool:
     """A consensus record that a reviewer accepted: ``params.status == "accepted"`` (SCHEMA.md 1.3.0). The merge's
     candidates (``"candidate"``) and consensus records without a status are not: only a reviewer's acceptance
-    promotes annotations to truth (docs/security/REVIEW.md). Consensus records of a document older than 1.3.0 were all
-    truth, and still are: :meth:`LabelDocument.from_dict` gives them this status when it reads such a document
-    (:func:`_from_1_2_provenance`)."""
+    promotes annotations to truth (docs/security/REVIEW.md)."""
     return p.source == "consensus" and (p.params or {}).get("status") == ACCEPTED
 
 
 def is_merge_set_name(doc: LabelDocument, name: str) -> bool:
     """A merge author or candidate set (``<task>__<author>``, ``<task>__candidate``; SCHEMA.md 1.3.0): a name with
-    ``__``, except one the document already had before 1.3.0, where ``__`` meant nothing (:func:`_legacy_set_names`)."""
-    if MERGE_SET_SEP not in name:
-        return False
-    old = doc.extra.get(LEGACY_1_2) if isinstance(doc.extra, dict) else None
-    return not (isinstance(old, dict) and isinstance(old.get("set_names"), list) and name in old["set_names"])
+    ``__``."""
+    return MERGE_SET_SEP in name
 
 
 def _unaccepted_consensus_ids(doc: LabelDocument) -> list[int]:
