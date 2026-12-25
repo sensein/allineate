@@ -590,7 +590,8 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const ex = await where();
   check('Explore: the channel manager is beside the view, with the stain boxes, and open',
     ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
-  const seen = await M.page.$$eval('#hw-ex-channels input, #ch-stains input', (els) => els.filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
+  // in one step: the page draws the boxes again when the view is ready, and $$eval finds them first and looks at them later
+  const seen = await M.page.evaluate(() => [...document.querySelectorAll('#hw-ex-channels input, #ch-stains input')].filter((e) => e.offsetParent).map((e) => [e.closest('[id]').id, e.dataset.stain, e.checked]));
   check('a sample from a link has one row of stain boxes, and YO is on', seen.length > 1 && seen.every((e) => e[0] === 'ch-stains') && seen.filter((e) => e[1] === 'YO' && e[2]).length === 1, JSON.stringify(seen));
   // the sample opened as Explore's "Open" does: the other stains as hidden layers (issue #150)
   const openSample = () => M.page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['YO', 'NN'] }));
