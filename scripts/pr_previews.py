@@ -363,12 +363,13 @@ def fetch_copy(art: dict, dest: Path, seen: dict, room: int) -> tuple[int, int |
 
 def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
     """The sandbox into `out`/staging/: the newest successful CI run on the branch whose commit is still on it. If its copy is
-    missing or cannot be used, the one before. Returns its entry in the manifest and what it adds; None without the branch."""
+    missing or cannot be used, the one before, up to five. Returns its entry in the manifest and what it adds; None without the
+    branch."""
     refs = gh_json(f"repos/{repo()}/git/matching-refs/heads/{SANDBOX}")  # an empty list, not an error, when there is none
     if f"refs/heads/{SANDBOX}" not in [r["ref"] for r in refs]:
         return None
     found = False
-    for run in branch_runs(SANDBOX, "&status=success"):
+    for run in branch_runs(SANDBOX, "&status=success")[:5]:
         if not on_branch(run.get("head_sha", ""), SANDBOX):
             continue
         found, art = True, site_artifact(run["id"])
@@ -377,9 +378,10 @@ def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
             got, added = copy
             print(f"{SANDBOX}: CI run {run['id']} ({run['head_sha'][:12]}), {got // MB} MB, {added // MB} MB of it new")
             return {"sha": run["head_sha"], "run_id": int(run["id"]), "bytes": got}, added
+        shutil.rmtree(out / SANDBOX, ignore_errors=True)  # nothing of a copy that is too large
         print(f"{SANDBOX}: CI run {run['id']} has no copy that can be used", file=sys.stderr)
     if found:
-        print("::warning title=No sandbox::no copy of it is left: Run workflow (CI, branch staging) makes a new one", file=sys.stderr)
+        print("::warning title=No sandbox::none of its newest copies can be used: Run workflow (CI, branch staging) makes a new one", file=sys.stderr)
     return None
 
 
@@ -491,8 +493,11 @@ def cmd_place(a) -> int:
             shared = share_runtimes(site, source)
             size = tar_bytes(source, f"./{name}")
             if size > left:
-                skipped += [{"pr": int(p["pr"]), "reason": "budget"}] if "pr" in p else []
                 print(f"{name}: {size // MB} MB, no space left")
+                if name == SANDBOX:
+                    print(f"::warning title=No sandbox::it takes {size // MB} MB, and there is room for {left // MB} MB", file=sys.stderr)
+                else:
+                    skipped.append({"pr": int(p["pr"]), "reason": "budget"})
                 continue
             own_files(source)
             source.rename(site / name)

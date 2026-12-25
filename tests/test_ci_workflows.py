@@ -471,6 +471,20 @@ def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build(
     assert _uses(steps[i + 2], "actions/upload-pages-artifact"), "nothing changes the site in between"
 
 
+def test_slow_collecting_leaves_out_the_previews_and_never_stops_main():
+    """A slow step ends well before its job does. It then counts as failed, and the job goes on without the previews."""
+    prev, build = _jobs()["previews"], _jobs()["build"]
+    after = {r: _expr(build["if"], {"previews": r}, "") for r in RESULTS}
+    assert after == {"success": True, "failure": True, "cancelled": False, "skipped": True}
+    slow = [s for s in prev["steps"] if not _uses(s, "actions/checkout")]
+    assert [s["timeout-minutes"] for s in slow] == [10, 3] and sum(s["timeout-minutes"] for s in slow) < prev["timeout-minutes"], slow
+    assert all(s["continue-on-error"] is True for s in slow) and slow[1]["if"] == "steps.collect.outcome == 'success'"
+    # pr-preview.yml: the run fails and says so, and what is online stays
+    job = _preview()["jobs"]["assemble"]
+    step = job["steps"][_step_index(job["steps"], r"pr_previews\.py previews ")]
+    assert step["timeout-minutes"] == 10 < job["timeout-minutes"] and "continue-on-error" not in step
+
+
 def test_a_preview_deployment_compares_the_previews_with_the_live_site_it_holds():
     steps = _preview()["jobs"]["assemble"]["steps"]
     order = [_step_index(steps, rf"pr_previews\.py {c} ") for c in ("production", "previews", "place")]
