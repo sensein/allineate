@@ -6,6 +6,7 @@
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -51,7 +52,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 async function fresh(at) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 } }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `open_together_${name}.png`) }), said = (p) => p.textContent('#od-say');
 async function pick(p, ...names) {
-  await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+  await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent('#od-open'); await p.click('#od-open'); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
 }
 /** the first image is there and on screen; what the page says about the images */
@@ -103,7 +104,7 @@ await A.click('#layerlist li:nth-child(1) label'); await go(A, PTS[0], 0.4); awa
 // ---- no common space: together all the same, and said
 await pick(A, 'loose_XPCT', 'coarse_XPCT'); U = await up(A, 'coarse'); check('a volume without a common space is put in the middle, "not aligned"', !U.fail && U.how.join() === 'center' && /not aligned/.test(U.rows[1]) && /name no common space/.test(U.note), JSON.stringify(U));
 { const [v] = await held(A, 'image 2', [[40.2, 30.2, 20.1]], 0.3); check('   its middle on the middle of the first', near(v, [100 + 10 + 15 + 15], 1), JSON.stringify(v)); await shot(A, 'loose'); }
-await pick(A, 'dark_DF', 'coarse_XPCT'); U = await up(A, 'coarse'); check('a slide and a volume are open together', !U.fail && U.how.join() === 'center' && U.rows.length === 2, JSON.stringify(U)); { const [v] = await held(A, 'image 2', [[40, 30, 20.5]], 0.02); check('   the slide is on the plane in the middle', near(v, photo([75, 100]), 2), JSON.stringify(v)); }
+await pick(A, 'dark_DF', 'coarse_XPCT'); U = await up(A, 'coarse'); await A.waitForFunction(() => !/is loading/.test(document.getElementById('ci-other').textContent), null, { timeout: 10000 }).catch(() => {}); check('   the color panel says where the colors of each are set', /Press "Adjust" at an image/.test(await A.textContent('#ci-other')), await A.textContent('#ci-other')); check('a slide and a volume are open together', !U.fail && U.how.join() === 'center' && U.rows.length === 2, JSON.stringify(U)); { const [v] = await held(A, 'image 2', [[40, 30, 20.5]], 0.02); check('   the slide is on the plane in the middle', near(v, photo([75, 100]), 2), JSON.stringify(v)); }
 await pick(A, 'damaged_XPCT', 'coarse_XPCT'); U = await up(A, 'coarse'); const bad = await A.waitForSelector('#layerlist .ll-bad:not([hidden])', { timeout: 30000 }).then((e) => e.textContent(), () => ''); check('an image that cannot be read says so in the list, and the other is shown', !U.fail && /Cannot be shown: its data could not be decoded/.test(bad), JSON.stringify([U.fail, bad]));
 
 // ---- a layer that was deleted in the viewer's own panel
@@ -112,6 +113,10 @@ check('a layer that was deleted is "removed from the view"', await A.waitForFunc
 
 // ---- two slides of one section, one of them stored turned by 90 degrees
 await pick(A, 'bright_BF', 'dark_DF'); U = await up(A, 'dark_DF'); check('two slides that name one space lie on each other', !U.fail && U.shape === 'plane' && U.how.join() === 'space' && U.voxel.slice(1).join() === '0.5,0.5', JSON.stringify(U)); await shot(A, 'slides');
+{ const of = () => A.textContent('#ci-of'), controls = async () => (await A.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => l.shaderControls || {}))), adjust = (n) => A.click(`#layerlist li:nth-child(${n}) button:has-text("Adjust")`); await sleep(600);
+  check('the color panel names the image it acts on: the first', (await of()) === 'Settings for dark_DF', await of()); await adjust(2); check('"Adjust" at the other one: the panel is about that', (await of()) === 'Settings for bright_BF', await of());
+  await A.evaluate(() => document.getElementById('ci-auto').click()); await A.waitForFunction(() => { const l = window.__shell.hook().core.layers().filter((q) => q.type === 'image')[1]; return l.shaderControls && l.shaderControls.white < 1; }, null, { timeout: 20000 }).catch(() => {}); const c = await controls(); check('   Auto reads and changes that image alone', c[1].white < 1 && c[0].white === undefined, JSON.stringify([c, await A.textContent('#ci-status')]));
+  await A.evaluate(() => document.getElementById('ci-reset').click()); await adjust(1); check('   and back to the first', (await of()) === 'Settings for dark_DF', await of()); await adjust(1); }
 await A.evaluate(() => { const r = document.querySelector('#layerlist li:nth-child(2) input[type=range]'); r.value = '1'; r.dispatchEvent(new Event('input')); });
 for (const [x, y] of [[90, 60], [330, 100], [200, 280]]) { const want = photo([y / 2 - 0.25, x / 2 - 0.25]), c = await seen(A, [x, y, 0.5], 0.3); check(`the turned one on screen at pixel ${x}, ${y} of the other`, near(c, want, 5), JSON.stringify([c, want])); }
 await A.click('#layerlist li:nth-child(2) label'); { const want = photo([50 - 0.25, 100 - 0.25]), c = await seen(A, [200, 100, 0.5], 0.3); check('and the other one under it', near(c, want, 5), JSON.stringify([c, want])); }

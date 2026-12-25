@@ -5,7 +5,6 @@ import {
   MODES,
   blindHides,
   classForKey,
-  COMPARE_GONE,
   decodeModes,
   encodeModes,
   isResultLayer,
@@ -50,7 +49,8 @@ describe('the mode in links', () => {
     const d = decodeModes({ app: 'paint' }, '');
     expect(d.session.mode).toBe('explore');
     expect(d.notice).toMatch(/unknown mode/);
-    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({ session: { mode: 'explore' }, notice: COMPARE_GONE });
+    // a mode that is gone, in an old link: like any other name that the page does not know
+    expect(decodeModes({ app: 'compare' }, '')).toMatchObject({ session: { mode: 'explore' }, notice: expect.stringMatching(/unknown mode/) });
   });
   it('round-trips every mode and its per-mode state', () => {
     for (const m of MODES) {

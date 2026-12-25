@@ -199,6 +199,11 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
     const v = a?.properties?.params?.image;
     if (typeof v === "string") images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
+  const open = (doc.annotations ?? []).filter((a) => {
+    const p = a?.properties;
+    return p?.tool === "trace" && p.fill === false;
+  }).length;
+  if (open) out.push(`${plural(open, "shape")} ${open === 1 ? "is" : "are"} not filled: outlines only, no area`);
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(", ")}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a) => typeof a === "string");
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(", ")}`);
