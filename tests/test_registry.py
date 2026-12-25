@@ -1,6 +1,7 @@
 """Model registry, cards and gate reports (issue #6): schema, loader, menu selection, and that the committed reports match the registry."""
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -69,7 +70,27 @@ def test_menu_selection(reg):
     assert all(e["status"] != "retired" for e in both)
     assert [e["key"] for e in both if e["status"] == "stable"] == [e["key"] for e in stable]
     assert stable == []                                                     # no model is stable yet: the default menu is empty
-    assert {"hier_regions", "hier_vessels", "hier_cells"} <= {e["key"] for e in both}
+    assert {"unet3d_tissue", "unet3d_nuclei", "synth_det3d", "synth_det2d"} <= {e["key"] for e in both}
+
+
+HAND_WRITTEN = {"fable_blobs_v2", "fable_vessels_v2", "hier_cells", "hier_vessels", "hier_regions"}
+
+
+def _offered_by_hand(reg):
+    """Entries that the menu offers, experimental ones included, and whose weights were written by hand (the entry says so)."""
+    says = re.compile(r"hand-(written|programmed)", re.I)
+    by_hand = {m["id"] for m in reg["models"] if any(says.search(m.get(k, "")) for k in ("label", "licence", "training_data", "author"))}
+    assert HAND_WRITTEN <= by_hand
+    return by_hand & {e["key"] for e in menu_entries(reg, experimental=True)}
+
+
+def test_no_hand_written_weights_are_offered(reg):
+    """The programs with hand-written weights left the menu (issue #177); their entries stay, for links and project files that name them."""
+    assert {m["status"] for m in reg["models"] if m["id"] in HAND_WRITTEN} == {"retired"}
+    assert _offered_by_hand(reg) == set()
+    r = copy.deepcopy(reg)
+    next(m for m in r["models"] if m["id"] == "hier_regions")["status"] = "experimental"
+    assert _offered_by_hand(r) == {"hier_regions"}
 
 
 def test_pilot_menu_keys_are_in_registry(reg):
