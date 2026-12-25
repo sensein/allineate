@@ -7,11 +7,12 @@
 // The blocks of the three finest levels (1.5 to 3 MB each) always go straight to the archive: passing them through this process takes longer.
 // A test that holds requests back adds its own route after this one, and passes the others on with route.fallback().
 const ARCHIVE = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\//, FINE = /\/zarr\/[^/]+\/[0-2]\/\d+\//, KEEP = new Set([200, 206, 403, 404]), MOST = 500e6;
-const answers = new Map(), count = { archive: 0, memory: 0, bytes: 0 };
+const answers = new Map(), count = { archive: 0, memory: 0, bytes: 0 }, asked = new Map();
 
 export async function archiveOnce(ctx) {
   await ctx.route(ARCHIVE, async (route) => {
     const q = route.request(), key = [q.method(), q.headers().range ?? '', q.url()].join(' ');
+    asked.set(key, (asked.get(key) ?? 0) + 1);
     if (FINE.test(q.url())) { count.archive++; return route.continue().catch(() => {}); }
     let a = answers.get(key);
     if (a) count.memory++;
@@ -24,4 +25,5 @@ export async function archiveOnce(ctx) {
     await route.fulfill(a).catch(() => {});                           // the page may not want it any more
   });
 }
-export const archiveCount = () => `${count.archive} requests went to the archive, ${count.memory} were answered from memory (${Math.round(count.bytes / 1e6)} MB kept)`;
+/** how often the page asked: requests that went to the archive, those answered from memory, what is kept, and the most for one address */
+export const archiveCount = () => ({ archive: count.archive, memory: count.memory, megabytes: Math.round(count.bytes / 1e6), most: Math.max(0, ...asked.values()) });
