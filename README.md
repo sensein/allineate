@@ -110,6 +110,8 @@ bash scripts/assemble_pages.sh /tmp/site      # demo/ plus Neuroglancer under ng
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 ```
 
+Use `localhost`: at any other address the page needs https (`docs/dev/DEPLOY.md`, "https").
+
 The Python package and its tests (the package is still named `hwseg`, its pilot name; the project is now `allineate`):
 
 ```bash

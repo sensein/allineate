@@ -296,6 +296,7 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/sandbox_test.mjs
+      - { name: "An address without https (sent on, or a plain message; issue #405)", if: matrix.shard == 7, env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }, run: node demo/test/secure_address_test.mjs }
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }

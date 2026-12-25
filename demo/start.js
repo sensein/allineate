@@ -112,6 +112,51 @@
     return site2;
   }
 
+  // packages/app/src/front/secure.ts
+  var LOCAL = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|\[::1\])$/;
+  function httpsAddress(at) {
+    const stays = at.protocol !== "http:" || at.port !== "" || LOCAL.test(at.hostname);
+    return stays ? null : at.href.replace("http:", "https:");
+  }
+  function message(w) {
+    const make = (tag, ...kids) => {
+      const e = w.document.createElement(tag);
+      e.append(...kids);
+      return e;
+    };
+    const { protocol, hostname, port, pathname, href } = w.location;
+    const more = make("p");
+    if (protocol === "http:" && !LOCAL.test(hostname))
+      more.append(`Do you serve the page yourself? On the computer that serves it, http://localhost:${port}${pathname} works too.`);
+    else if (w.top !== w) {
+      const own = make("a", "Open allineate in its own tab");
+      Object.assign(own, { href, target: "_blank", rel: "noopener" });
+      more.append("The page around this one has no secure address. ", own);
+    }
+    const box = make(
+      "main",
+      make("h1", "allineate needs a secure address"),
+      make("p", "The address must start with https://. Without it, the browser turns off parts that the page needs to show images."),
+      more
+    );
+    box.id = "needs-https";
+    return box;
+  }
+  function needSecureAddress(w) {
+    const https = httpsAddress(w.location);
+    if (!https && w.crypto.subtle) return;
+    const page = w.document.documentElement;
+    page.hidden = true;
+    if (https)
+      w.location.replace(https);
+    else
+      w.document.addEventListener("DOMContentLoaded", () => {
+        w.document.body.replaceChildren(message(w));
+        page.hidden = false;
+      });
+    throw new Error(https ? "going to the same address with https" : "allineate needs a secure address (https)");
+  }
+
   // packages/app/src/front/site-label.ts
   var REPO = "https://github.com/sensein/allineate";
   function link(href, text) {
@@ -142,6 +187,7 @@
   }
 
   // packages/app/src/front/start.ts
+  needSecureAddress(window);
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
