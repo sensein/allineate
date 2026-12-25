@@ -238,9 +238,11 @@ How the hook uses it:
   requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
   backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
   lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Work already on the
-  GPU cannot be interrupted and the worker is never terminated during it (#141), so hier programs submit a tile's GPU work
-  in steps of about one input plane (`HierGPU.run` in `demo/hier.js`): between two steps the worker reports the device idle
-  and a cancelled tile stops there, so a cancel waits for one step, not the whole slab (#163). Messages between
+  GPU cannot be interrupted and the worker is never terminated during it (#141), so programs submit a tile's GPU work in
+  steps: hier programs of about one input plane (`HierGPU.run` in `demo/hier.js`), the others up to 16 of equal work, as many
+  at once as fit in 250 ms, so a short tile goes out whole and without a wait (`GPUEngine.run` in `demo/engine.js`; times:
+  `scripts/bench_steps.mjs`). The values are the same as in one step. Between two steps the worker reports the device idle
+  and a cancelled tile stops there, so a cancel waits for one step, not the whole tile (#163). Messages between
   page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
   waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
   task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
@@ -303,6 +305,14 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 [RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## Shared state (issue #69)
+
+A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
+(`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no
+layer, a choice of `ui` that is not of its form (`CHOICES`: one value, or an object that its reader checks further) and
+anything nested deeper than 100 levels are left out, and the page says what it was (`problemsText`), over the viewer. A new
+key of `ui` gets a line in `CHOICES`. The work on a long link must grow with its length only: a pattern that looks for an
+address is tried where a string begins, not at every place in the text. `packages/core/test/shared-view.test.ts` times links
+of 300 KB.
 
 A link, a project file and (later) a peer message carry a Neuroglancer state that someone else wrote. Before any of it
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
