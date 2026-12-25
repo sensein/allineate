@@ -820,24 +820,38 @@ var AXES = [0, 1, 2];
 var PLANES = [[0, 1], [0, 2], [1, 2]];
 var SCREEN = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
-function placed({ levels: all, axes, channels, dtype }, m) {
+function placed({ levels: all, axes, channels, dtype }, m, flat2) {
   const back = inverse(m);
   if (!back) return null;
   const dims = ZYX.map((a) => axes.indexOf(a));
   const three = (of) => dims.map((d) => d < 0 ? 1 : of(d));
   const top = all[0];
-  const size2 = three((d) => top.shape[d]);
-  const long = AXES.map((k) => Math.hypot(...m.map((r) => r[k])));
+  const long = AXES.map((k) => Math.hypot(...m.slice(flat2 ? 1 : 0).map((r) => r[k])));
   const c = axes.indexOf("c");
+  const box2 = (size2) => {
+    const middle = applied(
+      m,
+      size2.map((n) => n / 2)
+    );
+    const half = m.map((r) => AXES.reduce((s, k) => s + Math.abs(r[k] * size2[k]) / 2, 0));
+    return {
+      middle,
+      reach: Math.hypot(...half),
+      low: middle.map((v, k) => v - half[k]),
+      high: middle.map((v, k) => v + half[k])
+    };
+  };
   const levels = [];
   let until = Infinity;
   for (const L of [...all].reverse()) {
     const factor = three((d) => L.pixel[d] / top.pixel[d]);
     const next = levels[0]?.factor;
-    const coarser = next ? AXES.filter((k) => (k > 0 || size2[0] > 1) && next[k] > 1.01 * factor[k]) : [];
+    const coarser = next ? AXES.filter((k) => next[k] > 1.01 * factor[k]) : [];
     if (coarser.length) until = Math.min(until, Math.max(...coarser.map((k) => long[k] * (factor[k] + next[k]) / 2)));
+    const shape = three((d) => Math.ceil(L.shape[d] / L.chunk[d]) * L.chunk[d]);
     levels.unshift({
-      shape: three((d) => L.shape[d]),
+      ...box2(shape.map((n, k) => n * factor[k])),
+      shape,
       chunk: three((d) => L.chunk[d]),
       factor,
       until,
@@ -845,19 +859,9 @@ function placed({ levels: all, axes, channels, dtype }, m) {
       bytes: L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4)
     });
   }
-  const middle = applied(
-    m,
-    size2.map((n) => n / 2)
-  );
-  const half = m.map((r) => AXES.reduce((s, k) => s + Math.abs(r[k] * size2[k]) / 2, 0));
-  return {
-    levels,
-    back,
-    middle,
-    reach: Math.hypot(...half),
-    low: middle.map((v, k) => v - half[k]),
-    high: middle.map((v, k) => v + half[k])
-  };
+  const low = AXES.map((k) => Math.min(...levels.map((L) => L.low[k])));
+  const high = AXES.map((k) => Math.max(...levels.map((L) => L.high[k])));
+  return { levels, back, low, high, middle: levels[0].middle, reach: Math.max(...levels.map((L) => L.reach)) };
 }
 function cutOff(shape, k, at, side) {
   if (shape.every((p) => side * (p[k] - at) >= 0)) return shape;
@@ -870,7 +874,8 @@ function cutOff(shape, k, at, side) {
   });
   return out;
 }
-function requests({ back, middle, reach }, L, pixel, at) {
+function requests({ back }, L, pixel, at) {
+  const { middle, reach } = L;
   const from = applied(back, at);
   const far = reach + Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]);
   const [across, down] = [Math.min(VIEW_COST.screen[0] * pixel / 2, 2 * far), Math.min(VIEW_COST.screen[1] * pixel / 2, 2 * far)];
@@ -902,18 +907,18 @@ function requests({ back, middle, reach }, L, pixel, at) {
   }
   return Math.round(parts) * L.times;
 }
-function needs(p, pixel, at = p.middle) {
+function needs(p, pixel, at) {
   const all = { parts: 0, bytes: 0 };
   for (const L of p.levels) {
     if (L.until < pixel) continue;
-    const parts = requests(p, L, pixel, at);
+    const parts = requests(p, L, pixel, at ?? L.middle);
     all.parts += parts;
     all.bytes += parts * L.bytes;
   }
   return all;
 }
-function placedCost(q, m) {
-  const p = placed(q, m);
+function placedCost(q, m, flat2 = false) {
+  const p = placed(q, m, flat2);
   if (!p) return { parts: Infinity, bytes: Infinity };
   const each = p.levels.map((L) => needs(p, L.until));
   return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.bytes)) };
@@ -923,13 +928,14 @@ function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
   const um = (a) => axes.includes(a) ? levels[0].pixel[axes.indexOf(a)] : 1;
   return placedCost(
     { levels, axes, channels, dtype },
-    rows.map((a) => [...ZYX.map((b) => a === b ? um(a) : 0), 0])
+    rows.map((a) => [...ZYX.map((b) => a === b ? um(a) : 0), 0]),
+    levels[0].shape[axes.indexOf("z")] === 1
   );
 }
 var LOOKS = 2e5;
 var STEPS = 5e4;
-function costTogether(all) {
-  const images = all.map((q) => placed(q.image, q.matrix));
+function costTogether(all, flat2 = false) {
+  const images = all.map((q) => placed(q.image, q.matrix, flat2));
   const sum = (l) => l.reduce((a, b) => a + b, 0);
   const zooms = [...new Set(images.flatMap((p) => p?.levels.map((L) => L.until) ?? []))].map((pixel) => {
     const each = images.map((p) => p ? needs(p, pixel).parts : Infinity);
@@ -1434,11 +1440,15 @@ function sceneMatrix(q, p, name) {
     return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row2[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
   });
 }
-function priceOf(all, at, voxel, on) {
+function priceOf(all, at, voxel, on, first = all[0]) {
+  const flat2 = first.size[0] === 1;
   const lain = all.map((q, i) => ({ image: q.image, matrix: at[i].map((r, k) => r.map((v) => v * (voxel[k] ?? 1e6))) }));
-  const alone = lain.map((q) => placedCost(q.image, q.matrix));
+  const alone = lain.map((q) => placedCost(q.image, q.matrix, flat2));
   const seen = [...all.keys()].filter(on);
-  const { parts, each } = costTogether(seen.map((i) => lain[i]));
+  const { parts, each } = costTogether(
+    seen.map((i) => lain[i]),
+    flat2
+  );
   return { parts, bytes: alone.reduce((n, c) => n + c.bytes, 0), alone, each: all.map((_, i) => each[seen.indexOf(i)] ?? 0) };
 }
 var TOO_MUCH = "That is too much for this page";
@@ -1507,11 +1517,11 @@ async function openOmeZarrs(given, get, id = sha256, how) {
       scene.leave(files[i], reason);
     };
     const on = (i) => !gone.has(i) && !scene.scene.get(all[i].part.zarr)?.off;
-    priceOf(all, places, voxel, () => false).alone.forEach((c, i) => {
+    priceOf(all, places, voxel, () => false, all[first]).alone.forEach((c, i) => {
       if (i !== first && refusal(c)) leave(i, refusal(c));
     });
     for (; ; ) {
-      const { parts, each } = priceOf(all, places, voxel, on);
+      const { parts, each } = priceOf(all, places, voxel, on, all[first]);
       if (parts <= VIEW_COST.refuse.parts) break;
       let over = parts;
       for (const i of [...each.keys()].reverse().sort((a2, b) => each[b] - each[a2])) {

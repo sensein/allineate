@@ -554,6 +554,22 @@ describe('what a view costs', () => {
     expect(cost(2)).toBe(313 * 313 + 157 * 157 + 8 * 8);
     expect(cost(1)).toBe(157 * 157 + 8 * 8); // here only the step from 2 to 40 counts
   });
+  it('a slide whose thickness grows from level to level is asked about in a volume, not alone or on another slide', async () => {
+    const step = (l: number) => [scale(4 * 2 ** l, 2 ** l, 2 ** l), move(2 * (2 ** l - 1), (2 ** l - 1) / 2, (2 ** l - 1) / 2)];
+    const levels = [0, 1, 2, 3, 4, 5, 6];
+    const slide = v3(
+      { axes: um('z', 'y', 'x'), datasets: sets(...levels.map(step)) },
+      levels.map((l) => arr3([1, 16000 / 2 ** l, 16000 / 2 ** l], { data_type: 'uint8' })),
+    );
+    const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(20, 20, 20)]) }, [arr3([50, 800, 800])]);
+    const get = from({ a: slide, b: slide, c: block });
+    const scene = new Map(['a', 'b', 'c'].map((c) => [ID(c), { matrix: null }]));
+    const cost = async (...l: string[]) =>
+      (await openOmeZarrs(l.map((c) => file(c)), get, undefined, l.length > 1 ? { scene, first: 0 } : undefined)).cost(); // prettier-ignore
+    expect(await cost('a')).toBe('');
+    expect(await cost('a', 'b')).toBe('');
+    expect(await cost('c', 'a')).toMatch(/^One view of these 2 images together can need 1\d,\d{3} requests/);
+  });
   it('planes in parts of their own: a word about the views across them', async () => {
     const s = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
       arr3([3000, 2000, 2000], { chunk_grid: { name: 'regular', configuration: { chunk_shape: [1, 512, 512] } } }),
