@@ -83,7 +83,7 @@ const LINE_SHADER = `void main() {
 export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, imageOnScreen = async () => null, placesOnScreen = () => null, placesFailed = () => '', unreadable = () => null, noStain = () => false }) {
   let heard = () => {};                                                          // the page listens: shapes, the choice or the message changed
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
-  let store = new TraceStore();
+  let store = new TraceStore(), cleared = 0;                                     // cleared: how often. A shape that was on its way then does not come any more (#424)
   const opt = { on: false, tool: 'freehand', task: 'regions', cls: 5, mode: 'add', fill: false, simplify: 0.5, smooth: 0, annotator: 'anonymous', label: null };   // simplify: in label voxels
   // label: what new shapes are labelled as (#148): an ontology term or free text picked in the shell (sanitized; its class is
   // the class selected); null: the selected class's item of the label set's list
@@ -245,7 +245,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const fail = (msg, plain) => { failWhy = msg.replace(/^trace: /, ''); note(msg, plain, 'error'); return null; };
   async function addShape(points, axis, spec, o = {}) { adding++; try { return await makeShape(points, axis, spec, o); } finally { if (!--adding) next = null; } }
   async function makeShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
-    failWhy = '';
+    failWhy = ''; const at = cleared;
     // which image the label was drawn on (#273) and where its strips lay (#295, docs/models/STRIPS.md), kept with the shape's parameters; a link's redrawn shapes keep what they say
     const image = redraw ? null : imageOnScreen(), places = redraw ? null : placesOnScreen(), on = { ...(image ? { image } : {}), ...(places ? { places } : {}) };
     const g = await ensureGrid(redraw), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
@@ -280,6 +280,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const params = meta.params || { ...(thin ? { simplify_vox: simplify } : {}), ...on };
       e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(Object.keys(params).length ? { params } : {}) }, null);
     }
+    if (at !== cleared) { failWhy = 'cleared'; return null; }
     if (g !== grid && (store.edits.length || store.canUndo)) return fail('trace: the labels changed while the shape was filled: draw it again');
     if (g !== grid) { if (store.canRedo) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; e = { ...e, id: store.newId() }; } grid = g; }   // its number is the new store's, or the next shape gets the same one and both are deleted together
     if (redraw) store.addBase(e); else store.add(e);                              // a link's shapes are there from the start, as a file's: undo does not take them off
@@ -662,7 +663,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { outlines: Math.min(outlines, LINK_MAX_OUTLINES), voxels: Math.round(voxels) };
   }
   function startRebuild(P) {
-    const prev = { store, saved, doc, grid };
+    const prev = { store, saved, doc, grid }, at = cleared;
     let started; const startedP = new Promise((r) => { started = r; });
     const done = (async () => {
       const { items, idx } = linkItems(P);
@@ -676,7 +677,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (why) skip(why, x); else ok.push(x);
       }
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
-      store = new TraceStore(); saved = mark(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
+      store = new TraceStore(); saved = mark(); doc = P.doc; const g = await makeGrid(P.level, P.src); if (at !== cleared) return; grid = g; started();
       const budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x, pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
@@ -685,6 +686,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         const was = store.rev;
         if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, redraw: true, refresh: false, budget, quiet: true })) { n++; if (saved.store === store && saved.rev === was && store.rev === was + 1) saved = mark(); }   // not when the person drew meanwhile
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
+        if (at !== cleared) return;
         if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) pin.add(y.a.id); break; }
         if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
       }
@@ -700,7 +702,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     rebuilding = { started: Promise.race([startedP, done]), done }; track(done).catch(() => {});
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
     done.then(() => { tries = 0; }, () => {});
-    done.catch((e) => { failedAt = Date.now(); store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
+    done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
   async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
     if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
@@ -850,7 +852,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; if (drawing) endDrawing(); select(null); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),

@@ -11,9 +11,10 @@ import { watchCsp } from './csp_watch.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+let pythonComes = Promise.resolve();                                      // a check can hold Python back
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+  void (/\/pyodide\//.test(q.url) ? pythonComes : Promise.resolve()).then(() => { r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: VIEW });
@@ -217,6 +218,22 @@ check('a shared link rebuilds the whole painted layer from its outlines', !!r2 &
   r2 ? `${JSON.stringify(r2.served.cnt)} vs ${JSON.stringify(fullServed.cnt)}; ${r2.t.status}; link ${(L2.len / 1024).toFixed(1)} KB` : 'link page not ready');
 if (!checks[checks.length - 1].ok) console.log(outl.join('\n'), JSON.stringify(r2 && r2.t.info.rebuildLog));
 await L2.ctx.close();
+
+// 6b. Clear while the shapes of a link are still on their way, and while the first shape of one's own is: neither comes after (#424). Both wait for
+// Python, which is held back here until Clear was pressed
+{ let come; pythonComes = new Promise((r) => { come = r; }); const had = problems.length;
+  const L3 = await openLink(), f3 = L3.ok && ngFrame(L3.p), P3 = L3.p, said = []; P3.on('dialog', (d) => d.accept());
+  const now = () => P3.evaluate(() => { const t = window.__shell.hook().trace; return [t.busy, t.shapes().length, (t.regions() || []).length]; }), clear = () => P3.evaluate(() => document.getElementById('trace-clear').click());
+  const own = () => P3.evaluate(() => { const h = window.__shell.hook(), q = h.core.position(), n = h.core.dimensionNames(), k = 400, at = (x, y) => q.map((v, i) => v + (n[i] === 'x' ? x : n[i] === 'y' ? y : 0)); h.trace.trace([at(0, 0), at(k, 0), at(k, k), at(0, k)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); });
+  if (f3) {
+    await until(f3, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
+    await fetchBox(f3, allBox(fullBox)); await until(P3, () => window.__shell.hook().trace.busy, null, 60000); said.push(await now());
+    await clear(); await own(); said.push(await now()); await clear(); come(); await until(P3, () => !window.__shell.hook().trace.busy); said.push(await now());
+    await own(); await until(P3, () => !window.__shell.hook().trace.busy); said.push(await now());
+  }
+  come(); check('Clear ends what is still on its way: neither the shapes of a link nor the last one of one\'s own come after it', said.length === 4 && said[0][0] && said[1][0] && said[2].join() === 'false,0,0', JSON.stringify(said));
+  check('... and the next shape is there', said.length === 4 && said[3].join() === 'false,1,1', JSON.stringify(said)); await L3.ctx.close();
+  problems.push(...problems.splice(had).filter((q) => !/not in its layers/.test(q))); }   // Neuroglancer still asked for parts of the layer that Clear took away
 
 // 7. export (label schema JSON), clear, reload; a link made after loading says it cannot carry the loaded labels
 const before = full.counts, text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
