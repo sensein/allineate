@@ -215,7 +215,9 @@ check('D: moving it is refused with that reason', !!d3 && movedD === d3.fixed, m
 const relabel = await edit(D.page, S3.id, { op: 'label', label: { source: 'list', list: 'regions', class: 6, text: 'white_matter' } });
 const out = await D.page.evaluate(() => window.__shell.hook().trace.exportJson()).then((t) => JSON.parse(t), (e) => ({ error: String(e) }));
 const o3 = (out.annotations || []).find((a) => a.id === S3.id);
+// the file is written with its keys in order, so compare the geometry in that order
+const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x));
 check('D: it can be relabeled, and the file keeps its hole', relabel === 'ok' && !!o3 && o3.class === 'white_matter' && o3.properties.edited_by === 'editor-d'
-  && JSON.stringify(o3.geometry) === JSON.stringify(r3.geometry), `${relabel} | ${JSON.stringify(o3 ? { cls: o3.class, geometry: o3.geometry } : out.error)}`);
+  && sorted(o3.geometry) === sorted(r3.geometry), `${relabel} | ${JSON.stringify(o3 ? { cls: o3.class, by: o3.properties.edited_by, geometry: o3.geometry } : out.error)}`);
 check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
 await finish();
