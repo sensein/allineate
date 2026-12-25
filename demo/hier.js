@@ -366,11 +366,11 @@ export class HierGPU {
 
 // Steps of a hier run (issue #163): the dispatches in order, cut into `count` parts of about equal work (threads x work per
 // thread), so that a cancel waits for at most about one part (one input plane's share of the slab). A dispatch whose threads
-// are independent (axis, mlp, rank: one output token each) is split between parts at a multiple of 64 threads (a whole
+// are independent (axis, mlp, rank, and those of demo/engine.js: one output token each) is split between parts at a multiple of 64 threads (a whole
 // workgroup), so every thread runs exactly once and in order; reductions (gmax, gsum) and one-thread dispatches are not split.
 // Returns the parts: lists of [dispatch, first thread, end thread].
 export function planSteps(ds, count) {
-  const SPLIT = new Set(['axis', 'mlp', 'rank']), cost = (d) => (SPLIT.has(d.name) ? d.n * d.work : d.work);
+  const SPLIT = new Set(['axis', 'mlp', 'rank', 'embed', 'qkv', 'attn', 'gapply']), cost = (d) => (SPLIT.has(d.name) ? d.n * d.work : d.work);
   const total = ds.reduce((a, d) => a + cost(d), 0), n = Math.max(1, Math.floor(count) || 1), budget = total / n;
   const parts = [[]]; let cur = 0;
   const add = (d, t0, t1, c) => { parts[parts.length - 1].push([d, t0, t1]); cur += c; if (n > 1 && cur >= budget && parts.length < n) { parts.push([]); cur = 0; } };

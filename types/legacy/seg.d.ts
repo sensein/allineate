@@ -38,8 +38,9 @@ export interface SegOptions {
   halo?: boolean;
   onStage?: (stage: 'fetch' | 'run') => void;
   /**
-   * hier programs on the GPU: called between the steps of the GPU work (about one input plane's share each; demo/hier.js
-   * HierGPU.run, issue #163), while the device is idle; a throw stops the call there, before its remaining steps.
+   * programs on the GPU: called between the steps of the GPU work (hier programs: about one input plane's share each, demo/hier.js;
+   * the others: up to 16 steps, and none for a short tile, demo/engine.js; issue #163), while the device is idle; a throw stops the
+   * call there, before its remaining steps.
    */
   between?: (step: number, steps: number) => Promise<void> | void;
 }
