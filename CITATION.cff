@@ -50,7 +50,7 @@ references:
     authors:
       - name: Neuroglancer contributors
     version: 2.41.2
-    commit: 547848ac653071f5b0d4600d18d6117bb1eb0967
+    commit: 7785746bf23bd05438b27b76a4efe7be4909235c
     repository-code: "https://github.com/google/neuroglancer"
     license: Apache-2.0
   - type: software

@@ -68,10 +68,10 @@
    "version": "2.41.2",
    "licence": "Apache-2.0",
    "url": "https://github.com/google/neuroglancer",
-   "commit": "547848ac653071f5b0d4600d18d6117bb1eb0967",
+   "commit": "7785746bf23bd05438b27b76a4efe7be4909235c",
    "pinned_in": "scripts/build_neuroglancer.sh",
    "citation": null,
-   "licence_url": "https://github.com/google/neuroglancer/blob/547848ac653071f5b0d4600d18d6117bb1eb0967/LICENSE",
+   "licence_url": "https://github.com/google/neuroglancer/blob/7785746bf23bd05438b27b76a4efe7be4909235c/LICENSE",
    "used_for": "The viewer: our build of the pinned commit, with four patches (scripts/neuroglancer/), served under ng/"
   },
   {
@@ -1183,7 +1183,7 @@
   {
    "name": "Neuroglancer",
    "licence": "Apache-2.0",
-   "url": "https://github.com/google/neuroglancer/blob/547848ac653071f5b0d4600d18d6117bb1eb0967/LICENSE"
+   "url": "https://github.com/google/neuroglancer/blob/7785746bf23bd05438b27b76a4efe7be4909235c/LICENSE"
   },
   {
    "name": "DANDI:000108 data",
