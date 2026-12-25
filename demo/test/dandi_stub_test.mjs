@@ -1,8 +1,8 @@
 // The count of requests to the live DANDI API (dandi_api_stub.mjs, issue #414). A request that starts as its page or context
-// closes is held by the stubs' route and never leaves the browser: it is not counted. One that goes past the stubs is, with an
-// error, with an answer, or still under way as its page or context closes. "Past the stubs" goes to this computer, not to the
-// internet: the browser is told that the API's host is 127.0.0.1, at a closed port, or at one that takes the request and
-// never answers.
+// closes, or that its page gives up at once, is held by the stubs' route and never leaves the browser: it is not counted. One
+// that goes past the stubs is, with an error, with an answer, still under way as its page or context closes, or given up after
+// it went out. "Past the stubs" goes to this computer, not to the internet: the browser is told that the API's host is
+// 127.0.0.1, at a closed port, or at one that takes the request and never answers.
 // Env: PORT (it, PORT+1 and PORT+200 free)
 import { chromium } from 'playwright';
 import http from 'http';
@@ -41,6 +41,16 @@ try {
     check(`a request that starts as its ${what} closes never leaves the browser, and is not counted`,
       seen.every((s) => s.seen === 1 && !reached().includes(s)), seen.map(counts).join(' / '));
   }
+  // given up by its page before the route called a stub: it ends with ERR_ABORTED, and never left the browser
+  for (const [what, ask] of [
+    ['the page gives up a request at once', (u) => { const a = new AbortController(); fetch(u, { signal: a.signal }).catch(() => {}); a.abort(); }],
+    ['the page gives it up after 1 ms', (u) => { const a = new AbortController(); fetch(u, { signal: a.signal }).catch(() => {}); setTimeout(() => a.abort(), 1); }],
+    ['the frame that asked is removed', (u) => { const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.fetch(u).catch(() => {}); setTimeout(() => f.remove(), 0); }],
+  ]) {
+    const seen = [];
+    for (let i = 0; i < 10; i++) { const { ctx, s, p } = await open(); await p.evaluate(ask, `${DANDI_API}/api/given-up-${i}/`); await sleep(300); await ctx.close(); seen.push(s); }
+    check(`${what}: not counted (10 times)`, seen.every((s) => s.seen === 1 && !reached().includes(s)), seen.map(counts).join(' / '));
+  }
   check('so far nothing was reported', !reached().length && csp.ok(), csp.summary());
 
   // past the stubs: none on the context, or a route of the test's own that sends it on
@@ -62,7 +72,12 @@ try {
     check(`one ${how === 'no stub' ? 'with no stub' : 'sent on past the stub'} that is still under way as its ${what} closes is counted`,
       taken > t0 && reached().includes(s) && /late\/ \(still under way at the close\)/.test((s.live || [])[0] || ''), `taken ${taken > t0}; ${counts(s)}; the close waited ${waited} ms`);
   }
-  check('and the policy check reports them, with the address and the error', reached().length === 6 && !csp.ok() && /^6: the live DANDI API was reached \(1 of 1 requests: https:\/\/api\.dandiarchive\.org\/api\/no-stub\/ \(net::ERR_CONNECTION_REFUSED\)\)/.test(csp.summary()), csp.summary());
+  // one that went out and is given up by its page after 1 s: it was under way, and is counted
+  { const { ctx, s, p } = await open(late); const t0 = taken; await ctx.unrouteAll({ behavior: 'ignoreErrors' });
+    await p.evaluate((u) => { const a = new AbortController(); fetch(u, { signal: a.signal }).catch(() => {}); setTimeout(() => a.abort(), 1000); }, `${DANDI_API}/api/given-up-late/`);
+    await sleep(1500); await ctx.close();
+    check('one that went out and is given up after 1 s is counted', taken > t0 && reached().includes(s) && /given-up-late\/ \(net::ERR_ABORTED, after \d+ ms\)/.test((s.live || [])[0] || ''), `taken ${taken > t0}; ${counts(s)}`); }
+  check('and the policy check reports them, with the address and the error', reached().length === 7 && !csp.ok() && /^7: the live DANDI API was reached \(1 of 1 requests: https:\/\/api\.dandiarchive\.org\/api\/no-stub\/ \(net::ERR_CONNECTION_REFUSED, after \d+ ms\)\)/.test(csp.summary()), csp.summary());
 } catch (e) { check('the test ran to its end', false, e.stack); }
 await browser.close(); await late.close(); srv.close(); silent.close();
 const fails = checks.filter((x) => !x).length;
