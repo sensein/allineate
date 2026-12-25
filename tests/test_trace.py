@@ -1069,6 +1069,13 @@ def test_a_set_beyond_the_limits_of_the_split_stays_fixed_and_nothing_is_filled(
             m.setattr(ng.trace, limit, value)
             _vol, _blocks, o = loaded(ng, text)
             assert all(why in o[s]["fixed"] for s in ("sbig", "shole", "sover", "sline", "sopen")) and "mask" in o["stissue"]
+    for error in (MemoryError, ValueError):                              # a fill that fails within the limits
+        def fails(doc, a, error=error):
+            raise error("no room")
+        with monkeypatch.context() as m:
+            m.setattr(ng.trace, "_mask", staticmethod(lambda doc, a, fails=fails: fails(doc, a) if a.label_set == "regions" else fill(doc, a)))
+            _vol, _blocks, o = loaded(ng, text)
+            assert all("too large or too detailed" in o[s]["fixed"] for s in ("sbig", "shole", "sover")) and "mask" in o["stissue"]
     # at the limits as they are: shapes of many thousand vertices that zigzag over the plane, and one over a whole large plane
     doc = L.LabelDocument.from_dict(json.loads(text))
     zig = [[0.5 + 38 * (i % 2), 1 + i * 47 / 9990] for i in range(9990)] + [[39, 49], [39, 0.5]]
@@ -1120,6 +1127,9 @@ def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng, monkeypatch
     _v, _blocks, o3 = loaded(ng, L.canonical_json(doc.to_dict()))
     assert all("never painted" in x["fixed"] for x in o3.values())
     assert 0 < len(calls) <= 2, calls
+
+
+def test_omit_my_current_name_covers_who_edited_a_shape_in_an_earlier_session(ng):
     text = saved_session(ng)
     vol, _blocks, o = loaded(ng, text)
     first = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])], text))
