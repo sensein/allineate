@@ -93,7 +93,7 @@ or the full code of its shader. Characters that hide or reorder text are marked 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
 **Omit my current name** writes `anonymous` instead of the name you gave, in the records this export adds
-(your labels: their provenance, the author of each shape you drew under that name, and who edited a loaded shape, issue #254), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
+(your labels: their provenance, the author of each shape you drew under that name, and who edited a loaded shape, also in an earlier session, issue #254), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
 loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
 the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes
 ([../project/SCHEMA.md](../project/SCHEMA.md), "Names"):
