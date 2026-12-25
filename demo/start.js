@@ -294,12 +294,16 @@
       return { ...PLAIN };
     }
   }
-  function modesCss() {
+  function modesCss(wait = 3e3) {
     const link2 = document.getElementById("hw-css");
     if (!(link2 instanceof HTMLLinkElement) || link2.sheet) return Promise.resolve();
     return new Promise((done) => {
       link2.addEventListener("load", () => done(), { once: true });
       link2.addEventListener("error", () => done(), { once: true });
+      setTimeout(() => {
+        if (!link2.sheet) link2.remove();
+        done();
+      }, wait);
       link2.href = "modes.css";
     });
   }

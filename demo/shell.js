@@ -337,7 +337,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     const place = own && own.same && !ng ? placeFor(info) : null;
-    clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
+    clearView(''); imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
     Object.assign(state, place || (ng ? {} : colors.ground()));
@@ -369,7 +369,7 @@ async function openList({ dataset, all }, note) {
 }
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
-  const n = clearView('Opening the image…', 'Opening the image…');
+  const n = clearView('Opening the image…', 'Opening the image…'); imageEven();
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what, ng); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
     return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
@@ -823,6 +823,8 @@ $('even').onchange = () => {
   if ((places || photoPlaces) && isSlab(current) && current.joins) { if (setsOn()) h.sets.stop(); syncSets(); }   // the MRI and the photo follow the places of the strips
 };
 const toggleEven = () => { $('even').checked = !$('even').checked; $('even').onchange(); };
+/** an image that is not a slab: its state is known at once, so the top bar does not wrap in another way when it is said (#426) */
+function imageEven() { const s = evenState([]); $('evenstate').textContent = s.text; $('evenstate').dataset.state = s.state; }
 const showEven = (on) => { $('evenpop').hidden = !on; $('evenstate').setAttribute('aria-expanded', String(on)); };
 $('evenstate').onclick = () => showEven($('evenpop').hidden);
 $('evenctl').onkeydown = (e) => { if (e.key === 'Escape' && !$('evenpop').hidden) { showEven(false); $('evenstate').focus(); } };
@@ -1256,6 +1258,7 @@ function named(saved) {
   return { ...u, ...at };
 }
 const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
+if (ui.image) imageEven();                                                        // a link to an image says so from the start: the top bar keeps its rows (#426)
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
 const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));

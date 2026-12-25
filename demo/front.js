@@ -279,12 +279,16 @@ function safeLayout(search, hash) {
     return { ...PLAIN };
   }
 }
-function modesCss() {
+function modesCss(wait = 3e3) {
   const link = document.getElementById("hw-css");
   if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
   return new Promise((done) => {
     link.addEventListener("load", () => done(), { once: true });
     link.addEventListener("error", () => done(), { once: true });
+    setTimeout(() => {
+      if (!link.sheet) link.remove();
+      done();
+    }, wait);
     link.href = "modes.css";
   });
 }
