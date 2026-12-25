@@ -116,6 +116,101 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list2 = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list2 ?? []).filter(isRecord);
+    if (!list2) problems.push("its list of layers cannot be read");
+    else if (layers.length < list2.length) {
+      const n = list2.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list2 || layers.length < list2.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
+function readLinkedView(text3) {
+  let saved;
+  try {
+    saved = JSON.parse(text3);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -2977,6 +3072,55 @@ var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
 var stepListWidth = (w, by2) => LIST_WIDTHS[LIST_WIDTHS.indexOf(w) + by2] ?? w;
 var nextListWidth = (w) => LIST_WIDTHS[(LIST_WIDTHS.indexOf(w) + 1) % LIST_WIDTHS.length];
 
+// packages/app/src/modes/first.ts
+var OPEN_KEY = "hw-review-set";
+var GUEST_KEY = "hw-review-guest";
+var read = (s, key) => {
+  try {
+    return s?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+};
+var storage = (name) => {
+  try {
+    return globalThis[name];
+  } catch {
+    return null;
+  }
+};
+function reviewAsked(search, hash, session = storage("sessionStorage")) {
+  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
+  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
+  const again = read(session, OPEN_KEY);
+  const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+  const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
+  return { named, word, again, guest, pending: !!(named || word || again && !other) };
+}
+function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+  const s = hashValue(hash, "s");
+  const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
+  const review = reviewAsked(search, hash, session);
+  const viewLink = /(^|[#&])s=/.test(hash);
+  const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+  return {
+    mode: review.pending ? "review" : mode,
+    explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+    list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
+    review: review.pending ? "set" : "queue",
+    guest: review.guest,
+    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+  };
+}
+var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+function safeLayout(search, hash) {
+  try {
+    return firstLayout(search, hash);
+  } catch {
+    return { ...PLAIN };
+  }
+}
+
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
 var DECISION_KEYS = { a: "accept", r: "reject", u: "unsure" };
@@ -4343,9 +4487,7 @@ function whereText(name, f, all) {
 }
 
 // packages/app/src/structures/panel.ts
-var OPEN_KEY = "hw-review-set";
 var WHO_KEY = "hw-review-who";
-var GUEST_KEY = "hw-review-guest";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
 var STAIN_NAMES = { YO: "nuclei", NN: "neurons", LEC: "vessels", NPY: "NPY", SST: "SST", CR: "calretinin" };
@@ -4952,8 +5094,8 @@ Cancel, and press "Save my answers" to keep them.`);
     if (await openText(text3, sum, who)) address(null);
   }
   async function openText(text3, sum, who) {
-    const { set: read, problems } = readReviewSet(text3);
-    if (!read) {
+    const { set: read2, problems } = readReviewSet(text3);
+    if (!read2) {
       complain(problems);
       return false;
     }
@@ -4971,7 +5113,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const old = (mine ? await keptReview(mine) : void 0) ?? (who ? void 0 : await lastReview(hash));
     goes++;
     card.hidden = true;
-    [set, sha] = [read, hash];
+    [set, sha] = [read2, hash];
     setText = text3;
     answers = newAnswers(now(), reviewer.value.trim());
     saved = true;
@@ -4979,7 +5121,7 @@ Cancel, and press "Save my answers" to keep them.`);
     refused.clear();
     if (old) {
       try {
-        answers = readAnswers(old.answers, read, hash);
+        answers = readAnswers(old.answers, read2, hash);
         saved = old.saved;
         facts.images = JSON.parse(old.answers).images ?? {};
         reviewer.value = answers.reviewer;
@@ -4990,7 +5132,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const others_ = [];
     for (const k of notes_)
       try {
-        const a2 = readAnswers(localStorage.getItem(k) ?? "", read, hash);
+        const a2 = readAnswers(localStorage.getItem(k) ?? "", read2, hash);
         if (!Object.keys(a2.by).length) continue;
         if (!old && !Object.keys(answers.by).length) answers = { ...answers, reviewer: a2.reviewer };
         if (!samePerson(a2.reviewer, answers.reviewer)) {
@@ -5026,10 +5168,10 @@ Cancel, and press "Save my answers" to keep them.`);
         let all = a2;
         if (now_)
           try {
-            all = mergeAnswers(readAnswers(now_.answers, read, hash), a2);
+            all = mergeAnswers(readAnswers(now_.answers, read2, hash), a2);
           } catch {
           }
-        return keptAs(hash, read, all, false, now_?.at ?? 0);
+        return keptAs(hash, read2, all, false, now_?.at ?? 0);
       }).catch(() => kept2 = false);
     if (kept2) notes_.forEach(dropNote);
     void tidyReviews().catch(() => {
@@ -5077,7 +5219,7 @@ Cancel, and press "Save my answers" to keep them.`);
     }
   };
   function takeNotes() {
-    const read = [];
+    const read2 = [];
     for (const k of noteKeys(sha)) {
       if (k === `${NOTE}${sha}:${tab}`) continue;
       try {
@@ -5085,11 +5227,11 @@ Cancel, and press "Save my answers" to keep them.`);
         const a2 = readAnswers(text3, set, sha);
         if (!answers || !samePerson(a2.reviewer, answers.reviewer)) continue;
         answers = mergeAnswers(answers, a2);
-        read.push([k, text3]);
+        read2.push([k, text3]);
       } catch {
       }
     }
-    return read;
+    return read2;
   }
   const keptAs = (id, of, a2, saved_, at) => {
     const p = progress2(of, a2, showing);
@@ -5214,13 +5356,13 @@ Cancel, and press "Save my answers" to keep them.`);
     if (await settleName()) return;
     if (!set || !answers) return;
     flush();
-    const read = takeNotes();
+    const read2 = takeNotes();
     await keep();
     if (!set || !answers) return;
     if (kept2) {
-      for (const [k, text3] of read) if (noteAt(k) === text3) dropNote(k);
+      for (const [k, text3] of read2) if (noteAt(k) === text3) dropNote(k);
     }
-    if (read.length) render2();
+    if (read2.length) render2();
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), "application/json");
     saved = true;
@@ -6202,18 +6344,12 @@ Cancel, and press "Save my answers" to keep them.`);
     else return false;
     return true;
   }
-  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get("review") ?? "")?.[0] ?? null;
-  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
-  let again = null;
-  guest = !!(named || word);
+  const { named, word, again, pending, guest: byAddress } = reviewAsked(o.search, o.hash);
+  guest = byAddress;
   try {
-    again = sessionStorage.getItem(OPEN_KEY);
-    if (guest) sessionStorage.setItem(GUEST_KEY, "1");
-    else guest = !!again && !!sessionStorage.getItem(GUEST_KEY);
+    if (named || word) sessionStorage.setItem(GUEST_KEY, "1");
   } catch {
   }
-  const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
-  const pending = !!(named || word || again && !other);
   const drop = (e) => {
     const f = e.dataTransfer?.files?.[0];
     if (!active || !f || !/\.json$/i.test(f.name)) return;
@@ -6363,10 +6499,11 @@ async function installModes(o) {
   let exportedRecords = review.records;
   let linkSlab = null;
   const { shell } = o;
-  await new Promise((res) => {
-    const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
-    document.head.append(link);
-  });
+  if (![...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
+    await new Promise((res) => {
+      const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
+      document.head.append(link);
+    });
   document.body.classList.add("hw-modes");
   const app = byId("app");
   const modeButtons = /* @__PURE__ */ new Map();
@@ -6582,10 +6719,6 @@ async function installModes(o) {
   const listSplit = h("div", { className: "hw-list-split", role: "group", "aria-label": "Width of the left panel" }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
   let listWidth = "list";
-  try {
-    listWidth = parseListWidth(localStorage.getItem(LIST_KEY));
-  } catch {
-  }
   const LIST_TEXT = { list: "Show the full panel", thumbs: "Show thumbnails only", closed: "Close the panel" };
   function applyListWidth() {
     document.body.dataset.hwList = listWidth;
@@ -8150,9 +8283,7 @@ async function installModes(o) {
   }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
-  let tick = 0;
-  setInterval(() => {
-    const c = core();
+  function renderDataLine() {
     const cur = shell.current;
     const strip = byId("strip");
     const modeSel = byId("mode");
@@ -8164,6 +8295,11 @@ async function installModes(o) {
     const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
     dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
     dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+  }
+  let tick = 0;
+  setInterval(() => {
+    const c = core();
+    renderDataLine();
     syncReview();
     renderSave();
     if (!c) return;
@@ -8205,12 +8341,13 @@ async function installModes(o) {
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
-  const viewLink = /(^|[#&])s=/.test(location.hash);
-  if (viewLink ? Object.keys(session.explore.filter).length : new URLSearchParams(o.search).has("explore"))
-    listWidth = viewLink ? "thumbs" : "list";
+  const first = safeLayout(o.search, location.hash);
+  listWidth = first.list;
   applyListWidth();
-  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id|data)=/.test(o.search) ? "view" : "browse");
+  explore.show(first.explore);
   render2();
+  renderDataLine();
+  new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
     get mode() {

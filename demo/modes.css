@@ -21,6 +21,16 @@ body.hw-modes aside { display:none; }
 }
 @media (max-width:820px) { #hw-dataline { max-width:100%; } #hw-top #evenctl { position:static; } #evenpop { left:12px; right:12px; width:auto; top:100%; } }
 @media (max-width:480px) { #hw-modeswitch button { padding:5px 7px; font-size:12px; } }
+/* the page is drawn in its mode from the first paint (#367): until the modes code puts the top bar there, the status line stands in
+   its place, as high as the bar is then (one row; three on a narrow window, the status line last). On a narrow window the viewer
+   starts at its least height, not the whole window: the panels come below it. */
+body.hw-modes > #banner { display:flex; flex-direction:column; justify-content:center; min-height:44px; }
+@media (max-width:820px) {
+  body.hw-modes:not([data-hw-guest]) > #banner { min-height:107px; justify-content:flex-end; } body.hw-modes > #banner ~ #app main { max-height:60vh; }
+}
+/* until the state of even illumination is known, its button keeps the room of "whole slabs only" (what an image shows): the bar
+   wraps as it will then, and on a narrow window it does not move the viewer up and down again (#367) */
+#hw-top #evenstate:empty::before { content:'whole slabs only'; }
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
 #hw-top #hw-save-project { white-space:nowrap; } #hw-unsaved { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:9px; background:#b8640a; color:#fff; font-size:11px; font-weight:600; text-align:center; } #hw-unsaved[hidden] { display:none; }
