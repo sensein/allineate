@@ -169,7 +169,8 @@ export function readScene(x: unknown): Scene {
   if (zoom > 1e-4 && zoom < 1e6) out.zoom = zoom;
   return out;
 }
-export const placesOf = (s: Scene): Map<string, ScenePlace> => new Map(s.images.map((i) => [i.zarr, i.place]));
+export const placesOf = (s: Scene): Map<string, ScenePlace> =>
+  new Map(s.images.map((i) => [i.zarr, { ...i.place, ...(i.on ? {} : { off: true }) }]));
 
 /** The scene as part of the opened image: its file and the named places, for the list, a link and a project. */
 export function sceneOf(s: Scene, back: Affine, file: FileRef): NonNullable<VolumeInfo['scene']> {

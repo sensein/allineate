@@ -13,7 +13,16 @@ import {
   type PlaneInfo,
   type VolumeInfo,
 } from '@hwseg/core';
-import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
+import {
+  archiveJson,
+  openOmeZarrs,
+  Reader,
+  ReadError,
+  type ImageHandle,
+  type Input,
+  type OpenedInfo,
+  type OpenedZarr,
+} from '@hwseg/readers';
 import { ordered } from './bids.js';
 import { DandiCollection, dandisetInfo, filesOfScene, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
@@ -45,6 +54,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
+import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
 import { dressed, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
@@ -129,9 +139,8 @@ function refuseTooLarge(files: readonly FileRef[]): void {
 type Item = CollectionItem & { size?: number };
 /** an opened image, as the dialog uses it */
 type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
-  /** what looking at it costs, in words, when that is much */
-  cost?: string;
-  heavy?: boolean;
+  /** what looking at it costs, in words, when that is much; throws when it is too much */
+  cost?: OpenedZarr['cost'];
   /** where the first image lies in the scene */
   inScene?: Affine;
 };
@@ -170,7 +179,6 @@ export function installOpenData(o: OpenDataOptions) {
       window: async () => [],
       close: () => {},
       cost: z.cost,
-      heavy: z.heavy,
       ...(z.inScene ? { inScene: z.inScene } : {}),
     };
   }
@@ -868,7 +876,8 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost) tell('Loading…');
       const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
       if (late()) return im.close();
-      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      const cost_ = im.cost?.();
+      if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');
       if (late()) return;
       const { voxel: v } = im.info;
       // images open together: what is asked, and what the lists say, is about the first of them
@@ -967,7 +976,8 @@ export function installOpenData(o: OpenDataOptions) {
         },
       );
       if (late()) return;
-      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      const cost = im.cost?.();
+      if (cost && !(await agreed(cost, 'Open anyway'))) return tell('');
       if (late()) return;
       const { info, dress } = inScene(im, describe(im.info, {}), s, own.files[0]!);
       handle?.close();
@@ -1174,7 +1184,8 @@ export function installOpenData(o: OpenDataOptions) {
     px.select();
   }
 
-  async function shownFrom(s: ImageSpec, all: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
+  /** `view`: the layers that the link or project file has */
+  async function shownFrom(s: ImageSpec, all: FileRef[], view?: unknown, local?: readonly File[], note = ''): Promise<ShownImage> {
     const files = s.beside ? all.slice(0, 1) : all;
     const sceneFile = s.scene && !local ? (await filesOfSpec({ files: [s.scene] }, get))[0]! : null;
     // a scene speaks for the images of its own dataset only: a link could name one of another
@@ -1195,13 +1206,6 @@ export function installOpenData(o: OpenDataOptions) {
         );
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }
-    if (im.heavy && im.cost) {
-      const go = await agreed(im.cost, 'Open anyway');
-      dlg.close();
-      if (!go) throw new Error('you chose not to open it');
-    }
-    handle?.close();
-    handle = im;
     let info = describe(im.info, {
       voxel: s.voxel,
       shape: s.shape,
@@ -1209,6 +1213,15 @@ export function installOpenData(o: OpenDataOptions) {
       ...(s.hand ? { hand: s.hand } : {}),
     });
     if (scene) ({ info } = inScene(im, info, scene, sceneFile!));
+    // as the link has it: the size of a pixel, the places that a person marked, and which of the images are on
+    const cost = im.cost?.(info, seenIn(view, info)) ?? '';
+    if (cost) {
+      const go = await agreed(cost, 'Open anyway');
+      dlg.close();
+      if (!go) throw new Error('you chose not to open it');
+    }
+    handle?.close();
+    handle = im;
     const from = local ? 'project file' : 'link or file';
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
@@ -1229,7 +1242,7 @@ export function installOpenData(o: OpenDataOptions) {
       sceneFile && s.scene!.digest && s.scene!.digest !== sceneFile.digest
         ? 'The scene file has changed on DANDI since the view was saved. The images can lie in other places now.'
         : '';
-    const text = [note, changed, moved, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
+    const text = [note, changed, moved, other, sized, cost].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
@@ -1240,7 +1253,7 @@ export function installOpenData(o: OpenDataOptions) {
     };
   }
   /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
-  function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+  function askFolder(s: ImageSpec, view?: unknown): Promise<ShownImage | null> {
     stop(); // an image on its way gives way to the question
     const want = localFiles(s)!;
     const name = s.folder ?? 'folder';
@@ -1263,7 +1276,7 @@ export function installOpenData(o: OpenDataOptions) {
             digest: w.digest,
             local: { folder: folder.name, path: found.paths[i]! },
           }));
-          const im = await shownFrom(s, files, local, renamedText(found.renamed));
+          const im = await shownFrom(s, files, view, local, renamedText(found.renamed));
           if (closed) end(im);
         } catch (e) {
           tell(goneText(e, folder.name) ?? `${(e as Error).message}. Choose another folder, or close this.`, true);
@@ -1324,15 +1337,15 @@ export function installOpenData(o: OpenDataOptions) {
     },
     /**
      * An image as a link or a project file names it, the same files again: from the archive, or (only for a project file) from the folder on
-     * the computer, which the person is asked for. Null when they close the dialog instead.
+     * the computer, which the person is asked for. Null when they close the dialog instead. `view`: the layers it is shown with.
      */
-    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link'): Promise<ShownImage | null> {
+    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link', view?: unknown): Promise<ShownImage | null> {
       const s = readSpec(x);
       if (localFiles(s)) {
         if (from === 'link') throw new Error('it is on the computer of the person who made the link, and a link cannot carry it');
-        return askFolder(s);
+        return askFolder(s, view);
       }
-      return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get));
+      return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get), view);
     },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
@@ -1361,7 +1374,7 @@ export function installOpenData(o: OpenDataOptions) {
         if (!(await may(costText(r.files))) || late()) return;
         const im = await openFiles(r.files);
         if (late()) return im.close();
-        if (!(await may(im.cost, 'Open anyway')) || late()) return;
+        if (!(await may(im.cost?.(), 'Open anyway')) || late()) return;
         handle?.close();
         handle = im;
         const { voxel: v, beside } = im.info;

@@ -9,6 +9,7 @@ import {
   commonSpace,
   laidText,
   layTogether,
+  SAME,
   placedBy,
   share,
   textUpTo,
@@ -28,6 +29,7 @@ import {
 import type { OpenedInfo } from './image.js';
 import { UNEVEN } from './planes.js';
 import { READ_LIMITS, ReadError } from './types.js';
+import { costOfView, costTogether, gb, placedCost, thousands, VIEW_COST, viewCost, type Costly, type ViewCost } from './view-cost.js';
 
 /** JSON at an address, or null when there is nothing */
 export type GetJson = (url: string) => Promise<unknown>;
@@ -220,66 +222,6 @@ function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
   return { shape, chunk: parts, dtype };
 }
 
-/**
- * What a view of the image costs: the parts that Neuroglancer asks for (each is a request) and their bytes once they are unpacked, at the zoom
- * where they are the most. Neuroglancer keeps a level in use until a pixel of the screen is nearer in size to the next coarser one, on any axis
- * that this one makes coarser (filterVisibleSources in its src/sliceview/base.ts, at the pinned commit). So a large step between two levels, as
- * well as a coarsest level that is still large, puts far more than one screen of a level into a view.
- */
-export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2000, bytes: 2.5e9 }, refuse: { parts: 20000, bytes: 6e9 } } as const;
-export interface ViewCost {
-  parts: number;
-  bytes: number;
-}
-export interface CostLevel {
-  shape: readonly number[];
-  chunk: readonly number[];
-  /** the size of a pixel on each axis, in one unit for all */
-  pixel: readonly number[];
-}
-const WIDTH: Partial<Record<DataType, number>> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
-/** `plane`: the two axes across and down the screen */
-export function viewCost(
-  levels: readonly CostLevel[],
-  axes: readonly ZarrAxis[],
-  channels: number,
-  dtype: DataType,
-  plane: readonly [ZarrAxis, ZarrAxis] = ['x', 'y'],
-): ViewCost {
-  const [across, down, c] = [...plane, 'c' as const].map((a) => axes.indexOf(a)) as [number, number, number];
-  const space = axes.flatMap((a, d) => (a === 'x' || a === 'y' || (a === 'z' && levels[0]!.shape[d]! > 1) ? [d] : []));
-  const most: ViewCost = { parts: 0, bytes: 0 };
-  // from the coarsest level on: how large a pixel of the screen can be while the level is in use
-  let until = Infinity;
-  for (let l = levels.length - 1; l >= 0; l--) {
-    const [L, next] = [levels[l]!, levels[l + 1]];
-    if (next) {
-      const coarser = space.filter((d) => next.pixel[d]! > 1.01 * L.pixel[d]!);
-      if (coarser.length) until = Math.min(until, Math.max(...coarser.map((d) => (L.pixel[d]! + next.pixel[d]!) / 2)));
-    }
-    const on = (d: number, screen: number) => Math.ceil(Math.min(L.shape[d]!, (screen * until) / L.pixel[d]!) / L.chunk[d]!);
-    const parts = on(across, VIEW_COST.screen[0]) * on(down, VIEW_COST.screen[1]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]!));
-    most.parts = Math.max(most.parts, parts);
-    most.bytes = Math.max(most.bytes, parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4));
-  }
-  return most;
-}
-const gb = (n: number) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
-const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
-/** the cost in words; empty when it is small */
-export function costOfView({ parts, bytes }: ViewCost): string {
-  const { ask } = VIEW_COST;
-  if (parts > ask.parts)
-    return (
-      `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. ` +
-      'It opens slowly.'
-    );
-  return bytes > ask.bytes
-    ? `One view of this file can need ${gb(bytes)} of memory, because it has too few small versions of the image or is stored in large parts. ` +
-        'It opens slowly.'
-    : '';
-}
-
 const ELSEWHERE = 'The file also states where the image lies in another space. It is shown in its own pixels.';
 const TURNED = 'The file also states how the image is turned in space. It is shown along its own rows and columns.';
 const COLOR = ['ff0000', '00ff00', '0000ff'];
@@ -287,7 +229,9 @@ type One = Pick<VolumeInfo, 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | '
   part: ZarrPart;
   apart: boolean;
   window: ([number, number] | null)[];
+  /** what a view of it alone costs, along its own axes */
   cost: ViewCost;
+  image: Costly;
   /** its file has two axes in space */
   flat: boolean;
   /** where it lies in each space that the file names, and in its own */
@@ -506,7 +450,11 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
   const kinds = axes.map((a) => a.kind);
   // Neuroglancer takes an axis without a unit for meters
-  const costly = arrays.map((a, l) => ({ ...a, pixel: levels[l]!.factor.map((f, j) => f * size0[j]! * (axes[j]!.um ?? 1e6)) }));
+  const costly = arrays.map((a, l) => ({
+    shape: a.shape,
+    chunk: a.chunk,
+    pixel: levels[l]!.factor.map((f, j) => f * size0[j]! * (axes[j]!.um ?? 1e6)),
+  }));
   const cost = viewCost(costly, kinds, shown, top.dtype);
   if (out[0]!.shape[0] > 1) {
     const cut = Math.max(...(['x', 'y'] as const).map((a) => viewCost(costly, kinds, shown, top.dtype, [a, 'z']).parts));
@@ -544,6 +492,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     rgb,
     apart,
     cost,
+    image: { levels: costly, axes: kinds, channels: shown, dtype: top.dtype },
     size: out[0]!.shape,
     voxel,
     notes,
@@ -568,13 +517,15 @@ export interface OpenedZarr {
   levels: VolumeLevel[];
   /** the brightness the file itself suggests, per channel */
   windows: ([number, number] | null)[];
-  /** what opening it costs, in words, when that is much */
-  cost: string;
-  /** a view can need so much memory that a link asks before it opens the image */
-  heavy: boolean;
+  /**
+   * What a view costs, in words, when that is much; throws when it is too much. As it is opened, or as `info` has it: a link can give another size
+   * of a pixel, and places that a person marked. `on`: which of the images are seen, the first one is 0.
+   */
+  cost: (info?: Pick<VolumeInfo, 'voxel' | 'beside'>, on?: (i: number) => boolean) => string;
   /** opened by a scene: from the voxels of the first image to um in it (z, y, x) */
   inScene?: Affine;
 }
+const TOO_FEW = 'the scene has fewer than two images that this page can show';
 const systemOf = (q: One): Pick<VolumeInfo, 'system'> => {
   const own = q.places.find((p) => p.matrix === q.own);
   return own ? { system: own } : {};
@@ -585,6 +536,8 @@ export interface ScenePlace {
   matrix: Affine | null;
   /** 0 is not drawn */
   hollow?: boolean;
+  /** it is there, and not seen until a person switches it on */
+  off?: boolean;
 }
 const XYZ = ['x', 'y', 'z'] as const;
 /** from the voxels of an image (z, y, x) to um in the scene; throws with the reason */
@@ -604,6 +557,24 @@ function sceneMatrix(q: One, p: ScenePlace | undefined, name: string): Affine {
     return [...(['z', 'y', 'x'] as const).map((a) => per[axes.indexOf(a)]!), row[3]! - per.reduce((s, v, j) => s + v * shift[j]!, 0)];
   });
 }
+/** What one view needs when the images lie at these places on the first one. Only those that are `on` are asked for together. */
+function priceOf(all: readonly One[], at: readonly Affine[], voxel: VolumeInfo['voxel'], on: (i: number) => boolean) {
+  // the viewer takes an axis without a unit for meters
+  const lain = all.map((q, i) => ({ image: q.image, matrix: at[i]!.map((r, k) => r.map((v) => v * (voxel[k] ?? 1e6))) }));
+  const alone = lain.map((q) => placedCost(q.image, q.matrix));
+  const seen = [...all.keys()].filter(on);
+  const { parts, each } = costTogether(seen.map((i) => lain[i]!));
+  // each is in memory at the same time
+  return { parts, bytes: alone.reduce((n, c) => n + c.bytes, 0), alone, each: all.map((_, i) => each[seen.indexOf(i)] ?? 0) };
+}
+const TOO_MUCH = 'That is too much for this page';
+/** why an image cannot be shown where it lies; empty when it can */
+const refusal = ({ parts, bytes }: ViewCost): string =>
+  parts > VIEW_COST.refuse.parts
+    ? `one view of it, as it lies here, would need ${thousands(parts)} requests. ${TOO_MUCH}`
+    : bytes > VIEW_COST.refuse.bytes
+      ? `one view of it, as it lies here, would need ${gb(bytes)} of memory. ${TOO_MUCH}`
+      : '';
 /**
  * The image of one OME-Zarr, or of several: slides that have nothing in common become one stack, in the order of `files`; others are open
  * together, each a layer (packages/core/src/together.ts). `how`: a link or project says that they are layers, and that the first file is the
@@ -639,7 +610,7 @@ export async function openOmeZarrs(
   );
   why.forEach((t, i) => scene?.leave?.(given[i]!, t));
   const [files, all] = [given.filter((_, i) => read[i]), read.flatMap((r) => (r ? [r.q] : []))];
-  if (scene && all.length < 2) throw new ReadError('the scene has fewer than two images that this page can show');
+  if (scene && all.length < 2) throw new ReadError(TOO_FEW);
   if (all.length === 1) return stackOf(files, all, id);
   const a = all[0]!;
   // a name that two or more files give to their own pixels, such as "physical", means another space in each of them. That a further file
@@ -674,9 +645,35 @@ export async function openOmeZarrs(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`,
     );
   const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
+  const places = laid.map((l) => l.matrix);
+  const { voxel } = all[first]!;
+  const gone = new Set<number>();
+  if (scene?.leave) {
+    const leave = (i: number, reason: string) => {
+      gone.add(i);
+      scene.leave!(files[i]!, reason);
+    };
+    const on = (i: number) => !gone.has(i) && !scene.scene.get(all[i]!.part.zarr)?.off;
+    priceOf(all, places, voxel, () => false).alone.forEach((c, i) => {
+      if (i !== first && refusal(c)) leave(i, refusal(c));
+    });
+    for (;;) {
+      const { parts, each } = priceOf(all, places, voxel, on);
+      if (parts <= VIEW_COST.refuse.parts) break;
+      // those that need the most go first, and of equal ones the last
+      let over = parts;
+      for (const i of [...each.keys()].reverse().sort((a, b) => each[b]! - each[a]!)) {
+        if (i === first || !each[i] || over <= VIEW_COST.refuse.parts) continue;
+        over -= each[i];
+        leave(i, `one view of all images would need ${thousands(parts)} requests, ${thousands(each[i])} of them for this one. ${TOO_MUCH}`);
+      }
+      if (over === parts) break;
+    }
+    if (all.length - gone.size < 2) throw new ReadError(TOO_FEW);
+  }
   const base = await stackOf([files[first]!], [all[first]!], id);
   const beside = all.flatMap((q, i): BesideImage[] =>
-    i === first
+    i === first || gone.has(i)
       ? []
       : [
           {
@@ -698,8 +695,8 @@ export async function openOmeZarrs(
         ],
   );
   const info = { ...base.opened.info };
-  const bytes = all.reduce((n, q) => n + q.cost.bytes, 0);
   const order = [files[first]!, ...beside.map((b) => b.file)];
+  const kept = order.map((f) => all[files.indexOf(f)]!);
   return {
     opened: {
       info: {
@@ -717,16 +714,19 @@ export async function openOmeZarrs(
     levels: base.levels,
     windows: base.windows,
     ...(scene ? { inScene: layable[first]!.places[0]!.matrix } : {}),
-    // each is in memory at the same time
-    cost: [
-      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
-      bytes > VIEW_COST.ask.bytes
-        ? `One view of these ${all.length} images together can need ${gb(bytes)} of memory. They open slowly.`
-        : '',
-    ]
-      .filter(Boolean)
-      .join(' '),
-    heavy: bytes > VIEW_COST.ask.bytes,
+    cost: (as = { voxel, beside }, on = (i) => !scene?.scene.get(kept[i]!.part.zarr)?.off) => {
+      const p = priceOf(kept, [SAME, ...(as.beside ?? []).map((b) => b.matrix)], as.voxel, on);
+      const { ask, refuse } = VIEW_COST;
+      const which = `these ${kept.length} images together`;
+      p.alone.forEach((c, i) => {
+        if (refusal(c)) throw new ReadError(`${order[i]!.name}: ${refusal(c)}`);
+      });
+      if (p.parts > refuse.parts)
+        throw new ReadError(`one view of ${which} would need ${thousands(p.parts)} requests. ${TOO_MUCH}: open fewer of them`);
+      const needs = [p.parts > ask.parts ? `${thousands(p.parts)} requests` : '', p.bytes > ask.bytes ? `${gb(p.bytes)} of memory` : ''];
+      const need = needs.filter(Boolean).join(' and ');
+      return need && `One view of ${which} can need ${need}. They open slowly.`;
+    },
   };
 }
 /** One image, or slides of one kind as a stack. */
@@ -774,8 +774,19 @@ async function stackOf(files: readonly FileRef[], all: readonly One[], id: (text
     opened: { info, ...(one ? {} : { shapeUnknown: true }) } as OpenedInfo,
     levels: imageLevels(info),
     windows: a.window,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? '',
-    heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes),
+    // slides of a stack are seen one at a time
+    cost: (as = info) => {
+      const each = priceOf(
+        all,
+        all.map(() => SAME),
+        as.voxel,
+        () => false,
+      ).alone;
+      each.forEach((c, i) => {
+        if (refusal(c)) throw new ReadError(`${files[i]!.name}: ${refusal(c)}`);
+      });
+      return each.map(costOfView).find(Boolean) ?? '';
+    },
   };
 }
 async function sha256(s: string): Promise<string> {

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { applied, fileNgState, inverse, presetShader, type FileRef, type VolumeInfo } from '@hwseg/core';
 import { openOmeZarrs, type GetJson } from '@hwseg/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
-import { besideLayers, pixelsAt } from '../src/layer-list.js';
+import { besideLayers, pixelsAt, seenIn } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';
 import { dressed, PLACES, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
 
@@ -343,6 +343,62 @@ describe('the images of a scene', () => {
     await expect(openOmeZarrs([], get, undefined, how)).rejects.toThrow(/fewer than two images/);
     await expect(openOmeZarrs(['a', 'b', 'd'].map(file), get, undefined, { scene: placesOf(s), first: 0 })).rejects.toThrow(
       /d\.ome\.zarr: it is not a volume/,
+    );
+  });
+  it('what a view costs counts the places of the images, and those that are on', async () => {
+    const id = (i: number) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`;
+    // 24 images of small parts in one place: 1,936 requests each
+    const small = store('zyx', [64, 2800, 2800], 1, [0, 0, 0]);
+    small['0/zarr.json'] = {
+      ...arr([64, 2800, 2800]),
+      chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 64, 64] } },
+    };
+    const layers = (off: (i: number) => boolean = () => false) =>
+      Array.from({ length: 24 }, (_, i) => ({ type: 'image', name: `s${i}`, source: `${BASE}${id(i)}/`, visible: !off(i) }));
+    const files = Array.from({ length: 24 }, (_, i) => ({ ...file('a'), name: `s${i}`, url: `${BASE}${id(i)}/` }));
+    const read: GetJson = async (url) => small[url.slice(BASE.length).split('/').slice(1).join('/') as keyof typeof small] ?? null;
+    const open = async (off?: (i: number) => boolean) => {
+      const left: string[] = [];
+      const scene = placesOf(readScene({ layers: layers(off) }));
+      return { left, z: await openOmeZarrs(files, read, undefined, { scene, leave: (f, why) => void left.push(`${f.name}: ${why}`) }) };
+    };
+    const all = await open();
+    expect(all.left).toHaveLength(14);
+    expect(all.left[0]).toBe(
+      's23: one view of all images would need 46,464 requests, 1,936 of them for this one. That is too much for this page',
+    );
+    expect(all.z.opened.info.beside).toHaveLength(9);
+    expect(all.z.cost()).toBe('One view of these 10 images together can need 19,360 requests. They open slowly.');
+    // what is off is not loaded: all are there, and nothing is asked
+    const one = await open((i) => i > 0);
+    expect([one.left, one.z.cost()]).toEqual([[], '']);
+    // a link can have them on
+    const v = one.z.opened.info;
+    const view = (off: (i: number) => boolean) => ({
+      layers: files.map((_, i) => ({ name: i ? `image ${i + 1}` : 'image', visible: !off(i) })),
+    });
+    const seen = (of: unknown) => one.z.cost(v, seenIn(of, v));
+    expect(seen(view((i) => i > 0))).toBe('');
+    expect(seen(view((i) => i > 1))).toMatch(/these 24 images together can need 3,872 requests/);
+    for (const x of [view(() => false), {}, null, { layers: 'x' }, { layers: [null] }])
+      expect(() => seen(x)).toThrow(/one view of these 24 images together would need 46,464 requests.*open fewer of them/);
+  });
+  it('a link that says where an image lies, by marked places, is asked about these places', async () => {
+    // planes that are stored each on its own
+    const planes = store('zyx', [6000, 4000, 4000], 1, [0, 0, 0]);
+    planes['0/zarr.json'] = {
+      ...arr([6000, 4000, 4000]),
+      chunk_grid: { name: 'regular', configuration: { chunk_shape: [1, 512, 512] } },
+    };
+    const read: GetJson = async (url) =>
+      url.includes(ID('c')) ? ((planes as Record<string, unknown>)[url.split(`${ID('c')}/`)[1]!] ?? null) : get(url);
+    const s = readScene({ layers: [layer('a'), layer('c')] });
+    const z = await openOmeZarrs(['a', 'c'].map(file), read, undefined, { scene: placesOf(s), leave: () => {}, first: 0 });
+    expect(z.cost()).toBe('');
+    const v = z.opened.info;
+    const [front, down, across] = v.beside![0]!.matrix as [number[], number[], number[]];
+    expect(() => z.cost({ ...v, beside: [{ ...v.beside![0]!, matrix: [across, front, down] }] })).toThrow(
+      /c\.ome\.zarr: one view of it, as it lies here, would need 48,000 requests/,
     );
   });
   it('its images are found in the dataset; one that is not there, or not read, is left out', async () => {
