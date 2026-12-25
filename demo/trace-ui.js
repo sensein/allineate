@@ -574,10 +574,6 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   const colored = (s, color) => { const shape = { ...s }; if (color) shape.color = color; else delete shape.color; return shape; };
   const OP_WORDS = { move: 'moved a vertex', insert: 'inserted a vertex', delete: 'deleted a vertex', translate: 'moved the shape', simplify: 'simplified', close: 'closed', open: 'opened', fill: 'changed the fill', remove: 'deleted the shape', label: 'relabeled', color: 'recolored' };
-  // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
-  // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
-  // Edits run one at a time, in order.
-  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
   // A shape loaded from a file (#254) is edited like a drawn one. The edit stays marked loaded with what the shape was loaded with
   // (its id, author and created time are its own fields) and records who edited it and when; export rewrites that shape in the
   // file and keeps every other one as it was. What a loaded shape must keep says `held`.
@@ -597,6 +593,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (e.fixed) return { why: `${cap(e.fixed)}, so it cannot be filled.`, keeps: ['fill'] };
     return null;
   }
+  // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
+  // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
+  // Edits run one at a time, in order.
+  function editShape(id, op) { refills++; const run = editing.then(() => applyEdit(id, op)).finally(() => { refills--; }); editing = run.catch((e) => { failed('change', pyWhy(e)); }); track(editing); return run; }
   /** how long the straight line is that closes an open one */
   function gapText(s, g) {
     const a = s.vertices[0], b = s.vertices.at(-1), um = Math.hypot(...inPlaneAxes(s.axis).map((x, k) => (a[k] - b[k]) * g.vs[AXIS_INDEX[x]]));
