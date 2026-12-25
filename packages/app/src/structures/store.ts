@@ -44,7 +44,27 @@ const open = (): Promise<IDBDatabase> =>
     r.onblocked = () => rej(new Error('the store is in use'));
     r.onerror = () => rej(r.error ?? new Error('IndexedDB'));
   });
-async function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
+const PATIENCE = 20;
+let patience = PATIENCE;
+/**
+ * Some browsers leave a request without any answer. That is a store that keeps nothing: nobody waits for it for good, and not long again.
+ * Counted in steps of a quarter second, so that a page that was busy for a while does not take its own pause for that of the store.
+ */
+function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
+  const work = transact(mode, stores, f).finally(() => (patience = PATIENCE));
+  return new Promise((res, rej) => {
+    let left = patience;
+    let timer = 0;
+    const wait = () => {
+      if (left--) return void (timer = window.setTimeout(wait, 250));
+      patience = 2;
+      rej(new Error('the store does not answer'));
+    };
+    wait();
+    work.then(res, rej).finally(() => clearTimeout(timer));
+  });
+}
+async function transact<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
   const db = await open();
   try {
     return await new Promise((res, rej) => {

@@ -3471,7 +3471,23 @@ var open = () => new Promise((res, rej) => {
   r.onblocked = () => rej(new Error("the store is in use"));
   r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
 });
-async function run(mode, stores, f) {
+var PATIENCE = 20;
+var patience = PATIENCE;
+function run(mode, stores, f) {
+  const work = transact(mode, stores, f).finally(() => patience = PATIENCE);
+  return new Promise((res, rej) => {
+    let left = patience;
+    let timer = 0;
+    const wait = () => {
+      if (left--) return void (timer = window.setTimeout(wait, 250));
+      patience = 2;
+      rej(new Error("the store does not answer"));
+    };
+    wait();
+    work.then(res, rej).finally(() => clearTimeout(timer));
+  });
+}
+async function transact(mode, stores, f) {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
@@ -4242,12 +4258,12 @@ function installStructures(o) {
     history.replaceState(history.state, "", u);
   }
   const mayDrop = () => {
-    const n = set && answers && !kept2 && !saved ? Object.keys(answers.by).length : 0;
-    return !n || window.confirm(
-      `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?
+    const all = set && answers && !kept2 && !saved ? Object.keys(answers.by) : [];
+    const last = all.filter((id) => pendingIds.has(id));
+    const what = last.length && last.length < all.length ? `This browser did not keep your last answers (${last.map((id) => byIdOf(id)?.label.text ?? id).join(", ")}), and they` : `This browser keeps nothing, and ${all.length} answers`;
+    return !all.length || window.confirm(`${what} are not in a file yet. Go on without them?
 
-Cancel, and press "Save my answers" to keep them.`
-    );
+Cancel, and press "Save my answers" to keep them.`);
   };
   window.addEventListener("beforeunload", (e) => {
     flush();
@@ -4396,6 +4412,28 @@ Cancel, and press "Save my answers" to keep them.`
       return [];
     }
   };
+  const noteAt = (k) => {
+    try {
+      return localStorage.getItem(k) ?? "";
+    } catch {
+      return "";
+    }
+  };
+  function takeNotes() {
+    const read = [];
+    for (const k of noteKeys(sha)) {
+      if (k === `${NOTE}${sha}:${tab}`) continue;
+      try {
+        const text3 = noteAt(k);
+        const a2 = readAnswers(text3, set, sha);
+        if (!answers || !samePerson(a2.reviewer, answers.reviewer)) continue;
+        answers = mergeAnswers(answers, a2);
+        read.push([k, text3]);
+      } catch {
+      }
+    }
+    return read;
+  }
   const keptAs = (id, of, a2, saved_, at) => {
     const p = progress2(of, a2, showing);
     return {
@@ -4477,7 +4515,10 @@ Cancel, and press "Save my answers" to keep them.`
     flush();
     clearTerm();
     const it = set;
-    if (pendingIds.size) await writing;
+    if (pendingIds.size) {
+      saveNote.textContent = "One moment: your last answers are being kept.";
+      await writing;
+    }
     if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
@@ -4503,8 +4544,13 @@ Cancel, and press "Save my answers" to keep them.`
     if (await settleName()) return;
     if (!set || !answers) return;
     flush();
+    const read = takeNotes();
     await keep();
     if (!set || !answers) return;
+    if (kept2) {
+      for (const [k, text3] of read) if (noteAt(k) === text3) dropNote(k);
+    }
+    if (read.length) render2();
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), "application/json");
     saved = true;
@@ -4549,7 +4595,7 @@ Cancel, and press "Save my answers" to keep them.`
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
   }
-  const PATIENCE = 3e4;
+  const PATIENCE2 = 3e4;
   const drawnLayers = () => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
@@ -4803,9 +4849,9 @@ Cancel, and press "Save my answers" to keep them.`
       const now_ = pictureNow(!stale() && (sharp() || waited > 5e3) ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
-      late = !!coarse && performance.now() - coarse > PATIENCE;
+      late = !!coarse && performance.now() - coarse > PATIENCE2;
       if (late) break;
-      const none = !coarse && waited > PATIENCE;
+      const none = !coarse && waited > PATIENCE2;
       if (nothing !== none) {
         nothing = none;
         renderSign();
