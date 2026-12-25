@@ -2904,13 +2904,17 @@ var commentOf = (q) => ({
   ...q.comment_in ? { comment_in: q.comment_in } : {},
   ...q.comment_since ? { comment_since: q.comment_since } : {}
 });
-var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.commented > q.commented && (p.comment.includes(q.comment) || (p.comment_since ?? p.commented) <= q.commented);
+var commentKey = (q) => JSON.stringify([q.comment, q.comment_in ?? "", q.comment_from ?? ""]);
+var sameComment = (p, q) => commentKey(p) === commentKey(q);
+var ownComment = (q, window2) => q.comment_in === window2 && !q.comment_from;
+var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && (p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
   const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
   const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
   const commented = patch.comment !== void 0 ? after(at.now, was?.commented) : was?.commented ?? "";
+  const back = patch.comment !== void 0 && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
   const next = {
     structure: s.id,
     name: was?.name ?? null,
@@ -2932,29 +2936,38 @@ function answer(a2, s, patch, at) {
       ...was?.comment_in ? { comment_in: was.comment_in } : {},
       ...was?.comment_since ? { comment_since: was.comment_since } : {},
       ...was?.comment_open ? { comment_open: true } : {}
+    } : back ? {
+      ...back.comment_from ? { comment_from: back.comment_from } : {},
+      ...back.comment_in ? { comment_in: back.comment_in, comment_since: commented } : {},
+      ...back.comment_open ? { comment_open: true } : {}
     } : {
-      ...at.window ? { comment_in: at.window, comment_since: was?.comment_in === at.window ? was.comment_since ?? was.commented : commented } : {},
+      ...at.window ? {
+        comment_in: at.window,
+        comment_since: was && ownComment(was, at.window) ? was.comment_since ?? was.commented : commented
+      } : {},
       ...at.typing ? { comment_open: true } : {}
     }
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
   const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
-  if (was?.comment && next.comment !== was.comment && was.comment_in !== at.window && !stillOpen(was, commented)) {
-    if (!earlier.some((q) => q.comment === was.comment)) earlier.push(commentOf(was));
+  if (was?.comment && next.comment !== was.comment && !ownComment(was, at.window) && !stillOpen(was, commented)) {
+    if (!earlier.some((q) => sameComment(q, was))) earlier.push(commentOf(was));
   }
-  if (earlier.length) next.earlier = lastOf(earlier);
+  const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
+  if (others.length) next.earlier = lastOf(others);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
-var judgmentKey = (a2) => JSON.stringify(
-  a2.name === null && a2.outline === null && !a2.correct_label ? [a2.comment] : [a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]
-);
+var judgmentKey = (a2) => said_(a2) ? JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]) : commentKey(a2);
 function joinAnswer(a2, b) {
   const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
   const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
   const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
   const chain = /* @__PURE__ */ new Map();
-  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) {
+    const p = chain.get(judgmentKey(q));
+    if (!p || p.commented < q.commented) chain.set(judgmentKey(q), q);
+  }
   chain.delete(judgmentKey(won));
   if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
@@ -2962,11 +2975,11 @@ function joinAnswer(a2, b) {
     if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
       chain.delete(k);
   const unsaid = said === a2 ? b : a2;
-  chain.delete(JSON.stringify([said.comment]));
+  chain.delete(commentKey(said));
   for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
   for (const q of [unsaid, ...a2.earlier ?? [], ...b.earlier ?? []])
-    if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => p.comment === q.comment || steppedTo(q, p)))
-      chain.set(JSON.stringify([q.comment]), commentOf(q));
+    if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => sameComment(p, q) && p.commented >= q.commented || steppedTo(q, p)))
+      chain.set(commentKey(q), commentOf(q));
   const when = (q) => q.judged || q.commented;
   const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
@@ -4995,7 +5008,8 @@ Cancel, and press "Save my answers" to keep them.`
       if (patch.comment === void 0) return;
     }
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing });
+    const before = patch.comment === void 0 ? void 0 : commentWas;
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -5052,8 +5066,10 @@ Cancel, and press "Save my answers" to keep them.`
   let guest = false;
   const PAUSE = 2e3;
   let commentFor = null;
+  let commentWas;
   let pausing = 0;
   comment.oninput = () => {
+    if (commentFor !== chosen) commentWas = answers?.by[chosen ?? ""];
     commentFor = chosen;
     takeComment(true);
     clearTimeout(pausing);
