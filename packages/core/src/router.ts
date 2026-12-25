@@ -263,19 +263,20 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   }
 
   /**
-   * Whether the page is closed and who asked ends with it. Neuroglancer asks from a worker thread, which ends a moment after its
-   * page (13 to 57 ms measured).
+   * Whether the page is closed and who asked ends with it. Neuroglancer asks from a worker thread, which ends after its page:
+   * 13 to 57 ms measured, and longer when the browser stalls while it closes the page.
    */
-  async function goneTogether(page: string, asker: string): Promise<boolean> {
-    for (let t = 0; t <= 3000; t += 100) {
-      if (await env.get(page)) return false;
+  async function goneTogether(page: string | undefined, asker: string): Promise<boolean> {
+    if (page && (await env.get(page))) return false;
+    // 51 s in all
+    for (let ms = 100; ms < 30_000; ms *= 2) {
       if (!(await env.get(asker))) return true;
-      await env.sleep(100);
+      await env.sleep(ms);
     }
-    return false;
+    return !(await env.get(asker));
   }
 
-  async function routeOnce(req: VolumeRequest & { token: string }, signal?: AbortSignal, asker?: string): Promise<VolumeReply> {
+  async function routeOnce(req: VolumeRequest & { token: string }, signal?: AbortSignal): Promise<VolumeReply> {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
       const found = await findOwner(req, signal);
@@ -297,7 +298,6 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
       } catch (e) {
         if (signal?.aborted) return givenUp(); // the page is well
         owners.delete(key);
-        if (asker && (await goneTogether(owner.id, asker))) return givenUp(); // another sample replaced the page
         const r = errorReply(
           504,
           `virtual volume ${req.which}/${req.path}: the page did not answer (${String((e as Error)?.message ?? e)})`,
@@ -333,11 +333,14 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
       );
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
+    let r: VolumeReply;
     try {
-      return await routeOnce({ ...req, token }, signal, asker);
+      r = await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }
+    // another sample replaced the page while its chunks waited: nobody waits for them any more
+    return r.status === 504 && asker && (await goneTogether(windowOf.get(token), asker)) ? givenUp() : r;
   }
 
   return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };

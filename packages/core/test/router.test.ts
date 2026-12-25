@@ -325,7 +325,7 @@ describe('errors are responses, never bytes', () => {
       const sleep = e.sleep.bind(e);
       e.sleep = async (ms) => {
         await sleep(ms);
-        if (e.t() >= 200 && pages.length > 1) pages.shift(); // its worker thread ends a moment later
+        if (e.t() >= 20_000 && pages.length > 1) pages.shift(); // its worker thread ends later, here after a stall of the browser
       };
       return routerOf(e).route(chunk(TA, 'X'), undefined, asker);
     };
