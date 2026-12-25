@@ -225,7 +225,7 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
    | `properties` | what can be said of an image, in the order to show it. `first` names the values that stand first; the others follow by name |
    | `contrasts` | its stains or contrasts: what each shows, other words for it, its color |
    | `first` | the image to start with: its subject, sample and contrast, or its path |
-   | `features` | data that only some datasets have, and where they are: a file of the site, or a path in a dandiset |
+   | `features` | data that only some datasets have, and where they are: a path in a dandiset. A file of the site is a stopgap, until the dataset holds them itself (#412) |
    | `front` | its card on the front page, with where each fact was looked up; or `hidden`, which says why it has none |
 
 3. **The order.** Add the number to `order` in `datasets/index.json`.
