@@ -154,7 +154,8 @@ job. In short:
   (the hierarchical programs on the CPU, the watchdog, the registry).
 - **build** builds Neuroglancer at the pinned commit and assembles the site. Then **e2e_shards** runs the Playwright tests
   against that site in eight parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
-  WebGPU)` sums the shards up. `scripts/e2e.sh --list` says which test runs in which shard.
+  WebGPU)` sums the shards up. `scripts/e2e.sh --list` says which test runs in which shard. A pull request that changes only
+  texts, or Python that the site does not use, skips the shards (E2E.md, "When they are skipped").
 - **tree** (on `main` only) runs `scripts/ci_vouch.py`. When the merged tree already passed in full on its pull request,
   the suites are skipped on `main`, and only build and deploy run. That is why a branch is rebased onto `main` right
   before it merges.
