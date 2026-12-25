@@ -612,7 +612,7 @@ The plan for enforcing it:
 1. #91 removed sinks 1 to 3. Next, add a named policy for script URLs that takes same-origin URLs from a fixed list
    (`sw.js`, `runtime-worker.js`). Pass its output to `register` and `new Worker` (sinks 4 and 5).
 2. Add a `default` policy for the third-party sinks:
-   - script URLs: same-origin only, under `ng/` and `vendor/pyodide/` (sinks 7 and 8);
+   - script URLs: same-origin only, under `ng/` and `runtimeUrl(PYODIDE)`, which in a preview is on the live site (sinks 7 and 8);
    - HTML: only Neuroglancer's own icon strings, matched exactly against a list taken from the bundle when the site is
      assembled (sink 6). A default policy that passes any string would turn the check off. If such a list is too brittle,
      sink 6 needs Neuroglancer to build its icons with DOM calls instead.
