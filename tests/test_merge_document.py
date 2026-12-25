@@ -619,6 +619,19 @@ def test_the_merge_reads_holes_and_pieces():
     assert len(M.crop_to_view(doc, view).annotations) == 1
 
 
+def test_fill_means_nothing_on_a_box_in_the_merge():
+    # a box with fill false is still a coverage region and a merge object, as before 1.4.0
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    box = {"min_um": [0, 0, 0], "max_um": [1, 9, 9]}
+    cov = doc.annotations[doc.add_annotation("box", "background", p, box,
+                                             properties={"complete": True, "task": "regions", "fill": False})]
+    assert M.is_coverage_annotation(cov, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81
+    doc.add_annotation("box", "cortex", p, box, ann_id="bx", properties={"task": "regions", "fill": False})
+    assert [o.kind for o in M.objects_from_document(doc, "regions", "a") if o.id == "bx"] == ["box"]
+
+
 def test_an_outline_that_is_not_filled_is_no_coverage_region():
     # an outline alone has no inside, so it says nothing about where its author looked (docs/labels/SCHEMA.md, traced shapes)
     vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))

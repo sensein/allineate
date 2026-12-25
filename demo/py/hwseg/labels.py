@@ -737,10 +737,10 @@ class LabelDocument:
     def rasterize_annotation(self, ann_id: str, set_name: str, prov: int | None = None) -> int:
         """Burn a polygon or box annotation into a label set (MicroDraw polygons -> label rasters).
         Returns the number of voxels written. Points and polylines are not rasterised here.
-        Nor is an outline that is not filled (``properties["fill"] = false``).
+        Nor is a polygon that is not filled (``properties["fill"] = false``, an outline alone); a box always is.
         An erase outline (``properties["mode"] == "subtract"``) erases its voxels (sets 0) instead of painting its class."""
         a = self.annotations[ann_id]
-        if a.properties.get("fill") is False:  # an outline without a fill marks no voxels
+        if is_outline_only(a):  # an outline without a fill marks no voxels
             return 0
         mask, region = annotation_mask(a, self.volume)
         if mask is None or not mask.any():
@@ -846,13 +846,20 @@ def canonical_json(obj) -> str:
 
 
 def _parse_version(v) -> tuple[int, int, int] | None:
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", str(v))
+    m = re.match(r"^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$", str(v))  # no part of 5000 digits, which int() refuses
     return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _finite(v) -> bool:
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # an integer too large for a float, such as 10**400
+        return False
 
 
 def _is_num_list(x, n, positive=False) -> bool:
     return (isinstance(x, list) and len(x) == n
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in x)
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(v) for v in x)
             and (not positive or all(v > 0 for v in x)))
 
 
@@ -1139,8 +1146,8 @@ def validate(d: Any) -> list[str]:
     elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
         e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
     elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
-        return [f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
-                f"{SCHEMA_VERSION}: update hwseg"]
+        return [(f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
+                 f"{SCHEMA_VERSION}: update hwseg")]
     strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
     rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
@@ -1497,6 +1504,12 @@ def polygon_mask(vertices: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
         b_at = b0 + (rr - a0) * (b1 - b0) / (a1 - a0)
         inside ^= cond & (cc < b_at)
     return inside
+
+
+def is_outline_only(a: Annotation) -> bool:
+    """A polygon with ``properties.fill = false``: an outline alone, which marks no voxels, is no merge object with an area
+    and no coverage region. ``fill`` means nothing on other types: a box with it is still a box."""
+    return a.type == "polygon" and a.properties.get("fill") is False
 
 
 def polygon_rings(geometry: dict) -> list[np.ndarray]:

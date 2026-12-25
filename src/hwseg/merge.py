@@ -84,11 +84,12 @@ from hwseg.labels import (
     _norm_region,
     ancestors,
     annotation_mask,
-    polygon_rings,
     canonical_json,
     class_id,
     evaluation_labels,
     is_accepted_consensus,
+    is_outline_only,
+    polygon_rings,
     validate,
     validate_deep,
 )
@@ -568,10 +569,10 @@ def is_coverage_annotation(a: Annotation, doc: LabelDocument, task: str | None =
     """True for the 1.3.0 coverage convention: a ``box`` or ``polygon`` of class ``background`` with
     ``properties.complete = true`` means "every object of this task inside is annotated". Its task comes from
     :func:`annotation_task`; a coverage box without a task counts for no task. ``task=None``: any task. An erase outline
-    (``mode = "subtract"``) and an outline that is not filled (``fill = false``) are never coverage regions."""
+    (``mode = "subtract"``) and a polygon that is not filled (``fill = false``) are never coverage regions."""
     if a.type not in ("box", "polygon") or a.cls != BACKGROUND or a.properties.get("complete") is not True:
         return False
-    if a.properties.get("mode") == "subtract" or a.properties.get("fill") is False:
+    if a.properties.get("mode") == "subtract" or is_outline_only(a):
         return False                                              # an erase outline, or an outline alone, which has no inside
     t = annotation_task(a, doc)
     return t is not None and (task is None or t == task)
@@ -717,7 +718,7 @@ def objects_from_document(doc: LabelDocument, task: str, author: str, *, set_nam
             continue
         g = a.geometry
         if a.type == "polygon":
-            if a.properties.get("fill") is False or (a.label_set is not None and a.instance is not None):
+            if is_outline_only(a) or (a.label_set is not None and a.instance is not None):
                 continue                                          # an outline that is not filled has no area
             m, region = annotation_mask(a, doc.volume)
             if m is None or not m.any():
