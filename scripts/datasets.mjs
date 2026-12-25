@@ -22,8 +22,19 @@ export function readDatasets(dir) {
   return { index: read('index.json'), datasets: Object.fromEntries(files.sort().map((f) => [f.slice(0, -'.json'.length), read(f)])) };
 }
 
-/** The text of the list. Throws, and names the file, when the files and the order do not agree. */
+/** what datasets/index.json holds */
+const FIELDS = ['v', 'checked', 'order', 'front'];
+
+/** The text of the list. Throws, and names the file, when a field of the index is wrong, or the files and the order do not agree. */
 export function joinDatasets({ index, datasets }) {
+  const odd = [
+    ...FIELDS.filter((k) => !(k in index)).map((k) => `"${k}" is missing`),
+    ...Object.keys(index)
+      .filter((k) => !FIELDS.includes(k))
+      .map((k) => `"${k}" is not a field of it`),
+    ...('order' in index && !Array.isArray(index.order) ? ['"order" must be a list of numbers of datasets'] : []),
+  ];
+  if (odd.length) throw new Error(odd.map((s) => `datasets/index.json: ${s}`).join('\n'));
   const { order, checked, front } = index;
   const ids = Object.keys(datasets);
   const wrong = [
