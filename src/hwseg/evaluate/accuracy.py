@@ -35,11 +35,13 @@ Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled)
   donors, or whole acquisitions when there are fewer than 3 donors. Cutoffs are never chosen on the gold set and then
   reported on it, and the tuning set must share no donor and no view with the evaluated items (checked; it raises);
 - per class with probabilities: ROC-AUC next to PR-AUC, with the prevalence, the FPR at which false positives equal
-  the positives and the standardized partial ROC-AUC up to it (``roc``);
+  the positives and the standardized partial ROC-AUC up to it (``roc``). Estimates and bootstrap draws come from one
+  estimator (:func:`_score_metrics`);
 - instance detection for cells and vessel segments (``instances``): one-to-one matching by IoU and, for point-like
   objects, by centroid distance; precision / recall / F1, ``ap_dsb`` (the Data Science Bowl's fixed-threshold AP,
   averaged over IoU 0.5-0.9), splits, merges, counts per unit area or volume against truth. Truth instances (ids, or
-  components with ``ShapeOptions.connectivity``) are the same objects the positives count;
+  components with ``ShapeOptions.connectivity``) are the same objects the positives count. Where the truth has no ids,
+  objects that touch count as one: the split then carries ``warnings``, and the function warns;
 - boundary error for regions and layers (``boundary``): ASSD, HD95 and boundary F-score in micrometers.
 
 Detection and boundary numbers are computed per view and pooled; their CIs resample the same clusters as the rest.
@@ -289,7 +291,8 @@ def _predict(model, items, lut, opts=None):
             isbg = y == bg
             fp = (int(y.size), int(isbg.sum()), int((isbg & (pred != bg)).sum()), int((pred != bg).sum()))
         tins = _truth_instances(tm, it, inst, conn)
-        row = dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None, pos=_positive_units(tm, k, inst, tins), fp=fp)
+        row = dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None, pos=_positive_units(tm, k, inst, tins), fp=fp,
+                   no_ids=[names[c] for c in tins] if it.instances is None else [])
         if opts is not None:
             # predicted evaluation class at every voxel, as the confusion matrix sees it (argmax after merging the
             # background classes)
@@ -341,24 +344,32 @@ def per_class_overlap(cm, names) -> dict:
     return out
 
 
-HIST_BINS = 512
-
-
-def score_histograms(y, p, bins=HIST_BINS):
-    """Per class, histograms of that class's probability over its positives and over its negatives."""
+def score_histograms(items) -> np.ndarray:
+    """(items, classes, 2, groups) counts of each class's probability over its positives and its negatives, for a list
+    of (y, p). The score groups (``roc.score_edges``) come from all the items together, so the counts of any set of
+    items add up; a class with fewer groups than another has empty ones at the end."""
+    y, p = (np.concatenate(a) for a in zip(*items))
     k = p.shape[1]
-    b = np.clip((p * bins).astype(np.int64), 0, bins - 1)
-    hp, hn = np.zeros((k, bins)), np.zeros((k, bins))
-    for c in range(k):
-        pos = y == c
-        hp[c] = np.bincount(b[pos, c], minlength=bins)
-        hn[c] = np.bincount(b[~pos, c], minlength=bins)
-    return hp, hn
+    edges = [RC.score_edges(y == c, p[:, c]) for c in range(k)]
+    out = np.zeros((len(items), k, 2, max(e.size for e in edges) + 1))
+    for i, (yi, pi) in enumerate(items):
+        for c in range(k if len(yi) else 0):
+            g = np.searchsorted(edges[c], pi[:, c], "left")
+            for j, sel in enumerate((yi == c, yi != c)):
+                out[i, c, j] = np.bincount(g[sel], minlength=out.shape[3])
+    return out
+
+
+def pooled_histograms(hists, ix) -> np.ndarray:
+    """(classes, 2, groups) counts summed over the items ``ix``, each as many times as it occurs there."""
+    n = np.bincount(np.asarray(ix, np.int64), minlength=len(hists))
+    use = np.flatnonzero(n)
+    return np.tensordot(n[use].astype(float), hists[use], 1)
 
 
 def ap_from_histograms(hp, hn):
-    """Average precision with scores grouped into histogram bins (ties per bin), as in
-    ``hwseg.train.metrics.average_precision``; used only inside the bootstrap."""
+    """Average precision from the counts per score group (ties per group), as in
+    ``hwseg.train.metrics.average_precision``."""
     tp, fp = np.cumsum(hp[::-1]), np.cumsum(hn[::-1])
     keep = (hp[::-1] + hn[::-1]) > 0
     if tp[-1] <= 0:
@@ -507,7 +518,8 @@ def accuracy(model, items, tune_items=None, class_map=None, objective="mcc", uni
     for split in dict.fromkeys(it.split for it in items):
         idx = [i for i, it in enumerate(items) if it.split == split]
         res["splits"][split] = _split_report(items, preds, idx, names, fg, units, tune, grid, objective, unit, n_boot,
-                                             outer_k, inner_k, min_positives, seed, classification_report, confusion)
+                                             outer_k, inner_k, min_positives, seed, classification_report, confusion,
+                                             shape.connectivity)
     return res
 
 
@@ -540,24 +552,49 @@ def _positives_status(preds, sel, names, fg, units, min_positives):
     return positives, below, status, why
 
 
+def _missing_ids(preds, sel, names, connectivity):
+    """({instance class: views whose truth holds it without instance ids}, a warning per such class) over ``sel``."""
+    n = {nm: sum(nm in preds[i]["no_ids"] for i in sel) for nm in names}
+    n = {nm: v for nm, v in n.items() if v}
+    conn = "faces, edges or corners" if connectivity == "full" else "faces"
+    return n, [f"{nm}: the truth has no instance ids in {v} of {len(sel)} view{'s' if len(sel) != 1 else ''}. Its objects "
+               f"there are connected components (voxels joined by {conn}), so objects that touch count as one. That "
+               "changes the positives, precision, recall, F1, AP_DSB, splits, merges and counts of this class."
+               for nm, v in n.items()]
+
+
 def _per_class(rep):
     return {c: dict(support=s["support"], precision=s["precision"], recall=s["recall"], f1=s["f1"])
             for c, s in rep["per_class"].items()}
 
 
-def _roc_exact(y, p, names, rep) -> dict:
-    """Per class (one vs the rest): exact ROC-AUC and its prevalence-aware companions (``roc.roc_summary``), also added
-    to the classification report's per-class entries next to PR-AUC; ``macro_roc_auc`` over the classes present."""
+def _score_metrics(h) -> list[dict]:
+    """Per class, from the counts of :func:`pooled_histograms`: ``roc.roc_from_histograms`` and ``pr_auc`` (None
+    without positives). The report's estimates and every bootstrap draw come from this one function."""
+    return [dict(RC.roc_from_histograms(hp, hn), pr_auc=ap_from_histograms(hp, hn) if hp.sum() > 0 else None)
+            for hp, hn in h]
+
+
+def _macro_scores(per) -> dict:
+    """Macro PR-AUC and ROC-AUC of :func:`_score_metrics` over the classes with positives."""
     out = {}
-    for c, nm in enumerate(names):
-        r = RC.roc_summary(y == c, p[:, c])
-        pr = rep["per_class"][nm].get("pr_auc")
-        out[nm] = dict(r, pr_auc=None if pr is None or not np.isfinite(pr) else float(pr))
-        rep["per_class"][nm].update(roc_auc=r["roc_auc"], roc_auc_floor=0.5, roc_pauc_std=r["pauc_std"],
-                                    roc_fpr_max=r["fpr_max"])
-    vals = [out[nm]["roc_auc"] for nm in names if rep["per_class"][nm]["support"] and out[nm]["roc_auc"] is not None]
-    rep["macro_roc_auc"] = float(np.mean(vals)) if vals else None
+    for m in ("pr_auc", "roc_auc"):
+        v = [r[m] for r in per if r["n_pos"] and r[m] is not None]
+        out[f"macro_{m}"] = float(np.mean(v)) if v else None
     return out
+
+
+def _roc_report(h, names, rep) -> dict:
+    """Per class (one vs the rest): PR-AUC, ROC-AUC and its prevalence-aware companions from the counts ``h`` of all
+    items, also written to the classification report's per-class entries and macro averages."""
+    per = _score_metrics(h)
+    for nm, r in zip(names, per):
+        e = rep["per_class"][nm]
+        if r["pr_auc"] is not None:
+            e.update(pr_auc=r["pr_auc"], pr_auc_lift=r["pr_auc"] / e["pr_auc_floor"])
+        e.update(roc_auc=r["roc_auc"], roc_auc_floor=0.5, roc_pauc_std=r["pauc_std"], roc_fpr_max=r["fpr_max"])
+    rep.update(_macro_scores(per))
+    return dict(zip(names, per))
 
 
 DET_CI = ("precision", "recall", "f1", "ap_dsb", "count_ratio")
@@ -587,11 +624,9 @@ def _shape_values(preds, ix, det_names, bnd_names, roc_names, hists):
         for m in BND_CI:
             r[("boundary", nm, m)] = b.get(m)
     if hists is not None and roc_names:
-        hp, hn = sum(hists[j][0] for j in ix), sum(hists[j][1] for j in ix)
-        for c, nm in roc_names:
-            s = RC.roc_from_histograms(hp[c], hn[c])
-            r[("roc", nm, "roc_auc")], r[("roc", nm, "pauc_std")] = s["roc_auc"], s["pauc_std"]
-            r[("roc", nm, "pr_auc")] = ap_from_histograms(hp[c], hn[c]) if hp[c].sum() > 0 else None
+        per = _score_metrics(pooled_histograms(hists, ix)[[c for c, _ in roc_names]])
+        for (_, nm), s in zip(roc_names, per):
+            r.update({("roc", nm, m): s[m] for m in ("roc_auc", "pauc_std", "pr_auc")})
     return r
 
 
@@ -626,17 +661,13 @@ def _shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, see
             b.update(views_with_class=int(sum(r["present"] for r in rows)), ci=ci.get("boundary", {}).get(nm, {}))
             out["boundary"][nm] = b
     if roc_names:
-        out["roc"] = {"note": f"Estimates are exact; CIs come from {HIST_BINS}-bin score histograms (binned_est is the "
-                              "binned value). ROC-AUC ignores prevalence: read it with PR-AUC and the partial AUC up "
+        out["roc"] = {"note": "Each estimate and its CI come from the same estimator, with tied scores grouped. "
+                              "ROC-AUC ignores prevalence: read it with PR-AUC and the partial AUC up "
                               "to fpr_max, the FPR at which false positives equal the positives.", "per_class": {}}
         for _, nm in roc_names:
             n = positives[nm]["n"] if nm in positives else None   # background: no positives count, never flagged
             e = dict(roc[nm], pr_auc_floor=roc[nm]["prevalence"], positives=positives.get(nm),
                      below_minimum=n is not None and 0 < n < min_positives, ci=ci.get("roc", {}).get(nm, {}))
-            for m in ("roc_auc", "pauc_std", "pr_auc"):
-                exact = roc[nm][m]
-                if m in e["ci"]:
-                    e["ci"][m] = dict(e["ci"][m], binned_est=e["ci"][m]["est"], est=exact)
             out["roc"]["per_class"][nm] = e
     out["shape_ci"] = dict(n_clusters=boot["n_clusters"], n_boot=boot["n_boot"])
     return out
@@ -662,7 +693,7 @@ def _shape_strata(preds, sel) -> dict:
 
 
 def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, unit, n_boot, outer_k, inner_k,
-                  min_positives, seed, classification_report, confusion):
+                  min_positives, seed, classification_report, confusion, connectivity):
     y, p = _cat(preds, idx)
     has_proba = bool(preds[idx[0]]["has_proba"])
     views = [items[i].view for i in idx]
@@ -683,31 +714,31 @@ def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, un
         return out
     rep = classification_report(y, p.argmax(1), p if has_proba else None, names=names)
     rep["mcc"] = mcc_or_none(rep["confusion"])
-    roc = _roc_exact(y, p, names, rep) if has_proba else None
+    hists = score_histograms([(preds[i]["y"], preds[i]["p"]) for i in idx]) if has_proba else None
+    roc = _roc_report(pooled_histograms(hists, range(len(idx))), names, rep) if has_proba else None
     positives, below, status, why = _positives_status(preds, idx, names, fg, units, min_positives)
     out.update(summary=status, positives=positives, below_minimum=below, false_positives=_false_positives(preds, idx))
     if why:
         out["summary_note"] = why
+    no_ids, notes = _missing_ids(preds, idx, names, connectivity)
+    if notes:
+        out["warnings"] = notes
+        for n in notes:
+            warnings.warn(f"split {items[idx[0]].split}: {n}", stacklevel=3)
     if status != "ok":                                    # per-class numbers only
         rep = {k: v for k, v in rep.items() if k not in SUMMARY_KEYS}
     out["report"] = rep
 
-    # bootstrap on per-item sufficient statistics (confusion matrices, score histograms, false-positive counts):
+    # bootstrap on per-item sufficient statistics (confusion matrices, counts per score group, false-positive counts):
     # resampling never touches voxels again, so thousands of replicates stay cheap
     k = len(names)
     cms = [confusion(preds[i]["y"], preds[i]["p"].argmax(1), k) for i in idx]
-    hists = [score_histograms(preds[i]["y"], preds[i]["p"]) for i in idx] if has_proba else None
     fps = [preds[i]["fp"] for i in idx]
 
     def fn(ix):
         r = cm_metrics(sum(cms[j] for j in ix)) if status == "ok" else {}
         if hists is not None and status == "ok":
-            hp, hn = sum(hists[j][0] for j in ix), sum(hists[j][1] for j in ix)
-            aps = [ap_from_histograms(hp[c], hn[c]) for c in range(k) if hp[c].sum() > 0]
-            r["macro_pr_auc"] = float(np.mean(aps)) if aps else None
-            rocs = [RC.roc_from_histograms(hp[c], hn[c])["roc_auc"] for c in range(k) if hp[c].sum() > 0]
-            rocs = [v for v in rocs if v is not None]
-            r["macro_roc_auc"] = float(np.mean(rocs)) if rocs else None
+            r.update(_macro_scores(_score_metrics(pooled_histograms(hists, ix))))
         if fps[0] is not None:
             nbg = sum(fps[j][1] for j in ix)
             r["foreground_fp_rate"] = sum(fps[j][2] for j in ix) / nbg if nbg else None
@@ -726,15 +757,9 @@ def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, un
     out["ci"] = ST.bootstrap_metric(groups, fn, n_boot, seed, support=macro_support)
     if g_unit is None:
         out["ci"]["n_clusters"] = 0
-    met = out["ci"]["metrics"]
-    for key in ("macro_pr_auc", "macro_roc_auc"):        # CI from binned scores; the estimate is exact
-        if key in met:
-            met[key]["binned_est"] = met[key]["est"]
-            met[key]["note"] = f"CI from {HIST_BINS}-bin score histograms; the exact estimate can fall just outside it"
-    for key in ("balanced_accuracy", "macro_f1", "mcc", "macro_pr_auc", "macro_roc_auc"):
-        if key in met:
-            met[key]["est"] = None if rep.get(key) is None else float(rep[key])
     out.update(_shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, seed, min_positives, positives))
+    for nm, d in out.get("detection", {}).items():
+        d["views_without_ids"] = no_ids.get(nm, 0)
     strata = {}
     for i in idx:
         m = items[i].view.meta

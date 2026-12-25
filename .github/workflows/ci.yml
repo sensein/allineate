@@ -399,23 +399,31 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/review_panel_test.mjs
       - name: Review of labeled structures (list, questions, names from a list, reload, the file to send back; issue #288)
-        if: matrix.shard == 8
+        if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/structures_test.mjs
       - name: The plane stays while a shape is drawn (wheel, keys, slider and list during a polygon, a freehand line and an edit; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: Close and fill in Annotate (off by default, on, filled later, undo, label file, project; about two minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/close_fill_test.mjs
       - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_together_test.mjs
+      - name: Aligning images that are open together by hand (a block and a slide cut out of a made-up volume; no view moves while a point is placed; under two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/align3d_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/open_zarr_test.mjs
       - name: The MRI and the photo beside the stains of a slab (issue #306 - known points, warnings, link, drawing, export, a model run; about five minutes)
-        if: matrix.shard == 1
+        if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/slab_mri_test.mjs
       - name: Zooming out of a slab (the fine chunks left behind are given up, the coarse picture comes first; under a minute)
@@ -463,6 +471,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/regions_list_test.mjs
+      - name: Annotate's settings and hidden regions in a project file (saved, loaded in a fresh profile, a 1.0.0 file still loads, a link applies only its four; issue #253)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_settings_test.mjs
       - name: Shared link in a fresh browser profile (requests wait for the hook, Python asks for approval, regeneration; issue #3)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -555,6 +567,30 @@ jobs:
         with: { name: github-pages, path: "${{ runner.temp }}/pages" }
       - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
         run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      # The same check as in pr-preview.yml's deploy job (issue #377). Runs on main go one at a time, so it only holds back an
+      # older run that somebody runs again. If GitHub does not answer, main's site is published as before.
+      - name: Is a newer live site online already? (then nothing is published)
+        id: newest
+        continue-on-error: true
+        shell: bash   # stops at a failed command in a pipe, too
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ github.run_id }}" }
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
+          get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
+          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
+            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
+          for id in $later; do
+            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
+            if [ "$online" != 0 ]; then
+              echo "newer=$id" >> "$GITHUB_OUTPUT"
+              text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
+              echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "no CI run on main after $RUN has published: this deployment is the newest"
       - name: Deploy the github-pages artifact
         id: deployment
+        if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

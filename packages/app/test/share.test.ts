@@ -136,6 +136,13 @@ describe('describeLabelExport', () => {
     expect(lines.some((l) => /loaded from a file keep their provenance: "earlier person" \(2026-12-01T09:00:00Z\)/.test(l))).toBe(true);
     expect(lines.some((l) => /version history authors: e2e person/.test(l))).toBe(true);
   });
+  it('says how many shapes are lines or outlines without an area', () => {
+    const drawn = (fill: boolean) => ({ properties: { tool: 'trace', fill } });
+    const lines = (l: object[]) => describeLabelExport({ ...doc, annotations: l } as never, since, until);
+    expect(lines([drawn(false), drawn(true), drawn(false)])).toContain('2 shapes are not filled: outlines only, no area');
+    expect(lines([drawn(false)])).toContain('1 shape is not filled: outlines only, no area');
+    expect(lines([drawn(true), {}]).join()).not.toMatch(/not filled/);
+  });
   it("takes a loaded record dated in the future for a loaded one, not for the person's own", () => {
     const future = {
       ...doc,

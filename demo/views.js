@@ -9,7 +9,7 @@ var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -19,6 +19,201 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
+var um = (v) => v === null ? [1, ""] : [v * 1e-6, "m"];
+function partSource(p, voxel, z, apart, on) {
+  const dims = { z: um(voxel[0]), y: um(voxel[1]), x: um(voxel[2]) };
+  const input = [];
+  const output = [];
+  const shift = [];
+  p.axes.forEach((a, i) => {
+    const d = a === "c" || a === "rest" ? [1, ""] : dims[a];
+    input.push([p.names[i], d]);
+    output.push([a === "c" ? apart ? CHANNEL : "c^" : a === "rest" ? `d${i}'` : a, d]);
+    shift.push(p.shift[i] + (a === "z" ? z : 0));
+  });
+  const flat = !p.axes.includes("z");
+  if (flat) {
+    input.push([PAD, dims.z]);
+    output.push(["z", dims.z]);
+    shift.push(z);
+  }
+  const n = shift.length;
+  const matrix = shift.map((s, i) => Array.from({ length: n + 1 }, (_, j) => j === n ? s : +(i === j)));
+  if (on) layOn(matrix, output, input, flat ? [...p.axes, "z"] : p.axes, on);
+  return {
+    url: `zarr://${p.url}`,
+    transform: {
+      ...flat ? { sourceRank: n - 1 } : {},
+      matrix,
+      outputDimensions: Object.fromEntries(output),
+      inputDimensions: Object.fromEntries(input)
+    },
+    enableDefaultSubsources: false,
+    subsources: { default: true }
+  };
+}
+var ZYX = ["z", "y", "x"];
+function layOn(matrix, output, input, axes, on) {
+  const n = axes.length;
+  const own = matrix.map((r) => r[n]);
+  axes.forEach((a, i) => {
+    const r = ZYX.indexOf(a);
+    if (r < 0) return;
+    const to = um(on.voxel[r]);
+    output[i][1] = to;
+    matrix[i] = Array.from({ length: n + 1 }, () => 0);
+    matrix[i][n] = on.matrix[r][3];
+    axes.forEach((b, j) => {
+      const c = ZYX.indexOf(b);
+      if (c < 0) return;
+      const v = on.matrix[r][c];
+      matrix[i][j] = v * to[0] / input[j][1][0];
+      matrix[i][n] += v * own[j];
+    });
+  });
+}
+var besideSource = (b, v) => partSource(b.zarr, b.voxel, 0, !!b.apart, { voxel: v.voxel, matrix: b.matrix });
+var PAD = "plane";
+var CHANNEL = "c'";
+
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
+var mul = (a, b) => a.map((r) => b[0].map((_, j) => r.reduce((s, v, k) => s + v * b[k][j], 0)));
+var turnedOver = (a) => a[0].map((_, j) => a.map((r) => r[j]));
+var det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+var cross = (p, q) => [
+  p[1] * q[2] - p[2] * q[1],
+  p[2] * q[0] - p[0] * q[2],
+  p[0] * q[1] - p[1] * q[0]
+];
+function eigen(given) {
+  const n = given.length;
+  let a = given.map((r) => [...r]);
+  let v = a.map((_, i) => a.map((_2, j) => +(i === j)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    const all = Math.hypot(...a.flat());
+    if (Math.hypot(...a.flatMap((r, i) => r.filter((_, j) => i !== j))) <= 1e-15 * all) break;
+    for (let p = 0; p < n; p++)
+      for (let q = p + 1; q < n; q++) {
+        if (a[p][q] === 0) continue;
+        const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const g = a.map((_, i) => a.map((_2, j) => +(i === j)));
+        g[p][p] = g[q][q] = c;
+        g[p][q] = -t * c;
+        g[q][p] = t * c;
+        a = mul(mul(g, a), turnedOver(g));
+        v = mul(g, v);
+      }
+  }
+  const order = a.map((_, i) => i).sort((i, j) => a[j][j] - a[i][i]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => v[i]) };
+}
+function turnOf(p, q) {
+  const s = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((t, r, k) => t + r[i] * q[k][j], 0)));
+  const [xx, xy, xz, yx, yy, yz, zx, zy, zz] = s.flat();
+  const [w, x, y, z] = eigen([
+    [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+    [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+    [zx - xz, xy + yx, yy - xx - zz, yz + zy],
+    [xy - yx, zx + xz, yz + zy, zz - xx - yy]
+  ]).vectors[0];
+  return [
+    [w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]
+  ];
+}
+var FLAT = 1e-4;
+var fitByHand = (h2, b, a) => fit(h2, b, a, true);
+function fit(h2, b, a, lookMirrored) {
+  const flat = b.size[0] === 1;
+  const n = h2.points.length;
+  const min = needed(h2.kind, flat);
+  if (n < min)
+    return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um2 = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || flat && !sa ? thick : z * by, y * by, x * by];
+  const from = h2.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h2.mirror && k === 2 ? -1 : 1)));
+  const to = h2.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
+  const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
+  const [mp, mq] = [mean(from), mean(to)];
+  const [p, q] = [from.map((r) => r.map((v, k) => v - mp[k])), to.map((r) => r.map((v, k) => v - mq[k]))];
+  const spread = (l) => eigen([0, 1, 2].map((i) => [0, 1, 2].map((j) => l.reduce((s, r) => s + r[i] * r[j], 0))));
+  const [sp, sq] = [spread(p), spread(q)];
+  for (const [s, whose] of [
+    [sp, "this image"],
+    [sq, "the first image"]
+  ]) {
+    if (!(s.values[0] > 0)) return `All places in ${whose} are the same. Mark places that are far apart.`;
+    if (s.values[1] < FLAT * s.values[0]) return `The places in ${whose} lie on one line. Mark one beside it.`;
+    if (h2.kind === "affine" && !flat && s.values[2] < FLAT * s.values[0])
+      return `The places in ${whose} lie in one plane. Mark one above or below it, or fit without shear.`;
+  }
+  let m;
+  if (h2.kind === "affine") {
+    const pp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r) => s + r[i] * r[j], 0)));
+    const qp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r, k) => s + q[k][i] * r[j], 0)));
+    if (flat) pp[0][0] = 1;
+    const { values, vectors } = eigen(pp);
+    m = mul(
+      qp,
+      [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
+    );
+    if (flat) {
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
+      const len = Math.hypot(...up);
+      m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
+    }
+  } else {
+    m = turnOf(p, q);
+    if (h2.kind === "similar") {
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
+    }
+  }
+  const at = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
+  const off = p.map((r, k) => Math.hypot(...at(r).map((v, i) => v - q[k][i])));
+  const moved2 = at(mp);
+  const matrix = m.map((r, i) => [
+    ...r.map((v, j) => v * ub[j] * (h2.mirror && j === 2 ? -1 : 1) / ua[i]),
+    (mq[i] - moved2[i]) / ua[i]
+  ]);
+  if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
+  const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
+  let mirrored2 = !flat && det3(m) < 0;
+  if (lookMirrored && h2.kind !== "affine" && n > 3 && sp.values[2] >= FLAT * sp.values[0]) {
+    const { mirror, ...rest } = h2;
+    const other2 = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
+    mirrored2 = typeof other2 !== "string" && other2.rms < rms / 2;
+  }
+  const stretch = [0, 1, 2].map((j) => Math.hypot(...m.map((r) => r[j])));
+  return { matrix, off, um: um2, rms, spare: n - min, stretch, mirrored: mirrored2 };
+}
+
+// packages/core/src/together.ts
+function inverse(m) {
+  const [a, b, c] = m;
+  const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross2(b, c), cross2(c, a), cross2(a, b)];
+  const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
+  if (!Number.isFinite(det) || det === 0) return null;
+  const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
+  const out = inv.map((r) => [...r, -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]);
+  return out.every((r) => r.every(Number.isFinite)) ? out : null;
+}
+var applied = (m, p) => m.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -243,18 +438,18 @@ function fitPoints(im, from, to, o) {
   const p = from.slice(0, n).map(([x, y]) => [m * x * im.um[0], y * im.um[1]]);
   const mean = (l, k) => l.reduce((t, v) => t + v[k], 0) / n;
   const [px, py, qx, qy] = [mean(p, 0), mean(p, 1), mean(to.slice(0, n), 0), mean(to.slice(0, n), 1)];
-  let [dot, cross, pp, qq] = [0, 0, 0, 0];
+  let [dot, cross2, pp, qq] = [0, 0, 0, 0];
   for (let i = 0; i < n; i++) {
     const [x, y, u, v] = [p[i][0] - px, p[i][1] - py, to[i][0] - qx, to[i][1] - qy];
     dot += x * u + y * v;
-    cross += x * v - y * u;
+    cross2 += x * v - y * u;
     pp += x * x + y * y;
     qq += u * u + v * v;
   }
-  const len = Math.hypot(dot, cross);
+  const len = Math.hypot(dot, cross2);
   if (!(pp > 0 && qq > 0 && len > 1e-9 * Math.sqrt(pp * qq))) return null;
   const s = o.scale ? len / pp : 1;
-  const [cos, sin] = [s * dot / len, s * cross / len];
+  const [cos, sin] = [s * dot / len, s * cross2 / len];
   const pose = {
     a: cos * m * im.um[0],
     b: sin * m * im.um[0],
@@ -342,12 +537,12 @@ function placeOf(im, pose, laid, c) {
   const [x, y] = apply(pose, [c.x, c.y]);
   return { x, y, um: c.zoom * unit(im, laid) };
 }
-function scaleBar(um, px) {
-  const max = um * px;
+function scaleBar(um2, px) {
+  const max = um2 * px;
   const ten = 10 ** Math.floor(Math.log10(max));
   const v = [5, 2, 1].map((k) => k * ten).find((k) => k <= max * (1 + 1e-9)) ?? ten;
   const n = (q) => String(+q.toPrecision(3));
-  return { px: v / um, text: v >= 1e3 ? `${n(v / 1e3)} mm` : v < 1 ? `${n(v * 1e3)} nm` : `${n(v)} µm` };
+  return { px: v / um2, text: v >= 1e3 ? `${n(v / 1e3)} mm` : v < 1 ? `${n(v * 1e3)} nm` : `${n(v)} µm` };
 }
 
 // packages/app/src/bids.ts
@@ -501,17 +696,20 @@ function planePath(v, z) {
 var NO_POINTS = { own: [], other: [] };
 var MAX_PAIRS = 6;
 var pairsOf = (m) => Math.min(m.own.length, m.other.length);
-function nextPoint(m) {
+function nextPoint(m, max = MAX_PAIRS) {
   const n = pairsOf(m);
   const side = m.own.length > n ? "other" : m.other.length > n ? "own" : null;
-  return { side, number: n + 1, full: !side && n >= MAX_PAIRS };
+  return { side, number: n + 1, full: !side && n >= max };
 }
-function placed(m, side, p) {
+function placed(m, side, p, max = MAX_PAIRS) {
   const n = pairsOf(m);
   if (m[side].length > n) return { ...m, [side]: [...m[side].slice(0, n), p] };
-  return nextPoint(m).full ? m : { ...m, [side]: [...m[side], p] };
+  return nextPoint(m, max).full ? m : { ...m, [side]: [...m[side], p] };
 }
-var movedPoint = (m, side, k, p) => ({ ...m, [side]: m[side].map((q, i) => i === k ? p : q) });
+var movedPoint = (m, side, k, p) => ({
+  ...m,
+  [side]: m[side].map((q, i) => i === k ? p : q)
+});
 var withoutPair = (m, k) => ({
   own: m.own.filter((_, i) => i !== k),
   other: m.other.filter((_, i) => i !== k)
@@ -522,7 +720,7 @@ var ROUGH_MIN = 0.75;
 var MIRROR_GAIN = 0.03;
 var SIZE2 = 256;
 var quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-function outlineOf(data, w, h2, channels, um) {
+function outlineOf(data, w, h2, channels, um2) {
   const step = Math.max(1, Math.ceil(Math.max(w, h2) / SIZE2));
   const [W, H] = [Math.floor(w / step), Math.floor(h2 / step)];
   if (W < 8 || H < 8) return null;
@@ -544,7 +742,7 @@ function outlineOf(data, w, h2, channels, um) {
   const cut = Math.max(3 * noise, 0.1 * quantile(Float64Array.from(d).sort(), 0.98));
   if (!(cut > 0)) return null;
   const on = Uint8Array.from(d, (v) => +(v > cut));
-  return on.some(Boolean) ? { w: W, h: H, um: um * step, on } : null;
+  return on.some(Boolean) ? { w: W, h: H, um: um2 * step, on } : null;
 }
 var middle = (o) => {
   let [n, x, y] = [0, 0, 0];
@@ -922,7 +1120,7 @@ function installViews(o) {
     return show(active, nextStain(placed_(), from, by));
   }
   document.head.append(Object.assign(document.createElement("style"), { textContent: CSS }));
-  const svg = (tag, at_) => {
+  const svg2 = (tag, at_) => {
     const e = document.createElementNS(SVG, tag);
     for (const [k, v] of Object.entries(at_)) e.setAttribute(k, String(v));
     return e;
@@ -1008,8 +1206,8 @@ function installViews(o) {
   }
   function makeOver(i) {
     const box = Object.assign(document.createElement("div"), { className: "hwv" });
-    const s = svg("svg", {});
-    const [shapes, marks] = [svg("g", {}), svg("g", {})];
+    const s = svg2("svg", {});
+    const [shapes, marks] = [svg2("g", {}), svg2("g", {})];
     s.append(shapes, marks);
     const head = Object.assign(document.createElement("div"), { className: "hwv-head" });
     const scale = Object.assign(document.createElement("div"), { className: "hwv-scale" });
@@ -1082,7 +1280,7 @@ function installViews(o) {
           const pts = q.points.map(
             (x) => apply(p, x).map((n) => n.toFixed(1)).join()
           );
-          return svg(q.closed ? "polygon" : "polyline", {
+          return svg2(q.closed ? "polygon" : "polyline", {
             points: pts.join(" "),
             fill: "none",
             stroke: q.color,
@@ -1097,9 +1295,9 @@ function installViews(o) {
         const from = views[mouse.view];
         const [x, y] = apply(compose(s.to, pose(from.plane)), mouse.p);
         marks.push(
-          svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 3.5, "data-cursor": 1 }),
-          svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#00e5ff", "stroke-width": 1.5 }),
-          svg("path", { d: `M${x - 13} ${y}h8M${x + 5} ${y}h8M${x} ${y - 13}v8M${x} ${y + 5}v8`, stroke: "#00e5ff", "stroke-width": 1.5 })
+          svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 3.5, "data-cursor": 1 }),
+          svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#00e5ff", "stroke-width": 1.5 }),
+          svg2("path", { d: `M${x - 13} ${y}h8M${x + 5} ${y}h8M${x} ${y - 13}v8M${x} ${y + 5}v8`, stroke: "#00e5ff", "stroke-width": 1.5 })
         );
       }
       if (align && (i === align.view || i === align.on)) {
@@ -1108,7 +1306,7 @@ function installViews(o) {
         (align.way === "points" ? align.match[side] : []).forEach((q, k) => {
           const color = align?.picked?.k === k ? "#ff6b5e" : "#ffe14d";
           const [x, y] = apply(p, q);
-          const t = svg("text", {
+          const t = svg2("text", {
             x: x + 9,
             y: y - 7,
             fill: color,
@@ -1119,9 +1317,9 @@ function installViews(o) {
           });
           t.textContent = String(k + 1);
           marks.push(
-            svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 4 }),
-            svg("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: color, "stroke-width": 2, "data-point": k + 1 }),
-            svg("circle", { cx: x, cy: y, r: 1.2, fill: color, stroke: "#000", "stroke-width": 0.6 }),
+            svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: "#000", "stroke-width": 4 }),
+            svg2("circle", { cx: x, cy: y, r: 7, fill: "none", stroke: color, "stroke-width": 2, "data-point": k + 1 }),
+            svg2("circle", { cx: x, cy: y, r: 1.2, fill: color, stroke: "#000", "stroke-width": 0.6 }),
             t
           );
         });
@@ -1259,8 +1457,8 @@ function installViews(o) {
     [g.x, g.y] = [e.clientX, e.clientY];
     if (g.what === "image") {
       if (first) undo.push(g.aligns);
-      const { um } = placeNow(v);
-      setPose(moved(pose(v.plane), dx * um, dy * um), false);
+      const { um: um2 } = placeNow(v);
+      setPose(moved(pose(v.plane), dx * um2, dy * um2), false);
     } else shift(v, dx, dy);
   }
   addEventListener(
@@ -1291,8 +1489,8 @@ function installViews(o) {
   let wheelAt = -Infinity;
   function zoomAt(v, by, [x, y]) {
     const p = placeNow(v);
-    const um = Math.max(1e-4, Math.min(1e5, p.um * by));
-    const next = { x: x + (p.x - x) * um / p.um, y: y + (p.y - y) * um / p.um, um };
+    const um2 = Math.max(1e-4, Math.min(1e5, p.um * by));
+    const next = { x: x + (p.x - x) * um2 / p.um, y: y + (p.y - y) * um2 / p.um, um: um2 };
     if (v.own) v.own = next;
     else at = next;
     put();
@@ -1820,9 +2018,8 @@ function channelControls(c) {
 // packages/app/src/modes/state.ts
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
-  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
-  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
+  { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -1832,8 +2029,8 @@ var KEY_LIST = [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
       ["Esc", "cancel the shape; once more: back to Select"],
-      ["1 to 9", "choose a class"],
-      ["A or S", "add, or subtract"]
+      ["1 to 9", "choose a label"],
+      ["A or S", "close and fill: add, or cut out"]
     ]
   },
   {
@@ -1841,7 +2038,8 @@ var KEY_LIST = [
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
       ["Shift + drag", "move the selected shape"],
-      ["Delete", "delete the chosen point; with Shift: the shape"],
+      ["Delete", "delete the selected shape, or the point you chose"],
+      ["H", "hide or show the selected shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
@@ -1850,7 +2048,8 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "next plane, plane before"],
+      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["F", "next stain"],
       ["M", "hide or show model results"],
       ["I", "even illumination on or off"]
     ]
@@ -1862,17 +2061,17 @@ var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODE
 
 // packages/app/src/modes/dom.ts
 function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
+  const el2 = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (v === void 0 || v === null) continue;
-    if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
-      el[k] = v;
-    else el.setAttribute(k, String(v));
+    if (k === "dataset") Object.assign(el2.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el2.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el2)
+      el2[k] = v;
+    else el2.setAttribute(k, String(v));
   }
-  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
-  return el;
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el2.append(c);
+  return el2;
 }
 
 // packages/app/src/compare/popup.ts
@@ -1911,20 +2110,22 @@ function openMenu(at, title, rows, foot = "") {
       "aria-label": tick.label,
       onchange: (e) => tick.set(e.target.checked)
     });
-    return h("div", { className: "r" }, box, b);
+    const line = h("div", { className: "r" }, box, b);
+    return r.head ? [h("h3", {}, r.head), line] : [line];
   };
   const pop = h(
     "div",
     { className: "vs-pop", role: "group", "aria-label": title },
     h("h3", {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h("p", {}, foot)
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute("aria-expanded", "true");
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
@@ -1986,6 +2187,7 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 // packages/app/src/compare/set-views.ts
 var WAIT = 3e4;
 var SAY = 250;
+var LONG = 15e3;
 var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
 var alone = (stain) => `view: ${stain}`;
@@ -2011,6 +2213,8 @@ function installSetViews(o) {
   const has = () => ({ stains: stains.map((s) => s.stain), others: roles((r) => !isNear(r)), near: roles(isNear) });
   const roles = (of) => beside.map((b) => b.role).filter(of);
   const besideIn = (show2) => beside.find((b) => b.role === otherIn(show2, has()));
+  const nameOf2 = (show2) => besideIn(show2)?.name ?? viewText(show2);
+  const theName = (show2) => besideIn(show2)?.name ? `Slab ${besideIn(show2).name}` : `The ${viewText(show2)}`;
   const asks = (show2) => {
     const b = besideIn(show2);
     return b?.ask && !known.has(b.ask) ? b.ask : "";
@@ -2176,10 +2380,10 @@ function installSetViews(o) {
   let fits = false;
   function whole() {
     const e = slicePanels(viewer)[0]?.element;
-    const um = viewer.navigationState.zoomFactor.value * (steps()?.least ?? 0);
-    return !!e && um > 0 && e.clientWidth * um > 0.9 * size.width && e.clientHeight * um > 0.9 * size.height;
+    const um2 = viewer.navigationState.zoomFactor.value * (steps()?.least ?? 0);
+    return !!e && um2 > 0 && e.clientWidth * um2 > 0.9 * size.width && e.clientHeight * um2 > 0.9 * size.height;
   }
-  function fit() {
+  function fit2() {
     const e = slicePanels(viewer)[0]?.element;
     const sp = steps();
     if (!fits || !e || !sp || !e.clientWidth || !e.clientHeight) return;
@@ -2204,7 +2408,7 @@ function installSetViews(o) {
         const c = own && cameraAt(own);
         if (c) lookFrom(panels[k].nav, c);
       });
-      fit();
+      fit2();
       draw();
     } else if (performance.now() - laidAt < 1e3) requestAnimationFrame(settle);
     else layout();
@@ -2217,12 +2421,12 @@ function installSetViews(o) {
     if (viewer.showScaleBar) viewer.showScaleBar.value = on ? false : was?.scale ?? true;
     if (viewer.showAxisLines) viewer.showAxisLines.value = on ? false : was?.lines ?? true;
   }
-  function start(of, next, um, others = []) {
+  function start(of, next, um2, others = []) {
     const first = !set;
     stains = [...of];
     beside = [...others];
     ranges = /* @__PURE__ */ new Map();
-    size = um;
+    size = um2;
     panels = [];
     measure();
     going = null;
@@ -2258,11 +2462,11 @@ function installSetViews(o) {
     core.refreshViews();
     chrome(false);
     const before = new Set(old);
-    const late = performance.now() + 1e3;
+    const late2 = performance.now() + 1e3;
     const again = () => {
-      if (set || !fits || performance.now() > late) return;
+      if (set || !fits || performance.now() > late2) return;
       const p = slicePanels(viewer)[0];
-      if (p && !before.has(p) && p.element.clientWidth) fit();
+      if (p && !before.has(p) && p.element.clientWidth) fit2();
       else requestAnimationFrame(again);
     };
     again();
@@ -2390,7 +2594,7 @@ function installSetViews(o) {
     const c = own && cameraAt(own);
     if (c) lookFrom(viewer.navigationState, c);
   }
-  const el = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
+  const el2 = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
   let over = [];
   let noDraw = 0;
   let mouse = null;
@@ -2404,13 +2608,13 @@ function installSetViews(o) {
   const drop = (h2) => (h2.box.remove(), h2.head.remove());
   const many = () => seen().length > 1;
   function makeOver(i) {
-    const [box, head, scale, say, cross, what] = ["hwv", "hwv-head", "hwv-scale", "hwv-none", "hwv-cross", "hwv-what"].map(
-      (c) => el("div", c)
+    const [box, head, scale, say, cross2, what] = ["hwv", "hwv-head", "hwv-scale", "hwv-none", "hwv-cross", "hwv-what"].map(
+      (c) => el2("div", c)
     );
-    box.append(cross, what, scale, say);
+    box.append(cross2, what, scale, say);
     head.addEventListener("mousedown", () => many() && setActive(seen()[i]));
     document.body.append(box, head);
-    return { box, head, scale, say, cross, what, key: "" };
+    return { box, head, scale, say, cross: cross2, what, key: "" };
   }
   const button = (text, label, onclick) => {
     const b = Object.assign(document.createElement("button"), { type: "button", textContent: text, title: label, onclick });
@@ -2419,14 +2623,14 @@ function installSetViews(o) {
   };
   function larger(b) {
     const NS = "http://www.w3.org/2000/svg";
-    const [svg, path] = [document.createElementNS(NS, "svg"), document.createElementNS(NS, "path")];
+    const [svg2, path] = [document.createElementNS(NS, "svg"), document.createElementNS(NS, "path")];
     for (const [k, v] of Object.entries({ viewBox: "0 0 14 14", width: 13, height: 13, fill: "none", stroke: "currentColor" }))
-      svg.setAttribute(k, String(v));
-    svg.setAttribute("style", "position:static;width:13px;height:13px;vertical-align:-2px");
+      svg2.setAttribute(k, String(v));
+    svg2.setAttribute("style", "position:static;width:13px;height:13px;vertical-align:-2px");
     path.setAttribute("d", "M8 1h5v5M13 1L8 6M6 13H1V8M1 13l5-5");
     path.setAttribute("stroke-width", "1.6");
-    svg.append(path);
-    b.append(svg);
+    svg2.append(path);
+    b.append(svg2);
     return b;
   }
   const overText = (over2) => over2.length ? `with ${over2.map((o2) => o2 === LABELS ? "labels" : o2.slice(7).replace(/^(allineate|hwseg) /, "")).join(", ")}` : "image only";
@@ -2502,7 +2706,7 @@ function installSetViews(o) {
     pick.className = "hwv-pick";
     pick.setAttribute("aria-haspopup", "true");
     for (const l of letters) {
-      const b = el("b", "", l.text);
+      const b = el2("b", "", l.text);
       if (l.color) b.style.color = l.color;
       pick.append(b);
     }
@@ -2512,8 +2716,8 @@ function installSetViews(o) {
     const gone = one ? [] : [button("×", "Remove this view", () => remove(i))];
     h2.head.replaceChildren(
       pick,
-      ...one && n > 1 ? [el("span", "", `${i + 1} of ${n}`)] : [],
-      el("span", "hwv-gap"),
+      ...one && n > 1 ? [el2("span", "", `${i + 1} of ${n}`)] : [],
+      el2("span", "hwv-gap"),
       ...steps_,
       ...size2,
       ...gone
@@ -2538,10 +2742,10 @@ function installSetViews(o) {
       h2.box.className = `hwv${many() ? " many" : ""}${many() && i === set.active ? " active" : ""}`;
       h2.head.style.cssText = `left:${r.left}px;top:${r.top - HEAD}px;width:${r.width}px`;
       header(i, h2);
-      const um = nav.zoomFactor.value * unit2;
-      h2.scale.style.display = um > 0 ? "" : "none";
-      if (um > 0) {
-        const b = scaleBar(um, 120);
+      const um2 = nav.zoomFactor.value * unit2;
+      h2.scale.style.display = um2 > 0 ? "" : "none";
+      if (um2 > 0) {
+        const b = scaleBar(um2, 120);
         const bar = document.createElement("i");
         bar.style.width = `${b.px.toFixed(1)}px`;
         h2.scale.replaceChildren(b.text, bar);
@@ -2550,8 +2754,10 @@ function installSetViews(o) {
       const wait = going?.slow && going.view === i || empty(set.views[i].show);
       const here = performance.now() < noDraw && i === set.active && !!besideIn(set.views[i].show);
       const lost = failed(set.views[i].show);
-      h2.say.style.display = wait || here || lost ? "" : "none";
-      h2.say.textContent = lost ? lost : here ? "Draw in a view of a stain" : wait ? `Loading ${besideIn(set.views[i].show)?.name ?? viewText(set.views[i].show)}…` : "";
+      const slow = late(set.views[i].show);
+      const name = nameOf2(set.views[i].show);
+      h2.say.style.display = wait || here || lost || slow ? "" : "none";
+      h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -2575,7 +2781,17 @@ function installSetViews(o) {
     const b = besideIn(show_);
     if (!b) return "";
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `The ${viewText(show_)} cannot be read now. Try again later.` : "";
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : "";
+  }
+  const askedAt = /* @__PURE__ */ new Map();
+  function late(show_) {
+    const b = besideIn(show_);
+    if (!b || b.lost || asks(show_)) return null;
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
+    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    if (drawn) askedAt.delete(b.role);
+    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
   function empty(show_) {
     const names = new Set(namesOf(show_));
@@ -2594,8 +2810,8 @@ function installSetViews(o) {
     return ["x", "y"].map((k, d) => {
       const n = names.indexOf(k);
       const half = (q) => (d ? q.clientHeight : q.clientWidth) / 2;
-      const um = a.position[n] * sp[k] + ((d ? m.y : m.x) - half(e)) * a.zoom * sp.least;
-      return (um - b.position[n] * sp[k]) / (b.zoom * sp.least) + half(f);
+      const um2 = a.position[n] * sp[k] + ((d ? m.y : m.x) - half(e)) * a.zoom * sp.least;
+      return (um2 - b.position[n] * sp[k]) / (b.zoom * sp.least) + half(f);
     });
   }
   const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
@@ -2700,13 +2916,23 @@ function installSetViews(o) {
       const other_ = quick !== free;
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
       if (other_ && set.views.some((v) => v.over)) changed();
     },
     onChange(cb) {
       told = cb;
+    },
+    /** pictures that can stand beside the stains, known only after the set began; the other samples that the views show stay */
+    offer(others) {
+      if (set) beside = [...others.filter((b) => !beside.some((q) => q.role === b.role)), ...beside];
+      told();
+    },
+    /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
+    noStain(target) {
+      const k = set ? viewAt(target) : -1;
+      return k >= 0 && !!besideIn(set.views[seen()[k]].show);
     },
     start,
     /** one more picture that views can show */
@@ -2745,7 +2971,663 @@ function installSetViews(o) {
     }
   };
 }
+
+// packages/app/src/structures/set.ts
+var AXES = ["z", "y", "x"];
+
+// packages/app/src/structures/overlay.ts
+function panelView(p, names, shown, position) {
+  const m = p.invViewMatrix;
+  const v = {
+    width: p.logicalWidth,
+    height: p.logicalHeight,
+    mid: { z: 0, y: 0, x: 0 },
+    right: { z: 0, y: 0, x: 0 },
+    down: { z: 0, y: 0, x: 0 },
+    normal: null
+  };
+  for (const a of AXES) {
+    const g = names.indexOf(a);
+    const r = Array.from(shown).indexOf(g);
+    if (g < 0) continue;
+    if (r < 0 || r > 2) v.mid[a] = position[g] ?? 0;
+    else [v.right[a], v.down[a], v.mid[a]] = [m[r], m[4 + r], m[12 + r]];
+  }
+  const step = (a) => Math.hypot(v.right[a], v.down[a]);
+  const flat = AXES.filter((a) => step(a) <= 1e-5 * Math.max(...AXES.map(step)));
+  v.normal = flat.length === 1 ? flat[0] : null;
+  return v;
+}
+
+// packages/app/src/compare/align3d-views.ts
+var CLICK = 4;
+var NEAR2 = 10;
+var COAST2 = 150;
+var HEAD2 = 30;
+var SIDES = ["other", "own"];
+var AXES2 = { xy: "x, y", xz: "x, z", yz: "z, y" };
+var CSS3 = `
+.al3 { position:fixed; overflow:hidden; pointer-events:none; z-index:20; }
+.al3 svg { position:absolute; inset:0; width:100%; height:100%; }
+body.al3-on .neuroglancer-layer-group-viewer { padding-top:${HEAD2}px; box-sizing:border-box; }
+body.al3-on :is(.neuroglancer-display-dimensions-widget, .neuroglancer-data-panel-layout-controls) { display:none !important; }
+.al3-head { position:fixed; z-index:20; height:${HEAD2}px; box-sizing:border-box; padding:0 8px; display:flex; gap:8px; align-items:center; }
+.al3-head, .al3-scale { color:#eee; background:rgba(20,21,26,.9); font:12px/1.5 system-ui, sans-serif; white-space:nowrap; }
+.al3-head b { overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:0; } .al3-head span { flex:1 1 0; }
+.al3-head input { flex:0 1 140px; min-width:50px; margin:0; } .al3-head .al3-step { padding:1px 6px; }
+.al3-head button { font:inherit; color:#eee; background:#2b2d35; border:1px solid #666; border-radius:5px; padding:1px 8px; cursor:pointer; }
+.al3-head button[aria-pressed=true] { background:#2a6fdb; border-color:#2a6fdb; } .al3-head button:focus-visible { outline:2px solid #4da3ff; }
+@media (pointer:coarse) { .al3-head button { min-width:40px; min-height:28px; } }
+.al3-scale { position:absolute; left:10px; bottom:10px; padding:2px 8px 6px; font-size:13px; font-weight:600; text-align:center; }
+.al3-scale i { display:block; height:4px; background:#fff; }
+.al3-next { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); width:max-content; max-width:90%; }
+.al3-next { padding:4px 12px; border-radius:8px; background:#ffe14d; color:#111; font:600 13px/1.4 system-ui, sans-serif; }
+body.al3-on .neuroglancer-panel, body.al3-on .neuroglancer-panel * { cursor:crosshair !important; }
+body.al3-hand .neuroglancer-panel, body.al3-hand .neuroglancer-panel * { cursor:grab !important; }`;
+var el = (tag, className = "", text = "") => {
+  const e = document.createElement(tag);
+  e.className = className;
+  e.textContent = text;
+  return e;
+};
+var svg = (tag, attrs) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  return e;
+};
+var copyOf = (side, layer) => `align ${side}: ${layer}`;
+function plainOn(b, a) {
+  const known = [a, b].every((v) => v.voxel[1] !== null && v.voxel[2] !== null);
+  const slides = a.size[0] === 1 && b.size[0] === 1;
+  return [0, 1, 2].map((k) => {
+    const r = [0, 0, 0, 0];
+    const [p, q] = [b.voxel[k], a.voxel[k]];
+    r[k] = known && p !== null && q !== null && !(slides && k === 0) ? p / q : 1;
+    return r;
+  });
+}
+function installAlign3d(o) {
+  const { core } = o;
+  const viewer = core.viewer;
+  let w = null;
+  let told = () => {
+  };
+  let before = null;
+  let heads = null;
+  const beside = () => w.info.beside[w.beside];
+  const imageOf = (side) => side === "own" ? beside() : w.info;
+  const flat = (side) => imageOf(side).size[0] === 1;
+  const handOf = (x) => ({
+    kind: x.kind,
+    points: Array.from({ length: pairsOf(x.match) }, (_, i) => [x.match.own[i], x.match.other[i]]),
+    ...x.mirror ? { mirror: true } : {}
+  });
+  const fitNow = () => fitByHand(handOf(w), beside(), w.info);
+  let shownBy = null;
+  const matrixOf = (side) => side === "own" ? shownBy : null;
+  const toView = (side, p) => {
+    const m = matrixOf(side);
+    return m ? applied(m, p) : p;
+  };
+  const toImage = (side, p) => {
+    const m = matrixOf(side);
+    const back = m && inverse(m);
+    if (m && !back) return null;
+    const [z, y, x] = back ? applied(back, p) : p;
+    return [flat(side) ? 0.5 : z, y, x];
+  };
+  function make(list) {
+    if (!w) return [];
+    const b = beside();
+    return SIDES.flatMap(
+      (side) => w.layers[side].flatMap((name) => {
+        const l = list.find((q) => q.name === name);
+        if (!l) return [];
+        const source = side === "own" ? besideSource({ ...b, matrix: shownBy }, w.info) : l.source;
+        return [{ ...l, name: copyOf(side, name), source, visible: true, opacity: 1 }];
+      })
+    );
+  }
+  const groups = (all) => {
+    const own = new Set(w.layers.own.map((n) => copyOf("own", n)));
+    const names = all.map((l) => l.name);
+    return [names.filter((n) => !own.has(n)), names.filter((n) => own.has(n))];
+  };
+  function panelOf(side) {
+    const s = [...viewer.layerSpecification.subsets ?? []][SIDES.indexOf(side)];
+    return s && slicePanels(viewer).find((p) => p.sliceView.layerManager === s.layerManager) || null;
+  }
+  function lookOf(side) {
+    const p = panelOf(side);
+    const c = p && cameraOf(p.sliceView.navigationState);
+    if (!c) return null;
+    const names = core.dimensionNames();
+    return {
+      at: ["z", "y", "x"].map((k) => c.position[names.indexOf(k)] ?? 0.5),
+      zoom: c.zoom,
+      turn: c.orientation
+    };
+  }
+  function look(side, to) {
+    const p = panelOf(side);
+    const c = p && cameraOf(p.sliceView.navigationState);
+    if (!c) return;
+    const names = core.dimensionNames();
+    const next = { ...c, position: [...c.position] };
+    ["z", "y", "x"].forEach((k, i) => {
+      const at = names.indexOf(k);
+      if (at >= 0 && to.at) next.position[at] = to.at[i];
+    });
+    if (to.zoom) next.zoom = to.zoom;
+    if (to.turn) next.orientation = to.turn;
+    lookFrom(p.sliceView.navigationState, next);
+  }
+  let waiting = null;
+  function layout(looks) {
+    if (!w) return;
+    const g = groups([...core.layers(), ...make(core.layers())]);
+    const free = { link: "unlinked" };
+    const view2 = (side, i) => ({
+      type: "viewer",
+      layers: g[i],
+      layout: w.cuts[w.joined ? "other" : side],
+      ...w.joined ? {} : { position: free, crossSectionScale: free, crossSectionOrientation: { link: "unlinked", value: [0, 0, 0, 1] } }
+    });
+    waiting = { looks, since: performance.now(), old: slicePanels(viewer) };
+    viewer.layout.restoreState({ type: innerWidth < innerHeight ? "column" : "row", children: SIDES.map(view2) });
+    settle();
+  }
+  function settle() {
+    if (!w || !waiting) return;
+    const found = SIDES.map(panelOf);
+    if (found.every((p) => p && !waiting.old.includes(p) && p.element.clientWidth > 0)) {
+      const { looks } = waiting;
+      waiting = null;
+      for (const side of SIDES) if (looks[side]) look(side, looks[side]);
+      draw();
+      told();
+    } else if (performance.now() - waiting.since < 5e3) requestAnimationFrame(settle);
+    else waiting = null;
+  }
+  function whole(side) {
+    const size = imageOf(side).size.map((n, k) => n * (side === "own" ? plainOn(beside(), w.info)[k][k] : 1));
+    const v = w.info.voxel;
+    const um2 = v.map((u) => u ?? 1);
+    const least = Math.min(...um2.slice(w.info.shape === "volume" ? 0 : 1));
+    const [a, b] = { xy: [2, 1], xz: [2, 0], yz: [0, 1] }[w.cuts[side]];
+    const [W, H] = innerWidth < innerHeight ? [innerWidth, innerHeight / 2] : [innerWidth / 2, innerHeight];
+    return 1.05 * Math.max(size[a] * um2[a] / W, size[b] * um2[b] / H) / least;
+  }
+  const middle2 = (side) => toView(side, imageOf(side).size.map((n) => n === 1 ? 0.5 : Math.floor(n / 2) + 0.5));
+  function start(s) {
+    if (o.drawing()) return "A shape is being drawn. Finish it first.";
+    if (!s.info.beside?.[s.beside]) return "This image is not open.";
+    if (w) stop();
+    const b = s.info.beside[s.beside];
+    const pts = b.hand?.points ?? [];
+    const main = cameraOf(viewer.navigationState);
+    w = {
+      ...s,
+      match: { own: pts.map((p) => p[0]), other: pts.map((p) => p[1]) },
+      kind: b.hand?.kind ?? (b.voxel[2] === null || s.info.voxel[2] === null ? "similar" : "rigid"),
+      mirror: !!b.hand?.mirror,
+      joined: false,
+      picked: null,
+      cuts: { own: "xy", other: "xy" },
+      undo: [],
+      was: ""
+    };
+    w.was = JSON.stringify(handOf(w));
+    before = {
+      layout: viewer.layout.toJSON(),
+      bar: viewer.uiControlVisibilityState?.showLayerPanel?.value,
+      scale: viewer.showScaleBar?.value,
+      lines: viewer.showAxisLines?.value
+    };
+    shownBy = plainOn(b, s.info);
+    const names = core.dimensionNames();
+    const at = main ? ["z", "y", "x"].map((k) => main.position[names.indexOf(k)] ?? 0.5) : middle2("other");
+    const inside = (p, n) => p.every((v, k) => v >= 0 && v <= n[k]);
+    const back = b.how === "center" ? null : inverse(b.matrix);
+    const there = back && applied(back, at);
+    const own = there && inside(there, b.size) ? toView("own", there) : middle2("own");
+    const near2 = main ? Math.min(main.zoom, whole("other")) : whole("other");
+    core.viewLayers = { make, groups };
+    core.refreshViews();
+    layout({
+      other: { at: inside(at, s.info.size) ? at : middle2("other"), zoom: near2 },
+      own: { at: own, zoom: Math.min(near2, whole("own")) }
+    });
+    chrome(true);
+    return "";
+  }
+  function stop() {
+    if (!w) return;
+    const there = lookOf("other");
+    w = null;
+    waiting = null;
+    viewer.layout.restoreState(before?.layout ?? "xy");
+    core.viewLayers = null;
+    core.refreshViews();
+    chrome(false);
+    before = null;
+    if (there) {
+      const [z, y, x] = there.at;
+      core.moveTo({ x, y, z });
+    }
+    told();
+  }
+  function chrome(on) {
+    document.body.classList.toggle("al3-on", on);
+    const ui = viewer.uiControlVisibilityState?.showLayerPanel;
+    if (ui) ui.value = on ? false : before?.bar;
+    if (viewer.showScaleBar) viewer.showScaleBar.value = on ? false : before?.scale ?? true;
+    if (viewer.showAxisLines) viewer.showAxisLines.value = on ? false : before?.lines ?? true;
+    if (!on) {
+      if (heads) for (const h2 of Object.values(heads)) [h2.box, h2.head].forEach((e) => e.remove());
+      heads = null;
+      return;
+    }
+    if (!document.getElementById("al3-css")) {
+      const s = el("style", "", CSS3);
+      s.id = "al3-css";
+      document.head.append(s);
+    }
+    const one = (side) => {
+      const box = el("div", "al3");
+      box.dataset.side = side;
+      const marks = svg("svg", {});
+      const [scale, next] = [el("div", "al3-scale"), el("div", "al3-next")];
+      box.append(marks, scale, next);
+      const head = el("div", "al3-head");
+      head.dataset.side = side;
+      const name = el("b", "", w.names[side]);
+      name.title = w.names[side];
+      head.append(name, el("span"));
+      let plane = null;
+      if (!flat(side)) {
+        plane = el("input");
+        Object.assign(plane, { type: "range", min: "1", title: "The plane of this view" });
+        plane.setAttribute("aria-label", `Plane of ${w.names[side]}`);
+        plane.oninput = () => toPlane(side, +plane.value - 1);
+        const step = (by, text, title) => {
+          const b = el("button", "al3-step", text);
+          Object.assign(b, { type: "button", title });
+          b.onclick = () => toPlane(side, planeOf(side).at + by);
+          return b;
+        };
+        head.append(step(-1, "−", "One plane back"), plane, step(1, "+", "One plane ahead"));
+      }
+      if (!flat(side))
+        for (const c of ["xy", "xz", "yz"]) {
+          const b = el("button", "", AXES2[c]);
+          b.type = "button";
+          b.dataset.cut = c;
+          b.title = `Look at the plane of ${AXES2[c]}`;
+          b.onclick = () => cut(side, c);
+          head.append(b);
+        }
+      document.body.append(box, head);
+      return { box, marks, head, scale, next, plane };
+    };
+    heads = { own: one("own"), other: one("other") };
+  }
+  function planeOf(side) {
+    const k = { xy: 0, xz: 1, yz: 2 }[w.cuts[w.joined ? "other" : side]];
+    const own = side === "own" && !w.joined;
+    const [n, step] = own ? [beside().size[k], shownBy[k][k]] : [w.info.size[k], 1];
+    const at = Math.floor((lookOf(side)?.at[k] ?? 0) / step + 1e-6);
+    return { k, n, step, at: Math.min(n - 1, Math.max(0, at)) };
+  }
+  function toPlane(side, z) {
+    const now = lookOf(side);
+    if (!w || !now) return;
+    const { k, n, step } = planeOf(side);
+    const at = [...now.at];
+    at[k] = (Math.min(n - 1, Math.max(0, z)) + 0.5) * step;
+    look(w.joined ? "other" : side, { at });
+    draw();
+  }
+  function cut(side, to) {
+    if (!w || w.cuts[w.joined ? "other" : side] === to) return;
+    const [own, other2] = [lookOf("own"), lookOf("other")];
+    w.cuts[w.joined ? "other" : side] = to;
+    layout({ ...own && !w.joined ? { own } : {}, ...other2 ? { other: other2 } : {} });
+    told();
+  }
+  function join(on) {
+    if (!w || w.joined === on) return "";
+    const f = fitNow();
+    if (on && typeof f === "string") return f;
+    const [own, other2] = [lookOf("own"), lookOf("other")];
+    const place = own && toImage("own", own.at);
+    w.joined = on;
+    shownBy = on ? f.matrix : plainOn(beside(), w.info);
+    core.refreshViews();
+    const back = !on && other2 && typeof f !== "string" ? inverse(f.matrix) : null;
+    const at = back ? applied(back, other2.at) : place;
+    layout({
+      ...other2 ? { other: other2 } : {},
+      ...!on && at ? { own: { at: toView("own", at), ...other2 ? { zoom: other2.zoom } : {} } } : {}
+    });
+    return "";
+  }
+  const remember = () => w.undo.push({ match: w.match, kind: w.kind, mirror: w.mirror });
+  function changed() {
+    if (!w) return;
+    if (w.joined) {
+      const f = fitNow();
+      if (typeof f === "string") join(false);
+      else {
+        shownBy = f.matrix;
+        core.refreshViews();
+      }
+    }
+    draw();
+    told();
+  }
+  const api = {
+    start,
+    stop,
+    get on() {
+      return !!w;
+    },
+    info() {
+      if (!w) return null;
+      return {
+        on: true,
+        names: w.names,
+        kind: w.kind,
+        mirror: w.mirror,
+        pairs: pairsOf(w.match),
+        next: nextPoint(w.match, HAND_POINTS),
+        fit: fitNow(),
+        joined: w.joined,
+        picked: w.picked,
+        canUndo: w.undo.length > 0,
+        changed: JSON.stringify(handOf(w)) !== w.was || w.match.own.length !== w.match.other.length
+      };
+    },
+    /** the layout that comes back afterwards: what a link made now holds */
+    layout: () => before?.layout ?? "xy",
+    /** what the person marked, when it gives a fit */
+    result: () => w && typeof fitNow() !== "string" ? handOf(w) : null,
+    set(next) {
+      if (!w) return;
+      remember();
+      Object.assign(w, next);
+      changed();
+    },
+    join,
+    cut,
+    /** both views show pair `k` */
+    goTo(k) {
+      if (!w) return;
+      for (const side of SIDES) {
+        const p = w.match[side][k];
+        if (p && !(w.joined && side === "own")) look(side, { at: toView(side, p) });
+      }
+      w.picked = k;
+      draw();
+      told();
+    },
+    remove(k = w?.picked ?? null) {
+      if (!w || k === null) return;
+      remember();
+      w.match = withoutPair(w.match, k);
+      w.picked = null;
+      changed();
+    },
+    clear() {
+      if (!w) return;
+      remember();
+      w.match = NO_POINTS;
+      w.picked = null;
+      changed();
+    },
+    undo() {
+      const last = w?.undo.pop();
+      if (!w || !last) return;
+      Object.assign(w, last, { picked: null });
+      changed();
+    },
+    onChange(f) {
+      told = f;
+    },
+    /** two fingers on a view: what was between them stays between them */
+    pinch(target, from, to) {
+      const side = sideAt(target);
+      const q = side && view(side);
+      const now = side && lookOf(w.joined ? "other" : side);
+      if (!q || !now) return;
+      grab = null;
+      const by = from.d / to.d;
+      const [i, j] = [to.x - q.left - q.v.width / 2, to.y - q.top - q.v.height / 2].map((v) => v * by);
+      const [a, mid] = [under(q, from.x, from.y), under(q, q.left + q.v.width / 2, q.top + q.v.height / 2)];
+      const at = ["z", "y", "x"].map((k, n) => now.at[n] + a[n] - mid[n] - i * q.v.right[k] - j * q.v.down[k]);
+      look(w.joined ? "other" : side, { at, zoom: now.zoom * by });
+      draw();
+    },
+    /** a key pressed here or in the page around; true: it was used */
+    key(e) {
+      if (!w) return false;
+      const k = e.key.toLowerCase();
+      if (k === " ") {
+        hand = e.type === "keydown";
+        document.body.classList.toggle("al3-hand", hand);
+        return true;
+      }
+      if (e.type !== "keydown") return false;
+      if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) api.undo();
+      else if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      else if (k === "delete" || k === "backspace") {
+        if (w.picked !== null) api.remove();
+      } else return /^[a-z0-9]$/.test(k);
+      return true;
+    }
+  };
+  let hand = false;
+  let grab = null;
+  const halt = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  function view(side) {
+    const p = panelOf(side);
+    if (!p) return null;
+    const { projectionParameters, navigationState } = p.sliceView;
+    const v = panelView(
+      projectionParameters.value,
+      core.dimensionNames(),
+      viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices,
+      navigationState.position.value
+    );
+    const r = p.element.getBoundingClientRect();
+    return { v, r, left: r.left + (p.element.clientLeft || 0), top: r.top + (p.element.clientTop || 0) };
+  }
+  const under = (q, x, y) => {
+    const [i, j] = [x - q.left - q.v.width / 2, y - q.top - q.v.height / 2];
+    return ["z", "y", "x"].map((k) => q.v.mid[k] + i * q.v.right[k] + j * q.v.down[k]);
+  };
+  function screenOf(q, p) {
+    const d = { z: p[0] - q.v.mid.z, y: p[1] - q.v.mid.y, x: p[2] - q.v.mid.x };
+    const um2 = { z: w.info.voxel[0] ?? 1, y: w.info.voxel[1] ?? 1, x: w.info.voxel[2] ?? 1 };
+    const along = (a) => {
+      const k = ["x", "y", "z"];
+      const n = k.reduce((s, i2) => s + (a[i2] * um2[i2]) ** 2, 0);
+      return n ? k.reduce((s, i2) => s + a[i2] * d[i2] * um2[i2] ** 2, 0) / n : 0;
+    };
+    const [i, j] = [along(q.v.right), along(q.v.down)];
+    const rest = ["x", "y", "z"].map((k) => (d[k] - i * q.v.right[k] - j * q.v.down[k]) * um2[k]);
+    const thick = q.v.normal ? um2[q.v.normal] : Math.min(um2.x, um2.y, um2.z);
+    const sign = Math.sign(rest.reduce((s, v) => Math.abs(v) > Math.abs(s) ? v : s, 0)) || 1;
+    return { x: i + q.v.width / 2, y: j + q.v.height / 2, off: sign * Math.hypot(...rest) / thick };
+  }
+  const sideAt = (t) => w && SIDES.find((s) => panelOf(s)?.element.contains(t)) || null;
+  addEventListener(
+    "mousedown",
+    (e) => {
+      const side = sideAt(e.target);
+      if (!w || !side) return;
+      if (e.button === 2 || e.button === 0 && (e.ctrlKey || e.metaKey || e.altKey)) return halt(e);
+      halt(e);
+      still = true;
+      const q = view(side);
+      if (!q) return;
+      const [x, y] = [e.clientX, e.clientY];
+      let what = hand || e.shiftKey || e.button === 1 ? "view" : "place";
+      if (what === "place") {
+        let best = NEAR2;
+        w.match[side].forEach((p, k) => {
+          const s = screenOf(q, toView(side, p));
+          const far = Math.hypot(s.x + q.left - x, s.y + q.top - y);
+          if (far <= best && Math.abs(s.off) < 1) [best, what] = [far, { k, dx: s.x + q.left - x, dy: s.y + q.top - y }];
+        });
+      }
+      grab = { side, x, y, x0: x, y0: y, moved: false, what, at: toImage(side, under(q, x, y)) };
+      if (!document.hasFocus()) window.focus();
+    },
+    true
+  );
+  addEventListener("contextmenu", (e) => sideAt(e.target) && halt(e), true);
+  addEventListener(
+    "mousemove",
+    (e) => {
+      const g = grab;
+      if (!g || !w) return;
+      halt(e);
+      if (!e.buttons) return void (grab = null);
+      if (g.what === "place" || !g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < CLICK) return;
+      const q = view(g.side);
+      if (!q) return;
+      if (g.what === "view") {
+        const [a, b] = [under(q, g.x, g.y), under(q, e.clientX, e.clientY)];
+        const now = lookOf(w.joined ? "other" : g.side);
+        if (now) look(w.joined ? "other" : g.side, { at: now.at.map((v, k) => v + a[k] - b[k]) });
+        [g.x, g.y] = [e.clientX, e.clientY];
+      } else {
+        if (!g.moved) remember();
+        const p = toImage(g.side, under(q, e.clientX + g.what.dx, e.clientY + g.what.dy));
+        if (p) w.match = movedPoint(w.match, g.side, g.what.k, p);
+        w.picked = g.what.k;
+      }
+      g.moved = true;
+      draw();
+    },
+    true
+  );
+  addEventListener(
+    "mouseup",
+    (e) => {
+      const g = grab;
+      if (!g || !w) return;
+      grab = null;
+      halt(e);
+      if (typeof g.what === "object") {
+        w.picked = g.what.k;
+        return g.moved ? changed() : (draw(), told());
+      }
+      if (g.what === "view" || !g.at) return;
+      const n = imageOf(g.side).size;
+      if (g.at.some((v, k) => v < 0 || v > n[k])) return;
+      const next = placed(w.match, g.side, g.at, HAND_POINTS);
+      if (next === w.match) return;
+      remember();
+      w.match = next;
+      w.picked = null;
+      changed();
+    },
+    true
+  );
+  let still = false;
+  let wheelAt = -Infinity;
+  addEventListener(
+    "wheel",
+    (e) => {
+      if (!w || !sideAt(e.target)) return;
+      if (e.timeStamp - wheelAt > COAST2) still = false;
+      wheelAt = e.timeStamp;
+      if (grab || still) halt(e);
+    },
+    { capture: true, passive: false }
+  );
+  for (const type of ["keydown", "keyup"])
+    addEventListener(
+      type,
+      (e) => {
+        if (w && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName ?? "") && api.key(e)) halt(e);
+      },
+      true
+    );
+  function draw() {
+    if (!w || !heads) return;
+    const next = nextPoint(w.match, HAND_POINTS);
+    for (const side of SIDES) {
+      const h2 = heads[side];
+      const q = waiting ? null : view(side);
+      h2.box.style.display = h2.head.style.display = q ? "" : "none";
+      if (!q) continue;
+      Object.assign(h2.box.style, { left: `${q.left}px`, top: `${q.top}px`, width: `${q.v.width}px`, height: `${q.v.height}px` });
+      Object.assign(h2.head.style, { left: `${q.left}px`, top: `${q.r.top - HEAD2}px`, width: `${q.v.width}px` });
+      if (h2.plane) {
+        const p = planeOf(side);
+        Object.assign(h2.plane, { max: String(p.n), value: String(p.at + 1) });
+      }
+      const c = w.cuts[w.joined ? "other" : side];
+      h2.head.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cut === c)));
+      h2.marks.replaceChildren(
+        ...w.match[side].flatMap((p, k) => {
+          const s = screenOf(q, toView(side, p));
+          const on = Math.abs(s.off) < 1;
+          const color = w.picked === k ? "#ff6b5e" : "#ffe14d";
+          const g = svg("g", { opacity: on ? 1 : 0.45, "data-point": k + 1, "data-on": String(on) });
+          const t = svg("text", {
+            x: s.x + 9,
+            y: s.y - 7,
+            fill: color,
+            stroke: "#000",
+            "stroke-width": 3,
+            "paint-order": "stroke",
+            "font-size": 14
+          });
+          t.textContent = on ? String(k + 1) : `${k + 1} (${s.off > 0 ? "+" : "−"}${Math.round(Math.abs(s.off))})`;
+          g.append(
+            svg("circle", { cx: s.x, cy: s.y, r: 7, fill: "none", stroke: "#000", "stroke-width": 4 }),
+            svg("circle", {
+              cx: s.x,
+              cy: s.y,
+              r: 7,
+              fill: "none",
+              stroke: color,
+              "stroke-width": 2,
+              ...on ? {} : { "stroke-dasharray": "3 3" }
+            }),
+            ...on ? [svg("circle", { cx: s.x, cy: s.y, r: 1.2, fill: color, stroke: "#000", "stroke-width": 0.6 })] : [],
+            t
+          );
+          return [g];
+        })
+      );
+      const v = w.info.voxel;
+      const um2 = Math.hypot(...["x", "y", "z"].map((k, i) => q.v.right[k] * (v[2 - i] ?? 1)));
+      const known = v[1] !== null && v[2] !== null && imageOf(side).voxel[2] !== null;
+      h2.scale.style.display = known && um2 > 0 ? "" : "none";
+      if (known && um2 > 0) {
+        const b = scaleBar(um2, 120);
+        const bar = el("i");
+        bar.style.width = `${b.px.toFixed(1)}px`;
+        h2.scale.replaceChildren(b.text, bar);
+      }
+      h2.next.style.display = next.side === side ? "" : "none";
+      h2.next.textContent = `Point ${next.number}: click the same place here`;
+    }
+  }
+  viewer.display.updateFinished?.add(draw);
+  addEventListener("resize", () => w && setTimeout(draw, 100));
+  return api;
+}
 export {
+  installAlign3d,
   installSetViews,
   installViews
 };

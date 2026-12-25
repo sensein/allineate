@@ -146,9 +146,26 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
-  return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+  return text.replace(
+    sourceStarts(text),
+    (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`
+  );
+}
+var sourceStarts = (text) => new RegExp(`(?<=^|(?<!\\\\)${/["']/.exec(text)?.[0] ?? '"'})${VIRTUAL_SOURCE.source}`, "g");
+var OUR_VOLUMES = /(?<=^|(?<!\\)")((?:precomputed|zarr):\/\/)https?:\/\/[^"]*?\/virtual\//g;
+function onThisSite(state, site) {
+  return JSON.parse(JSON.stringify(state).replace(OUR_VOLUMES, (_m, scheme) => scheme + new URL("virtual/", site).href));
+}
+function layersWithPageToken(layers, site, token) {
+  const own2 = new URL("virtual/", site).href;
+  const point = (url) => typeof url === "string" && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf("://") + 3).startsWith(own2) ? withPageToken(url, site, token) : url;
+  const source = (s) => s && typeof s === "object" && "url" in s ? { ...s, url: point(s.url) } : point(s);
+  return layers.map((l) => {
+    const from = l.source;
+    return from === void 0 ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
 }
 function hashWithPageToken(hash, site, token) {
   if (!hash.startsWith("#!")) return hash;
@@ -1195,14 +1212,14 @@ var Wanted = class {
    * needed since it was asked for is put aside: one that no view needed was asked for by somebody else, and is read.
    */
   async read(voxel, run, signal) {
-    let needed = this.needs(voxel);
+    let needed2 = this.needs(voxel);
     for (; ; ) {
-      if (needed) await this.back(voxel, signal);
+      if (needed2) await this.back(voxel, signal);
       const stop = new AbortController();
       const off = this.watch(() => {
         const now = this.needs(voxel);
-        if (signal?.aborted || needed && !now) stop.abort();
-        needed ||= now;
+        if (signal?.aborted || needed2 && !now) stop.abort();
+        needed2 ||= now;
       });
       try {
         return await run(stop.signal);
@@ -1227,6 +1244,65 @@ var Wanted = class {
           go();
         }
       });
+    });
+  }
+};
+
+// packages/core/src/behind.ts
+var Behind = class {
+  /** `shown`: how a volume's layers are; `onLayers`: calls back when the layers change, until the function it returns is called */
+  constructor(shown, onLayers) {
+    this.shown = shown;
+    this.onLayers = onLayers;
+  }
+  shown;
+  onLayers;
+  /** more than one for a key when a volume is opened again while its first read waits */
+  reads = /* @__PURE__ */ new Set();
+  off = null;
+  due = false;
+  /** runs `read`; its signal fires when the read is wanted now */
+  async read(key, read) {
+    const r = { key, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+    this.reads.add(r);
+    try {
+      return await read(r.now.signal);
+    } finally {
+      this.reads.delete(r);
+      this.follow();
+    }
+  }
+  /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
+  asked(key, id) {
+    for (const r of this.reads) {
+      if (r.key !== key) continue;
+      if (id === void 0) r.now.abort();
+      else r.ids.add(id);
+    }
+    this.follow();
+  }
+  /** follows the layers as long as a hidden volume waits */
+  follow() {
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
+    if (waits) this.off ??= this.onLayers(() => this.changed());
+    else {
+      this.off?.();
+      this.off = null;
+    }
+  }
+  /** looks once the change is over: while Neuroglancer builds its layer list again, the list is empty for a moment */
+  changed() {
+    if (this.due) return;
+    this.due = true;
+    queueMicrotask(() => {
+      this.due = false;
+      for (const r of this.reads)
+        for (const id of r.ids) {
+          const s = this.shown(id);
+          if (s === "shown") r.now.abort();
+          else if (s === "closed") r.ids.delete(id);
+        }
+      this.follow();
     });
   }
 };
@@ -1332,6 +1408,144 @@ function zarrIdsOf(source) {
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
 
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
+var mul = (a, b) => a.map((r) => b[0].map((_, j) => r.reduce((s, v, k) => s + v * b[k][j], 0)));
+var turnedOver = (a) => a[0].map((_, j) => a.map((r) => r[j]));
+var det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+var cross = (p, q) => [
+  p[1] * q[2] - p[2] * q[1],
+  p[2] * q[0] - p[0] * q[2],
+  p[0] * q[1] - p[1] * q[0]
+];
+function eigen(given) {
+  const n = given.length;
+  let a = given.map((r) => [...r]);
+  let v = a.map((_, i) => a.map((_2, j) => +(i === j)));
+  for (let sweep = 0; sweep < 60; sweep++) {
+    const all = Math.hypot(...a.flat());
+    if (Math.hypot(...a.flatMap((r, i) => r.filter((_, j) => i !== j))) <= 1e-15 * all) break;
+    for (let p = 0; p < n; p++)
+      for (let q = p + 1; q < n; q++) {
+        if (a[p][q] === 0) continue;
+        const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const g = a.map((_, i) => a.map((_2, j) => +(i === j)));
+        g[p][p] = g[q][q] = c;
+        g[p][q] = -t * c;
+        g[q][p] = t * c;
+        a = mul(mul(g, a), turnedOver(g));
+        v = mul(g, v);
+      }
+  }
+  const order = a.map((_, i) => i).sort((i, j) => a[j][j] - a[i][i]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => v[i]) };
+}
+function turnOf(p, q) {
+  const s = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((t, r, k) => t + r[i] * q[k][j], 0)));
+  const [xx, xy, xz, yx, yy, yz, zx, zy, zz] = s.flat();
+  const [w, x, y, z] = eigen([
+    [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+    [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+    [zx - xz, xy + yx, yy - xx - zz, yz + zy],
+    [xy - yx, zx + xz, yz + zy, zz - xx - yy]
+  ]).vectors[0];
+  return [
+    [w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)],
+    [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)],
+    [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]
+  ];
+}
+var FLAT = 1e-4;
+var fitByHand = (h, b, a) => fit(h, b, a, true);
+function fit(h, b, a, lookMirrored) {
+  const flat = b.size[0] === 1;
+  const n = h.points.length;
+  const min = needed(h.kind, flat);
+  if (n < min)
+    return `Mark ${min - n} more ${n ? "" : "pairs of "}place${min - n === 1 ? "" : "s"}: this fit needs ${min}.`.replace("  ", " ");
+  const sizeOf = ({ voxel: [z2, y2, x2] }) => y2 !== null && x2 !== null ? [z2, y2, x2] : null;
+  const [sa, sb] = [sizeOf(a), sizeOf(b)];
+  const um3 = !!sa;
+  const ua = sa ? [sa[0] ?? Math.max(sa[1], sa[2]), sa[1], sa[2]] : [1, 1, 1];
+  const thick = Math.max(...ua);
+  const by = sb ? sa ? 1 : 1 / sb[2] : ua[2];
+  const [z, y, x] = sb ?? [flat ? null : 1, 1, 1];
+  const ub = [z === null || flat && !sa ? thick : z * by, y * by, x * by];
+  const from = h.points.map(([p2]) => p2.map((v, k) => v * ub[k] * (h.mirror && k === 2 ? -1 : 1)));
+  const to = h.points.map(([, q2]) => q2.map((v, k) => v * ua[k]));
+  const mean = (l) => [0, 1, 2].map((k) => l.reduce((s, r) => s + r[k], 0) / n);
+  const [mp, mq] = [mean(from), mean(to)];
+  const [p, q] = [from.map((r) => r.map((v, k) => v - mp[k])), to.map((r) => r.map((v, k) => v - mq[k]))];
+  const spread = (l) => eigen([0, 1, 2].map((i) => [0, 1, 2].map((j) => l.reduce((s, r) => s + r[i] * r[j], 0))));
+  const [sp, sq] = [spread(p), spread(q)];
+  for (const [s, whose] of [
+    [sp, "this image"],
+    [sq, "the first image"]
+  ]) {
+    if (!(s.values[0] > 0)) return `All places in ${whose} are the same. Mark places that are far apart.`;
+    if (s.values[1] < FLAT * s.values[0]) return `The places in ${whose} lie on one line. Mark one beside it.`;
+    if (h.kind === "affine" && !flat && s.values[2] < FLAT * s.values[0])
+      return `The places in ${whose} lie in one plane. Mark one above or below it, or fit without shear.`;
+  }
+  let m;
+  if (h.kind === "affine") {
+    const pp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r) => s + r[i] * r[j], 0)));
+    const qp = [0, 1, 2].map((i) => [0, 1, 2].map((j) => p.reduce((s, r, k) => s + q[k][i] * r[j], 0)));
+    if (flat) pp[0][0] = 1;
+    const { values, vectors } = eigen(pp);
+    m = mul(
+      qp,
+      [0, 1, 2].map((i) => [0, 1, 2].map((j) => vectors.reduce((s, v, k) => s + v[i] * v[j] / values[k], 0)))
+    );
+    if (flat) {
+      const [y2, x2] = [m.map((r) => r[1]), m.map((r) => r[2])];
+      const up = cross(y2, x2);
+      const len = Math.hypot(...up);
+      m = m.map((r, i) => [up[i] / len, r[1], r[2]]);
+    }
+  } else {
+    m = turnOf(p, q);
+    if (h.kind === "similar") {
+      const s = p.reduce((t, r, k) => t + m.reduce((u, w, i) => u + q[k][i] * w.reduce((x2, v, j) => x2 + v * r[j], 0), 0), 0);
+      const by2 = s / p.reduce((t, r) => t + r.reduce((x2, v) => x2 + v * v, 0), 0);
+      if (!(by2 > 0)) return "The places do not fit: look whether each pair shows the same place.";
+      m = m.map((r) => r.map((v) => v * by2));
+    }
+  }
+  const at4 = (r) => m.map((w) => w.reduce((s, v, j) => s + v * r[j], 0));
+  const off = p.map((r, k) => Math.hypot(...at4(r).map((v, i) => v - q[k][i])));
+  const moved = at4(mp);
+  const matrix = m.map((r, i) => [
+    ...r.map((v, j) => v * ub[j] * (h.mirror && j === 2 ? -1 : 1) / ua[i]),
+    (mq[i] - moved[i]) / ua[i]
+  ]);
+  if (!matrix.flat().every(Number.isFinite) || Math.abs(det3(matrix)) < 1e-18) return "These places give no fit. Mark others.";
+  const rms = Math.sqrt(off.reduce((s, v) => s + v * v, 0) / n);
+  let mirrored = !flat && det3(m) < 0;
+  if (lookMirrored && h.kind !== "affine" && n > 3 && sp.values[2] >= FLAT * sp.values[0]) {
+    const { mirror, ...rest } = h;
+    const other = fit(mirror ? rest : { ...rest, mirror: true }, b, a, false);
+    mirrored = typeof other !== "string" && other.rms < rms / 2;
+  }
+  const stretch = [0, 1, 2].map((j) => Math.hypot(...m.map((r) => r[j])));
+  return { matrix, off, um: um3, rms, spare: n - min, stretch, mirrored };
+}
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place2 = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place2(q[0]) && place2(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
 // packages/core/src/together.ts
 var SAME = [
   [1, 0, 0, 0],
@@ -1341,8 +1555,8 @@ var SAME = [
 var compose = (a, b) => a.map((r) => [0, 1, 2, 3].map((j) => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j] + (j === 3 ? r[3] : 0)));
 function inverse(m) {
   const [a, b, c] = m;
-  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-  const cols = [cross(b, c), cross(c, a), cross(a, b)];
+  const cross2 = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const cols = [cross2(b, c), cross2(c, a), cross2(a, b)];
   const det = a[0] * cols[0][0] + a[1] * cols[0][1] + a[2] * cols[0][2];
   if (!Number.isFinite(det) || det === 0) return null;
   const inv = [0, 1, 2].map((i) => cols.map((q) => q[i] / det));
@@ -1442,7 +1656,27 @@ function layTogether(all, first) {
   });
   return { first: a, laid };
 }
-var laidAgain = (v) => v.beside?.map((b) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+var laidOf = ({ matrix, how, space, about }) => ({
+  matrix,
+  how,
+  ...space !== void 0 ? { space } : {},
+  ...about ? { about } : {}
+});
+function layByHand(b, hand, v) {
+  const { stated, ...rest } = b;
+  for (const k of ["hand", "about", "space"]) delete rest[k];
+  const file = stated ?? laidOf(b);
+  if (!hand) return { ...rest, ...file };
+  const f = fitByHand(hand, b, v);
+  return typeof f === "string" ? f : { ...rest, matrix: f.matrix, how: "hand", hand, stated: file };
+}
+var again = (b, v) => b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b;
+var laidAgain = (v) => v.beside?.map((b) => {
+  if (!b.hand || !b.stated) return again(b, v);
+  const file = { ...b, stated: again(b.stated, v) };
+  const now = layByHand(file, b.hand, v);
+  return typeof now === "string" ? layByHand(file, null, v) : now;
+});
 var short = (s = "") => s.length > 80 ? `${s.slice(0, 79)}…` : s;
 var count = (n) => n === 1 ? "One image" : `${n} images`;
 var be = (n) => n === 1 ? "is" : "are";
@@ -1450,9 +1684,10 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own2, center] = ["space", "own", "center"].map((h) => of(h).length);
+  const [shared, own2, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
@@ -1865,6 +2100,100 @@ function contrastPerPart(l, volumes, setOf) {
     r.shaderControlState = state;
     r.redrawNeeded?.dispatch();
   }
+}
+
+// packages/core/src/shared-view.ts
+var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var VIEW_DEPTH = 100;
+function deeperThan(value, max) {
+  let level = [value];
+  for (let depth = 0; ; depth++) {
+    const next = [];
+    for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === "object")) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words2, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words2);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+function readableView(saved) {
+  if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+  const problems = [];
+  const part = (key, what) => {
+    const v = saved[key];
+    if (v === void 0 || v === null) return void 0;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return void 0;
+  };
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+  let ng = part("ng", "the state of its viewer");
+  if (ng && ng.layers !== void 0 && ng.layers !== null) {
+    const list = Array.isArray(ng.layers) ? ng.layers : null;
+    const layers = (list ?? []).filter(isRecord);
+    if (!list) problems.push("its list of layers cannot be read");
+    else if (layers.length < list.length) {
+      const n = list.length - layers.length;
+      problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+    }
+    if (!list || layers.length < list.length) ng = { ...ng, layers };
+  }
+  const view = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+function readLinkedView(text) {
+  let saved;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    return { view: null, problems: ["it is not complete, or not a link of this page"] };
+  }
+  return readableView(saved);
+}
+function problemsText({ view, problems }, what) {
+  return problems.length ? `The ${what} could not be read${view ? " in full" : ""}: ${problems.join("; ")}.` : "";
 }
 
 // packages/core/src/segstore.ts
@@ -2758,6 +3087,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -2893,6 +3235,16 @@ function runWeights(p, ctx) {
     ...from ? { from } : {},
     ...fp32 && typeof fp32.bytes === "number" ? { fallbackBytes: fp32.bytes } : {}
   };
+}
+
+// packages/core/src/url-safe.ts
+var PIECE = /'([^'\\]*(?:\\.[^'\\]*)*)'|"[^"\\]*(?:\\.[^"\\]*)*"|["'][^]*|[_&]/g;
+function urlSafeToJson(text) {
+  return text.replace(PIECE, (piece, inner) => {
+    if (piece === "_" || piece === "&") return ",";
+    if (inner === void 0) return piece;
+    return `"${inner.replace(/\\.|"/g, (c) => c === '"' ? '\\"' : c === "\\'" ? "'" : c)}"`;
+  });
 }
 
 // packages/core/src/sanitize.ts
@@ -3403,10 +3755,10 @@ function sanitizeState(state, ctx) {
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at4, l] of raw.slice(0, limits.layers).entries()) {
     const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
@@ -3429,7 +3781,13 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const why = [];
-    const need = [];
+    const asks = [];
+    const ask = (item) => {
+      const own2 = { ...item, layer: l.name, key: JSON.stringify([at4, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own2);
+      return own2;
+    };
+    let waits = false;
     const runs = [];
     const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -3447,8 +3805,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key } = ask({
+          what: "host",
+          host: c.host,
+          text: c.url,
+          ...c.note ? { note: c.note } : {},
+          detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
+        });
+        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3461,7 +3825,6 @@ function sanitizeState(state, ctx) {
       refuse(why.join("; "));
       continue;
     }
-    if (need.length) continue;
     const layer = { ...l };
     const allowed = LAYER_KEYS[type];
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -3477,6 +3840,7 @@ function sanitizeState(state, ctx) {
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
+    let points = 0;
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -3494,7 +3858,7 @@ function sanitizeState(state, ctx) {
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -3525,8 +3889,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -3537,6 +3901,9 @@ function sanitizeState(state, ctx) {
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue;
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -3553,13 +3920,97 @@ function parseNgHash(hash) {
   const merge = s.startsWith("!+");
   let state;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: "refused", reason: "the state is not JSON" };
+    return { kind: "refused", reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
+  if (deeperThan(state, VIEW_DEPTH)) return { kind: "refused", reason: `the state is nested too deeply (more than ${VIEW_DEPTH} levels)` };
   return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
 }
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/hash-gate.ts
+var withoutHash = (href) => href.replace(/#.*$/s, "");
+var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+function resolvedAddress(href) {
+  const u = new URL(href);
+  const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+  if (path !== u.pathname) u.pathname = path;
+  return u.href;
+}
+function openedByShell(w) {
+  if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  try {
+    const parent = w.parent;
+    return parent.location.origin === w.location.origin && !!parent.__shell;
+  } catch {
+    return false;
+  }
+}
+function checkedByShell(w) {
+  if (!openedByShell(w)) return false;
+  const { hash } = w.location;
+  const src = w.frameElement?.src;
+  return w.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+}
+function showHash(w, hash, state) {
+  w.history.replaceState(state, "", withoutHash(w.location.href) + hash);
+  if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+}
+function installHashGate(w, failed) {
+  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const orFail = (step2) => {
+    try {
+      step2();
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
+  };
+  orFail(() => {
+    w.__hwHashGate = gate;
+    w.addEventListener(
+      "hashchange",
+      (e) => {
+        e.stopImmediatePropagation();
+        const { newURL } = e;
+        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+        gate.onHash?.(gate.hash);
+      },
+      true
+    );
+    Object.defineProperty(w, "viewer", {
+      configurable: true,
+      enumerable: true,
+      get: () => void 0,
+      set: (viewer) => {
+        orFail(() => {
+          const { hash: hash2 } = w.location;
+          if (hash2 === gate.passed) return;
+          showHash(w, gate.passed, w.history.state);
+          gate.hash = hash2;
+        });
+        Object.defineProperty(w, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+      }
+    });
+    const kept = w.history.state?.hwOpened;
+    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+    if (!hash) return;
+    if (checkedByShell(w)) {
+      gate.passed = w.location.hash;
+      return;
+    }
+    gate.opened = hash;
+    w.__hwOpenedAt = withoutHash(w.location.href) + hash;
+    showHash(w, "", { hwOpened: hash });
+  });
+  return gate;
+}
 
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
@@ -3623,6 +4074,7 @@ export {
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
+  Behind,
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
@@ -3636,6 +4088,7 @@ export {
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
+  HAND_POINTS,
   HEADER_ONLY,
   HW_PREFIX,
   Joins,
@@ -3672,6 +4125,7 @@ export {
   TRACE_OUTLINE_SHADER,
   TRACE_TASK_NAMES,
   UUID,
+  VIEW_DEPTH,
   VOLUME_KINDS,
   VolumeError,
   VolumeHost,
@@ -3715,6 +4169,7 @@ export {
   crossOriginFramed,
   cutAxis,
   decodeParams,
+  deeperThan,
   documentHeaders,
   encodeParams,
   ensureSelectionStates,
@@ -3726,6 +4181,7 @@ export {
   fileVolumeAddress,
   filesIn,
   fillGroups,
+  fitByHand,
   formerTexts,
   fovFromProbes,
   fovFromState,
@@ -3739,6 +4195,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  installHashGate,
   inverse,
   isAsStored,
   isClaimRank,
@@ -3754,18 +4211,24 @@ export {
   jsonReply,
   laidAgain,
   laidText,
+  layByHand,
   layTogether,
   layerSourceUrl,
+  layersWithPageToken,
   levelFactor,
   lookFrom,
+  mayConnect,
   metaPolicy,
   metaTags,
   namePadding,
+  needed,
   newPageToken,
   ngState,
   ngStateVirtual,
+  onThisSite,
   onnxTileRule,
   openParts,
+  openedByShell,
   ownFileShader,
   padRange,
   parseChunkPath,
@@ -3786,6 +4249,10 @@ export {
   planeOf,
   precisionsOf,
   presetShader,
+  problemsText,
+  readHand,
+  readLinkedView,
+  readableView,
   readsImage,
   refillGroups,
   registerVolumeWorker,
@@ -3794,6 +4261,7 @@ export {
   removeLayers,
   replaceLayers,
   replyText,
+  resolvedAddress,
   restampSegSources,
   runSource,
   runWaitText,
@@ -3817,6 +4285,7 @@ export {
   splitSegId,
   spreadChunks,
   upsertLayer,
+  urlSafeToJson,
   valueWindow,
   valueWindows,
   viewKey,
@@ -3837,6 +4306,7 @@ export {
   withPageToken,
   withSlabValues,
   withWholeSlabs,
+  withoutHash,
   workerHeaders,
   xPerPixel,
   zarrArray,

@@ -115,21 +115,21 @@ when `main`'s CI completes after a merge, or at the next deployment (at the late
 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
-`github-pages` artifact of the latest successful CI run on `main` whose commit is on `main`'s history (the compare API;
-a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
+`github-pages` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
+API; a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
 each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
 merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
 
 - **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
-  After a `main` deployment it deploys again, in case a preview deployment that started earlier published the older
-  production site. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
+  After a `main` deployment it deploys again, because the previews in that deployment are as old as the start of `main`'s
+  run. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
   A pull request closed without merging drops out at the next deployment of any kind, at the latest the daily run, which
   also catches a missed event. It also runs by hand (Actions > PR previews > Run workflow on `main`).
 - **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
   extracting it. It extracts only regular files and directories with relative paths, no `..`, no name used twice and no name
 that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
-  combined site. `deploy` (`pages: write`, `id-token: write`) only runs `actions/deploy-pages`. `comment`
+  combined site. `deploy` (`pages: write`, `id-token: write`) only runs the check below and `actions/deploy-pages`. `comment`
   (`pull-requests: write`) writes the comments. They name numbers, commit hashes and links only, never a title or a
   branch. Pull requests closed in the last two weeks get "removed".
 - **Concurrency.** The two Pages deployers never deploy at the same moment: CI's `deploy` job and this workflow's
@@ -142,9 +142,12 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   So `pages` holds at most one deploy job from each workflow, and no pending job is ever replaced. Within `pr-previews`, a
   pending run replaced by a newer one loses nothing, because each run deploys the whole current state. Runs that will not
   deploy get a group of their own.
-  
-  A preview run can still assemble before a `main` deployment and publish after it. The redeploy that follows each
-  successful `main` run puts the newest production site back.
+- **Never back to an older live site.** A preview run can assemble before a `main` deployment and get its turn after it.
+  So both `deploy` jobs look right before they publish: if a newer CI run on `main` has published, they publish nothing,
+  stay green, and say in the log and the run's summary what was held back. The preview run that follows `main`'s CI then
+  publishes the newest site with every preview. The same check holds back an older `main` run that is run again. To go
+  back to an earlier version, revert the change on `main`. If GitHub does not answer the check, a preview deployment
+  fails and publishes nothing, while `main` publishes as before.
 - **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
   recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
   "not deployed" comment and come back as space frees up.

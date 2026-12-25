@@ -7,6 +7,7 @@ import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
+import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
@@ -14,16 +15,16 @@ import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
-  besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+  applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
-  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields, imageRecord } from './illumination.js';
 import { FileVolumes, Reader, READ_LIMITS, withVoxel } from './readers.js';
-import { installViews, installSetViews } from './views.js';
+import { installViews, installSetViews, installAlign3d } from './views.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -37,13 +38,26 @@ const SW_URL = new URL('sw.js', import.meta.url).href;
 // status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
+UNPACK.onstop = (e) => say(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
-// checked like a link (applyHash, at the end of start-up; until then the latest hash waits).
+// checked like a link (applyHash, at the end of start-up; until then the latest hash waits). On a page opened directly it also keeps
+// the hash the page was opened with (hashGate.opened, issue #120): Neuroglancer starts empty, and the hook restores what may load.
 const hashGate = window.__hwHashGate || null;
+const HELD = !!hashGate && hashGate.opened !== undefined;                 // false: no ng-early.js, or a copy from before #120 in the browser's cache, which keeps only changes
+const EMBEDDED = openedByShell(window);                                   // in the app page, which drives us through window.__hwNg and shows our messages
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
+let openedNote = '';                               // what the person should know about the link this page was opened with
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
+
+// A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
+// enters, and looks for a text box only in its own document, so one of the page around it lost it: the next Backspace was one for a shape, and the
+// letters of a comment were answers. Neuroglancer hears of the mouse once nobody types any more. A press on the image takes the keyboard at once.
+const typingAround = () => { try { const e = window.parent.document.activeElement; return !!e && (e.isContentEditable === true || /^textarea$/i.test(e.tagName) || (/^input$/i.test(e.tagName) && !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(e.type))); } catch (e) { return false; } };   // a page of another origin: no box of ours
+const entered = new Set();
+window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
+window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -55,12 +69,12 @@ const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
 // 'places' = the stored counts at corrected places, each from one strip (what models and Python read where the page shows 'joined')
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
-function getSlab(ids, values, later = false) {   // later: its layer is hidden, so its descriptions are read after those of what is on screen
-  if (values === 'places') return getSlab(ids, false, later).then(async (z) => joinSlab(z, z, true));
-  if (values === 'joined') return getSlab(ids, false, later).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
+function getSlab(ids, values, hidden) {   // hidden: the volume whose hidden layer asks. Its descriptions are read behind everything else until the layer is shown or somebody else asks (issue #371)
+  if (values === 'places') return getSlab(ids, false, hidden).then(async (z) => joinSlab(z, z, true));
+  if (values === 'joined') return getSlab(ids, false, hidden).then(async (z) => { keepAnswer(ids, evenAnswer(z)); const [e, j] = await Promise.all([evenSlab(z), joinOf(z)]); return j ? joinSlab(z, e) : e; });
   const key = slabKey(ids, values); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await z.init(false, later); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
-  return p;
+  if (!p) { p = (async () => { const z = new Slab(ids); z.asked = slabKey(ids); await (hidden ? behind.read(key, (now) => z.init(false, now)) : z.init()); const j = await joinOf(z); if (j) z.widen(j); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  behind.asked(key, hidden); return p;
 }
 // the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
 const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.joined ? 'joined' : a.seams }; };
@@ -88,8 +102,8 @@ const evenSaid = new Set();
 // a slab's chunks; the first one at a depth also brings the whole slab at the coarsest level there, so that zooming out shows a picture at once
 const wanted = new Wanted(() => pixelSize(window.viewer));                         // chunks far finer than every view are put aside until one needs them
 const previews = new WeakMap();                                                 // the first strip of a slab, shared by its stored and even forms -> the coarse planes read
-/** every layer that shows this volume is hidden */
-const isHidden = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !!l.length && l.every((q) => q.visible === false); };
+const shownAs = (id) => { const l = core.layers().filter((q) => sourceUrlsHave(coreSourceUrls([q]), 'slab', id)); return !l.length ? 'closed' : l.every((q) => q.visible === false) ? 'hidden' : 'shown'; };
+const behind = new Behind(shownAs, (f) => window.viewer.layerManager.layersChanged.add(f));
 function slabVolume(open) {
   const p = slabProvider(open);
   return { ...p, chunk: (scale, box, info, signal) => { open().then((z) => preview(z, +scale.key, box[4])).catch(() => {}); return wanted.read(Math.max(scale.resolution[0], scale.resolution[1]) / 1000, (s) => p.chunk(scale, box, info, s), signal); } };
@@ -208,7 +222,7 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, isHidden(id)); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabVolume(() => { const a = slabArgs(id); return getSlab(a.ids, a.values, shownAs(id) === 'hidden' ? id : undefined); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
@@ -232,7 +246,12 @@ if ('serviceWorker' in navigator) {
     shouldReload: () => !!reloadAddress(location.href, window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => {
       sessionStorage.setItem(SW_RELOAD_KEY, '1');
-      const to = reloadAddress(location.href, window.__hwOpenedAt); if (to !== location.href) history.replaceState(history.state, '', to);
+      // the view as it is now, or the address this page was opened with; not what the address bar says, which another page can change. A
+      // link restored in part opens again as it was given, so that the page says again what it left out
+      const now = core ? `${withoutHash(location.href)}#!${encodeURIComponent(JSON.stringify(core.state()))}` : '';
+      const to = openedNote ? window.__hwOpenedAt : reloadAddress(now, window.__hwOpenedAt) || window.__hwOpenedAt;
+      // in the app page, which has checked it: the gate lets this one address through again (hash-gate.ts)
+      history.replaceState(EMBEDDED && HELD && hashGate.opened === null ? { hwChecked: new URL(to).hash } : history.state, '', to);
       location.reload();
     },
   });
@@ -257,7 +276,6 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
     { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
   Object.assign(el('div', 'color:#9a9a94;margin-top:4px', 'idle'), { id: 'hw-s' }));
-const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 { const css = document.createElement('style'); css.textContent = '.neuroglancer-display-dimensions-widget { background-color:rgba(0,0,0,.85); }'; document.head.append(css); }   // the names of the axes can be read on a white background too
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
@@ -497,15 +515,16 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
 const sets = window.__hwNg.sets = installSetViews({ core, drawing: () => !!traceApi && traceApi.hold('image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' });   // the views of a slab's stains (#306)
-{ const t = installTrace({ core, unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
+const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
+{ const t = installTrace({ core, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
     linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
       const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
       if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
     } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve;
-  const aligning = () => { const v = views.on && views.info(); return !!(v && v.align); };
-  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
+  const aligning = () => { const v = views.on && views.info(); return align3d.on || !!(v && v.align); };
+  installTouch({ on: (target, at) => (aligning() ? (core.slicePanelAt(target) ? { pan: false, taps: false, own: false, ...(align3d.on ? { two: (a, b) => align3d.pinch(target, a, b) } : {}) } : null) : t.api.touchOn(target, at)), reach: t.api.reach, drop: t.api.drop, hand: t.api.hand, afterPen: t.api.afterPen }); }
 window.__hwNg.pendingRuns = runPending;
 window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
   budget.approve(...ids); let n = 0;
@@ -764,7 +783,7 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
-window.__hwNg.viewState = () => (views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
+window.__hwNg.viewState = () => (align3d.on ? { ...core.state(), layout: align3d.layout() } : views.on || sets.on ? { ...core.state(), layout: 'xy' } : core.state());   // which images are side by side stands in the page's own part of a link or file (#280)
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
 // sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
@@ -884,8 +903,17 @@ window.__hwNg.imageState = () => {
 window.__hwNg.background = (hex) => { if (hex) for (const g of grounds) g.restoreState(hex); return grounds[0].toString(); };
 // ---- how a color image is shown (packages/core/src/color.ts): the settings are the controls of its layer; a stack has them per contrast
 const LOOK_PIXELS = 512 * 512;
+/** the same for image `i` beside the first one: the part of it under the view, from the corners of the view in its own pixels */
+async function lookBeside(i, gray, whole) {
+  const info = ownZarr(), b = info && info.beside && info.beside[i], back = b && inverse(b.matrix); if (!back || !b.rgb || b.apart) return null;
+  const n = core.dimensionNames(), p = core.position(), r = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((q) => q && q.width > 100) || { width: 1000, height: 1000 }, half = Math.hypot(r.width, r.height) / 2 * xPerPixel(core.state()), [z, y, x] = ['z', 'y', 'x'].map((k) => p[n.indexOf(k)]);
+  const at = whole ? null : [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([v, u]) => applied(back, [z, y + v * half, x + u * half])), box = (k) => (at ? [Math.max(0, Math.min(...at.map((q) => q[k]))), Math.min(b.size[k], Math.max(...at.map((q) => q[k])))] : [0, b.size[k]]);
+  const [ys, xs] = [box(1), box(2)]; if (!(ys[1] > ys[0] && xs[1] > xs[0])) return null;
+  const got = await pixelsIn(zarrLayer(besideName(i))?.live, [b.zarr.axes], 0, 3, { x: xs, y: ys, z: at ? applied(back, [z, y, x])[0] : b.size[0] / 2 }); return colorLook(got.data, got.n, /16/.test(b.dtype) ? 65535 : 255, gray);
+}
 /** what suits plane `plane` of the color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false } = {}) => {
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
+  if (beside >= 0) return lookBeside(beside, gray, whole);
   const id = fileOnScreen(), info = id && fileVolumes.find(id).info; if (!info || !info.rgb || info.apart) return null;
   const st = core.state(), n = core.dimensionNames(), p = core.position(), perPx = xPerPixel(st), q = st.crossSectionOrientation, [ny, nx] = (info.planes && info.planes[plane] && info.planes[plane].size) || [info.size[1], info.size[2]];
   const panel = [...viewer.display.panels].map((s) => s.element && s.element.getBoundingClientRect()).find((r) => r && r.width > 100) || { width: 1000, height: 1000 };
@@ -919,9 +947,8 @@ window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = 
 // Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out
 // (there is no one to ask here), and the page says so. Run boxes are checked against the pyramid of the state's image source when it
 // is a DANDI zarr this site lists (`levelsFor`; requests are checked again when served).
-// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored
-//   the link, so it is cleaned here; from now on every other whole-state restore is checked first (a state Neuroglancer was still
-//   loading from a URL, its state editor).
+// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): ng-early.js kept the link from
+//   Neuroglancer (issue #120), so it is checked and restored here; every other whole-state restore is checked too (the state editor).
 // - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
 const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
 let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
@@ -935,15 +962,15 @@ async function levelsFor(st) {                                                  
 const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
 // a state restored after start-up: its virtual volumes pointed at this page's token first (#73), as ng-token.js does for the first one
 const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TOKEN));
-{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+{
   const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
     if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
     const r = checkState(onThisPage(st)); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
     if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
     return r.state;
   };
-  const raw = guardStateRestore(viewer, viaShell ? undefined : guarded);
-  if (!viaShell) {
+  const raw = guardStateRestore(viewer, EMBEDDED ? undefined : guarded);
+  if (!EMBEDDED && !HELD) {                                                      // Neuroglancer has restored the link itself: clean it
     await levelsFor(core.state());
     const r = checkState(core.state());
     core.setLayers(() => r.state.layers || []);                                 // no change when nothing was left out, dropped or clamped
@@ -952,20 +979,25 @@ const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TO
     }
   }
   let gen = 0;
-  applyHash = async () => {
-    const h = hashWaiting; hashWaiting = null; if (h === null) return;
-    const my = ++gen, p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));     // its volumes: this page's, as ng-token.js does at start (#73)
-    if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
-    if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
-    if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
-    if (my !== gen) return;                                                      // a newer hash came meanwhile
-    const r = checkState(p.state), st = r.state;
-    if (p.merge && !('layers' in p.state)) delete st.layers;                    // `#!+{...}` changes only what it names
-    if (!p.merge) raw.reset();
-    raw.restore(st);
-    say(r.refused.length || r.ask.length ? `the link changed; left out of the new view: ${leftOut(r).join('; ').slice(0, 600)}` : 'the link changed: view restored');
+  /** restore a hash as far as it may load; returns what to tell the person. `opened`: the link this page was opened with, not a changed one */
+  const restoreHash = async (h, opened) => {
+    const my = ++gen;
+    try {
+      const p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));                // its volumes: this page's, as ng-token.js does at start (#73)
+      if (p.kind === 'url') return `the link ${opened ? '' : 'now '}names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`;
+      if (p.kind !== 'state') return `the ${opened ? '' : 'changed '}link was not loaded: ${p.reason}`;
+      if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
+      if (my !== gen) return '';                                                 // a newer hash came meanwhile
+      const r = checkState(p.state), st = r.state, left = r.refused.length || r.ask.length ? leftOut(r).join('; ').slice(0, 600) : '';
+      if (p.merge && !('layers' in p.state)) delete st.layers;                  // `#!+{...}` changes only what it names
+      if (!p.merge || opened) raw.reset(); raw.restore(st);
+      if (opened) return left && `left out of this view: ${left} (a link opened through the app page asks about other sites and shaders)`;
+      return left ? `the link changed; left out of the new view: ${left}` : 'the link changed: view restored';
+    } catch (e) { return `the link was not loaded completely: ${String((e && e.message) || e).slice(0, 300)}`; }
   };
+  if (HELD && hashGate.opened !== null) openedNote = await restoreHash(hashGate.opened, true);
+  applyHash = async () => { const h = hashWaiting; hashWaiting = null; if (h === null) return; const note = await restoreHash(h, false); if (note) say(note); };
 }
-window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
+window.__hwNg.ready = true; say(REG_ERROR || 'ready'); if (openedNote) say(openedNote); started();
 if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
 if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

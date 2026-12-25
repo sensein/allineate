@@ -122,8 +122,11 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ![Annotate mockup](img/mode-annotate.jpg)
 
-The layout has changed since: all tools stand in one bar over the image, sorted by draw, edit, look and align, and the labels and
-the list of annotations are always on screen. See section 4 of docs/user/GUIDE.md.
+The layout has changed since. The tools stand in one bar, each an icon with a word: Select, Freehand and Polygon. Beside them are the
+label, the options of the tool in use, undo and redo, and the planes with a mark for each plane that has annotations. On the image are what the tool does, the
+stains, brightness, views, place, scale bar and zoom. What is needed less often is under •••. **Close and fill** is one setting for both
+drawing tools and is off at the start, so a stroke stays a line until someone fills it. There is no Line tool: Freehand and Polygon without a
+fill draw lines. Lines drawn before still load. See section 4 of docs/user/GUIDE.md.
 
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
