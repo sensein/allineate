@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { VIEW_DEPTH } from '../../core/src/shared-view.js';
 import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout } from '../src/modes/first.js';
 import { LIST_KEY, PANE_KEY } from '../src/modes/pane.js';
-import { MODES } from '../src/modes/state.js';
+import { MODES, SHOWN_MODES } from '../src/modes/state.js';
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));
@@ -14,9 +14,16 @@ describe('the first layout', () => {
     expect(at('?app=explore')).toEqual({ mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' });
   });
   it('opens the mode a link names, in the view or the query', () => {
-    expect(at('', view({ ui: { app: 'workbench' } })).mode).toBe('workbench');
+    expect(at('', view({ ui: { app: 'annotate' } })).mode).toBe('annotate');
     expect(at('?app=annotate').mode).toBe('annotate');
     expect(at('?app=workbench', view({ ui: { app: 'review' } })).mode).toBe('review'); // the view's own wins, as in decodeModes
+  });
+  it('opens Workbench only when the address asks for it, not for a link that was made there (#450)', () => {
+    const made = view({ ui: { app: 'workbench' } });
+    expect(at('?app=workbench').mode).toBe('workbench');
+    expect(at('?app=workbench', made).mode).toBe('workbench');
+    expect(at('', made).mode).toBe('explore');
+    expect(at('?app=annotate', made).mode).toBe('annotate');
   });
   it('opens Explore for a link without a mode, an unknown one, or one that cannot be read', () => {
     expect(at('', view({ ui: { image: 'x' } })).mode).toBe('explore');
@@ -87,7 +94,7 @@ describe('the first layout', () => {
     for (const v of odd)
       for (const k of keys) {
         expect(at('', view({ ui: { [k]: v } })).mode).toBe('explore');
-        for (const app of MODES) {
+        for (const app of SHOWN_MODES) {
           expect(at('', view({ ui: { app, [k]: k === 'app' ? app : v } })).mode).toBe(app); // what else the link holds does not matter
           for (const k2 of keys) expect(at('', view({ ui: { app, [app]: { [k2]: v }, explore: { [k2]: v } } })).mode).toBe(app);
         }

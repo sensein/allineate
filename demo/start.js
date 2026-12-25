@@ -175,7 +175,7 @@
   function decodeModes(ui, search) {
     const q = new URLSearchParams(search);
     const u = obj(ui);
-    const raw = u.app ?? q.get("app") ?? void 0;
+    const raw = (u.app === "workbench" ? null : u.app) ?? q.get("app") ?? void 0;
     const session = newSession();
     let notice = "";
     if (raw !== void 0) {

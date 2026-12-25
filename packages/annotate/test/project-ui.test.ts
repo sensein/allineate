@@ -407,9 +407,9 @@ describe('project file in the modes UI', () => {
     expect(trace().loaded).toBeNull();
   });
 
-  it('a loaded project opens in the mode it was saved in, Annotate instead of Explore', async () => {
+  it('a loaded project opens in Review if it was saved there, else in Annotate', async () => {
     expect(modeAfterLoad({ app: 'review' })).toBe('review');
-    expect(modeAfterLoad({ app: 'workbench' })).toBe('workbench');
+    expect(modeAfterLoad({ app: 'workbench' })).toBe('annotate'); // nobody lands there without having asked (#450)
     expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
     expect(modeAfterLoad({})).toBe('annotate');
     expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');

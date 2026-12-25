@@ -15,15 +15,15 @@ The pilot this grew out of is archived in [`pilot/`](pilot/README.md).
 
 - **Front page.** The bare address says what allineate is for and lists featured datasets ([`demo/collections/index.json`](demo/collections/index.json));
   a link to a view skips it.
-- **Modes.** The page is laid out in four modes around our own Neuroglancer build (pinned commit), switched from the top
+- **Modes.** The page is laid out in three modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
-  tools and the regions list; **Review** steps through items with the keyboard; **Workbench** has every data, model and display
-  control, Python on the view and the layer list. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
+  tools and the regions list; **Review** steps through items with the keyboard. Running models and Python moves into Annotate
+  ([#450](https://github.com/sensein/allineate/issues/450)); until then both are at `?app=workbench`. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
-- **Channels** (issue #18). The Channels panel (beside the view in Explore and Annotate, and in Workbench) shows the
+- **Channels** (issue #18). The Channels panel (in Explore and Annotate) shows the
   other stains of the same acquisition (NN next to YO, or `?channels=NN` in a link) as channel layers, each with its own
   color, window, gamma and opacity, solo / mute, presets (gray, fire, red-green, composite) and model results as
   overlays. Links keep it. Models run on the first channel. See [`docs/user/CHANNELS.md`](docs/user/CHANNELS.md).
