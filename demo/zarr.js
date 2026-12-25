@@ -37,22 +37,23 @@ export function agreedSize(sizes) {
   const count = (s) => others.filter((q) => String(q) === String(s)).length;
   return { strip: one[0], used: others.reduce((best, s) => (count(s) > count(best) ? s : best)) };
 }
-// A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
+// A JSON file of a zarr, or a listing of its files (`body`: 'text'). S3 answers 404, or 403, for a file that is not there; anything else that
+// fails is an error of the read. `signal`: stops the read, also between two tries.
 // `later`: a signal. Until it fires, the read stays behind the others that wait for a connection, without a limit, since that wait would count.
 // Then it is asked again like any other, which is no failure: the browser cannot move a read that waits (issue #371).
-async function meta(url, later) {
+async function meta(url, later, body = 'json', signal = new AbortController().signal) {
   // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     const behind = later && !later.aborted;
     try {
-      const r = await fetch(url, behind ? { priority: 'low', signal: later } : { signal: AbortSignal.timeout(Zarr.metaLimit) });   // a connection that stalls gives no error by itself: the slab would never open (#268)
-      if (r.ok) return await r.json();
+      const r = await fetch(url, behind ? { priority: 'low', signal: later } : { signal: AbortSignal.any([signal, AbortSignal.timeout(Zarr.metaLimit)]) });   // a connection that stalls gives no error by itself: the slab would never open (#268)
+      if (r.ok) return await r[body]();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
-    } catch (e) { if (e.lacks) throw e; if (behind && later.aborted) { t--; continue; } err = e.message; }
-    if (t >= d.length) throw new Error(`could not read the strip's metadata (${err}); try again`);
-    await new Promise((res) => setTimeout(res, d[t]));
+    } catch (e) { if (e.lacks || signal.aborted) throw e; if (behind && later.aborted) { t--; continue; } err = e.message; }
+    if (t >= d.length) throw new Error(`could not read the strip's ${body === 'json' ? 'metadata' : 'list of files'} (${err}); try again`);
+    await sleep(d[t], signal);
   }
 }
 
@@ -83,7 +84,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
-  static metaLimit = 60000;                // ms for one read of a metadata file, the wait for a free connection included; none for a read behind the others
+  static metaLimit = 60000;                // ms for one read of a metadata file or a listing, the wait for a free connection included; none for a read behind the others
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
@@ -105,18 +106,20 @@ export class Zarr {
     }));
     this.top = this.levels.length - 1;
   }
-  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when it cannot be told. From
-  // one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all strips that lack a level
-  // lack some of them (3,873 strips checked, issue #273). A strip that lacks only finer chunks is not found.
-  async held() {
+  // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when its answer does not tell.
+  // Without an answer this fails, like a read of the metadata (issue #395). From one listing of its three coarsest levels, some 60 chunks:
+  // whole strips have every one of them, and all strips that lack a level lack some of them (3,873 strips checked, issue #273). A strip
+  // that lacks only finer chunks is not found. `signal`: stops asking.
+  async held(signal) {
     const from = Math.max(0, this.levels.length - 3), root = `zarr/${this.base.slice(S3.length)}/`, levels = this.levels.slice(from);
-    const list = async (q) => { const r = await fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`).catch(() => null), t = r && r.ok ? await r.text().catch(() => '') : ''; return /<KeyCount>\d/.test(t) && !/<IsTruncated>true/.test(t) ? [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length)) : null; };
-    const keys = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!keys) return null;
-    const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
+    const list = (q) => meta(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', ...q })}`, null, 'text', signal).catch((e) => { if (e.lacks) return ''; throw e; });
+    const t = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!/<KeyCount>\d/.test(t) || /<IsTruncated>true/.test(t)) return null;
+    const keys = [...t.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(root.length)), n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
     if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / L.chunks[k]), 1))) return 'all';
     if (n.some(Boolean)) return 'part';
-    const finer = await Promise.all(this.levels.slice(0, from).map((L) => fetch(`${new URL(S3).origin}/?${new URLSearchParams({ 'list-type': '2', 'max-keys': '1', prefix: `${root}${L.path}/0/` })}`).then((r) => (r.ok ? r.text() : null)).then((t) => (t ? !/<KeyCount>0</.test(t) : null), () => null)));
-    return finer.includes(true) ? 'part' : finer.includes(null) ? null : 'none';
+    const finer = this.levels.slice(0, from).map((L) => list({ 'max-keys': '1', prefix: `${root}${L.path}/0/` }).then((f) => (f ? !/<KeyCount>0</.test(f) : null)));
+    return Promise.any(finer.map(async (f) => { if (!await f) throw new Error('no chunk'); return 'part'; }))   // one level with a chunk is enough, whatever the others answer
+      .catch(async () => ((await Promise.all(finer)).includes(null) ? null : 'none'));
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
   // stops retrying, once no caller is waiting for it any more

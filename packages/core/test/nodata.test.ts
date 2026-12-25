@@ -1,7 +1,7 @@
 // No data in crops (demo/zarr.js, demo/nd/nd-seg.js): a raw value of 0 is no data (strip padding, a chunk missing from the
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINE, Slab, Zarr, lacking } from '@legacy/zarr.js';
 import { fovNorm } from '@legacy/nd/nd-seg.js';
 
@@ -412,19 +412,27 @@ describe('strips the archive does not hold completely', () => {
     await expect(new Zarr(u('a')).init()).rejects.toThrow(/does not hold all files/);
     await expect(new Slab(['a', 'c', 'e'].map(u)).init()).rejects.toThrow(/HTTP 500/);
   });
-  it('tells a whole strip from one with missing parts and one without any image; a failed listing tells nothing', async () => {
-    const z = strip(u('f'), 0, 1, []);
+  describe('Zarr.held: whether the archive holds a whole strip, from listings (#273, #395)', () => {
+    const { metaLimit, retryDelays } = Zarr,
+      z = strip(u('f'), 0, 1, []);
+    z.levels = Array.from({ length: 5 }, (_, l) => ({ ...z.levels[0]!, path: String(l), shape: [128, 256, 256], chunks: [64, 64, 64] }));
     const chunks = (l: { path: string; shape: number[]; chunks: number[] }) => {
       const [nz, ny, nx] = l.shape.map((v, a) => Math.ceil(v / l.chunks[a]!)) as [number, number, number];
       const out: string[] = [`${l.path}/.zarray`];
       for (let a = 0; a < nz; a++) for (let b = 0; b < ny; b++) for (let c = 0; c < nx; c++) out.push(`${l.path}/0/0/${a}/${b}/${c}`);
       return out;
     };
-    z.levels = Array.from({ length: 5 }, (_, l) => ({ ...z.levels[0]!, path: String(l), shape: [128, 256, 256], chunks: [64, 64, 64] }));
-    const whole = z.levels.flatMap((l) => chunks(l as never));
-    const at = (keys: string[], fail = false) =>
-      vi.stubGlobal('fetch', async (url: string) => {
+    const whole = z.levels.flatMap((l) => chunks(l as never)),
+      part = whole.filter((k) => k !== '3/0/0/1/2/1'), // one chunk of a coarse level is missing
+      finest = whole.filter((k) => /zarray|^0\/0\/0\/0\/0\/0$/.test(k)); // one chunk of the finest level is all there is
+    type Answer = (signal: AbortSignal, prefix: string) => Promise<Response> | undefined;
+    /** the archive holds `keys`; `first`: what it answers to the first listings instead. Gives the number of listings asked for */
+    const at = (keys: string[], ...first: Answer[]) => {
+      let asked = 0;
+      vi.stubGlobal('fetch', async (url: string, o: { signal: AbortSignal }) => {
         const q = new URL(url).searchParams;
+        const other = first[asked++]?.(o.signal, q.get('prefix')!);
+        if (other) return other;
         const root = q.get('prefix')!.match(/^zarr\/[^/]+\//)![0];
         const hit = keys
           .map((k) => root + k)
@@ -433,21 +441,73 @@ describe('strips the archive does not hold completely', () => {
         const page = hit.slice(0, Number(q.get('max-keys') ?? 1000));
         const more = page.length < hit.length;
         const rows = page.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('');
-        return fail
-          ? new Response(null, { status: 503 })
-          : new Response(
-              `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${rows}</ListBucketResult>`,
-            );
+        return new Response(
+          `<ListBucketResult><KeyCount>${page.length}</KeyCount><IsTruncated>${more}</IsTruncated>${rows}</ListBucketResult>`,
+        );
       });
-    at(whole);
-    expect(await z.held()).toBe('all');
-    at(whole.filter((k) => k !== '3/0/0/1/2/1')); // one chunk of a coarse level
-    expect(await z.held()).toBe('part');
-    at(whole.filter((k) => /zarray|^0\/0\/0\/0\/0\/0$/.test(k))); // one chunk of the finest level is all there is
-    expect(await z.held()).toBe('part');
-    at(whole.filter((k) => k.endsWith('.zarray')));
-    expect(await z.held()).toBe('none');
-    at(whole, true);
-    expect(await z.held()).toBeNull();
+      return () => asked;
+    };
+    const says = (status: number) => async () => new Response('<Error/>', { status }),
+      broken = () => Promise.reject(new TypeError('fetch failed')),
+      silent = (signal: AbortSignal) =>
+        new Promise<Response>((_, no) => signal.addEventListener('abort', () => no(signal.reason as Error)));
+    beforeEach(() => void (Zarr.retryDelays = [0, 0, 0]));
+    afterEach(() => void Object.assign(Zarr, { metaLimit, retryDelays }));
+
+    it('tells a whole strip from one with missing parts and one without any image', async () => {
+      at(whole);
+      expect(await z.held()).toBe('all');
+      at(part);
+      expect(await z.held()).toBe('part');
+      at(finest);
+      expect(await z.held()).toBe('part');
+      at(whole.filter((k) => k.endsWith('.zarray')));
+      expect(await z.held()).toBe('none');
+    });
+    it('a listing that fails is asked for again, like the metadata', async () => {
+      const asked = at(part, broken, says(503), says(500));
+      expect(await z.held()).toBe('part');
+      expect(asked()).toBe(4);
+    });
+    it('a listing that gets no answer is given up after the time limit, and asked for again', async () => {
+      Zarr.metaLimit = 30;
+      const asked = at(part, silent);
+      expect(await z.held()).toBe('part');
+      expect(asked()).toBe(2);
+    });
+    it('without any answer it fails, so that the page can say so: it is not "nothing is missing"', async () => {
+      for (const no of [broken, says(503)]) {
+        const asked = at(part, no, no, no, no);
+        await expect(z.held()).rejects.toThrow(/could not read the strip's list of files/);
+        expect(asked()).toBe(4);
+      }
+    });
+    it('a 404 or a lasting 403 is an answer that does not tell', async () => {
+      const asked = at(part, says(404));
+      expect(await z.held()).toBeNull();
+      expect(asked()).toBe(1);
+      at(part, says(403), says(403), says(403));
+      expect(await z.held()).toBeNull();
+    });
+    it('one finer level with a chunk is enough, also while another gets no answer', async () => {
+      const no: Answer = (signal, prefix) => (prefix.endsWith('/1/0/') ? silent(signal) : undefined);
+      at(finest, no, no, no);
+      expect(await z.held()).toBe('part');
+    });
+    it('stops when nobody needs it any more, also between two tries', async () => {
+      const stop = new AbortController(),
+        asked = at(part, silent),
+        held = z.held(stop.signal);
+      stop.abort();
+      await expect(held).rejects.toThrow(/abort/i);
+      expect(asked()).toBe(1);
+      Zarr.retryDelays = [60_000];
+      const later = new AbortController(),
+        again = at(part, broken),
+        waits = z.held(later.signal);
+      setTimeout(() => later.abort(), 20);
+      await expect(waits).rejects.toThrow(/abort/i);
+      expect(again()).toBe(1);
+    });
   });
 });

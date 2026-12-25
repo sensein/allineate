@@ -14,18 +14,21 @@ const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
 const SLAB = { sub: 'MITU01h3', stain: 'NN', sample: '4', session: NN[0].session, mode: 'slab' };
-/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive) */
-async function open(url, answer) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage();
+/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` says that a listing breaks off ('break') or gets no answer ('hang') */
+async function open(url, answer, listing = () => undefined) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage(), asked = new Map();
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/zarr\//, (r) => {
     const [, id, file] = r.request().url().match(/zarr\/([0-9a-f-]{36})\/(.*)$/), status = answer(id, file);
     return status ? r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '<?xml version="1.0"?><Error/>' }) : r.continue();
   });
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, async (r) => {           // a listing: as in the archive, without the chunks the test says are missing
-    let q = null; for (let i = 0; i < 6; i++) { q = await r.fetch().catch(() => null); if (!q || q.ok()) break; await new Promise((w) => setTimeout(w, 1000 * 2 ** i)); }
-    if (!q) return;                                                                                       // the page was closed meanwhile
+    const [, zarr] = new URL(r.request().url()).searchParams.get('prefix').split('/'), n = (asked.get(zarr) || 0) + 1; asked.set(zarr, n);
+    const how = listing(zarr, n); if (how === 'hang') return; if (how === 'break') return r.abort('connectionreset');
+    const lost = (e) => { if (!page.isClosed() && !/closed|disposed/.test(e.message)) console.log(`a listing of the archive broke off: ${e.message.split('\n')[0]}`); r.abort('connectionreset').catch(() => {}); return null; };   // passed on: left open, it would hold back the note without a word (#395)
+    let q = null; for (let i = 0; i < 6; i++) { q = await r.fetch().catch(lost); if (!q || q.ok()) break; await new Promise((w) => setTimeout(w, 1000 * 2 ** i)); }
+    if (!q) return;
     if (!q.ok()) { console.log(`the archive answers a listing with ${q.status()}`); return r.fulfill({ response: q }).catch(() => {}); }   // passed on: no keys in an error does not mean no data
-    const text = await q.text().catch(() => null); if (text === null) return;                                // closed while the answer was read
+    const text = await q.text().catch(lost); if (text === null) return;
     const keys = [...text.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).filter((k) => { const [, id, file] = k.match(/^zarr\/([0-9a-f-]{36})\/(.*)$/); return !answer(id, file); });
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
   });
@@ -54,7 +57,7 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
 
-p = await open(link(SLAB), (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && /^[1-9]\/0\//.test(f)) ? 404 : undefined)); await viewer(p); t = await missnote(p, 'incomplete');
+p = await open(link(SLAB), (id, f) => ((id === NN[1].zarr && /^4\/0\/0\/0\/0\//.test(f)) || (id === NN[2].zarr && /^[1-9]\/0\//.test(f)) ? 404 : undefined)); await viewer(p); t = await missnote(p, '^Strips');
 check('strips with parts missing (a few pieces of one level, or all but the finest level): one sentence names them', t.trim() === `Strips ${NN[1].chunk} and ${NN[2].chunk} of this slab (NN) are incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`, t); await p.context().close();
 
 // a slab opens on a plane inside the tissue: the middle of this one's grid is outside it
@@ -91,6 +94,24 @@ check('no strip can be shown: the page says so, and the slab from before is gone
 await p.screenshot({ path: path.join(SHOTS, 'missing_all.png') });
 await pick({ stain: 'NN', sample: '4', session: SLAB.session });
 check('... and the next slab opens again', await viewer(p) && await p.isHidden('#openfail')); await p.context().close();
+
+// a listing that fails or hangs, beside an incomplete strip: the note must not leave out a strip, or stay away, without a word (#395)
+const holes = (id, f) => ((id === NN[1].zarr || id === NN[2].zarr) && /^4\/0\/0\/0\/0\//.test(f) ? 404 : undefined);
+const cut = (k) => `${k.length > 1 ? 'Strips' : 'Strip'} ${k.map((i) => NN[i].chunk).join(' and ')} of this slab (NN) ${k.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`;
+p = await open(link(SLAB), holes, (id, n) => (id === NN[2].zarr && n === 1 ? 'break' : undefined)); await viewer(p); t = await missnote(p, '^Strips');
+check('a listing that fails once is asked for again: both incomplete strips are named', t.trim() === cut([1, 2]), t); await p.context().close();
+
+let down = true; p = await open(link(SLAB), holes, (id) => (id === NN[2].zarr && down ? 'break' : undefined));
+await p.evaluate(() => { const e = document.getElementById('missnote'); window.__said = []; new MutationObserver(() => { if (e.textContent) window.__said.push(e.textContent); }).observe(e, { childList: true }); });
+await viewer(p); t = await missnote(p, '^Strip .*did not answer');
+check('a listing that always fails: the page names the incomplete strip, and the one it could not check', t.trim() === `${cut([1])} The archive did not answer for strip ${NN[2].chunk} of this slab (NN), so it is not known whether parts of it are missing.`, t);
+await p.screenshot({ path: path.join(SHOTS, 'missing_no_answer.png') }); down = false; t = await missnote(p, '^Strips'); const said = await p.evaluate(() => window.__said);
+check('... and when the archive answers again, the note says what is missing', t.trim() === cut([1, 2]), t); check('... the note changed three times at most', said.length <= 3, JSON.stringify(said)); await p.context().close();
+
+p = await open(link(SLAB), holes, (id) => (id === NN[2].zarr ? 'hang' : undefined)); await viewer(p); t = await missnote(p, 'incomplete');
+check('a listing that hangs does not hold back the note for the other strips', t.trim() === cut([1]), t);
+const stopped = p.waitForEvent('requestfailed', { predicate: (r) => r.url().includes('list-type') && r.url().includes(NN[2].zarr), timeout: 20000 }).then(() => true, () => false);
+await pick({ stain: 'YO' }); check('... and it stops when another slab is opened', await stopped); await p.context().close();
 
 p = await open(link(SLAB), (id, f) => (id === gone.zarr && f === '.zattrs' ? 500 : undefined));
 await p.waitForFunction(() => !document.getElementById('openfail').hidden, null, { timeout: 60000 }).catch(() => {}); t = await p.textContent('#openfail');
