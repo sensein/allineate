@@ -79,7 +79,79 @@
     return gate;
   }
 
+  // packages/core/src/nested-site.ts
+  var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+  function nestedSite(href) {
+    let path = new URL(href).pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+    }
+    const root = path.replace(/\/{2,}/g, "/").replace(/(?:\/ng)?\/[^/]*$/, "");
+    const name = root.slice(root.lastIndexOf("/") + 1);
+    return NESTED_SITE.test(`${name}/`) ? name : null;
+  }
+  function storageUnder(store, prefix) {
+    const names = () => Object.keys(store).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+    const own = {
+      getItem: (k) => store.getItem(prefix + k),
+      setItem: (k, v) => store.setItem(prefix + k, v),
+      removeItem: (k) => store.removeItem(prefix + k),
+      key: (i) => names()[i] ?? null,
+      clear: () => names().forEach((k) => store.removeItem(prefix + k))
+    };
+    const method = (k) => typeof k === "symbol" || Object.hasOwn(own, k);
+    const item = (k) => typeof k === "symbol" ? void 0 : store.getItem(prefix + k) ?? void 0;
+    return new Proxy({}, {
+      get: (_, k) => k === "length" ? names().length : method(k) ? own[k] : item(k),
+      set: (_, k, v) => !method(k) && (store.setItem(prefix + String(k), String(v)), true),
+      has: (_, k) => k === "length" || method(k) || item(k) !== void 0,
+      deleteProperty: (_, k) => (store.removeItem(prefix + String(k)), true),
+      ownKeys: names,
+      getOwnPropertyDescriptor: (_, k) => item(k) === void 0 ? void 0 : { value: item(k), writable: true, enumerable: true, configurable: true }
+    });
+  }
+  function keepStorageApart(w2) {
+    const site = nestedSite(w2.location.href);
+    if (!site) return null;
+    const prefix = `${site}/`;
+    for (const name of ["localStorage", "sessionStorage"]) {
+      let at = w2;
+      while (at && !Object.getOwnPropertyDescriptor(at, name)) at = Object.getPrototypeOf(at);
+      const { get } = Object.getOwnPropertyDescriptor(at ?? {}, name) ?? {};
+      if (!at) continue;
+      if (!get) throw new Error(`${name} cannot be kept apart from the live site's`);
+      let store;
+      const mine = () => store ??= storageUnder(get.call(w2), prefix);
+      Object.defineProperty(w2, name, { configurable: true, enumerable: true, get: mine });
+    }
+    const db = w2.IDBFactory?.prototype;
+    if (db) {
+      const { open, deleteDatabase, databases } = db;
+      db.open = function(name, ...version) {
+        return open.call(this, prefix + name, ...version);
+      };
+      db.deleteDatabase = function(name) {
+        return deleteDatabase.call(this, prefix + name);
+      };
+      if (databases)
+        db.databases = async function() {
+          const all = await databases.call(this);
+          return all.filter((d) => d.name?.startsWith(prefix)).map((d) => ({ ...d, name: d.name.slice(prefix.length) }));
+        };
+    }
+    const Channel = w2.BroadcastChannel;
+    if (Channel)
+      w2.BroadcastChannel = class extends Channel {
+        constructor(name) {
+          super(prefix + name);
+        }
+      };
+    return site;
+  }
+
   // packages/core/src/ng-early.ts
+  keepStorageApart(window);
   var w = window;
   var failed = () => {
     window.stop();

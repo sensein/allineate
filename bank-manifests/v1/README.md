@@ -21,6 +21,9 @@ compared on the same real variation in stain, subject, scale and tissue type.
   edge and empty, an Otsu split of interior intensity for cortex versus white matter, top-hat energy for vessels, and strip
   ends inside strip overlaps for seams. See `tissue_masks` in `src/hwseg/snapshot.py`. Review them in the contact sheet
   before relying on them.
+- **Do not rely on `cortex` and `white_matter`** (issue #80). The bank calls the brighter tissue cortex. Against the MRI of
+  the same brain that is partly right in some images, swapped in others, and close to chance in more than half
+  ([SLAB-RULES.md](../../docs/models/SLAB-RULES.md)). Results grouped by these two types need the same warning.
 - **Proportions are stratified by design, not population prevalence.** The bank has equal numbers per stratum. In the
   sampled acquisitions, the share of label-level voxels with data in each mask is:
 

@@ -994,6 +994,9 @@ function readSpec(given) {
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
   if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
   const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
+  if (x.scene !== void 0 && !beside.length) return bad("the scene");
+  const digest = isObj2(x.scene) ? text(x.scene.digest, 200) : void 0;
+  const scene = x.scene === void 0 ? null : { ...readAsset(x.scene), ...digest ? { digest } : {} };
   const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -1021,6 +1024,7 @@ function readSpec(given) {
     files: own ?? assets2,
     ...beside.length ? { beside } : {},
     ...hand.some(Boolean) ? { hand } : {},
+    ...scene ? { scene } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,

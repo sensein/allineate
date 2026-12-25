@@ -103,10 +103,12 @@ var levelFactor = (levels, l) => {
   return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
 };
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
@@ -1408,6 +1410,25 @@ function zarrIdsOf(source) {
 var besideOf = (source, v) => (v?.beside ?? []).findIndex((b) => readsImage(source, { zarr: [b.zarr] }));
 var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() === v.zarr.map((p) => p.zarr).join();
 
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words2 = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words2.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words2.decode(value, { stream: true });
+  }
+}
+
 // packages/core/src/align3d.ts
 var HAND_POINTS = 100;
 var needed = (kind, flat) => kind === "affine" && !flat ? 4 : 3;
@@ -1582,6 +1603,10 @@ var box = (m, size) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -1639,7 +1664,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -1684,14 +1709,40 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own2, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  const [shared, own2, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own2 ? `${count(own2)} ${be(own2)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
+}
+function reshaped(b, first, to) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um3 = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um3.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
+  return {
+    um: other ? um3 : b.voxel,
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(", and ")}.` : ""
+  };
 }
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 var zarrsIn = (v) => [...v.zarr ?? [], ...(v.beside ?? []).map((b) => b.zarr)].map((p) => p.zarr);
@@ -2943,16 +2994,22 @@ var APART_SHADER = `#uicontrol invlerp value
 void main() {
   emitRGB(color * value());
 }`;
+var HOLLOW_SHADER = `#uicontrol invlerp value
+void main() {
+  if (float(toRaw(getDataValue())) == 0.0) discard;
+  emitGrayscale(value());
+}`;
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
   APART_SHADER,
+  HOLLOW_SHADER,
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
+function imageLayers(v, at4, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
@@ -2986,7 +3043,7 @@ function imageLayers(v, at4, windows, name2, opacity = 1, stack = false) {
       // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
       ...at4.place ? { ...at4.place(0), opacity } : {},
       tab: "rendering",
-      shader: fileShader(n, v.rgb, stack),
+      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
       ...Object.keys(controls).length ? { shaderControls: controls } : {}
     }
   ];
@@ -3028,7 +3085,9 @@ function fileNgState(v, url, panel, windows = null) {
           { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
           null,
           (c) => besideName(i, c),
-          covers(b, v) ? 0.5 : 1
+          covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow
         )
       )
     ]
@@ -4077,6 +4136,7 @@ export {
   FINGERPRINT,
   HAND_POINTS,
   HEADER_ONLY,
+  HOLLOW_SHADER,
   HW_PREFIX,
   Joins,
   KINDS,
@@ -4232,6 +4292,7 @@ export {
   pickValues,
   pixelSize,
   pixelsIn,
+  placedBy,
   planeLevels,
   planeOf,
   precisionsOf,
@@ -4248,6 +4309,7 @@ export {
   removeLayers,
   replaceLayers,
   replyText,
+  reshaped,
   resolvedAddress,
   restampSegSources,
   runSource,
@@ -4271,6 +4333,7 @@ export {
   sourceUrlsHave,
   splitSegId,
   spreadChunks,
+  textUpTo,
   upsertLayer,
   urlSafeToJson,
   valueWindow,

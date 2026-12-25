@@ -113,10 +113,12 @@ function pickOwner(cands, requesterId) {
   return best;
 }
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
