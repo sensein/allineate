@@ -93,12 +93,15 @@ jobs:
         run: |
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
           get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
-          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
-            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
-          for id in $later; do
-            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
-              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
-            if [ "$online" != 0 ]; then
+          # this run and the later ones; by event, because a fork's pull requests can come from a branch named main, too
+          runs="$(for event in push workflow_dispatch; do get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=$event&per_page=100" \
+            --jq '.workflow_runs[] | select(.id >= (env.RUN | tonumber)) | .id' || exit 1; done)"
+          [ -n "$runs" ] || { echo "::error::GitHub lists no CI run on main, not even $RUN"; exit 1; }
+          for id in $runs; do
+            [ "$id" != "$RUN" ] || continue
+            online="$(get --paginate "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success")) | .id')"
+            if [ -n "$online" ]; then
               echo "newer=$id" >> "$GITHUB_OUTPUT"
               text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
               echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
