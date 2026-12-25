@@ -11,7 +11,8 @@ import { resolveRequest } from '../../scripts/serve_site.mjs';
 const SITE = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8473);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
 const file = (url) => { const f = resolveRequest(SITE, new URL(url, 'http://x').pathname); return f && { status: 200, contentType: mime[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) }; };
-const srv = http.createServer((q, r) => { const f = file(q.url); r.writeHead(f ? 200 : 404, f ? { 'content-type': f.contentType } : {}); r.end(f ? f.body : ''); });
+const AROUND = '<!doctype html><iframe src="http://allineate.test/?app=explore#!x" width="900" height="500"></iframe>';
+const srv = http.createServer((q, r) => { const f = q.headers.host === 'around.test' ? { contentType: 'text/html', body: AROUND } : file(q.url); r.writeHead(f ? 200 : 404, f ? { 'content-type': f.contentType } : {}); r.end(f ? f.body : ''); });
 await new Promise((ok) => srv.listen(PORT, '127.0.0.1', ok));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', `--host-resolver-rules=MAP *.test 127.0.0.1:${PORT}`] });
 let bad = 0;
@@ -28,16 +29,17 @@ const TITLE = 'allineate needs a secure address';
 const text = (f) => f.waitForFunction((t) => document.body && document.body.innerText.includes(t), TITLE, { timeout: 15000 }).catch(() => {}).then(() => f.evaluate(() => document.body.innerText));
 const about = (f) => f.evaluate(async () => ({ secure: isSecureContext, digest: !!(crypto && crypto.subtle), worker: 'serviceWorker' in navigator, app: !!window.__shell,
   kept: Object.keys(localStorage).length + Object.keys(sessionStorage).length + (await indexedDB.databases()).length }));
-const code = (urls) => urls.map((u) => new URL(u).pathname.split('/').pop()).filter((n) => /\.m?js$/.test(n));
+/** the scripts among the addresses, without about.js: a tag of its own in index.html, which only waits for a click on "About" */
+const code = (urls) => urls.map((u) => new URL(u).pathname.split('/').pop()).filter((n) => /\.m?js$/.test(n) && n !== 'about.js');
 
 // ---- 1. an address with a port: the page stays and says what it needs
 for (const [what, rest, view] of [['an address of the app', '?app=explore'], ['the bare address', ''], ['a link, on a phone', '?app=annotate#!%7B%7D', { width: 360, height: 640 }]]) {
   const p = await tab(view), url = `http://allineate.test:${PORT}/${rest}`; await p.goto(url); const says = await text(p), is = await about(p);
   check(`${what}: the browser has no crypto.subtle and no service worker there`, !is.secure && !is.digest && !is.worker, JSON.stringify(is));
-  check(`${what}: the page says in plain words that it needs https`, says.startsWith(TITLE) && /must start with https:\/\//.test(says) && says.includes(`http://localhost:${PORT}/`), says);
+  check(`${what}: the page says in plain words that it needs https`, says.startsWith(TITLE) && /must start with https, not with http/.test(says) && says.includes(`http://localhost:${PORT}/`), says);
   check(`${what}: and nothing else: no error of the browser, no word about a service worker`, !/undefined|digest|crypto|service worker|not an object/i.test(says) && await p.evaluate(() => document.body.children.length) === 1, says);
   check(`${what}: the message is on screen`, await p.evaluate(() => { const b = document.getElementById('needs-https')?.getBoundingClientRect(); return !!b && b.width > 200 && b.height > 60 && b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; }));
-  check(`${what}: the address stays, only the first script runs, and nothing is kept`, p.url() === url && code(p.asked).join() === 'start.js' && !is.app && !is.kept, JSON.stringify([p.url(), code(p.asked), is]));
+  check(`${what}: the address stays, nothing of the app is loaded, and nothing is kept`, p.url() === url && code(p.asked).join() === 'start.js' && !is.app && !is.kept, JSON.stringify([p.url(), code(p.asked), is]));
   check(`${what}: the console names the reason once`, p.errs.length === 1 && /needs a secure address/.test(p.errs[0]), p.errs.join(' / '));
   await p.screenshot({ path: path.join(OUT, `secure-address-${view ? 'phone' : rest ? 'app' : 'bare'}.png`) }); await p.context().close();
 }
@@ -52,7 +54,7 @@ for (const at of ['/', '/pr-1/', '/staging/']) {
   await p.waitForURL(/^https:/, { timeout: 15000 }).catch(() => {}); await p.waitForLoadState().catch(() => {});
   const url = await p.evaluate(() => location.href), old = code(p.asked.filter((u) => u.startsWith('http://allineate.test')));
   check(`${at}: a link of ${link.length} characters goes to the same address with https`, url === `https://allineate.test${at}${link}`, url.slice(0, 120));
-  check(`${at}: before anything else of the page is loaded`, old.join() === 'start.js', old.join());
+  check(`${at}: before anything of the app is loaded`, old.join() === 'start.js', old.join());
   await p.goBack().catch(() => {}); await p.waitForTimeout(500);
   check(`${at}: Back leads to the page before`, p.url() === before, p.url().slice(0, 120)); await p.context().close();
 }
@@ -61,7 +63,7 @@ for (const at of ['/', '/pr-1/', '/staging/']) {
   check('the bare address then shows the front page, at https', front && p.url() === 'https://allineate.test/' && (await about(p)).digest, p.url()); await p.context().close(); }
 
 // ---- 3. in a frame of a page without https: https alone does not help there
-{ const p = await tab(); await p.route('http://around.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><iframe src="http://allineate.test/?app=explore#!x" width="900" height="500"></iframe>' }));
+{ const p = await tab();
   await p.goto('http://around.test/'); await p.waitForFunction(() => frames.length === 1); const f = p.frames()[1]; await f.waitForURL(/^https:/, { timeout: 15000 }).catch(() => {});
   const says = await text(f), own = await f.evaluate(() => { const a = document.querySelector('#needs-https a'); return a && [a.href, a.target, a.rel]; });
   check('in a frame of a page without https: the page says so', says.startsWith(TITLE) && /page around this one has no secure address/.test(says) && !(await about(f)).digest, says);
