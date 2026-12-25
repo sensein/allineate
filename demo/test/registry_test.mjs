@@ -24,16 +24,16 @@ t('menu lists only stable models (none yet); experimental behind the toggle; ret
   const base = R.menuEntries(reg), withExp = R.menuEntries(reg, { experimental: true });
   const byId = Object.fromEntries(reg.models.map((m) => [m.id, m]));
   assert.deepEqual(base, []);                                   // no model is stable: the default menu is empty (the page adds "none")
-  assert.ok(['hier_regions', 'hier_vessels', 'hier_cells'].every((k) => withExp.some((e) => e.key === k)));
-  const promoted = structuredClone(reg); promoted.models.find((m) => m.id === 'hier_regions').status = 'stable';   // a stable model is listed by default
-  assert.deepEqual(R.menuEntries(promoted).map((e) => e.key), ['hier_regions']);
+  assert.ok(['unet3d_tissue', 'unet3d_nuclei', 'synth_det3d', 'synth_det2d'].every((k) => withExp.some((e) => e.key === k)));
+  const promoted = structuredClone(reg); promoted.models.find((m) => m.id === 'unet3d_tissue').status = 'stable';   // a stable model is listed by default
+  assert.deepEqual(R.menuEntries(promoted).map((e) => e.key), ['unet3d_tissue']);
   assert.ok(withExp.every((e) => byId[e.key].status !== 'retired'));
   assert.deepEqual(withExp.filter((e) => e.status === 'stable').map((e) => e.key), base.map((e) => e.key));
   assert.ok(withExp.filter((e) => e.status === 'experimental').every((e) => /\[experimental\]/.test(e.label)));
   for (const m of reg.models.filter((x) => x.status === 'retired')) assert.ok(!withExp.some((e) => e.key === m.id), m.id);
 });
-t('pilot builder variants and the contour-only regions entry are retired', () => {
-  for (const id of ['cells', 'vessels_26dir', 'regions', 'cells_x2', 'tissue', 'layers']) assert.equal(reg.models.find((m) => m.id === id).status, 'retired', id);
+t('pilot builder variants, the contour-only regions entry and the programs with hand-written weights (#177) are retired', () => {
+  for (const id of ['cells', 'vessels_26dir', 'regions', 'cells_x2', 'tissue', 'layers', 'fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions']) assert.equal(reg.models.find((m) => m.id === id).status, 'retired', id);
 });
 t('every programmed model in the registry has its weights in models/index.json', () => {
   const idx = read('demo/models/index.json');
