@@ -1288,7 +1288,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     ready = ready && !again && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false; // opened again: what was on screen before says nothing
     notes.open = false;
-    render();
+    drawNow(); // whatever is pressed: the question names the structure that the answers go to
     (list.querySelector('[aria-current]') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
     if (!showing(im)) return;
     const fail = (e: unknown) => {
@@ -1595,6 +1595,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   function put(patch: AnswerPatch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
+    if (asked !== s) {
+      // the question is about another structure: it is drawn anew. A judgment was about that other one; letters are still in the field
+      drawNow();
+      if (patch.comment === undefined) return;
+    }
     tickClock();
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing });
     clock = 0;
@@ -1790,21 +1795,59 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   };
   // Nothing is drawn while a button is pressed: the press also leaves the field the person typed in, and if that moved what is under the
   // pointer, the click would go nowhere, and the next text to the structure before. What is owed is drawn after the click.
+  // The press ends where it is let go. Over the image that is another frame, and the page would not hear of it: until then the frame gets no
+  // part of the mouse (hw-pressing in modes.css).
   let [pressed, owed] = [false, false];
+  const press = (on: boolean) => document.body.classList.toggle('hw-pressing', (pressed = on));
   const held = (): boolean => pressed && (owed = true);
+  /** the structure that the question names, and what it named when the last press began: answers are only about that one */
+  let asked: Structure | null = null;
+  let begunOn: { asked: Structure | null; on: Element | null; till: number } | null = null;
+  /** no more waiting for the press: a key, or another structure */
+  const drawNow = () => {
+    press(false);
+    owed = false;
+    render();
+  };
   const letGo = () => {
     if (!pressed) return;
-    pressed = false;
+    press(false);
     // the click comes right after this, and may choose another structure
     if (owed) setTimeout(() => !pressed && ((owed = false), set && render()));
   };
   // (not while a slider is dragged: what it shows follows it; and not for the right button, which no click follows and whose release a menu can keep)
   document.addEventListener(
     'pointerdown',
-    (e) => (pressed = !!set && e.button === 0 && !(e.target as HTMLElement).matches('input[type="range"]')),
+    (e) => {
+      const at = e.target as HTMLElement;
+      begunOn = { asked, on: at.closest('button'), till: Infinity };
+      press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
+    },
     true,
   );
-  for (const k of ['pointerup', 'pointercancel']) window.addEventListener(k, letGo, true);
+  for (const k of ['pointerup', 'pointercancel', 'contextmenu'])
+    window.addEventListener(
+      k,
+      (e) => {
+        letGo();
+        if (!begunOn) return;
+        const { on } = begunOn;
+        begunOn.till = e.timeStamp + 500; // the click comes right after it
+        // let go beside the button: it keeps no focus, or Space would press it (see the clicks above)
+        setTimeout(() => on && document.activeElement === on && (on as HTMLElement).blur());
+      },
+      true,
+    );
+  // a press that began on the structure before (a key was pressed in between) says nothing about this one
+  right.addEventListener(
+    'click',
+    (e) => {
+      if (!e.detail || !begunOn || e.timeStamp > begunOn.till || begunOn.asked === asked) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
   window.addEventListener('pointermove', (e) => !e.buttons && letGo(), true); // the button was let go outside of the window
   window.addEventListener('blur', letGo);
   function renderSaved() {
@@ -1909,6 +1952,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const can = canAnswer();
     const s = byIdOf(chosen);
     right.classList.toggle('hw-wait', !can);
+    asked = s;
     if (!s || !set || !answers) {
       right.classList.add('hw-none');
       return;
@@ -2055,6 +2099,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   function key(e: KeyboardEvent): boolean {
     if (!set) return false;
     if (!card.hidden || settling) return false;
+    if (pressed && (e.key.length === 1 || e.key === 'Enter')) drawNow();
     const k = e.key.toLowerCase();
     // Space and Enter press a button only for a person who went to it with the keyboard
     const at = e.target as HTMLElement | null;
