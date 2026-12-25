@@ -86,7 +86,7 @@
       ]
     },
     "features": {
-      "description": "data that only some datasets have, by the name of the feature, and where they are",
+      "description": "data that only some datasets have, by the name of the feature, and where they are: best in the dataset itself",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -189,7 +189,7 @@
     "values": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/value" } },
     "citations": { "type": "array", "maxItems": 9, "items": { "type": "string", "minLength": 1, "maxLength": 4000 } },
     "data": {
-      "description": "a file of the site, or a file or folder of a dandiset; never an address",
+      "description": "a file or folder of a dandiset; or, until the dataset holds them itself (issue #412), a file of the site. Never a URL",
       "oneOf": [
         { "type": "object", "required": ["file"], "additionalProperties": false, "properties": { "file": { "$ref": "#/$defs/file" } } },
         {
