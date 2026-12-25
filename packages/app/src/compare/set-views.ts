@@ -288,6 +288,7 @@ export function installSetViews(o: SetViewsOptions) {
     laid = layoutKey();
     viewer.layout.restoreState(layoutOf());
     panels = [];
+    pressed.clear(); // a finger on a panel that is gone is not heard of again
     laidAt = performance.now();
     settle();
   }
@@ -379,7 +380,7 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** the views changed: the layers, the grid, and what is written over them */
   function changed(): void {
-    measure();
+    if (!inUse()) measure();
     core.refreshViews();
     if (layoutKey() !== laid) layout();
     draw();
@@ -721,6 +722,21 @@ export function installSetViews(o: SetViewsOptions) {
     }) as [number, number];
   }
   const viewAt = (t: EventTarget | null) => panels.findIndex((p) => p.panel.element.contains(t as Node | null));
+  // A drag that moves the image goes on in the panel where it began. New panels in the middle of it would lose the rest of the drag, so
+  // another grid waits until the button or the finger is up; the look twice a second makes it then. Until then the page is not measured
+  // either: in a smaller area only one view can fit, and the views would be taken for old ones.
+  const pressed = new Set<number>();
+  addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.isPrimary) pressed.clear(); // the lift of an earlier one was not heard
+      if (set && viewAt(e.target) >= 0) pressed.add(e.pointerId);
+    },
+    true,
+  );
+  for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
+  addEventListener('pointermove', (e) => e.buttons || pressed.delete(e.pointerId), true);
+  const inUse = () => o.drawing() || pressed.size > 0;
   addEventListener(
     'mousemove',
     (e) => {
@@ -783,7 +799,7 @@ export function installSetViews(o: SetViewsOptions) {
     draw();
     clearTimeout(sized);
     sized = setTimeout(() => {
-      if (!set || o.drawing()) return; // the look twice a second does it after the shape
+      if (!set || inUse()) return; // the look twice a second does it afterwards
       keepPlaces();
       changed(); // the grid that draws the images largest can be another one now
     }, 200);
@@ -791,8 +807,9 @@ export function installSetViews(o: SetViewsOptions) {
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
+    if (inUse()) return draw();
     measure();
-    if (layoutKey() === laid || o.drawing()) return draw();
+    if (layoutKey() === laid) return draw();
     keepPlaces();
     changed(); // a panel beside the views was opened or closed
   }, 500);
