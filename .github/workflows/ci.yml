@@ -99,15 +99,10 @@ jobs:
         run: npm run build:check
       - name: Typecheck
         run: npm run typecheck
-      - name: Lint and format (ESLint, Prettier)
+      - name: Lint and format (syntax of the scripts in demo/, ESLint, Prettier)
         run: npm run lint
       - name: Unit tests (Vitest)
         run: npm test
-      - name: Syntax check every demo module
-        run: |
-          fail=0
-          for f in demo/*.js demo/nd/*.js demo/test/*.mjs; do node --check "$f" || fail=1; done
-          exit $fail
       - name: Hierarchical programs, JS CPU engine vs Python golden
         run: node demo/test/hier_cpu_test.mjs
       - name: Per-test time limit of the e2e shards (demo/test/watchdog.mjs; child node processes, no browser, seconds)

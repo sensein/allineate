@@ -113,7 +113,7 @@ because it has no `ng/`. `scripts/e2e.sh --serve` assembles and serves the tree 
 | Python tests | `python -m pytest -q` |
 | Generated modules match their sources | `npm run build:check` |
 | Types | `npm run typecheck` |
-| ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
+| Syntax of the scripts in `demo/`, ESLint and Prettier | `npm run lint` (`npm run format` rewrites) |
 | Unit tests (Vitest) | `npm test` |
 | Personal paths, node names, PI partitions | `python scripts/check_no_personal_paths.py <changed files>` |
 
