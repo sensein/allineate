@@ -159,6 +159,7 @@ check('A: the file keeps the review queue with its slab, strip ids and decisions
   JSON.stringify(rvA && { slab: rvA.slab, items: rvA.items.length, records: rvA.records }));
 check('A: once the file is out, its decisions count as saved', (await rev(A.page)).unsaved === 0);
 check('A: no page errors', !A.errs.length, A.errs.slice(0, 3).join(' | '));
+await A.ctx.close(); // done with it: fewer viewers open at once, which a CI runner needs
 
 // ---------------------------------------------------------------- B: a fresh profile loads it: the settings and the hidden shape come back
 const B = await fresh('B');
@@ -210,6 +211,7 @@ check('B: a queue for another slab is not loaded, and the page names that slab',
   && isDeepStrictEqual(qB3.records, qA.records) && isDeepStrictEqual([...qB3.slab.strips].sort(), [...curA].sort()), lb3.msg.slice(-200));
 check('B: the page\'s unsaved-work dialog never opened during the loads', (await B.page.evaluate(() => window.__leaveOpened)) === 0);
 check('B: no page errors', !B.errs.length, B.errs.slice(0, 3).join(' | '));
+await B.ctx.close();
 
 // ---------------------------------------------------------------- C: the same file as format 1.0.0 (no tracing settings) still loads
 // A's project written again with only the 1.0.0 keys of view.ui.annotate, then marked 1.0.0: the page's writer stores entries
@@ -242,6 +244,7 @@ check('C: its label set, class, stroke and blind come back; the other settings k
   && sC.controls.simplify === '0.5' && sC.trace.label === null && stC.regions.length === 2 && stC.regions.every((r) => !r.hidden), JSON.stringify({ ...sC.controls, label: sC.trace.label }));
 check('C: a file without a review queue leaves Review empty', (await rev(C.page)).items.length === 0);
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
+await C.ctx.close();
 
 // ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four
 const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'polygon', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
