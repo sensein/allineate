@@ -490,6 +490,10 @@ jobs:
         if: matrix.shard == 6
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fill_wait_test.mjs
+      - name: No more memory (reads that fail for it - caches emptied, read again, said once; the MRI's note; limits on a touch screen; about two minutes)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/memory_test.mjs
       - name: Drawing by touch (one finger draws, two move and zoom, buttons for Enter, Backspace and Esc, Edit, a pen with a resting hand; issue #310; about a minute)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

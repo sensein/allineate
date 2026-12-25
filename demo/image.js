@@ -357,6 +357,15 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var LEAST = 200 * MB;
+
 // packages/readers/src/types.ts
 function turned(p, o, channels) {
   if (o === 1) return p;

@@ -372,6 +372,15 @@ var TRACE_OUTLINE_SHADER = `void main() {
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 
+// packages/core/src/memory.ts
+var MB = 1e6;
+var MEMORY_LIMITS = {
+  computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2e3 * MB, graphics: 1e3 * MB },
+  // the last two are Neuroglancer's own
+  tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB }
+};
+var LEAST = 200 * MB;
+
 // packages/app/src/compare/align.ts
 function stackImages(v) {
   const [, uy, ux] = v.voxel;
@@ -2195,7 +2204,7 @@ var alone = (stain) => `view: ${stain}`;
 var inColor = (stain) => `view: ${stain} in color`;
 var other = (role) => `view: ${role}, no stain`;
 function installSetViews(o) {
-  const { core } = o;
+  const { core, short } = o;
   const viewer = core.viewer;
   let stains = [];
   let beside = [];
@@ -2761,7 +2770,7 @@ function installSetViews(o) {
       const slow = late(set.views[i].show);
       const name = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: ${why()}. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
@@ -2781,11 +2790,12 @@ function installSetViews(o) {
     };
     h2.what.replaceChildren(text, ...ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []);
   }
+  const why = () => short?.() ? "this device is short of memory" : "the archive does not answer, or is slow";
   function failed(show_) {
     const b = besideIn(show_);
     if (!b) return "";
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : "";
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now${short?.() ? ": this device is short of memory. Load the page again." : ". Try again later."}` : "";
   }
   const askedAt = /* @__PURE__ */ new Map();
   function late(show_) {

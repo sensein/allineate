@@ -62,6 +62,8 @@ export interface SetViewsOptions {
   drawing(look?: boolean): boolean;
   /** a tool that draws is chosen: it works in the views of stains only */
   tool?(): boolean;
+  /** the device had no more memory: that is why a picture does not come, not the archive */
+  short?(): boolean;
 }
 
 interface Progress {
@@ -84,7 +86,7 @@ const inColor = (stain: string) => `view: ${stain} in color`;
 const other = (role: string) => `view: ${role}, no stain`;
 
 export function installSetViews(o: SetViewsOptions) {
-  const { core } = o;
+  const { core, short } = o;
   const viewer = core.viewer as unknown as {
     display: { panels: Iterable<unknown> };
     navigationState: NavigationLike;
@@ -741,7 +743,7 @@ export function installSetViews(o: SetViewsOptions) {
           : 'Draw in a view of a stain'
         : lost ||
           (slow === 'long'
-            ? `${theName(set!.views[i]!.show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
+            ? `${theName(set!.views[i]!.show)} has not come yet: ${why()}. The page keeps asking.`
             : wait || slow
               ? `Loading ${name}…`
               : '');
@@ -764,13 +766,16 @@ export function installSetViews(o: SetViewsOptions) {
     };
     h.what.replaceChildren(text, ...(ask ? [button(`Show the ${viewText(show_)}`, `Show the ${viewText(show_)}`, go)] : []));
   }
+  const why = () => (short?.() ? 'this device is short of memory' : 'the archive does not answer, or is slow');
   /** a picture beside the stains that cannot be read: why, for a person */
   function failed(show_: readonly Role[]): string {
     const b = besideIn(show_);
     if (!b) return '';
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { dataSources?: readonly { loadState?: { error?: unknown } }[] } | null } | undefined;
-    return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : '';
+    return l?.layer?.dataSources?.some((d) => d.loadState?.error)
+      ? `${theName(show_)} cannot be read now${short?.() ? ': this device is short of memory. Load the page again.' : '. Try again later.'}`
+      : '';
   }
   /** a picture beside the stains that has not come: since when; the archive is asked again and again, without a word */
   const askedAt = new Map<string, number>();

@@ -17,8 +17,20 @@ export function statedPlace(id: string): Promise<number[] | null>;
 /**
  * One memory budget for the chunk caches of every open zarr (security review #26, L2): `lru` maps `<zarr serial>/<chunk key>`
  * to the chunk's zarr, key and bytes, least recently used first; past `max` bytes the oldest go, whichever zarr holds them.
+ * `onshort` is called when the device has no more memory; `max` never goes below `least` then. `freed`: when that was (ms)
  */
-export const CHUNK_CACHE: { max: number; bytes: number; lru: Map<string, { z: Zarr; key: string; n: number }> };
+export const CHUNK_CACHE: {
+  max: number;
+  least: number;
+  bytes: number;
+  lru: Map<string, { z: Zarr; key: string; n: number }>;
+  onshort: () => void;
+  freed: number;
+};
+/** whether a read failed because the device has no more memory */
+export function outOfMemory(e: unknown): boolean;
+/** memory is short: empties the cache and halves its limit, once in 5 s; `tell` false: without a call of `onshort` */
+export function freeChunks(tell?: boolean): void;
 /** strips that say 1 um where all others of the slab agree on another size: id -> what the file says, and what is used (um; z, y, x) */
 export const resized: Map<string, { said: number[]; used: number[] }>;
 export function agreedSize(sizes: readonly (readonly number[])[]): { strip: number; used: readonly number[] } | null;

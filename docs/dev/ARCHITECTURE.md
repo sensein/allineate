@@ -435,9 +435,13 @@ outline redraw is tried again at most 3 times. Redrawing outlines loads Python f
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
 address) without asking. Over 20, the panel says that drawing loads Python.
 
-Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before):
-`CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
-(`packages/core/test/chunk-cache.test.ts`).
+**Memory** (issue #406). There is one budget for the whole page, in `packages/core/src/memory.ts`: about 1.3 GB on a tablet or a
+phone, 4 GB on a computer. Five stores share it. Three are chunk caches of `demo/zarr.js` (`CHUNK_CACHE`, one each for the app
+page, the viewer in it and the models' worker), which drop the least recently used chunk first, whichever zarr holds it. Two are
+Neuroglancer's, in memory and on the graphics card. When a read fails for lack of memory, `freeChunks()` empties the cache and
+halves its limit, the other page does the same, Neuroglancer lets go of what no view shows (`ViewerMemory.giveBack()`), and the
+read is tried again. The page says it once. `window.__hwNg.memory.use()` tells what the viewer's stores hold and may hold.
+Images opened from files (`READ_LIMITS`) and results of models (`packages/runtime`) have limits of their own.
 
 **Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
 wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth

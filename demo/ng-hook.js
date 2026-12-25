@@ -6,7 +6,7 @@
 import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
-import { Zarr, Slab, clamp } from './zarr.js';
+import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   colorLook, colorSetOf, contrastPerPart, isColorShader, isColorStack, partVolumes, pixelsIn,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
+  memoryLimits, ViewerMemory, segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, Joins, Wanted, pixelSize, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, openedByShell, withoutHash, registryMap, runWeights,
 } from './core.js';
@@ -40,6 +40,9 @@ const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 UNPACK.onstop = (e) => say(`${e.message}: the page unpacks images itself until it is loaded again, and answers more slowly`);
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
+// how much memory the page may take (issue #406). `short`: this page found that the device has no more; the app page takes it back and says it once. `lacked`: that has happened
+const room = memoryLimits(window), memory = { short: 0, lacked: false, use: async () => ({ chunks: { used: CHUNK_CACHE.bytes, limit: CHUNK_CACHE.max }, ...(core && await ngMemory.use()) }), free: () => { memory.lacked = true; freeChunks(false); if (ngMemory) ngMemory.giveBack(); } };
+let ngMemory = null; CHUNK_CACHE.max = room.viewer; CHUNK_CACHE.onshort = () => { memory.short = 1; memory.free(); };
 // A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
 // any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
 // checked like a link (applyHash, at the end of start-up; until then the latest hash waits). On a page opened directly it also keeps
@@ -230,7 +233,7 @@ const volumeHost = new VolumeHost({
     if (which === 'vol') return claimRank(which, id, { holds: !!fileVolumes.provider(id), urls: [], canCompute: false });
     const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
-}, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
+}, { onError: (m) => say(m), short: (e) => { if (outOfMemory(e)) freeChunks(); return outOfMemory(e); }, visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
 if ('serviceWorker' in navigator) {
   // requests for volumes this page owns (its token); a request that failed before it reached this page (it did not answer in time)
@@ -258,7 +261,7 @@ if ('serviceWorker' in navigator) {
 }
 const el = (t, css, ...kids) => { const e = document.createElement(t); if (css) e.style.cssText = css; e.append(...kids); return e; };   // kids: nodes or text, never markup
 const viewer = await waitForViewer(window);
-core = createViewerCore(viewer);
+core = createViewerCore(viewer); ngMemory = new ViewerMemory(viewer.chunkQueueManager, room);
 // the color around the image, in cross sections and in 3-D: black, unless the view names another (Neuroglancer starts with a gray, exactly 0.5)
 const grounds = [viewer.crossSectionBackgroundColor, viewer.perspectiveViewBackgroundColor];
 for (const g of grounds) { const own = g.defaultValue, now = g.value, plain = [0, 1, 2].every((i) => now[i] === own[i]); g.defaultValue = new Float32Array(3); if (plain) g.reset(); }
@@ -280,7 +283,7 @@ box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), 
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [] };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [], memory };   // events: the last 200 status messages, numbered by seq
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -309,7 +312,7 @@ const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hw
 if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');
 if (qs.get('ortep')) onnxOpt.ep = qs.get('ortep');
 if (qs.get('precision')) onnxOpt.precision = qs.get('precision');
-runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + (ndep ? `?ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
+runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + `?chunks=${room.models}` + (ndep ? `&ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
   pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
@@ -514,7 +517,7 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
   room: READ_LIMITS.cacheBytes, outlines: () => (traceApi ? traceApi.outlines() : []), wanted: (planes) => { const id = fileOnScreen(); if (id) fileVolumes.look(id, planes); },
   problem: (z) => { const id = fileOnScreen(), p = id && imageProblem(id, z); return p && p.lasting ? p.why : null; } });
 window.__hwNg.views = views;
-const sets = window.__hwNg.sets = installSetViews({ core, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' });   // the views of a slab's stains (#306)
+const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' });   // the views of a slab's stains (#306)
 const align3d = window.__hwNg.align3d = installAlign3d({ core, drawing: () => !!traceApi && traceApi.hold('image') });   // two images that are open together, aligned by hand (#242); before tracing, whose tools wait meanwhile
 { const t = installTrace({ core, noStain: (el) => sets.noStain(el), unreadable: (axis, z) => { const id = axis === 'z' && fileOnScreen(); const p = id && imageProblem(id, z ?? planeZ()); return p && p.lasting ? p.why : null; }, say, openSource, imageSource, pyCall, imageOnScreen, placesOnScreen, placesFailed: (ids) => joinFailed.get(slabKey(ids)) || '', here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL

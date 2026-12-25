@@ -67,6 +67,27 @@ describe('unpacking chunks', () => {
     expect(unpackChunk(pack(values, true), values.length)).toEqual(values);
     expect(() => unpackChunk(pack(values), 7)).toThrow('chunk has 5000 values, expected 7');
   });
+  it('a chunk that cannot be handed to a worker is an error at once, and the others go on (#442)', async () => {
+    const { u, made } = pool(1);
+    const send = vi.spyOn(Fake.prototype, 'postMessage');
+    const all = [1, 2, 3, 4].map(() => u.unpack(pack(values), values.length));
+    const late = () => new Promise((r) => setTimeout(r, 200, 'nothing'));
+    const soon = (p: Promise<unknown>) => Promise.race([p.then(() => 'values', (e: Error) => e.message), late()]); // prettier-ignore
+    const got = Promise.all(all.map(soon));
+    send.mockImplementationOnce(() => {
+      throw new RangeError('Out of memory');
+    });
+    for (let i = 0; i < 4; i++) {
+      try {
+        made[0]!.go();
+      } catch {
+        /* a browser goes on after an error in a message */
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    send.mockRestore();
+    expect(await got).toEqual(['values', 'values', 'Out of memory', 'values']);
+  });
   it('starts a worker only when all others are busy, and shares the work evenly', async () => {
     const { made, u } = pool(2);
     const first = u.unpack(pack(values), values.length);
