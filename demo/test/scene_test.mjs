@@ -2,7 +2,8 @@
 // inside the one before. The Zarrs are made up (zarr_stores.mjs), and the value of a voxel follows from its place in the scene, so one
 // formula says what each layer has to hold. "Open data" lists the file, opens its images together, shows them as the file does, and takes
 // nothing else out of it: no address of another site, no shader. What cannot be shown is left out, and said: one level of a Zarr, an image with
-// channels, one without metadata, one of another dataset. Then: named places, a link, a scene that changed, files that cannot be shown.
+// channels, one without metadata, one of another dataset. Then: named places, a link, a scene that changed, files that cannot be shown, and what
+// it costs when a scene turns an image that is stored plane by plane.
 // Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
@@ -19,6 +20,7 @@ const um = (n) => ({ name: n, type: 'space', unit: 'micrometer' }), ZYX = [um('z
 /** what stands at a place of the scene, in um (x, y, z) */
 const brain = (x, y, z) => Math.round(2000 + 5 * x + 3 * y + 2 * z);
 const vol = (shape, u, value) => makeZarr({ axes: ZYX, shape, chunk: [16, 32, 32], dtype: 'uint16', scale: [u, u, u], levels: 2, value });
+const bare = (shape, chunk, u) => { const [m, a] = ['zarr.json', '0/zarr.json'].map((k) => JSON.parse(vol([2, 2, 2], u, () => 0).get(k))); m.attributes.ome.multiscales[0].datasets.length = 1; Object.assign(a, { shape }); a.chunk_grid.configuration.chunk_shape = chunk; return new Map([['zarr.json', Buffer.from(JSON.stringify(m))], ['0/zarr.json', Buffer.from(JSON.stringify(a))]]); };
 // the block is turned by a quarter about z, and its first 10 columns are 0: "no data"
 const inBlock = ([z, y, x]) => [1200 - 4 * y, 400 + 4 * x, 200 + 4 * z], inFine = ([z, y, x]) => [1000 + x, 500 + y, 300 + z];
 const S = [
@@ -28,6 +30,8 @@ const S = [
   // two that a scene cannot show: one with channels, one without its metadata
   ['stains_XPCT.ome.zarr', makeZarr({ axes: [{ name: 'c', type: 'channel' }, ...ZYX], shape: [2, 8, 8, 8], chunk: [1, 8, 8, 8], dtype: 'uint16', scale: [1, 4, 4, 4], value: () => 7 })],
   ['broken_XPCT.ome.zarr', new Map()],
+  // stored plane by plane, in larger and in smaller parts: cheap from the front, thousands of requests from the side. Without values: all is 0
+  ['planes_XPCT.ome.zarr', bare([3000, 900, 900], [1, 512, 512], 0.5)], ['parts_XPCT.ome.zarr', bare([3000, 900, 900], [1, 64, 64], 0.5)],
 ].map(([name, store], i) => ({ asset_id: `a${i}000000-0000-4000-8000-00000000000${i}`, zarr: `b${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store }));
 const OTHER = 'b9000000-0000-4000-8000-000000000009';   // an image of another dataset
 const D = { x: [20e-6, 'm'], y: [20e-6, 'm'], z: [20e-6, 'm'] }, at = (i) => `https://dandiarchive.s3.amazonaws.com/zarr/${S[i].zarr}/|zarr3:`, range = (a, b) => ({ normalized: { range: [a, b], window: [0, 65535] } });
@@ -51,7 +55,12 @@ const J = [['sub-A_neuroglancer_scene.json', scene], ['sub-B_neuroglancer_scene.
   // the archive does not state the size of the third, and it is too large
   ['sub-C_neuroglancer_scene.json', { ...scene, title: 'x'.repeat(2.1e6) }], ['sub-D_neuroglancer_scene.json', { layers: scene.layers.filter((l) => /whole|stains|broken/.test(l.name)) }],
   // brightness that 16-bit values cannot have
-  ['sub-E_neuroglancer_scene.json', { ...scene, layers: scene.layers.filter((l) => /whole|block/.test(l.name)).map((l) => ({ ...l, shaderControls: l.name === 'whole' ? range(-5, 1e9) : range(16000.5, 2000.25) })) }]].map(([name, doc], i) => ({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `derivatives/scenes/${name}`, size: i === 2 ? 0 : 900 + i, modified: '2026-01-02T00:00:00Z', doc }));
+  ['sub-E_neuroglancer_scene.json', { ...scene, layers: scene.layers.filter((l) => /whole|block/.test(l.name)).map((l) => ({ ...l, shaderControls: l.name === 'whole' ? range(-5, 1e9) : range(16000.5, 2000.25) })) }],
+  // planes that stand upright and are mirrored, and a block that is half as large again as its file says. The second scene has smaller parts
+  ...[5, 6].map((k) => [`sub-${'FG'[k - 5]}_neuroglancer_scene.json`, { ...scene, position: [54, 25, 15.5], layers: [...scene.layers.filter((l) => /^whole$/.test(l.name)),
+    { type: 'image', name: 'planes', opacity: 1, source: { url: at(k), transform: { matrix: [[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0]], outputDimensions: D } } },
+    { type: 'image', name: 'block', opacity: 1, shaderControls: range(-5, 1e9), source: { url: at(1), transform: { matrix: [[0, -1.5, 0, 60], [0, 0, 1.5, 20], [1.5, 0, 0, 10]], outputDimensions: D } } },
+    { type: 'annotation', name: 'marks', source: scene.layers.at(-1).source, annotations: [...scene.layers.at(-1).annotations, { type: 'line', id: 'l', pointA: [1, 1, 1], pointB: [2, 2, 2] }] }] }])].map(([name, doc], i) => ({ asset_id: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: `d${i}000000-0000-4000-8000-00000000000${i}`, zarr: null, path: `derivatives/scenes/${name}`, size: i === 2 ? 0 : 900 + i, modified: '2026-01-02T00:00:00Z', doc }));
 let etag = 'a'; const away = [];
 const row = ({ store, doc, ...f }) => f, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };   // eslint-disable-line no-unused-vars
 const blobAt = (b) => `https://dandiarchive.s3.amazonaws.com/blobs/${b.slice(0, 3)}/${b.slice(3, 6)}/${b}`, folder = (p) => p.slice(0, p.lastIndexOf('/') + 1);
@@ -103,7 +112,7 @@ const look = async (p) => { if (!(await p.isVisible('#open-data'))) await p.clic
 const place = (q) => q.map((v) => v / 20 + 0.5), view = (p) => p.evaluate(() => { const h = window.__shell.hook(), c = h.core, n = c.dimensionNames(), a = c.position(); return { at: ['x', 'y', 'z'].map((k) => a[n.indexOf(k)]), scale: c.state().crossSectionScale }; });
 
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-await look(A); check('the scenes of the dataset stand above its images', (await A.$$eval('#od-scenes button', (l) => l.map((b) => b.textContent))).join() === 'sub-A,sub-B,sub-C,sub-D,sub-E'); await shot(A, 'list');
+await look(A); check('the scenes of the dataset stand above its images', (await A.$$eval('#od-scenes button', (l) => l.map((b) => b.textContent))).join() === 'sub-A,sub-B,sub-C,sub-D,sub-E,sub-F,sub-G'); await shot(A, 'list');
 const refused = async (n) => { await A.evaluate(() => { document.getElementById('od-say').textContent = ''; }); await A.click(`#od-scenes button:nth-of-type(${n})`); await A.waitForFunction(() => /cannot be opened/.test(document.getElementById('od-say').textContent), null, { timeout: 20000 }).catch(() => {}); return said(A); };
 { const t = await refused(2); check('a scene without an image of the archive is refused, with the reason', /no image that this page can show.*not an OME-Zarr image of the archive/.test(t), t); }
 { const t = await refused(3); check('a file that is too large is refused, though its size is not stated', /larger than 2 MB/.test(t), t); }
@@ -133,16 +142,37 @@ await A.click('.ll-scene button'); await sleep(400);
 { const v = await view(A); check('it moves the view there', near(v.at, [51.5, 26.5, 16.5], 1e-3), JSON.stringify(v)); }
 check('it is marked in the view, and is not work of the person', await A.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.type === 'annotation' && q.name === 'scene places'); return !!l && l.annotations.length === 1 && window.__shell.unsavedCount === 0; }));
 await shot(A, 'place');
+{ const n = await A.evaluate(() => { const { core } = window.__shell.hook(); core.setLayers((l) => l.map((q) => (q.name === 'scene places' ? { ...q, annotations: [...q.annotations, { type: 'point', id: 'mine', point: [1, 2, 3], description: 'my own' }] } : q))); return window.__shell.unsavedCount; });
+  check('   a point that the person adds to it is', n === 1, n); }
+/** the marks of the view, by layer, and the buttons */
+const marks = (p) => p.evaluate(() => [...window.__shell.hook().core.layers().filter((q) => q.type === 'annotation' && q.name !== 'trace outlines').map((q) => [q.name, ...q.annotations.map((a) => `${a.description} ${a.point.map((v) => +v.toFixed(2))}`)].join(': ')), ...window.__shell.current.image.scene.points.map((q) => `${q.name} ${[...q.at].reverse().map((v) => +v.toFixed(2))}`)].join(' | '));
 await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('three planes and 3-D', await frame(A).evaluate(() => [...window.viewer.display.panels].length >= 4)); await A.selectOption('#hw-plane', 'xy');
 
 // ---- a link: it names the scene file, and the page reads it again
 { const link = await A.evaluate(() => window.__shell.shareUrl()), P = await fresh(link), u = await up(P, 'whole'), l = await layers(P); check('a link brings the scene back', !u.fail && u.how.join() === 'scene,scene' && l.map((q) => q.on).join() === 'true,true,false' && l[1].range.join() === '16000,2000', JSON.stringify([u, l]));
   const v = await view(P), [b] = await held(P, 'image 2', [place(inBlock(B[1]))], 0.05); check('   at the same place', near(v.at, [51.5, 26.5, 16.5], 1e-2) && near(b, [brain(...inBlock(B[1]))], 1), JSON.stringify([v, b]));
-  { const n = await P.evaluate(() => [document.querySelectorAll('.ll-scene button').length, ...window.__shell.hook().core.layers().filter((q) => q.type === 'annotation' && q.name !== 'trace outlines').map((q) => q.name)]); check('   with its named place, once', n.join() === '1,scene places', n.join()); } check('   and nothing to say', !/changed/.test(await P.textContent('#imagenote')), await P.textContent('#imagenote')); await P.context().close();
-  etag = 'b'; const Q = await fresh(link); await up(Q, 'whole'); check('a scene file that was changed since is said', /scene file has changed on DANDI/.test(await Q.textContent('#imagenote')), await Q.textContent('#imagenote')); await Q.context().close(); }
+  { const n = await marks(P), t = await P.textContent('#imagenote'); check('   with its named place, and what the person added in a layer of its own', n === 'scene places: first target 51.5,26.5,16.5 | added places: my own 1,2,3 | first target 51.5,26.5,16.5' && /One mark that is not in the scene file is in the layer "added places"/.test(t), `${n} // ${t}`);
+    check('   and it says what is not shown, as the scene does', /"elsewhere": it is not an OME-Zarr image of the archive.*Colors and other settings of the scene file are not used/.test(t) && !/changed/.test(t), t); check('   nothing of it is unsaved', await P.evaluate(() => window.__shell.unsavedCount) === 0); await P.context().close(); }
+  { const Q = await fresh(link.replace('first%20target', 'forged')); await up(Q, 'whole'); const n = await marks(Q); check('a link cannot say that the scene names another place', link.includes('first%20target') && n === 'scene places: first target 51.5,26.5,16.5 | added places: forged 51.5,26.5,16.5: my own 1,2,3 | first target 51.5,26.5,16.5', n); await Q.context().close(); }
+  J[0].doc = { ...scene, layers: scene.layers.map((l) => (l.name === 'targets' ? { ...l, annotations: [{ ...l.annotations[0], point: [40, 20, 10] }] } : l)) };
+  etag = 'b'; const Q = await fresh(link); await up(Q, 'whole'); check('a scene file that was changed since is said', /scene file has changed on DANDI/.test(await Q.textContent('#imagenote')), await Q.textContent('#imagenote'));
+  { const n = await marks(Q); check('   and its places are those of now', n === 'scene places: first target 40.5,20.5,10.5 | added places: my own 1,2,3 | first target 40.5,20.5,10.5', n); } await Q.context().close(); J[0].doc = scene; etag = 'a'; }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); const spec = await A.evaluate(async () => (await import(new URL('open-data.js', location.href).href)).specOf(window.__shell.current.image));
   await Q.evaluate((q) => void window.__shell.openImage({ ...q, scene: { ...q.scene, dandiset: '', version: '', path: undefined } }), spec); const t = await Q.waitForSelector('#openfail:not([hidden])', { timeout: 30000 }).then((e) => e.textContent(), () => ''); check('a link cannot name the scene file of another dataset', /not of the same dataset/.test(t), t); await Q.context().close(); }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(5)'); const u = await up(Q, 'whole'), l = await layers(Q); await sleep(1500); await shot(Q, 'range');
-  const q = [1100, 420, 300], c = await seen(Q, place(q), 0.05); check('a brightness that the data cannot have is not used: the image is shown in the whole range of its values', !u.fail && l.map((x) => String(x.range)).join('; ') === 'undefined; 16000,2000' && near(c, gray(brain(...q), 0, 65535), 4), JSON.stringify([u, l, c, gray(brain(...q), 0, 65535)])); await Q.context().close(); }
+  const q = [1100, 420, 300], c = await seen(Q, place(q), 0.05); const [lo, hi] = l[0].range || []; check('a brightness that the data cannot have is not used: the image is shown with that of its values', !u.fail && lo > 2000 && lo < hi && hi < 20000 && String(l[1].range) === '16000,2000' && near(c, gray(brain(...q), lo, hi), 4), JSON.stringify([u, l, c]));
+  { const t = await Q.textContent('#imagenote'); check('   and it is said', /"whole": its brightness is not one that its values can have/.test(t), t); } await Q.context().close(); }
+// ---- what a view costs is worked out as the images lie
+{ const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(6)'); const cost = (p) => p.waitForSelector('#od-cost', { timeout: 30000 }).then((e) => e.textContent(), () => '');
+  { const t = await cost(Q); check('planes that a scene puts upright: the page asks first', /One view of these 3 images together can need 6,0\d\d requests/.test(t), t); await shot(Q, 'cost'); } await Q.click('#od-load', { timeout: 2000 }).catch(() => {});
+  const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote'); await sleep(1500); await shot(Q, 'cost_open'); check('it opens them then', !u.fail && u.rows.length === 3, JSON.stringify(u));
+  check('a mirrored image and one of another size are said', /"planes": The scene shows it mirrored: check left and right\. "block": The scene shows it 1\.5 times as large as its file says\./.test(t) && /mirrored/.test(u.rows[1]) && /1\.5 times as large/.test(u.rows[2]), `${t} // ${u.rows.join(' / ')}`);
+  check('and so are a line and a brightness that is not used', /"marks": 1 of its 2 marks are shown: the page reads single points only; "block": its brightness is not one that its values can have/.test(t), t);
+  { const b = await Q.evaluate(() => document.getElementById('plane-fine').textContent); check('the bar gives a pixel as it is shown, and as the file has it', b === 'block: 6 µm per pixel, 4 by its file', b); }
+  const link = await Q.evaluate(() => window.__shell.shareUrl()); await Q.context().close();
+  { const P = await fresh(link), a = await cost(P); check('a link asks too', /6,0\d\d requests/.test(a), a); await P.click('#od-back', { timeout: 2000 }).catch(() => {}); const e = await P.waitForSelector('#openfail:not([hidden])', { timeout: 10000 }).then((x) => x.textContent(), () => ''); check('   and opens nothing without a yes', /you chose not to open it/.test(e), e); await P.context().close(); }
+  { const P = await fresh(link); await P.click('#od-load', { timeout: 30000 }).catch(() => {}); const v = await up(P, 'whole'), n = await P.textContent('#imagenote'); check('   with a yes it opens, and says the same of the images', !v.fail && v.rows.length === 3 && /"planes": The scene shows it mirrored.*"marks": 1 of its 2 marks/.test(n), JSON.stringify([v, n])); await P.context().close(); } }
+{ const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(7)'); const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote');
+  check('an image that needs too much is left out, with the reason; the others open without a question', u.rows.length === 2 && /"planes": one view of it, as it lies here, would need 45,000 requests\. That is too much for this page/.test(t), `${t} // ${u.rows.join(' / ')}`); await shot(Q, 'left_out'); await Q.context().close(); }
 check('no other site was asked', !away.length, away.join());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
