@@ -19,6 +19,8 @@
   deploy job runs no repository code; deployments share one concurrency group and are never cancelled; each job holds
   only the permissions it needs, and nothing writes to the repository. On main, ci.yml carries the previews into its
   deployment from a read-only job; a failure there never stops the production deployment.
+- Both deploy jobs look, right before they publish, whether a newer live site is online (issue #377); what that step decides
+  is tested in test_deploy_newest.py. It only reads, and is the only step that is given the job's token.
 - The e2e tests run in parallel shards (issue #182), each test in exactly one shard, behind one aggregate check with the old
   name. On a push to main whose tree already passed in full on its own pull request run (scripts/ci_vouch.py), the
   Python, JavaScript and e2e suites are skipped and build and deploy still run; deploy checks every result by name, so a
@@ -204,6 +206,39 @@ def test_e2e_tests_the_build_artifact():
     assert "tar -xf" in str(e2e["steps"][order[0]].get("run", ""))
 
 
+def _newest_check(deploy, publish_name="Deploy the github-pages artifact"):
+    """The step that looks for a newer live site: right before the step that publishes, which runs only if it found none."""
+    i = next(i for i, s in enumerate(deploy["steps"]) if s.get("id") == "newest")
+    publish = deploy["steps"][i + 1]
+    assert _uses(publish, "actions/deploy-pages") and publish["name"] == publish_name
+    assert publish["if"] == "steps.newest.outputs.newer == ''" and i + 2 == len(deploy["steps"])
+    return deploy["steps"][i]
+
+
+def test_both_deploy_jobs_look_for_a_newer_live_site_right_before_they_publish():
+    """The same step in both workflows, except for which run's site the job holds, and what happens when GitHub does not
+    answer: a preview deployment fails, main's own goes on. The names it and pr_previews.py look for are those of ci.yml."""
+    main, preview = _newest_check(_jobs()["deploy"]), _newest_check(_preview()["jobs"]["deploy"])
+    assert main["run"] == preview["run"] and main["shell"] == preview["shell"] == "bash"
+    assert main["env"].pop("RUN") == "${{ github.run_id }}"
+    assert preview["env"].pop("RUN") == "${{ needs.assemble.outputs.main_run }}"
+    assert main["env"] == preview["env"] == {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}"}
+    assert main["continue-on-error"] is True and "continue-on-error" not in preview
+    assert "${{" not in main["run"], "values reach the shell through env only"
+    assert not re.search(r"-X|--method|--input|-[fF] |\bcurl\b", main["run"]), "it only reads"
+    for name in (_jobs()["deploy"]["name"], "Deploy the github-pages artifact"):
+        assert f'.name == "{name}"' in main["run"] and f'"{name}"' in (ROOT / "scripts/pr_previews.py").read_text(), name
+    assemble = _preview()["jobs"]["assemble"]
+    assert assemble["outputs"]["main_run"] == "${{ steps.production.outputs.main_run }}"
+    assert "pr_previews.py production" in next(s for s in assemble["steps"] if s.get("id") == "production")["run"]
+
+
+def test_no_comment_says_live_when_nothing_was_published():
+    jobs = _preview()["jobs"]
+    assert jobs["deploy"]["outputs"]["published"] == "${{ steps.deployment.outcome == 'success' }}"
+    assert " ".join(jobs["comment"]["if"].split()).endswith("&& needs.deploy.outputs.published == 'true'")
+
+
 def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
     jobs = _jobs()
     deploy = jobs["deploy"]
@@ -217,9 +252,11 @@ def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
     assert (deploys[0].get("with") or {}).get("artifact_name", PAGES_ARTIFACT) == PAGES_ARTIFACT
     assert deploys[0]["id"] == "deployment"
     assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == PAGES_ARTIFACT
-    runs = [str(s["run"]) for s in deploy["steps"] if "run" in s]
+    check = _newest_check(deploy)
+    runs = [str(s["run"]) for s in deploy["steps"] if "run" in s and s is not check]
     assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (github-pages/artifact.tar)#\''], runs
-    assert not _mentions_a_token(deploy), "deploy-pages takes github.token by default; nothing else may pass one"
+    deploy["steps"].remove(check)
+    assert not _mentions_a_token(deploy), "deploy-pages takes github.token by default; only the check may be given it"
 
 
 def test_the_three_jobs_print_the_same_digest_line():
@@ -346,6 +383,7 @@ def test_preview_permissions_are_least_privilege_per_job():
 def test_preview_deploy_job_runs_no_repository_code():
     deploy = _preview()["jobs"]["deploy"]
     assert deploy["environment"]["name"] == "github-pages"
+    deploy["steps"].remove(_newest_check(deploy))
     assert [str(s["uses"]).split("@")[0] for s in deploy["steps"]] == ["actions/deploy-pages"]
     assert not [s for s in deploy["steps"] if "run" in s]
     assert not _mentions_a_token(deploy)
