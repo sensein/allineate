@@ -43,7 +43,7 @@ What is saved:
 
 ## Load
 
-Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywhere on the page outside the viewer. The page:
+Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywhere on the page, on the image too. The page:
 
 1. Checks the file before using anything in it: the schema, the version, sizes and entry counts, and that every label chunk
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.
