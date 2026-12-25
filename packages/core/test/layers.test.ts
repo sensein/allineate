@@ -5,6 +5,7 @@ import {
   inViewerSpace,
   isHwLayer,
   layerSourceUrl,
+  markPart,
   patchLayerSpec,
   removeLayers,
   replaceLayers,
@@ -66,6 +67,16 @@ describe('layer list edits', () => {
       { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' },
     ]);
     expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate tissue / white-matter segmentation']);
+  });
+  it('the name of a result that covers only part of the view says so, once, and stops saying it when a run covered all (#421)', () => {
+    const cells: LayerSpec = { type: 'segmentation', name: 'allineate cell segmentation' };
+    const marked = markPart([image, cells], (l) => (l === cells ? true : null));
+    expect(marked.map((l) => l.name)).toEqual(['strip', 'allineate cell segmentation (part of the view)']);
+    expect(marked[0]).toBe(image);
+    expect(isHwLayer(marked[1]!.name)).toBe(true);
+    expect(markPart(marked, (l) => l.type === 'segmentation')).toEqual([image, marked[1]]);
+    expect(markPart(marked, () => null)).toEqual(marked);
+    expect(markPart(marked, () => false)).toEqual([image, cells]);
   });
   it('upsert replaces a layer of the same name and puts it last; remove by name or predicate', () => {
     const out = upsertLayer([image, mine, det], { ...mine, annotationColor: '#fff' });

@@ -6,6 +6,7 @@ import {
   fitTo,
   nextImage,
   readViewSet,
+  resultOver,
   resultsAgain,
   setName,
   stainsIn,
@@ -175,6 +176,12 @@ describe('Results, when something comes later', () => {
     expect(drawn).toMatchObject({ active: 1, layout: 'row' });
     expect(over(resultsAgain(drawn, has(true, ['A', 'B']), 'YO'))).toBe('labels | result:A | result:B');
     expect(resultsAgain(drawn, has(true, ['A']), 'YO')).toBeNull();
+  });
+  it('keeps the view of a result when the next run covers all of the view, or only a part again (#421)', () => {
+    expect(resultOver('A (part of the view)')).toBe(resultOver('A'));
+    const part = now(has(true, ['A (part of the view)']));
+    expect(over(part)).toBe('labels | result:A');
+    expect(resultsAgain(part, has(true, ['A']), 'YO')).toBeNull();
   });
   it('leaves views that a person changed, and other sets', () => {
     expect(resultsAgain({ ...now(has(false, ['A'])), changed: true }, has(true, ['A']), 'YO')).toBeNull();
