@@ -344,9 +344,15 @@ export function simplifyOpen(points: readonly (readonly [number, number])[], tol
 }
 
 /** a line drawn by hand this long (points), whose ends are this near on screen (pixels), is meant as an outline */
-export const SHUT = { points: 12, px: 16 };
-/** a line that ends where it began is closed (`gap`: how far its ends are apart on screen; `reach`: how far a finger may miss) */
-export const endsAtStart = (points: number, gap: number, reach = 1): boolean => points > SHUT.points && gap <= SHUT.px * reach;
+export const SHUT = { points: 12, px: 16, longer: 4 };
+/** a line that ends where it began is closed: its ends are near each other, and it went clearly further than that (`reach`: a finger may miss by more) */
+export function endsAtStart(line: readonly (readonly number[])[], reach = 1): boolean {
+  const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+  if (line.length <= SHUT.points) return false;
+  const gap = far(line[0]!, line.at(-1)!);
+  const length = line.slice(1).reduce((n, q, i) => n + far(line[i]!, q), 0);
+  return gap <= SHUT.px * reach && length > SHUT.px && length > SHUT.longer * gap;
+}
 
 /**
  * What a key does while vertices are being placed by clicks: Enter finishes (when there are enough vertices), Escape cancels,

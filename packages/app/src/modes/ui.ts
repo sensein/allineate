@@ -19,6 +19,8 @@ import {
 } from '../../../core/src/layout.js';
 import {
   chipText,
+  fillText,
+  lockedText,
   drawMarks,
   drawScale,
   icon,
@@ -129,6 +131,7 @@ interface TraceLike {
   /** the shape that Select works on */
   selection?(): { id: string; vertex: number | null } | null;
   select?(id: string | null): unknown;
+  deleteKey?(e: KeyboardEvent): void;
   /** every shape as the list shows it */
   regions?(): Region[];
   setHidden?(id: string, on: boolean): boolean;
@@ -1638,8 +1641,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = !shape.closed ? 'Close and fill' : shape.fill ? 'Remove fill' : 'Fill';
-      selFill.disabled = !!shape.loaded || !!shape.filling;
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
     }
     const cut = byId<HTMLSelectElement>('trace-mode')?.value === 'subtract';
     const said = chipText({
@@ -1674,7 +1678,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const m = (c.viewer as ZoomViewer).mouseState;
     const text = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text) posBtn.textContent = text;
-    drawScale(scale, umPerPixel(c.viewer as ZoomViewer));
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer as ZoomViewer)); // each view of a set has its own bar
   }
   let planeNames: string[] = [];
   async function copyPlace() {
@@ -2387,8 +2391,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         setStroke(k === 'a' ? 'add' : 'subtract');
         syncTool();
       } else if (k === 'h' && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.())
-        byId(t.selection()!.vertex === null || e.shiftKey ? 'trace-del-shape' : 'trace-del-vertex')?.click();
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]!);
       else if (k === 'm') flashReference();
       else used = false;
@@ -2428,7 +2431,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const ng = byId('ng')?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty('--hw-foot', `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    m.style.setProperty('--hw-head', shell.viewSetOn ? '30px' : '0px');
+    // under the bars of the views, and under what an image that is no stain says about itself (how sure its place is, #306)
+    let head = 0;
+    const doc = shell.viewSetOn ? byId<HTMLIFrameElement>('ng')?.contentDocument : null;
+    for (const e of doc?.querySelectorAll<HTMLElement>('.hwv-head, .hwv-what:not(.ask)') ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === 'hwv-head' ? 0 : 4));
+    }
+    m.style.setProperty('--hw-head', `${head}px`);
   }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();

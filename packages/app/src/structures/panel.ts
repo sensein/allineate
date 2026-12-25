@@ -30,6 +30,7 @@ import {
   type Answers,
   type Axis,
   type NameAnswer,
+  otherPlaces,
   type OpenedSlab,
   type OutlineAnswer,
   type PageFacts,
@@ -73,6 +74,9 @@ export interface ReviewShell {
   openImage?(spec: unknown): Promise<unknown>;
   readonly current: CurrentLike | null;
   readonly imageShown?: string | null;
+  /** where the strips of the slab on screen lie (set.ts, otherPlaces); null while that is not known */
+  readonly stripPlaces?: string | null;
+  toggleEven?(): void;
   /** the slab on screen as a set names one; null while it is not there */
   readonly openedSlab?: OpenedSlab | null;
 }
@@ -188,7 +192,16 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const showing = (im: ReviewImage) => canShow(im) && !refused.has(im);
   const facts: PageFacts = { app: 'allineate', images: {} };
   let frames: Record<string, Frames> = {};
-  const canAnswer = () => ready && picture;
+  /** why the outlines do not lie on the tissue on screen; empty while that is not known */
+  const beside = (): string | null => {
+    const s = byIdOf(chosen);
+    return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
+  };
+  /** the picture was waited for with the strips at other places: the switch for even illumination moved them */
+  let placesWere = '';
+  let looking = false; // on the way to a structure: its picture is waited for at the end
+  const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
+  const canAnswer = () => ready && picture && !moved() && beside() === null;
 
   const placeOf = (s: Structure): Place => set!.places.find((p) => p.id === s.place)!;
   const imageOf = (s: Structure): ReviewImage => set!.images[placeOf(s).image]!;
@@ -1020,7 +1033,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const signText = h('p', { role: 'status' });
   const signBtn = h('button', { type: 'button', id: 'hw-sign-again', onclick: () => tryAgain() }, 'Try again');
   const skipBtn = h('button', { type: 'button', id: 'hw-sign-skip', onclick: () => goNext() }, 'Skip');
-  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, signBtn, skipBtn);
+  const evenBtn = h('button', { type: 'button', id: 'hw-sign-even', onclick: () => shell.toggleEven?.() }, 'Switch even illumination');
+  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, evenBtn, signBtn, skipBtn);
   let nothing = false; // no picture for a long time
   let failed = '';
   function tryAgain() {
@@ -1039,8 +1053,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ? ''
         : why
           ? `This is not the image of the set: ${why}. Its structures are left out.`
-          : failed || (nothing ? 'There is no picture yet. The connection may be slow.' : 'Loading the picture...');
+          : failed || (ready && beside()) || (nothing ? 'There is no picture yet. The connection may be slow.' : 'Loading the picture...');
     sign.hidden = !text;
+    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? '');
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text) signText.textContent = text;
@@ -1100,7 +1115,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     return {
       voxel: Number.isFinite(worst) ? worst : null,
       // the viewer asks for no finer level than the screen can show
-      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01),
+      good: (need) => layers.length > 0 && layers.every((l) => l.have < Infinity && l.have <= Math.max(need, l.asked) * 1.01),
     };
   }
   /** the size of a voxel of the image along an axis, in the viewer's unit */
@@ -1155,7 +1170,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const c = o.core();
     if (!overlay || !s || !c || !ready) return;
     const shown = set!.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || (others && q.place === s.place)));
-    overlay.o.set(shown.flatMap(shapesOf), s.id);
+    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s.id);
     overlay.o.show(active && outlinesOn);
     applySides();
   }
@@ -1265,9 +1280,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
       }
     }
-    ready = true;
+    ready = looking = true;
     await lookAt('structure');
     if (me !== goes) return;
+    looking = false;
+    placesWere = shell.stripPlaces ?? '';
     drawOutlines();
     render();
     await waitPicture(s, me);
@@ -1492,6 +1509,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       unit_per_pixel: +perPx.toPrecision(4),
       stains: im.kind === 'slab' ? stainsOn() : [],
       ...(shell.imageShown ? { values: shell.imageShown } : {}),
+      ...(im.kind === 'slab' && shell.stripPlaces ? { strip_places: shell.stripPlaces } : {}),
       loaded: sharp(),
       picture_voxel: at_ !== null && metre ? +((at_ / metre) * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id),
@@ -2061,6 +2079,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       tickClock();
       if (active) {
         quiet(true);
+        const s = byIdOf(chosen);
+        if (ready && !looking && s && moved()) {
+          placesWere = shell.stripPlaces!;
+          drawOutlines();
+          void waitPicture(s, goes);
+          render();
+        }
         renderBelow();
         renderSign();
         const text =

@@ -1,0 +1,218 @@
+name: Newest Neuroglancer
+# Issue #311: once a week the site is built with Neuroglancer's newest commit instead of the pinned one, and every browser test of
+# CI runs against it. One issue says what does not work any more; when all is well it is closed, and a pull request proposes the
+# new pin. Nothing here is deployed, and nothing is written to Neuroglancer's repository. docs/dev/PINS.md, "Weekly test".
+#
+# The jobs build and e2e run third-party code that nobody here has read yet: read-only token, no secrets, no cache, no install
+# scripts. What they leave behind is data for the job report, which runs only our own script (scripts/upstream_report.py). The
+# job propose is the only one of this repository that may write to it: it checks out nothing and runs only the lines below.
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "What to test: empty for the newest commit, a full commit SHA, or pull/<number> for an upstream pull request"
+        default: ""
+      skip:
+        description: "Patches of scripts/neuroglancer/ to leave out, space between them (for a pull request that does the same)"
+        default: ""
+
+permissions: { contents: read }
+
+concurrency: { group: upstream, cancel-in-progress: false }
+
+jobs:
+  find:
+    name: Which commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+      pin: ${{ steps.find.outputs.pin }}
+      weekly: ${{ steps.find.outputs.weekly }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The newest commit, or the one asked for (checked before anything uses it)
+        id: find
+        env: { ASKED: "${{ inputs.commit }}", SKIP: "${{ inputs.skip }}", REF: "${{ github.ref }}" }
+        run: |
+          url=https://github.com/google/neuroglancer weekly=false
+          pin="$(grep -oE '^NG_COMMIT=.*' scripts/build_neuroglancer.sh | grep -oE '[0-9a-f]{40}')"
+          if [ -z "$ASKED" ]; then
+            commit="$(git ls-remote "$url" refs/heads/master | cut -f1)"
+            # only a full test of the newest commit, by main's own workflow, writes the issue and proposes a pin
+            if [ "$REF" = refs/heads/main ] && [ -z "$SKIP" ]; then weekly=true; fi
+          elif [[ "$ASKED" =~ ^pull/[0-9]+$ ]]; then commit="$(git ls-remote "$url" "refs/$ASKED/head" | cut -f1)"
+          else commit="$ASKED"; fi
+          for sha in "$pin" "$commit"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit SHA: '$sha'"; exit 1; }; done
+          names='^[a-z0-9. -]*$'
+          [[ "$SKIP" =~ $names ]] || { echo "not names of patches: '$SKIP'"; exit 1; }
+          printf 'commit=%s\npin=%s\nweekly=%s\n' "$commit" "$pin" "$weekly" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the site with it
+    needs: find
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Patch, check and build Neuroglancer
+        env:
+          NG_COMMIT: ${{ needs.find.outputs.commit }}
+          NG_SKIP_PATCHES: ${{ inputs.skip }}
+          NG_STAGE_FILE: ${{ runner.temp }}/stage/stage.txt
+        run: mkdir -p "$RUNNER_TEMP/stage" && bash scripts/build_neuroglancer.sh
+      - name: Install the root workspace for the assembly
+        run: npm ci --ignore-scripts
+      - name: Assemble the site
+        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      # not under the name github-pages: no job that deploys may take this site for ours
+      - name: Pack the site
+        run: mkdir -p "$RUNNER_TEMP/pack" && tar -cf "$RUNNER_TEMP/pack/site.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: upstream-site, path: "${{ runner.temp }}/pack", retention-days: 3 }
+      - name: The step that ran last (after a failure, the one that failed)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: upstream-build, path: "${{ runner.temp }}/stage", retention-days: 14, if-no-files-found: ignore }
+
+  e2e:
+    name: Browser tests ${{ matrix.shard }}/8
+    needs: [find, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: upstream-site, path: "${{ runner.temp }}/pack" }
+      - name: Unpack the site
+        run: mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pack/site.tar" -C "$RUNNER_TEMP/site"
+      - name: Install Playwright and Chromium
+        run: npm ci --ignore-scripts && npx playwright install chromium
+      - name: The browser tests of this shard of CI
+        run: bash scripts/e2e.sh --shard ${{ matrix.shard }} --site "$RUNNER_TEMP/site" --out "$RUNNER_TEMP/e2e" --timeout 2400
+      - name: Results, logs and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "upstream-e2e-${{ matrix.shard }}", path: "${{ runner.temp }}/e2e", retention-days: 14, if-no-files-found: ignore }
+
+  report:
+    name: Say what does not work
+    needs: [find, build, e2e]
+    if: ${{ !cancelled() && needs.find.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, issues: write }
+    outputs:
+      green: ${{ steps.text.outputs.green }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "Weekly test: allineate with the newest Neuroglancer"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true   # a build that stopped early may leave nothing
+        with: { pattern: "upstream-[be]*", path: "${{ runner.temp }}/results" }
+      - name: The issue of the weeks before (this workflow's own, open or closed), and how far Neuroglancer went since the last good run
+        id: before
+        env: { PIN: "${{ needs.find.outputs.pin }}", COMMIT: "${{ needs.find.outputs.commit }}" }
+        run: |
+          old="$RUNNER_TEMP/old.json"
+          gh issue list --state all --author "app/github-actions" --search "\"$TITLE\" in:title" --json number,title,state,body \
+            --jq '[.[] | select(.title == env.TITLE)][0] // {}' > "$old"
+          good="$(jq -r '.body // ""' "$old" | python3 scripts/upstream_report.py last-good)"
+          good="${good:-$PIN}"
+          ahead="$(gh api "repos/google/neuroglancer/compare/$good...$COMMIT?per_page=1" --jq .ahead_by || true)"
+          [[ "$ahead" =~ ^[0-9]+$ ]] || ahead=""
+          { echo "number=$(jq -r '.number // ""' "$old")"; echo "state=$(jq -r '.state // ""' "$old")"; echo "good=$good"; echo "ahead=$ahead"; } >> "$GITHUB_OUTPUT"
+      - name: The text
+        id: text
+        env:
+          PIN: ${{ needs.find.outputs.pin }}
+          COMMIT: ${{ needs.find.outputs.commit }}
+          LAST_GOOD: ${{ steps.before.outputs.good }}
+          AHEAD: ${{ steps.before.outputs.ahead }}
+          BUILD: ${{ needs.build.result }}
+          E2E: ${{ needs.e2e.result }}
+          SHARDS: "8"
+          SKIPPED: ${{ inputs.skip }}
+        run: |
+          python3 scripts/upstream_report.py text "$RUNNER_TEMP/results" > "$RUNNER_TEMP/issue.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/issue.md"
+      - name: Keep the one issue up to date
+        if: needs.find.outputs.weekly == 'true'
+        env: { GREEN: "${{ steps.text.outputs.green }}", N: "${{ steps.before.outputs.number }}", WAS: "${{ steps.before.outputs.state }}" }
+        run: |
+          if [ -n "$N" ]; then gh issue edit "$N" --body-file "$RUNNER_TEMP/issue.md"; fi
+          if [ "$GREEN" = true ]; then
+            if [ "$WAS" = OPEN ]; then gh issue close "$N" --reason completed; fi
+          elif [ -z "$N" ]; then gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
+          elif [ "$WAS" = CLOSED ]; then gh issue reopen "$N"; fi
+
+  propose:
+    name: Propose the new pin
+    needs: [find, report]
+    if: >-
+      ${{ !cancelled() && needs.find.outputs.weekly == 'true' && needs.report.outputs.green == 'true'
+      && needs.find.outputs.commit != needs.find.outputs.pin }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write, pull-requests: write }
+    steps:
+      # one commit on the branch neuroglancer-pin, made through the API: the new SHA in the files that name the pin
+      - name: The pull request with the new pin (a person or a reviewing agent merges it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.find.outputs.commit }}
+          PIN: ${{ needs.find.outputs.pin }}
+          BRANCH: neuroglancer-pin
+          TITLE: "Neuroglancer: pin the newest version"
+        run: |
+          set -euo pipefail
+          api() { local path="$1"; shift; gh api "repos/$GH_REPO/$path" "$@"; }
+          main="$(api git/ref/heads/main --jq .object.sha)"
+          old="$(api "commits/$BRANCH" --jq .commit.message 2>/dev/null)" || old=""
+          case "$old" in "" | "$TITLE"*) ;; *) echo "somebody has worked on $BRANCH: left alone"; exit 0 ;; esac
+          echo '[]' > tree.json
+          for f in scripts/build_neuroglancer.sh demo/credits.json CITATION.cff; do
+            api "contents/$f?ref=$main" -H "Accept: application/vnd.github.raw" > file
+            grep -q "$PIN" file || { echo "$f does not name the pin"; exit 1; }
+            sed -i "s/$PIN/$COMMIT/g" file
+            mode="$(api "git/trees/$main?recursive=1" | jq -r --arg f "$f" '.tree[] | select(.path == $f) | .mode')"
+            jq --arg f "$f" --arg mode "$mode" --rawfile text file '. + [{path: $f, mode: $mode, type: "blob", content: $text}]' tree.json > next.json
+            mv next.json tree.json
+          done
+          tree="$(jq --arg base "$main" '{base_tree: $base, tree: .}' tree.json | api git/trees --input - --jq .sha)"
+          made="$(jq -n --arg m "$TITLE ($COMMIT)" --arg t "$tree" --arg p "$main" '{message: $m, tree: $t, parents: [$p]}' | api git/commits --input - --jq .sha)"
+          if [ -n "$old" ]; then api "git/refs/heads/$BRANCH" -X PATCH -f sha="$made" -F force=true > /dev/null
+          else api git/refs -f ref="refs/heads/$BRANCH" -f sha="$made" > /dev/null; fi
+          cat > body.md <<EOF
+          The weekly test passed with the newest Neuroglancer: every patch, check and browser test ([run](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)).
+
+          [What is new in Neuroglancer](https://github.com/google/neuroglancer/compare/$PIN...$COMMIT)
+
+          - **Close and reopen this pull request to start CI.** GitHub starts no checks for a pull request that a workflow made.
+          - Read what is new before you merge. The workflow never merges.
+          - If Neuroglancer has a new version number, change it in \`demo/credits.json\` and \`CITATION.cff\` too.
+
+          Part of #311
+          EOF
+          n="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh pr edit "$n" --body-file body.md; else gh pr create --head "$BRANCH" --base main --title "$TITLE" --body-file body.md; fi
