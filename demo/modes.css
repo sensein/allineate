@@ -187,7 +187,7 @@ label[for="trace-label-q"], label[for="trace-label-ont"] { position:absolute; wi
 #hw-ref label.check { margin:2px 0; } #hw-ref span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #hw-ref p { margin:2px 0; }
 /* on the image: one label plane takes in many image planes */
 #hw-coarse { position:absolute; left:50%; transform:translateX(-50%); top:40px; z-index:6; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; width:min(600px, calc(100% - 24px)); box-sizing:border-box; padding:8px 12px; border:1px solid #e0a040; border-radius:8px; background:rgba(20,21,26,.95); color:#ffe3b8; font-size:13px; line-height:1.4; }
-body.hw-views #hw-coarse { top:98px; } @media (pointer:coarse) { body.hw-views #hw-coarse { top:128px; } }   /* below the name of the first view */
+body.hw-views #hw-coarse { top:calc(44px + var(--hw-head, 54px)); }   /* below the first view's name and words, and the line about the tool */
 #hw-coarse[hidden] { display:none; } body.hw-answer :is(#hw-coarse, #hw-chip) { visibility:hidden; } #hw-coarse p { flex:1 1 100%; margin:0; } #hw-coarse b { color:#fff; } #hw-coarse button { width:auto; margin:0; padding:3px 10px; }
 
 

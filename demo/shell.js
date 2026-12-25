@@ -20,7 +20,7 @@ import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, installSetBar, mriFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain } from './view-sets.js';
+import { fitTo, installSetBar, mriFor, photoFor, readViewSet, slabBeside, isNear, isResultLayer, resultsAgain } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -186,7 +186,7 @@ let opens = 0, leaveView = () => {}, viewLeft = null;                          /
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -413,18 +413,31 @@ function fitResults(h) {
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
-  pick(set) { viewSet = set; const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
+  pick(set) { viewSet = set; forgetPhotos(PHOTO_LATE); const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); }
-// The MRI of the same brain in the space of a slab: slab-places.json says where it lies, and is read once, when a slab of that brain is on screen.
-let places = null, placesAsked = null, placesFailed = '';
-const readPlaces = () => (placesAsked ||= fetch('slab-places.json', { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { places = d; placesFailed = ''; }, (e) => { placesAsked = null; placesFailed = 'The page could not read where the MRI lies. Reload it to try again.'; banner.log('the place of the MRI is not available: ' + e.message, 'error'); }));
+// The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
+// that brain is on screen. The photo itself is read when a view shows it.
+let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
+const placesFile = (key, name, what) => fetch(name, { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { delete placesFailed[key]; return d; }, (e) => { placesAsked = null; placesFailed[key] = `The page could not read where the ${what} lies. Reload it to try again.`; banner.log(`the place of the ${what} is not available: ${e.message}`, 'error'); return null; });
+const readPlaces = () => (placesAsked ||= Promise.all([places || placesFile('mri', 'slab-places.json', 'MRI'), photoPlaces || placesFile('photo', 'photo-places.json', 'photo')]).then(([m, p]) => { places = m; photoPlaces = p; }));
+const photos = new Map(), photosWait = new Map(), PHOTO_LATE = 15000;   // by asset: what opens it; those that have not come, with the time (ms) and what stops them
+/** gives up the photos that have not come for this long: with the slab, and the late ones when a person chooses the views again, which asks again */
+const forgetPhotos = (ms = 0) => { for (const [asset, w] of photosWait) if (Date.now() - w.at >= ms) { photos.delete(asset); photosWait.delete(asset); w.stop.abort(); } };
+/** the photo of a section, opened once */
+function openPhoto(asset) {
+  if (!photos.has(asset)) { const w = { at: Date.now(), stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); }, p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, w.stop.signal)).then(({ info, files }) => { window.__openImages.set(info.id, { info, files: files.map(({ name, size, url }) => ({ name, size, url })) }); return info; }); photos.set(asset, p); photosWait.set(asset, w); p.then(over, () => { over(); if (photos.get(asset) === p) photos.delete(asset); }); }
+  return photos.get(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+}
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
-  const none = { list: [], has: {} }; if (c.at.sub === 'MITU01' && placesFailed) return { list: [], has: { missing: { mri: placesFailed } } };
-  if (!places || c.at.sub !== 'MITU01') return none;
-  const m = mriFor(places, { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked });   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
-  return m && m.layer ? { list: [m], has: { others: ['mri'] } } : { list: [], has: { missing: { mri: m ? m.no : 'The place of this slab in the MRI is not known.' } } };
+  if (c.at.sub !== 'MITU01') return { list: [], has: {} };
+  const at = { sample: c.at.sample, session: c.at.session, stain: c.at.stain, sp: c.sp, off: c.off, corrected: !!c.joins && $('even').checked };   // even illumination puts the strips at their corrected places (docs/models/STRIPS.md)
+  const all = {
+    mri: placesFailed.mri ? { no: placesFailed.mri } : places && (mriFor(places, at) || { no: 'The place of this slab in the MRI is not known.' }),
+    photo: placesFailed.photo ? { no: placesFailed.photo } : photoPlaces && photoFor(photoPlaces, at, c.shape[0], openPhoto, places) };
+  const list = Object.values(all).filter((b) => b && b.role);
+  return { list, has: { others: list.map((b) => b.role), missing: Object.fromEntries(Object.entries(all).filter(([, b]) => b && b.no).map(([k, b]) => [k, b.no])) } };
 }
 /** another slab for a view: `next`, `before` or `slab:MITU01/91/YO`; { no } says why there is none */
 async function nearSlab(role, c, h) {
@@ -455,13 +468,13 @@ async function showBeside(role) {
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over }) => ({ show, ...(over ? { over } : {}) })) };   // where views look by themselves is kept for this slab only
 /** the views of the slab on screen are as the person and the mode want them; another stain that a view needs is added as a hidden channel, as Explore does */
 async function syncSets(mode = modeNow()) {
-  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !places && h && h.ready) readPlaces().then(() => { if (current === c && setsOn() && besideOf(c).list.length) hook().sets.offer(besideOf(c).list); refreshSets(); });
+  const h = hook(), c = current; refreshSets(); if (isSlab(c) && c.at.sub === 'MITU01' && !(places && photoPlaces) && h && h.ready) readPlaces().then(() => { if (current === c && setsOn() && besideOf(c).list.length) hook().sets.offer(besideOf(c).list); refreshSets(); });
   if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
   if (c.setting) return; c.setting = true;
   try {
-    if (c.at.sub === 'MITU01' && viewSet.views.some((v) => v.show.includes('mri'))) await readPlaces();   // the stains do not wait for it
+    if (c.at.sub === 'MITU01' && (viewSet.set === 'mri' || viewSet.views.some((v) => v.show.some((r) => r === 'mri' || r === 'photo')))) await readPlaces();   // the stains do not wait for them
     const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));
     const more = !isSlab(c) ? [] : await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
     const near = isSlab(c) ? await nearOf(viewSet, c, h) : { list: [], has: {} };
@@ -807,7 +820,7 @@ $('even').onchange = () => {
   askedSeams = false;
   const h = hook(); if (!(h && h.ready)) { evenAsked = true; return; }            // the viewer takes it when it has started
   if (slabLayers(h).length) swapEven(h);                                         // one strip: the next slab takes it
-  if (places && isSlab(current) && current.joins) { if (setsOn()) h.sets.stop(); syncSets(); }   // the MRI follows the places of the strips
+  if ((places || photoPlaces) && isSlab(current) && current.joins) { if (setsOn()) h.sets.stop(); syncSets(); }   // the MRI and the photo follow the places of the strips
 };
 const toggleEven = () => { $('even').checked = !$('even').checked; $('even').onchange(); };
 const showEven = (on) => { $('evenpop').hidden = !on; $('evenstate').setAttribute('aria-expanded', String(on)); };
@@ -1242,12 +1255,11 @@ function named(saved) {
   if (off.length) { nameNote = `The link or file names ${cut(u.sub ?? at.sub)} ${cut(u.stain ?? at.stain)} sample ${cut(u.sample ?? at.sample)}${strip(named_)}${off.includes('session') ? ` (${cut(u.session)})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
-const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views);
+const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
-// Even illumination is on for a new visit (#273). An address that names a view opens as stored unless it says otherwise: a link
-// with ui.even, or ?even=1 next to ?sample= or ?channels=.
+// Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
 const namesView = shared || H.get('id') || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
-const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') ? q.get('even') === '1' : !namesView });
+const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
 sayUnread(linked, 'link');
 if (shared && shared.ng) viewSource = 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with

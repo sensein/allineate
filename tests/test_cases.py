@@ -344,7 +344,7 @@ def test_cases_bench_evaluates_a_dense_run(bank, tmp_path, monkeypatch):
     from hwseg.train.loop import train
     monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
     cfg = cfg_for(bank, tmp_path, **{"data.dense": "[tissue]", "data.norm": "acquisition", "model.name": "unet3d",
-                                     "model.heads": "[tissue]", "model.width": 4, "model.depth": 2,
+                                     "model.heads": "[tissue]", "model.width": 2, "model.depth": 2,
                                      "train.steps": 2})
     assert train(cfg, log=lambda *a: None) == 0
     rep = B.run(tmp_path / "bench", cases=["vol3d_gaps", "stack2d_gaps", "plane2d"], run_dir=str(C.run_dir(cfg)))
