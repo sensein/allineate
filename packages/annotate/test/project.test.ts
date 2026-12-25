@@ -25,6 +25,10 @@ import {
   readZip,
   resolveView,
   sniffProject,
+  LABELS_OLDEST,
+  LABELS_VERSION,
+  parseVersion,
+  validateLabelDoc,
   validateManifest,
   writeProject,
   writeZip,
@@ -284,6 +288,28 @@ describe('project file: build', () => {
     await expect(buildProject(input({ labels: [{ name: 'trace', text: '{"schema": ' }] }))).rejects.toThrow(/invalid JSON/);
     await expect(buildProject(input({ labels: [{ name: 'trace', doc: bad }] }))).rejects.toThrow(/schema_version/);
   });
+  it('refuses labels of a newer minor version with both versions named, and knows the version that hwseg.labels writes', () => {
+    const [major, minor] = parseVersion(LABELS_VERSION)!;
+    const doc = { ...(JSON.parse(MERGED_TEXT) as LabelDocJson), schema_version: `${major}.${minor + 1}.0` };
+    expect(validateLabelDoc(doc, 'x', 'inline')).toEqual([
+      expect.stringMatching(/newer version of the label format \(1\.\d+\.0\); this page reads up to 1\.\d+\.0/),
+    ]);
+    expect(validateLabelDoc({ ...doc, schema_version: `${major}.${minor}.9` }, 'x', 'inline')).toEqual([]);
+    expect(fs.readFileSync(new URL('../../../src/hwseg/labels.py', import.meta.url), 'utf8')).toContain(
+      `\nSCHEMA_VERSION = "${LABELS_VERSION}"\n`,
+    );
+  });
+  it('counts the points of all rings of a polygon together', () => {
+    const ring = (n: number) => Array.from({ length: n }, (_, i) => [i, i]);
+    const doc = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    const geometry = { plane: { axis: 'z', position_um: 0 }, vertices_um: ring(4), rings_um: [ring(5000), ring(5000)] };
+    const said = validateLabelDoc(
+      { ...doc, annotations: [{ id: 'r', type: 'polygon', class: 'cortex', prov: 1, geometry }] },
+      'x',
+      'inline',
+    );
+    expect(said).toEqual([expect.stringContaining('10004 points in 3 rings (limit 10000)')]);
+  });
 });
 
 // tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json, #63,
@@ -365,19 +391,13 @@ describe('project file: names left out of a merged document (#129)', () => {
     expect(rest(doc)).toEqual(rest(src));
   });
 
-  it('the merge conventions are label schema 1.3.0; a save without names reads them alike in older documents (#25)', async () => {
-    const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
-    expect(src.schema_version).toBe('1.3.0'); // hwseg.labels writes 1.3.0, the version from which the merge conventions apply
-    // hwseg.labels reads a document marked older without them (truth, coverage, set names). A save without names does not
-    // decide truth: it removes params.identity and lists <task>__<id> names as kept in any version, since removing a name is
-    // never wrong and a set name with __ in an older document may hold one too (docs/labels/SCHEMA.md, "Names").
-    for (const v of ['1.2.0', '1.3.0']) {
-      const d = { ...src, schema_version: v };
-      expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
-      const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
-      expect(report.names).toBe(false);
-      expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
-    }
+  it('a save without names of a merged document removes params.identity and lists the <task>__<id> names as kept (#25)', async () => {
+    const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    expect(d.schema_version).toBe(LABELS_VERSION); // the merge conventions of label schema 1.3.0 apply (docs/labels/SCHEMA.md, "Names")
+    expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
+    const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
+    expect(report.names).toBe(false);
+    expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
   });
 
   it('removes the original annotator that earlier merge drafts wrote to params.exported_annotator', async () => {
@@ -1022,8 +1042,9 @@ describe('project file: sources and sniffing', () => {
 
 // tests/fixtures/labels (scripts/make_legacy_label_fixtures.py): legacy-1.0, 1.1 and 1.2 were written by the hwseg.labels of
 // older commits, and legacy-1.3 is legacy-1.0 read and written back by hwseg.labels 1.3.0, with the version that reading
-// recorded. tests/test_label_versions.py checks the same files, and reads ts-anon-legacy-v1.allineate.zip, which this file
-// writes with UPDATE_PROJECT_FIXTURES=1. Never regenerated for a schema bump (#261).
+// recorded. ts-anon-legacy-v1.allineate.zip is the page's save of the four without names (#351). Neither reader opens a label
+// file older than 1.4.0 (#357), so these are kept as files both refuse; tests/test_label_versions.py checks the same files.
+// Never regenerated.
 const LEGACY = ['1.0', '1.1', '1.2', '1.3'];
 const legacyText = (v: string) => fs.readFileSync(new URL(`../../../tests/fixtures/labels/legacy-${v}.json`, import.meta.url), 'utf8');
 type Obj = Extract<JsonNode, { t: 'obj' }>;
@@ -1105,44 +1126,31 @@ describe('label versions across label schema versions (#261)', () => {
     expect(keptIdentifiers(typed)).toContain('version messages (3)'); // only the library's own words are skipped
   });
 
-  it('names left out: each older document gets a version that holds, and the library version stays (ts-anon-legacy-v1.allineate.zip)', async () => {
-    const labels = LEGACY.map((v) => ({ name: `legacy_${v.replace('.', '_')}`, text: legacyText(v) }));
-    const { bytes, report } = await writeProject(input({ labels, includeNames: false }));
-    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-legacy-v1.allineate.zip'), bytes); // test_label_versions.py reads it
-    expect(bytes).toEqual(readBytes('ts-anon-legacy-v1.allineate.zip'));
-    expect(report.names).toBe(false);
-    const p = await readProject(bytes);
-    for (const [i, v] of LEGACY.entries()) {
-      const src = JSON.parse(legacyText(v)) as LabelDocJson;
-      const { doc, text } = p.labels[i]!;
-      expect(await labelVersionHolds(parseJsonText(text)), v).toBe(true);
-      expect(doc.schema_version).toBe(src.schema_version); // written in the form it was read
-      expect(doc.version).toMatchObject({
-        number: (src.version!.number as number) + 1,
-        parent: src.version!.content_hash,
-        author: 'anonymous',
-      });
-      expect(
-        doc.history!.map((h) => h.author),
-        v,
-      ).toEqual([...['anonymous', 'anonymous'], ...(v === '1.3' ? [REREAD_AUTHOR] : [])]);
-      expect(hasNames(doc), v).toBe(false);
+  it('refuses a label file older than 1.4.0, and a project file holding one, with the reason, before anything is read (#357)', async () => {
+    expect(LABELS_OLDEST).toBe('1.4.0');
+    expect(fs.readFileSync(new URL('../../../src/hwseg/labels.py', import.meta.url), 'utf8')).toContain(
+      `\nOLDEST_VERSION = "${LABELS_OLDEST}"\n`,
+    );
+    const why = (v: string) =>
+      new RegExp(`earlier version of the label format \\(${v.replace(/\./g, '\\.')}\\).*The file is unchanged\\.$`);
+    for (const v of LEGACY) {
+      const d = JSON.parse(legacyText(v)) as LabelDocJson;
+      expect(validateLabelDoc(d, 'file', 'inline')).toEqual([expect.stringMatching(why(`${v}.0`))]);
+      expect(() => checkLabelFile(d)).toThrow(why(`${v}.0`)); // Load labels: refused before the page changes anything
+      await expect(writeProject(input({ labels: [{ name: 'old', text: legacyText(v) }] }))).rejects.toThrow(why(`${v}.0`));
+      const draft = { schema: 'hwseg.project', schema_version: '0.1.0', neuroglancer_state: NG, labels: d }; // a 0.x JSON project
+      await expect(readProject(new TextEncoder().encode(JSON.stringify(draft)))).rejects.toThrow(why(`${v}.0`));
     }
-  });
-
-  it('half a character (a lone surrogate, "\\ud83d" in JSON) is hashed and written as that escape, as hwseg.labels does', async () => {
-    // the text and hash of tests/test_label_versions.py (HALF_TEXT, HALF_HASH)
-    const half = String.raw`{"emoji": "\ud83d\ude00", "half": "half \ud83d of an emoji", "replacement": "\ufffd", "\udc00": "a key", "version": {"number": 1}}`;
-    expect(await labelContentHash(parseJsonText(half))).toBe('5b6e8a18f1091374a684bee351c88de7a5a7f6bdb6411e8a56fdd568c45bb51a');
-    const tree = parseJsonText(LABELS_TEXT);
-    setMember(at(tree, 'provenance', 0), 'notes', str('half \ud83d of an emoji'));
-    setMember(at(tree, 'version'), 'content_hash', str(await labelContentHash(tree)));
-    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', text: stringifyJsonText(tree) }], title: 'half \ud83d' }));
-    const p = await readProject(bytes);
-    const { doc, text } = p.labels[0]!;
-    expect(text).toContain('"half \\ud83d of an emoji"');
-    expect(await labelVersionHolds(parseJsonText(text))).toBe(true);
-    expect((doc.provenance[0] as Record<string, unknown>).notes).toBe('half \ud83d of an emoji');
-    expect(p.manifest.title).toBe('half \ud83d');
+    expect(validateLabelDoc({ ...LABELS, schema_version: '1.3.9' }, 'x', 'inline')).toEqual([expect.stringMatching(why('1.3.9'))]);
+    expect(validateLabelDoc({ ...LABELS, schema_version: '1.4.0' }, 'x', 'inline')).toEqual([]);
+    // no version, another major version or not a version: the same words as hwseg.labels (tests/test_label_versions.py)
+    const none: Record<string, unknown> = { ...LABELS };
+    delete none.schema_version;
+    for (const d of [none, ...['2.0.0', '0.9.0', '1.4', '1.4.0\n', ' 1.4.0', 140].map((v) => ({ ...LABELS, schema_version: v }))])
+      expect(validateLabelDoc(d, 'x', 'inline')).toContain('labels[x].schema_version: 1.4.0 or later in 1.x required');
+    const zipped = readBytes('ts-anon-legacy-v1.allineate.zip'); // a project file: none of it opens, and the first names the reason
+    await expect(readProject(zipped)).rejects.toThrow(
+      /^labels\[legacy_1_0\]: made with an earlier version of the label format \(1\.0\.0\)/,
+    );
   });
 });

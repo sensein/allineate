@@ -118,7 +118,7 @@ to a third longer:
 | 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front | ~15 min |
 | 5 | runtime (the segmentation runtime test), slab_mri, state_guard | ~15 min |
-| 6 | structures, fill_wait | ~14 min |
+| 6 | structures, fill_wait, refused_files | ~14 min |
 | 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, view_beside, draw_plane, close_fill, open_together, preview_runtimes | ~18 min |
 | 8 | open_zarr, explore, zoom_out, annotate_layout, shapes_files, project (the project file round trip: model runs regenerated in three fresh profiles) | ~18 min |
 

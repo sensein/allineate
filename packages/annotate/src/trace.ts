@@ -961,11 +961,16 @@ export class TraceStore {
   }
 }
 
+/** a ring of 2-D points [[a, b], ...] as rescaleLabels moves it */
+const isRing = (r: unknown): r is [number, number][] =>
+  Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
  * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
- * checksum was that of the other coordinates.
+ * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for hwseg.labels
+ * to refuse with a reason, and nothing here throws on it.
  */
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
@@ -981,11 +986,12 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
     const g = an.geometry as Record<string, unknown> | undefined;
     if (!g || typeof g !== 'object') continue;
     const plane = g.plane as { axis?: Axis; position_um?: number } | undefined;
-    if (plane && plane.axis !== undefined && typeof plane.position_um === 'number') {
+    if (plane && (plane.axis === 'z' || plane.axis === 'y' || plane.axis === 'x') && typeof plane.position_um === 'number') {
       const [pa, pb] = inPlaneAxes(plane.axis);
       plane.position_um *= k[AXIS_INDEX[plane.axis]]!;
-      if (Array.isArray(g.vertices_um))
-        g.vertices_um = (g.vertices_um as [number, number][]).map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      const ring = (r: [number, number][]) => r.map(([a, b]) => [a * k[AXIS_INDEX[pa]]!, b * k[AXIS_INDEX[pb]]!]);
+      if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+      if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);

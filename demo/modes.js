@@ -6219,7 +6219,9 @@ Cancel, and press "Save my answers" to keep them.`);
     e.preventDefault();
     e.stopImmediatePropagation();
     document.body.classList.remove("proj-drop");
-    void openFile(f);
+    void (async () => {
+      if (!await o.shell.takeFile?.(f)) await openFile(f);
+    })();
   };
   document.addEventListener("drop", drop, true);
   void renderKept();
