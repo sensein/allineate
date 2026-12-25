@@ -208,3 +208,28 @@ def test_names_left_out_by_the_page_keep_older_documents_verifiable():
         assert {pr.annotator for pr in doc.provenance.values()} <= {"anonymous", None}
         if v != "1.3":                                           # read here, a version records the migration
             assert doc.version["author"] == L.REREAD_AUTHOR and doc.version["parent"] == d["version"]["content_hash"]
+
+
+# Half a character: a lone surrogate, which JSON holds as "\ud83d". The page's hash of this text is the same
+# (packages/annotate/test/project.test.ts, "half a character").
+HALF_TEXT = r'{"emoji": "\ud83d\ude00", "half": "half \ud83d of an emoji", "replacement": "\ufffd", "\udc00": "a key", ' \
+            r'"version": {"number": 1}}'
+HALF_HASH = "5b6e8a18f1091374a684bee351c88de7a5a7f6bdb6411e8a56fdd568c45bb51a"
+
+
+def test_half_a_character_in_a_text_is_read_hashed_and_written_as_its_escape():
+    """A text with half a character stops neither the reader, the hash nor the writer: canonical JSON keeps it as its
+    escape, as the page's JSON.stringify writes it, so the version holds alike in both readers."""
+    assert L.stored_hash(json.loads(HALF_TEXT)) == HALF_HASH
+    d = json.loads((FIX / "project" / "labels-small.json").read_text())
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)              # as the page records a version over it
+    doc = read(json.loads(json.dumps(d)))                        # as a file holds it
+    assert L.verify_version(doc) and doc.version == d["version"]
+    L.commit(doc, "annotator-c", "a note")
+    text = L.canonical_json(doc.to_dict())
+    assert '"notes": "half \\ud83d of an emoji"' in text and text.encode()   # valid UTF-8
+    again = read(json.loads(text))
+    assert L.verify_version(again) and again.version == doc.version
+    assert again.to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji"
+    assert not L.verify_stored(json.loads(text.replace("\\ud83d", "\ufffd")))  # the replacement character is another text

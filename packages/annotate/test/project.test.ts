@@ -1112,4 +1112,20 @@ describe('label versions across label schema versions (#261)', () => {
       expect(hasNames(doc), v).toBe(false);
     }
   });
+
+  it('half a character (a lone surrogate, "\\ud83d" in JSON) is hashed and written as that escape, as hwseg.labels does', async () => {
+    // the text and hash of tests/test_label_versions.py (HALF_TEXT, HALF_HASH)
+    const half = String.raw`{"emoji": "\ud83d\ude00", "half": "half \ud83d of an emoji", "replacement": "\ufffd", "\udc00": "a key", "version": {"number": 1}}`;
+    expect(await labelContentHash(parseJsonText(half))).toBe('5b6e8a18f1091374a684bee351c88de7a5a7f6bdb6411e8a56fdd568c45bb51a');
+    const tree = parseJsonText(LABELS_TEXT);
+    setMember(at(tree, 'provenance', 0), 'notes', str('half \ud83d of an emoji'));
+    setMember(at(tree, 'version'), 'content_hash', str(await labelContentHash(tree)));
+    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', text: stringifyJsonText(tree) }], title: 'half \ud83d' }));
+    const p = await readProject(bytes);
+    const { doc, text } = p.labels[0]!;
+    expect(text).toContain('"half \\ud83d of an emoji"');
+    expect(await labelVersionHolds(parseJsonText(text))).toBe(true);
+    expect((doc.provenance[0] as Record<string, unknown>).notes).toBe('half \ud83d of an emoji');
+    expect(p.manifest.title).toBe('half \ud83d');
+  });
 });

@@ -277,7 +277,8 @@ says it was made by ...", and nothing verifies it.
   (version and history excluded), `parent` is the previous version's hash, `number` increments. `verify_version`
   checks the content still matches and the chain is unbroken.
 - **What the hash covers.** A version's `content_hash` covers the document **as it was written**: the canonical JSON
-  (sorted keys, one-space indent, numbers as written) of everything but `version` and `history`, its own `schema_version`
+  (sorted keys, one-space indent, numbers as written; half a character, a lone surrogate such as `\ud83d`, stays that
+  escape, as JavaScript's `JSON.stringify` writes it) of everything but `version` and `history`, its own `schema_version`
   included. `stored_hash(d)` computes it for a stored document, and `verify_stored(d)` checks a stored document against
   its version and chain. The page computes the same (`labelContentHash` and `labelVersionHolds` in
   `packages/annotate/src/project.ts`), so a document verifies alike in both readers.
