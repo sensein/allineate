@@ -61,7 +61,7 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
-counted as "free-text labels (N annotations)"), the pseudonymous author ids in the
+counted as "free-text labels (N annotations)", and the names typed for single shapes, "names typed for N shapes"), the pseudonymous author ids in the
 label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
 `head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
 `report.names` is true when any field in the table still holds a name.

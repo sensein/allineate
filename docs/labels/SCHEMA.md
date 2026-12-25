@@ -109,7 +109,7 @@ free-form `properties`. Since 1.1.0 it may also have:
 |---|---|
 | label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
 | author | who drew it (the provenance record's `annotator` says who exported it) |
-| created | when it was drawn, ISO 8601 date-time |
+| created | when it was drawn, ISO 8601 date-time. When another shape has a later time (the clock of its computer was ahead), just after that: shapes are numbered in this order |
 
 A 1.1 reader keeps annotation keys it does not know and writes them back.
 
@@ -154,9 +154,15 @@ at different places are not merged. `params` is free-form, so no version changes
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
 voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
-may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
-its class color. A polygon
-without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its label set's list.
+may also carry two properties that a person set in Annotate (`properties` is free-form, so no version changes):
+
+- `properties.color` (`#rrggbb`): the color of its label. The page gives it to every shape with that label.
+- `properties.name`: a name for this one shape, free text of at most 256 characters. It is there only when somebody typed one. The names that
+  the page shows for other shapes, such as "Cortex 1", are not stored. A typed name may be the name of a person, and it stays in a
+  file that is saved without the annotator's name.
+
+A polygon without `kind` (of another tool) is a filled freehand region; without a label, its label is its `class` from its
+label set's list.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
 erase: the annotator removed labels inside it, and `class` names the class that was selected while erasing. It is

@@ -1,7 +1,16 @@
 // The images of a public dandiset as a collection (issue #269): what a person may paste, the listing from the DANDI API, side files and
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
-import { ZARR_BASE, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
+import {
+  textUpTo,
+  ZARR_BASE,
+  zarrIdOf,
+  type Collection,
+  type CollectionItem,
+  type FileRef,
+  type PlaneInfo,
+  type ResolvedItems,
+} from '@hwseg/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
@@ -9,17 +18,27 @@ export const API = 'https://api.dandiarchive.org/api';
 const BLOBS = 'https://dandiarchive.s3.amazonaws.com/blobs';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const IS_UUID = new RegExp(`^${UUID}$`);
-export type Get = (url: string, signal?: AbortSignal) => Promise<unknown>;
+/** `most`: the bytes that are read of a file of a dataset at most, whatever size the archive states for it */
+export type Get = (url: string, signal?: AbortSignal, most?: number) => Promise<unknown>;
 
 export class DandiError extends Error {}
 const WAIT = [400, 1500];
+async function jsonUpTo(r: Response, most: number): Promise<unknown> {
+  const s = await textUpTo(r, most);
+  if (s === null) throw new DandiError(`it is larger than ${+(most / 1e6).toPrecision(2)} MB`);
+  try {
+    return JSON.parse(s) as unknown;
+  } catch {
+    throw new DandiError('it is not JSON, or it is damaged');
+  }
+}
 /** JSON from the API; a failure that may pass is tried again */
-export const getJson: Get = async (url, signal) => {
+export const getJson: Get = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why: string;
     try {
       const r = await fetch(url, { headers: { accept: 'application/json' }, ...(signal ? { signal } : {}) });
-      if (r.ok) return await r.json();
+      if (r.ok) return await (most === undefined ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError('the archive does not have it');
       if (r.status === 401 || r.status === 403) throw new DandiError('it is not public (embargoed)');
       why = `HTTP ${r.status}`;
@@ -226,6 +245,14 @@ export class DandiCollection implements Collection {
     });
     return `${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`;
   }
+  /** the scene files (scene.ts) of the dandiset, as far as their names say it */
+  async scenes(signal?: AbortSignal): Promise<DandiItem[]> {
+    const r = obj(await this.get(this.url('*scene.json', 1), signal));
+    return (Array.isArray(r.results) ? r.results : [])
+      .map(row)
+      .filter((x): x is Row => !!x?.blob && /scene\.json$/i.test(x.path))
+      .map(item);
+  }
   async *items(signal?: AbortSignal): AsyncGenerator<{ items: DandiItem[]; total?: number }> {
     const seen = new Set<string>();
     let total = 0;
@@ -280,7 +307,7 @@ export class DandiCollection implements Collection {
 }
 
 /** The asset of a Zarr of the archive, known by the id in its address. */
-async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
+export async function assetOfZarr(id: string, get: Get): Promise<{ asset: string; dandiset: string; version: string }> {
   const z = obj(await get(`${API}/zarr/${id}/`));
   const [dandiset, path] = [str(z.dandiset, 10), str(z.name, 1000)];
   if (!/^\d{6}$/.test(dandiset) || !path) throw new DandiError('the archive does not say where this Zarr belongs');
@@ -291,6 +318,38 @@ async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
       for (const i of p.items) if (zarrIdOf(i.url) === id) return { asset: i.id, dandiset, version: c.info.version };
   }
   throw new DandiError(`dandiset ${dandiset} does not list this Zarr any more`);
+}
+/**
+ * The files of the images that a scene file names (scene.ts), as far as the dandiset has them; `leave` is told of the others, and why.
+ * `listed`: what is known of the dandiset already, by the id of the Zarr.
+ */
+export async function filesOfScene(
+  images: readonly { zarr: string; name: string }[],
+  c: DandiCollection,
+  listed: ReadonlyMap<string, DandiItem>,
+  get: Get,
+  leave: (name: string, why: string) => void,
+  signal?: AbortSignal,
+): Promise<FileRef[]> {
+  const why: string[] = [];
+  const found = await inParts(images, 6, async ({ zarr }, i) => {
+    try {
+      let item = listed.get(zarr);
+      if (!item) {
+        const t = await assetOfZarr(zarr, get);
+        // only images of this dataset: a file of it may name any other
+        if (t.dandiset !== c.info.id) throw new DandiError(`its image is not in dandiset ${c.info.id}`);
+        item = (await assetOf(t.asset, get, signal)).item;
+      }
+      return (await c.resolve([item], signal)).files;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      why[i] = (e as Error).message;
+      return [];
+    }
+  });
+  why.forEach((t, i) => leave(images[i]!.name, t));
+  return found.flat();
 }
 /** The collection a target names, and the one image when it names one (without a collection for a bare asset id: then no side file is known). */
 export async function openTarget(

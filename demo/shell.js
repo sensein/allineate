@@ -6,7 +6,7 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
-import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
+import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
@@ -18,7 +18,7 @@ import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, f
 import { installProject } from './project-ui.js';
 import { readAnnotateSettings } from './project.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames } from './share.js';
 import { createStateGuard } from './state-guard.js';
 import { fitTo, installSetBar, mriFor, readViewSet } from './view-sets.js';
 
@@ -107,7 +107,7 @@ const setPickers = (at) => {
 };
 // ---- unsaved work. A new view drops what was drawn in the one before, and another slab ends the review. Before that the page asks
 // once (in the page, #leave), with the choice to stay; it does not ask when nothing would be lost.
-const OWN_NOTES = /^(allineate|hwseg) |^py: /;                                  // annotation layers that model runs and Python make
+const OWN_NOTES = /^(allineate|hwseg) |^py: /;                                                 // annotation layers that model runs and Python make
 /** the annotations drawn with Neuroglancer's own tools (outlines of traced shapes, `trace-…`, belong to the traced labels) */
 const drawnNotes = (h) => (h.viewState().layers || []).filter((l) => l.type === 'annotation' && !OWN_NOTES.test(l.name)).flatMap((l) => (l.annotations || [])
   .filter((a) => !/^trace-/.test(a.id || '')).map((a) => JSON.stringify([l.name, a.id, a.type, a.point, a.points, a.pointA, a.pointB, a.center, a.radii, a.description])));
@@ -189,9 +189,9 @@ function clearView(waiting, none = '') {
   const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
-  channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
-  for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
-  $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
+  channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
+  for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status']) $(id).textContent = '';
+  listNow(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true; setBar.say('');
   document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); $('layerlist').hidden = true; refreshSets(); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
@@ -312,7 +312,7 @@ const byHand = {
   async save(i) { const { alignFile } = await import('./open-data.js'), im = current && current.image, f = im && alignFile(im, i); if (!f) return; const short = (n) => n.replace(/\.ome\.zarr$/, '').replace(/[^\w+-]+/g, '-').slice(0, 80), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: 'application/json' })); a.download = `${short(im.beside[i].name)}_to_${short(im.name)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
-const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); hook().adjustLayer(l); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
+const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); hook().adjustLayer(l); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
 const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
@@ -343,10 +343,11 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     Object.assign(state, place || (ng ? {} : colors.ground()));
     const say = [own && own.say, im.say];
     let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
-    if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
+    if (im.dress && !ng) im.dress(state);
+    if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); if (im.places) say.push(im.places(state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
-    f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? '&window=auto' : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
+    f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? `&window=${im.dress && state.layers[0].shaderControls?.value ? 'beside' : 'auto'}` : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
     current = { arrangement, at, ...((ng || place) && state.layout ? { layout: state.layout } : {}), pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false; refreshSets();
     $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); document.body.classList.toggle('hw-stack', isStack(info));
     if (!own && window.__modes) window.__modes.follow(datasetOf(info), { keep: !!(ng && what === 'link' && ui.explore && ui.explore.filter) });   // Explore's list is that of this image from now on
@@ -369,7 +370,7 @@ async function openList({ dataset, all }, note) {
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
   const n = clearView('Opening the image…', 'Opening the image…');
-  try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
+  try { const p = await dataPanel(), im = await p.fromSpec(spec, what, ng); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
     return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
     $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}. ${note}`.trim(); $('openfail').hidden = false; return null;
@@ -443,12 +444,15 @@ let planeKey = '';
 const barAxis = () => { const h = hook(), im = current && current.image; return im && im.shape === 'volume' && h && h.ready ? cutAxis(h.core.state()) : 'z'; };
 async function showPlanes() {
   const im = current && current.image; $('planebar').hidden = !im; document.body.classList.toggle('hw-cut', !!im && im.shape === 'volume'); if (!im) return;
-  const { planeText, planePath } = await import('./open-data.js'), h = hook(), ax = barAxis(), n = ax ? im.size['zyx'.indexOf(ax)] : 1; if (!current || current.image !== im) return;
+  const { planeText, planePath, pixelsAt } = await import('./open-data.js'), h = hook(), ax = barAxis(), n = ax ? im.size['zyx'.indexOf(ax)] : 1; if (!current || current.image !== im) return;
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf(ax || 'z')] ?? 0))) : 0, px = (im.planes && im.planes[z] && im.planes[z].pixel) ?? im.voxel[2];
-  const key = [im.id, ax, z, px].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
+  // of images that are open together the finest one in the middle of the view is named, and beside it the first, whose size the button corrects
+  const on = new Set(im.beside && names.length ? h.core.layers().filter((l) => l.visible !== false && l.opacity !== 0).map((l) => l.name) : []), px3 = im.beside && names.length ? pixelsAt(im, ['z', 'y', 'x'].map((k) => h.core.position()[names.indexOf(k)] ?? 0), (l) => on.has(l)) : null, fine = px3 && px3.finest && px3.finest.beside >= 0 ? px3.finest : null, size = (u) => `${+u.toPrecision(4)} µm per pixel`, cut = (n) => (n.length > 30 ? `${n.slice(0, 29)}…` : n);
+  const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
   $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
   $('plane-text').textContent = ax === 'z' ? (n > 1 ? planeText(im, z) : im.name) : ax ? `Plane ${z + 1} of ${n} along ${ax}` : 'Cut at an angle'; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
-  $('plane-size').textContent = px === null ? 'Pixel size not known: set it' : `${+px.toPrecision(4)} µm per pixel`; $('plane-size').classList.toggle('missing', px === null);
+  $('plane-fine').hidden = !fine; $('plane-fine').textContent = fine ? `${cut(fine.name)}: ${size(fine.um)}${fine.file ? `, ${+fine.file.toPrecision(4)} by its file` : ''}` : ''; $('plane-fine').title = fine ? `The finest image in the middle of the view: ${fine.name}` : '';
+  $('plane-size').textContent = `${px3 ? `${cut(px3.first.name)}: ` : ''}${px === null ? 'Pixel size not known: set it' : size(px)}`; $('plane-size').classList.toggle('missing', px === null);
 }
 const NONE_POLLS = 15;   // a view that shows no part of the image (its layer is off, or the view is beside it): not waited for
 /** says for each plane that it is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then; and why it cannot be shown */
@@ -478,7 +482,7 @@ $('plane-size').onclick = async () => {
 let generic = false;
 function annotateGeneric(on) {
   if (generic === on) return; generic = on; const set = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event('change')); };
-  set('trace-task', on ? 'tissue' : 'regions'); picked = on ? { source: 'text', text: 'region' } : null; showLabel(); syncTrace();
+  set('trace-task', on ? 'tissue' : 'regions'); picked = on ? { source: 'text', text: 'region' } : null; showLabel(); const t = syncTrace(); if (t) t.aside(null);
 }
 /** planes that are not a volume are shown one at a time: a layout that cuts across them goes back to one plane */
 function onePlane(h) {
@@ -783,8 +787,12 @@ $('copy').onclick = async () => {
         focus: 'without', note: FRAGMENT_NOTE });                                // Enter copies without the code
       if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
       choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
+    } else if (newNames('link', c.names)) {                                      // names that a person typed for shapes
+      const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
+        buttons: [{ id: 'copy', label: 'Copy link', primary: true }, { id: 'cancel', label: 'Cancel' }], note: `Clear a name in the box of its shape to leave it out. ${FRAGMENT_NOTE}` });
+      if (r.button !== 'copy') { banner.log('copy link: canceled'); return; }
     }
-    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u;
+    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u).catch((e) => { throw waited ? new Error('the last shape is finished now, but the browser wants a new click. Press Copy link again') : e; }); lastCopied = u; nowSaid('link', c.names);
     banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB), even illumination ${$('even').checked ? 'on' : 'off'}; segmentations are regenerated when it is opened`);
     const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
     if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
@@ -852,15 +860,17 @@ try {
 } catch (e) { /* private mode */ }
 const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 // what just happened, on the image and not in the far corner: a few seconds, a hint as long as the shape is being drawn
-let toldN = 0, tellTimer = 0;
-/** a message on the image. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
-function tell(text, kind = '', id = '') {
+let toldN = 0, tellTimer = 0, failure = null;                                   // failure: a save or load that did not work (project-ui.js): it comes back after each other message, until one works or the person closes it
+/** a message on the image, '': none. After a shape was made or changed it can be taken back there, and a new one be edited (`id`) */
+function tell(text, kind = '', id = '', ms = { hint: 0, error: 9000, added: 6000, undo: 6000 }[kind] ?? 4000) {   // ms 0: until the next one, or the failure
   const el = $('told'), act = (name, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => { tell(''); traceDo(f); }; return b; };
+  const stays = !text && failure; if (stays) { text = failure.text; kind = 'error'; ms = 0; }
   el.replaceChildren(text);
   if (kind === 'added' && id) el.append(act('Edit it', async (t) => { const r = t.regions().find((x) => x.id === id); if (!r) return; $('trace-tool').value = 'edit'; $('trace-tool').dispatchEvent(new Event('change')); goToShape(r); }));
   if (kind === 'added' || kind === 'undo') el.append(act('Undo', (t) => t.undo()));
-  el.dataset.kind = kind; el.hidden = !text; clearTimeout(tellTimer);
-  if (text && kind !== 'hint') tellTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 9000 : kind === 'added' || kind === 'undo' ? 6000 : 4000);
+  if (stays) { const ok = act('OK'); ok.onclick = () => { stays.close(); failure = null; tell(''); }; el.append(ok); }
+  el.dataset.kind = kind; el.toggleAttribute('data-failed', !!stays); el.hidden = !text; clearTimeout(tellTimer);
+  if (text && (ms || (failure && !stays))) tellTimer = setTimeout(() => tell(''), ms || 6000);
 }
 function hear(t) { const m = t.told; if (m.n !== toldN) { toldN = m.n; if (window.__modes && window.__modes.mode === 'annotate') tell(m.text, m.kind, m.id); } }
 const traceApi = () => { const h = hook(); return h && h.trace; };
@@ -891,6 +901,19 @@ async function askName(t) {
   return true;
 }
 $('who-cancel').onclick = () => $('who').close('');
+// A name typed for a shape is free text, and may be the name of a person. It is said before it leaves the page (issue #76): once for each
+// name and way out, a project file or a link. A label file says all that it holds each time.
+const saidNames = { file: new Set(), link: new Set() };
+const newNames = (way, names) => names.some((n) => !saidNames[way].has(n));
+const nowSaid = (way, names) => { for (const n of names) saidNames[way].add(n); };
+/** before a project file is made of these label documents; false: do not save */
+async function sayNames(texts) {
+  const names = texts.flatMap((t) => typedNames(JSON.parse(t))); if (!newNames('file', names)) return true;
+  const r = await askChoice({ doc: document, id: 'names-dialog', title: 'Save project', intro: 'The file carries:', lines: [namesLine(names)],
+    buttons: [{ id: 'save', label: 'Save', primary: true }, { id: 'cancel', label: 'Cancel' }], note: 'They are in the file also without "include names". Clear a name in the box of its shape to leave it out.' });
+  if (r.button !== 'save') return false;
+  nowSaid('file', names); return true;
+}
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
 // name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
@@ -926,7 +949,7 @@ const RECENT_KEY = 'hw-recent-labels', OLS_KEY = 'hw-ols-cache-v1', OLS_TTL = 7 
 const kept = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } } };
 let picked = null;                                                               // an ontology term or free text (null: the selected class's list item)
 const pickedLabel = () => (picked ? { ...picked, class: +$('trace-cls').value } : null);
-const currentLabel = () => pickedLabel() || itemLabel($('trace-task').value, { text: CLASS_NAMES[+$('trace-cls').value] || $('trace-cls').value, class: +$('trace-cls').value });
+const classLabel = (c) => itemLabel($('trace-task').value, { text: CLASS_NAMES[c] || String(c), class: c }), currentLabel = () => pickedLabel() || classLabel(+$('trace-cls').value);
 function showLabel() {
   const l = currentLabel(), el = $('trace-label-current'); el.replaceChildren();
   const b = document.createElement('span'); b.className = 'label-badge'; b.textContent = sourceBadge(l);
@@ -981,12 +1004,24 @@ function updateSuggestions() {
     } catch (e) { if (!ctl.signal.aborted) $('trace-label-status').textContent = `Ontology search unavailable (${e.message || e}); recent labels, the class list and free text still work.`; }
   }, 250);
 }
+/** a class takes the place of a label that was typed: Undo brings that label back as it was, before it takes a shape back */
+function dropPicked() {
+  if (!picked) return;
+  const now = () => [$('trace-task').value, $('trace-cls').value, picked], was = now(), t = traceApi(), typed = `"${picked.text.slice(0, 80)}"`; let then;
+  const put = ([task, cls, l]) => {
+    picked = l; if ($('trace-task').value !== task) { $('trace-task').value = task; $('trace-task').dispatchEvent(new Event('change')); }
+    $('trace-cls').value = cls; $('trace-cls').dispatchEvent(new Event('change'));
+  };
+  const said = () => tell(`The label is now ${currentLabel().text.replace(/_/g, ' ')}, not ${typed}.`, 'undo');
+  picked = null; if (!t) return;
+  t.aside({ undo: () => { then = now(); put(was); tell(`The label is ${typed} again.`); }, redo: () => { put(then); said(); } }); queueMicrotask(said);   // the class is set by then
+}
 function chooseLabel(l) {
   if (l.source === 'list') {                                                     // a list item: its label set and class
+    dropPicked();
     if (LISTS[l.list] && $('trace-task').value !== l.list) { $('trace-task').value = l.list; fillTraceCls(); }
     if ([...$('trace-cls').options].some((o) => +o.value === l.class)) $('trace-cls').value = String(l.class);
-    picked = null;
-  } else { picked = { ...l }; delete picked.class; }                           // its class is the selected one
+  } else { picked = { ...l }; delete picked.class; const t = traceApi(); if (t) t.aside(null); }   // its class is the selected one
   kept.set(RECENT_KEY, pushRecent(kept.get(RECENT_KEY, []), currentLabel()));
   $('trace-label-q').value = ''; renderSuggestions([]); showLabel(); syncTrace();
   $('trace-label-status').textContent = `Label for new shapes: ${currentLabel().text}.`;
@@ -996,7 +1031,7 @@ $('trace-label-q').onfocus = updateSuggestions;
 $('trace-label-q').onblur = () => setTimeout(showLabel, 200);                   // after a click on a suggestion has chosen it
 $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); $('trace-label-q').blur(); } };
 $('trace-label-ont').onchange = updateSuggestions;
-$('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
+$('trace-label-reset').onclick = () => { dropPicked(); showLabel(); syncTrace(); };
 showLabel();
 // Annotate's settings in a project file (issue #253): the label set, class and stroke as the tracing controls hold them, fill,
 // simplification, smoothing, edit tolerance, the label for new shapes, the ontologies searched, and the shapes hidden in the list of
@@ -1022,77 +1057,21 @@ function applyAnnotateSettings(raw) {
   showLabel(); syncTrace();
 }
 
-// ---- the list of annotations (issue #149): one short row per shape with its color, label, plane and stain, whether it is saved, a box to
-// show it and a button to delete it. A click on a row goes to the shape and chooses it; the chosen row also has what else is known, Relabel
-// (the current label) and Rename (free text). A shape chosen in the image, or just drawn, marks its row.
-// Built with createElement / textContent only (labels and authors can come from links and files).
-const AXIS_PLANE = { z: 'x-y', y: 'x-z', x: 'y-z' };
-const node = (tag, className, text = '', props = {}) => Object.assign(document.createElement(tag), { className, textContent: text, ...props });
-let regionsSig = '', chosenRow = '';
+// ---- the list of annotations (issue #149) is the right panel of Annotate (packages/app/src/modes/annotate-panel.ts); this is what it asks of the page
 /** the stain a shape was drawn on: of its image in a stack, else of the slab on screen */
 const stainOf = (r) => { const im = current && current.image; return im ? (r.axis === 'z' && im.planes && im.planes[r.plane] && im.planes[r.plane].contrast) || '' : (current && current.at.stain) || ''; };
 const goToShape = (r) => traceDo(async (tt) => {
   if (tt.hold()) return;                                                         // a shape is being drawn: the plane stays
   if (window.__modes) window.__modes.lookAlong(r.axis); tt.goTo(r.id); tt.choose(r.id);
 });
-function regionRow(r) {
-  const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0'; if (r.chosen) li.setAttribute('aria-current', 'true');
-  const stain = stainOf(r), thick = r.planes[1] - r.planes[0] > 6 || (!r.drawnHere && r.planes[1] > r.planes[0]) ? ` (${r.planes.join(' to ')})` : '';
-  const go = node('button', 'region-go', '', { type: 'button', title: `${r.label.text}: go to it${r.planes[0] === r.planes[1] ? '' : `. It fills the planes ${r.axis} ${r.planes.join(' to ')}`}` });
-  go.append(node('span', 'region-label', r.label.source === 'list' ? r.label.text.replace(/_/g, ' ') : r.label.text), ' ', node('span', 'region-meta', `${r.axis} ${r.plane}${thick}${stain ? ' · ' + stain : ''}`)); go.onclick = () => goToShape(r);
-  const shown = node('input', 'region-shown', '', { type: 'checkbox', checked: !r.hidden, title: 'Show it in this view (files keep it either way)' }); shown.setAttribute('aria-label', `Show ${r.label.text}`);
-  shown.onchange = () => traceDo(async (tt) => { tt.setHidden(r.id, !shown.checked); });
-  const color = node('input', 'region-color', '', { type: 'color', value: r.color, title: 'Color of the outline' }); color.setAttribute('aria-label', 'outline color');
-  color.onchange = () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'color', color: color.value }); });
-  const btn = (text, cls, f, title) => Object.assign(node('button', cls, text, { type: 'button', title }), { onclick: f });
-  const tools = node('div', 'region-tools');
-  const relabel = btn('Relabel', 'region-relabel', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: currentLabel() }); }), 'Give it the label chosen for new shapes');
-  const rename = btn('Rename', 'region-rename', () => {
-    const inp = node('input', 'region-name', '', { type: 'text', value: r.label.text, maxLength: 256 }); inp.setAttribute('aria-label', 'new name');
-    inp.onkeydown = (ev) => {
-      if (ev.key === 'Escape') { renderRegions(true); return; }
-      if (ev.key !== 'Enter') return;
-      const l = textLabel(inp.value, r.cls); if (!l) return;
-      traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: l }); }).then(() => renderRegions(true));
-    };
-    tools.replaceChildren(inp); inp.focus(); inp.select();
-  }, 'Type a name of your own');
-  const del = btn('×', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }), 'Delete it (Ctrl or Cmd + Z brings it back)'); del.setAttribute('aria-label', `Delete ${r.label.text}`);
-  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'Loaded from a file: cannot be edited yet'; }
-  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' && (r.fill || r.filling) ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
-  const state = node('span', 'region-saved', r.saved ? '' : '●', { title: r.saved ? 'Saved' : 'Not saved yet' }); state.setAttribute('role', 'img'); state.setAttribute('aria-label', state.title); state.dataset.saved = r.saved ? '1' : '0';
-  if (r.filling) { li.dataset.filling = '1'; go.lastChild.textContent = `${r.axis} ${r.plane} · being filled …`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
-  tools.append(more, relabel, rename); li.append(color, go, state, shown, del, tools);
-  return li;
-}
-function renderRegions(force = false) {
-  const t = traceApi(); if (!t || !t.regions) return;
-  const list = $('regions-list'), at = document.activeElement;
-  if (!force && at && at.classList.contains('region-name')) return;             // someone is typing a name
-  const all = t.regions(), q = $('regions-filter').value.trim(), here = $('regions-plane').value === 'here', now = all.find((r) => r.chosen);
-  const rows = all.filter((r) => (!here || r.here) && (!q || matchScore(r.label.text, q) > 0 || (r.label.term || '').toLowerCase().includes(q.toLowerCase())));
-  const sig = JSON.stringify([rows.map((r) => ({ ...r, here: 0, stain: stainOf(r) })), all.length]); if (!force && sig === regionsSig) return; regionsSig = sig;
-  const held = list.contains(at) ? [at.closest('li').dataset.id, at.classList[0]] : null;   // the control that has the keyboard keeps it
-  list.replaceChildren(...rows.map((r) => regionRow(r)));
-  if (held) { const li = [...list.children].find((x) => x.dataset.id === held[0]), el = li && li.querySelector('.' + held[1]); if (el) el.focus({ preventScroll: true }); }
-  $('regions-find').hidden = all.length < 6 && !q && !here;
-  $('regions-count').textContent = !all.length ? 'None yet. Pick Freehand or Polygon, choose a label, and draw on the image.' : rows.length === all.length ? '' : `${rows.length} of ${all.length} shown in this list`;
-  $('regions-n').textContent = all.length ? String(all.length) : '';
-  const id = now ? now.id : ''; if (id !== chosenRow) { chosenRow = id; const li = list.querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }
-}
-$('regions-filter').oninput = () => renderRegions(true);
-$('regions-plane').onchange = () => renderRegions(true);
-// the marked row stays on screen when the list gets lower (Edit, a smaller window)
-new ResizeObserver(() => { const li = $('regions-list').querySelector('li[aria-current]'); if (li) li.scrollIntoView({ block: 'nearest' }); }).observe($('regions-list'));
-const listNow = () => { if ($('regionspanel').dataset.live === '1') renderRegions(); };
+function listNow() { const m = window.__modes; if (m && m.panel) m.panel(); }
 setInterval(listNow, 500);
-new MutationObserver(listNow).observe($('regionspanel'), { attributeFilter: ['data-live'] });   // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
 // buttons for a shape that is placed point by point with a finger or a pen: there is no Enter, Backspace or Esc
 function draftBar(t) { const i = t.info(); $('draft').hidden = !(i.placing && i.byHand); $('draft').classList.toggle('up', i.low); $('draft-finish').disabled = !i.ready; }
 for (const [id, key] of [['draft-finish', 'Enter'], ['draft-back', 'Backspace'], ['draft-cancel', 'Escape']]) $(id).onclick = () => { const t = traceApi(); if (t) { t.draftPress(key); draftBar(t); } };
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
-  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); draftBar(t); const at = $('hw-shape'); if (at) at.hidden = !t.selection(); }); }
+  const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); toldN = t.told.n; tell(''); t.fingers = () => !!window.__modes && ['annotate', 'review'].includes(window.__modes.mode); t.listen(() => { hear(t); listNow(); draftBar(t); }); }
   if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
     const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id), at = sh && t.regions().find((r) => r.id === s.id);
     for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
@@ -1227,9 +1206,9 @@ function openedSlab() {
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
   return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
 }
-window.__shell = { openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, shapesDone, askName, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
+installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.

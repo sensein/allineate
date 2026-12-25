@@ -9,7 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inWorkbench, option, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8439), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -147,8 +147,8 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button', 'UBERON:0001950');
 await tool('edit'); await page.mouse.click(cx - 80, cy - 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, st.shapes[0].id, 5000);
-await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[aria-current]'), null, 5000);   // Workbench does not show the list
-const before = st, r1 = st.rev; await press(page, '#regions-list li[aria-current] .region-relabel'); await waitRev(r1);
+await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);   // Workbench does not show the list
+const before = st, r1 = st.rev; await option(page, '#hw-shape-label', 'Neocortex'); await waitRev(r1);
 st = await T();
 check('relabel gives the selected shape the current label (its fill and class unchanged)', st.shapes[0].label.term === 'UBERON:0001950' && st.shapes[0].label.class === 5 && st.shapes[0].cls === 5
   && JSON.stringify(st.counts) === JSON.stringify(before.counts), JSON.stringify(st.shapes[0].label));

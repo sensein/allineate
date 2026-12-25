@@ -554,20 +554,23 @@ def test_the_page_reads_holes_and_pieces(ng):
     assert np.allclose(outlines[0]["vertices"], rings[0], atol=1e-3) and all(np.allclose(a, b, atol=1e-3) for a, b in zip(outlines[0]["rings"], rings[1:], strict=True))
 
 
-def test_outline_colors_round_trip(ng):
+def test_outline_names_and_colors_round_trip(ng):
     # the regions list (#149) recolors outlines: the color travels as properties.color of a traced shape and loads back;
     # anything but #rrggbb is not written
     a = shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]], sid="sred")
     a["shape"]["color"] = "#FF0000"
+    a["shape"]["name"] = " my shape "
     b = shape(ng, "regions", 5, "line", [[2, 3], [8, 9]], sid="sbad")
     b["shape"]["color"] = "red; x"
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, [a, b]).to_dict()))
     assert L.validate(d) == []
     props = {x["id"]: x["properties"] for x in d["annotations"]}
     assert props["sred"]["color"] == "#ff0000" and "color" not in props["sbad"]
+    assert props["sred"]["name"] == "my shape" and "name" not in props["sbad"]
     _, _, outlines = ng.trace.load(d)
     got = {o["id"]: o for o in outlines}
     assert got["sred"]["color"] == "#ff0000" and "color" not in got["sbad"]
+    assert got["sred"]["name"] == "my shape" and "name" not in got["sbad"]
 
 
 def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
