@@ -233,8 +233,9 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
    the schema does not know is an error, and so is a file that is not there, or an image that cannot be read.
 
 An address in a dataset file is a file of the site or a place in a dandiset, never a URL. Two exceptions, both in `front`: the links
-that a person clicks (`license_url`, `archive`), and `view`, which the page checks like any shared link. The files come with the site, through a reviewed pull request: neither a link nor a person can
-bring one to the page.
+that a person clicks (`license_url`, `archive`), and `view`, which the page checks like any shared link.
+
+The files come with the site, through a reviewed pull request: neither a link nor a person can bring one to the page.
 
 The page reads `id`, `name`, `entries`, `license`, `citation`, `cite_also` and `front` today. The other fields replace what the code
 still says itself about DANDI:000108, one after the other (issue #375).
