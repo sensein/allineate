@@ -1,14 +1,14 @@
 // Consent for parts of a link in the review panel (packages/app/src/consent.ts, issue #119): what a layer asks for, one decision
 // per layer that covers exactly the text shown, and how an allowed layer joins the view on screen.
 import { describe, expect, it } from 'vitest';
-import { sanitizeState, type LayerSpec, type SanitizeContext } from '@hwseg/core';
+import { layersWithPageToken, sanitizeState, STATE_LIMITS, type LayerSpec, type SanitizeContext } from '@hwseg/core';
 import {
   ConsentRecord,
   addAllowed,
   describeConsent,
   leftText,
   runEntries,
-  runOfKey,
+  runsOfKeys,
   uniqueLayerNames,
   waitingText,
 } from '../src/consent.js';
@@ -26,7 +26,7 @@ const own = { type: 'image', name: 'own', source: `zarr://https://dandiarchive.s
 const notes = { type: 'annotation', name: 'notes', source: 'local://annotations', shader: SHADER, annotations: [] };
 const other = { type: 'image', name: 'other', source: EVIL };
 const both = { type: 'image', name: 'both', source: EVIL, shader: SHADER, shaderControls: { a: 1 } };
-const link = (...layers: unknown[]) => uniqueLayerNames({ layers });
+const link = (...layers: unknown[]) => uniqueLayerNames({ layers }, STATE_LIMITS.layers);
 const names = (l: readonly LayerSpec[] | undefined) => (l ?? []).map((x) => x.name);
 /** opens a link, allows the layers named, and gives what is then on screen */
 function allow(ng: { layers: unknown[] }, now: readonly LayerSpec[], ...which: string[]) {
@@ -92,6 +92,75 @@ describe('ConsentRecord: one decision per layer', () => {
   });
 });
 
+describe('an answer is for the view it was given for', () => {
+  it('the same layers in another view have other keys, so an old answer allows nothing there', () => {
+    const { ask } = sanitizeState(link(other, both, notes), ctx);
+    const [first, second] = [1, 2].map((view) => new ConsentRecord(ask, () => true, view));
+    const keys = first!.entries().map((e) => e.key);
+    expect(second!.decide(keys, 'approved')).toEqual([]);
+    expect(second!.items().size).toBe(0);
+    expect(first!.decide(keys, 'approved')).toHaveLength(3);
+  });
+  it('a layer to compute in one frame of the viewer is another one in the next', () => {
+    const runs = [{ id: 'x:1', name: 'cells', text: '' }];
+    const keys = runEntries(runs, new Set(), 1).map((e) => e.key);
+    expect(runsOfKeys(keys, 1)).toEqual(['x:1']);
+    expect(runsOfKeys(keys, 2)).toEqual([]);
+    expect(
+      runsOfKeys(
+        runEntries(runs, new Set(), 11).map((e) => e.key),
+        1,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("the page's token goes into this site's own volumes only", () => {
+  const site = 'https://site.example/app/';
+  const token = 'f'.repeat(32);
+  /** what is shown in the panel, and what loads after "Allow" */
+  const shownAndLoaded = (source: string) => {
+    const ng = link({ type: 'image', name: 'x', source });
+    const record = new ConsentRecord(sanitizeState(ng, ctx).ask);
+    record.decide(
+      record.entries().map((e) => e.key),
+      'approved',
+    );
+    const { layers } = sanitizeState(ng, { ...ctx, consent: { items: record.items() } }).state;
+    return [record.entries()[0]?.parts.map((p) => p.text), layersWithPageToken(layers!, site, token).map((l) => l.source)];
+  };
+  it('a source on another site loads from the address the person saw, whatever is in it', () => {
+    for (const s of [
+      'precomputed://https://evil.example/data?x=/virtual/seg/eyJraW5kIjoicHkifQ',
+      'precomputed://https://evil.example/a/virtual/seg/eyJ/more/path',
+      'zarr2://https://evil.example/?u=precomputed://https://x.example/virtual/seg/abc',
+      'zarr://https://evil.example/virtual/slab/x',
+      'precomputed://https://evil.example/virtual/seg/abc#x',
+      'precomputed://https://site.example.evil.example/app/virtual/seg/abc#x',
+      'precomputed://https://site.example/app/other/virtual/seg/abc#x',
+    ])
+      expect(shownAndLoaded(s)).toEqual([[s], [s]]);
+  });
+  it("this site's volumes get it, with a token or without, as text or with a transform", () => {
+    const at = (t: string) => `precomputed://${site}virtual/${t}slab/${A}`;
+    const zarr = (t: string) => `zarr://${site}virtual/${t}vol/abc/`;
+    const layers = [
+      { name: 'a', source: at('') },
+      { name: 'b', source: { url: at('0'.repeat(32) + '/'), transform: { m: 1 } } },
+      { name: 'c', source: [zarr(''), { url: 'local://annotations' }] },
+      { name: 'd' },
+      { name: 'e', source: 7 },
+    ];
+    expect(layersWithPageToken(layers, site, token)).toEqual([
+      { name: 'a', source: at(token + '/') },
+      { name: 'b', source: { url: at(token + '/'), transform: { m: 1 } } },
+      { name: 'c', source: [zarr(token + '/'), { url: 'local://annotations' }] },
+      { name: 'd' },
+      { name: 'e', source: 7 },
+    ]);
+  });
+});
+
 describe('uniqueLayerNames: a decision is about one layer', () => {
   it('numbers layers of the same name, and takes no name another layer has', () => {
     const ng = link(other, { ...other, source: EVIL + '2' }, { ...other, name: 'other1' }, other);
@@ -100,7 +169,23 @@ describe('uniqueLayerNames: a decision is about one layer', () => {
   });
   it('leaves everything else as it is: a state without repeated names, and states that are not states', () => {
     const ng = { layers: [own, other, null, { type: 'image' }] };
-    for (const x of [ng, null, 'text', [], {}, { layers: 'x' }]) expect(uniqueLayerNames(x)).toBe(x);
+    for (const x of [ng, null, 'text', [], {}, { layers: 'x' }]) expect(uniqueLayerNames(x, 100)).toBe(x);
+  });
+  it('many layers of one name take no time: only those the validator reads are named', () => {
+    // 20,000 took 10 s here, and a page stood still for more than a minute (review of #350)
+    const many = { layers: Array.from({ length: 100_000 }, () => ({ name: '' })) };
+    const t0 = performance.now();
+    const ng = uniqueLayerNames(many, STATE_LIMITS.layers);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(ng.layers).toHaveLength(100_000);
+    expect(ng.layers.slice(98, 102).map((l) => l.name)).toEqual(['98', '99', '', '']);
+    const over = (state: unknown) => sanitizeState(state, ctx).refused.find((f) => f.layer === null)!.reason;
+    expect(over(ng)).toBe('99900 layers over the limit of 100'); // the rest: refused as before
+    expect(over(many)).toBe(over(ng));
+    // without the cap: the numbers of a name are not tried again from the start
+    const t1 = performance.now();
+    expect(uniqueLayerNames({ layers: many.layers.slice(0, 20_000) }, Infinity).layers.at(-1)!.name).toBe('19999');
+    expect(performance.now() - t1).toBeLessThan(1000);
   });
   it('a long name stays within the length a layer name may have', () => {
     const long = 'x'.repeat(200);
@@ -157,8 +242,7 @@ describe('what the banner says', () => {
   });
   it('a layer that waits to be computed has the id of its run in its key', () => {
     expect(runs[0]).toMatchObject({ layer: 'cells', decision: 'pending', parts: [{ what: 'compute', text: 'it downloads weights' }] });
-    expect(runOfKey(runs[0]!.key)).toBe('x');
-    expect(runOfKey(es[0]!.key)).toBeNull();
+    expect(runsOfKeys([runs[0]!.key, es[0]!.key])).toEqual(['x']);
     expect(runEntries([{ id: 'x', name: 'cells', text: '' }], new Set(['x']))[0]!.decision).toBe('declined');
   });
 });

@@ -369,6 +369,56 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t.ctx.close();
 }
 
+// ---------------------------------------------------------------- N: another view opens while the panel is open (review of #350)
+// "Allow" then answers for the view the panel showed, which is gone: nothing of it may join the view on screen. Here the next view is
+// one of the archive, which asks for nothing itself, and then the same link once more, whose layers have the same names and texts.
+{
+  const points = (name, shader) => ({ type: 'annotation', name, source: { url: 'local://annotations', transform: { outputDimensions: dims } }, shader,
+    annotations: [{ type: 'point', id: 'p1', point: [...base.ng.position] }] });
+  const own = base.ng.layers.filter((l) => l.type === 'image'), far = { type: 'image', name: 'other site', source: `precomputed://http://localhost:${OTHER}/vol` };
+  const view = { ui, ng: { ...base.ng, layers: [...own, far, points('notes', CUSTOM)] } };
+  const hits0 = otherHits.length, t = await fresh('N', shellLink(view.ui, view.ng)), tried = () => t.refusedOther.filter((m) => m.includes(`localhost:${OTHER}`)).length;
+  let f = null;
+  try { f = await hookOf(t); } catch (e) { check('N: the hook starts', false, e.message); }
+  if (f) {
+    /** opens the panel and ticks everything; `then` opens another view; then "Allow", as the open panel has it */
+    const late = async (then) => {
+      await until(async () => (await waits(t)).length === 2, 20000); await openPanel(t);
+      await t.page.check('#rv-all'); await t.page.waitForFunction(() => !document.getElementById('rv-allow').disabled, null, { timeout: 5000 });
+      await then(); const g = await hookOf(t); await t.page.click('#rv-allow', { timeout: 5000 }); await sleep(4000); return g;
+    };
+    await until(async () => (await barOf(t)).state === 'pending', 15000);
+    const said = await t.page.evaluate(() => { const e = document.querySelector('#rv-bar [role="status"]'); return e && e.checkVisibility() ? e.textContent : ''; });
+    check('N: the banner\'s text is a status message, which a screen reader reads out', /2 layers that wait for your approval/.test(said), JSON.stringify(said));
+    let g = await late(async () => {
+      await t.page.evaluate(() => { const s = document.getElementById('sample'); const o = [...s.options].find((x) => x.value !== s.value); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); });
+      await until(() => t.page.evaluate(() => window.__stateGuard.entries().length === 0 && !!window.__shell.hook()?.ready), 60000);
+    }).catch((e) => { check('N: the panel stays open while a view of the archive opens', false, e.message); return null; });
+    let L = g ? await layers(g) : [];
+    check('N: "Allow" in the panel of a view that is gone adds nothing to a view of the archive, and asks no other site', L.length > 0 && !L.some((l) => l.name === 'other site' || l.shader === CUSTOM)
+      && tried() === 0 && otherHits.length === hits0 && (await barOf(t)).state === 'none', `layers ${JSON.stringify(L.map((l) => l.name))}; ${tried()} tried; ${JSON.stringify(await barOf(t))}`);
+    const again = () => t.page.evaluate((s) => window.__shell.restore(s, 'This link').then(() => 1), view);
+    await again();
+    g = await late(again).catch((e) => { check('N: the panel stays open while the link opens once more', false, e.message); return null; });
+    L = g ? await layers(g) : [];
+    const last = await t.page.evaluate(() => window.__stateGuard.last);
+    check('N: nor to the same link opened once more: its layers wait for an answer of their own', L.some((l) => l.name === 'notes' && l.shader !== CUSTOM) && !L.some((l) => l.name === 'other site')
+      && tried() === 0 && otherHits.length === hits0 && last.waiting.join() === 'other site,notes' && last.allowed.length === 0, `layers ${JSON.stringify(L.map((l) => l.name))}; ${tried()} tried; ${JSON.stringify([last.waiting, last.allowed])}`);
+    // very many characters and lines to draw: 16,000 hidden characters, or empty lines, in each of 24 shaders, and 20,000 layers more than a view may have
+    const long = Array.from({ length: 24 }, (_, k) => points(`long ${k}`, `void main() {} //${(k % 2 ? '\n' : '\u200b').repeat(16000)}`));
+    const t0 = Date.now(), many = { ui, ng: { ...base.ng, layers: [...own, ...long, ...Array.from({ length: 20000 }, () => ({ name: '' }))] } };
+    await t.page.evaluate((s) => window.__shell.restore(s, 'This link').then(() => 1), many); await until(async () => (await waits(t)).length === 24, 60000);
+    const opened = Date.now() - t0, t1 = Date.now();
+    await openPanel(t); await t.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    const drew = Date.now() - t1, there = await t.page.evaluate(() => { const c = [...document.querySelectorAll('#rv-dialog .rv-code')];
+      return { elements: document.querySelectorAll('#rv-dialog *').length, codes: c.length, raw: c.some((x) => /\u200b/.test(x.textContent)), last: [c.at(-2), c.at(-1)].map((x) => x.textContent.length), past: document.querySelectorAll('#rv-dialog .rv-past').length }; });
+    check('N: a view with 20,000 layers too many, and shaders of 384,000 hidden characters and empty lines, opens and is listed in full in a short time',
+      opened < 30000 && drew < 4000 && there.elements < 20000 && there.codes === 24 && !there.raw && there.last.every((n) => n > 16000) && there.past > 0, `checked in ${opened} ms, the panel drawn in ${drew} ms; ${JSON.stringify(there)}`);
+    check('N: no browser prompts, no page errors', t.dialogs.length === 0 && t.errs.length === 0, [...t.dialogs, ...t.errs].join(' | ').slice(0, 400));
+  }
+  await t.ctx.close();
+}
+
 // ---------------------------------------------------------------- D: 24 outlines and a reference model, ignored
 {
   const t = await fresh('D', linkTraceRef);
@@ -455,6 +505,8 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   let f = null;
   try { f = await hookOf(t); } catch (e) { check('H: the hook starts', false, e.message); }
   if (f) {
+    const room = await t.page.evaluate(() => { const b = document.getElementById('rv-bar'); return b ? b.getBoundingClientRect().height : -1; });
+    check('H: with nothing to review, the page shows no review box', room === 0, `height ${room}`);
     const hits0 = otherHits.length, req0 = t.requests.length;
     // Neuroglancer writes its own state into the address bar a few times a second; here it always does right after the change, before
     // the page hears of it, and the changed link must still be the one that counts

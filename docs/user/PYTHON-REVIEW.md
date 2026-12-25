@@ -43,6 +43,8 @@ and your editor keeps your own code.
   - other non-ASCII characters are underlined: a letter that looks like an ASCII one can hide a different name.
 
   The code is always shown in its logical order, left to right, so right-to-left text cannot reorder it.
+- Of very long code, the first 3,000 lines have numbers and the first 3,000 marked characters have markers. What comes after is
+  shown in full too, as plain text with a ▯ for each hidden character, and a note below it says how much that is.
 
 Then choose:
 

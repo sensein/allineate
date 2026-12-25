@@ -150,6 +150,15 @@ var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/vir
 function withPageToken(text, site, token) {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
 }
+function layersWithPageToken(layers, site, token) {
+  const own2 = new URL("virtual/", site).href;
+  const point = (url) => typeof url === "string" && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf("://") + 3).startsWith(own2) ? withPageToken(url, site, token) : url;
+  const source = (s) => s && typeof s === "object" && "url" in s ? { ...s, url: point(s.url) } : point(s);
+  return layers.map((l) => {
+    const from = l.source;
+    return from === void 0 ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
+}
 function hashWithPageToken(hash, site, token) {
   if (!hash.startsWith("#!")) return hash;
   const raw = hash.slice(2);
@@ -3932,6 +3941,7 @@ export {
   layByHand,
   layTogether,
   layerSourceUrl,
+  layersWithPageToken,
   levelFactor,
   lookFrom,
   mayConnect,

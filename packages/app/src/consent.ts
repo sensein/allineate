@@ -18,7 +18,7 @@ export type ConsentPart =
 
 /** One layer that needs the person's consent. */
 export interface ConsentEntry {
-  /** stands for this layer with these parts: another URL or another shader has another key */
+  /** stands for this layer with these parts in this view: another URL, another shader or another view has another key */
   key: string;
   layer: string;
   parts: ConsentPart[];
@@ -33,12 +33,15 @@ const fetched = (source: string) => source.replace(/^[a-z][a-z\d+.-]*:\/\/(?=[a-
 
 /**
  * A state in which every layer has a name of its own, as Neuroglancer would give it (a number after the later ones): the person's
- * decision and the layer it is about are found by name. The same object when nothing had to change.
+ * decision and the layer it is about are found by name. The same object when nothing had to change. `limit`: how many layers the
+ * validator reads (STATE_LIMITS.layers); it refuses the rest, so those keep their names.
  */
-export function uniqueLayerNames<S>(state: S): S {
+export function uniqueLayerNames<S>(state: S, limit: number): S {
   if (!isObj(state) || !Array.isArray(state.layers)) return state;
-  const list: unknown[] = state.layers;
+  const all: unknown[] = state.layers;
+  const list = all.slice(0, limit);
   const taken = new Set(list.map((l) => (isObj(l) ? l.name : undefined)));
+  const next = new Map<string, number>();
   const seen = new Set<unknown>();
   let changed = false;
   const layers = list.map((l) => {
@@ -47,26 +50,34 @@ export function uniqueLayerNames<S>(state: S): S {
       return l;
     }
     changed = true;
-    const name = freeName(l.name, taken);
+    const name = freeName(l.name, taken, next);
     taken.add(name);
     return { ...l, name };
   });
-  return changed ? { ...state, layers } : state;
+  return changed ? { ...state, layers: [...layers, ...all.slice(limit)] } : state;
 }
-/** `name`, or `name` with the first number that is not taken (cut so that it stays within the length a layer name may have) */
-function freeName(name: string, taken: ReadonlySet<unknown>): string {
+/**
+ * `name`, or `name` with the first number that is not taken (cut so that it stays within the length a layer name may have).
+ * `next`: for each name, the first number not tried yet, so that many layers of one name do not try the same numbers again.
+ */
+function freeName(name: string, taken: ReadonlySet<unknown>, next = new Map<string, number>()): string {
   if (!taken.has(name)) return name;
-  let n = 1;
-  while (taken.has(name.slice(0, 190) + n)) n++;
-  return name.slice(0, 190) + n;
+  const start = name.slice(0, 190);
+  let n = next.get(start) ?? 1;
+  while (taken.has(start + n)) n++;
+  next.set(start, n + 1);
+  return start + n;
 }
 
 /** What one view asks consent for, a layer at a time, and what the person decided. Layers are told apart by name (uniqueLayerNames). */
 export class ConsentRecord {
   private readonly list: { entry: ConsentEntry; items: string[] }[] = [];
 
-  /** `reaches`: whether the viewer's page may connect to an address at all (its Content Security Policy) */
-  constructor(ask: readonly ConsentItem[], reaches: (url: string) => boolean = () => true) {
+  /**
+   * `reaches`: whether the viewer's page may connect to an address at all (its Content Security Policy). `view`: a number of this
+   * view's own, so that an answer given for the view before it is none for this one, also when both ask for the same.
+   */
+  constructor(ask: readonly ConsentItem[], reaches: (url: string) => boolean = () => true, view = 0) {
     const byLayer = new Map<string, ConsentItem[]>();
     for (const a of ask) byLayer.set(a.layer, [...(byLayer.get(a.layer) ?? []), a]);
     for (const [layer, items] of byLayer) {
@@ -76,7 +87,7 @@ export class ConsentRecord {
           ? { what: 'host', host: a.host ?? '', text: a.text, ...(a.note ? { note: a.note } : {}), reached: reaches(fetched(a.text)) }
           : { what: 'shader', where: a.where ?? 'shader', text: a.text },
       );
-      this.list.push({ entry: { key: sha256Hex(JSON.stringify(keys)), layer, parts, decision: 'pending' }, items: keys });
+      this.list.push({ entry: { key: sha256Hex(JSON.stringify([view, ...keys])), layer, parts, decision: 'pending' }, items: keys });
     }
   }
 
@@ -104,16 +115,20 @@ export interface WaitingRun {
   name: string;
   text: string;
 }
-/** The layers that wait to be computed, as entries of the panel; `left`: ids the person already left as they are. */
-export const runEntries = (runs: readonly WaitingRun[], left: ReadonlySet<string>): ConsentEntry[] =>
+/**
+ * The layers that wait to be computed, as entries of the panel; `left`: ids the person already left as they are; `frame`: a number
+ * of the viewer's frame they wait in (an answer for one frame is none for the next).
+ */
+export const runEntries = (runs: readonly WaitingRun[], left: ReadonlySet<string>, frame = 0): ConsentEntry[] =>
   runs.map((r) => ({
-    key: `run:${r.id}`,
+    key: `run:${frame}:${r.id}`,
     layer: String(r.name),
     parts: [{ what: 'compute', text: String(r.text) }],
     decision: left.has(r.id) ? 'declined' : 'pending',
   }));
-/** The run id an entry's key stands for (runEntries), or null for a layer of the state. */
-export const runOfKey = (key: string): string | null => (key.startsWith('run:') ? key.slice(4) : null);
+/** The run ids that these entries' keys stand for in this frame (runEntries); keys of other frames and of layers of the state name none. */
+export const runsOfKeys = (keys: readonly string[], frame = 0): string[] =>
+  keys.filter((k) => k.startsWith(`run:${frame}:`)).map((k) => k.slice(`run:${frame}:`.length));
 
 /** Everything a layer's shader settings consist of: the validator drops them together, and they come back together. */
 const SHADER_KEYS = ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader'] as const;

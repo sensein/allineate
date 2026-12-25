@@ -268,16 +268,28 @@ export function scanCode(code: string): CodeScan {
 /** A line cut into the pieces the panel renders: plain text, and marked characters (never the raw character). */
 export type LinePiece = { text: string } | { mark: CodeMark };
 
-/** Pieces of one line (`marks` of that line, in order). Marked characters are replaced by their marker; others stay text. */
-export function linePieces(text: string, marks: readonly CodeMark[]): LinePiece[] {
+/** Stands for a marked character that gets no marker of its own (linePieces, `max`): visible, and never the character itself. */
+export const MARK_STAND_IN = '\u25af'; // WHITE VERTICAL RECTANGLE
+
+/**
+ * Pieces of one line (`marks` of that line, in order). Marked characters are replaced by their marker; others stay text. After
+ * `max` markers the rest of the line is one piece of text, in which each marked character is MARK_STAND_IN (a non-ASCII letter or
+ * symbol, which can be seen, stays itself): a text made of marked characters would otherwise take seconds to draw.
+ */
+export function linePieces(text: string, marks: readonly CodeMark[], max = Infinity): LinePiece[] {
   const out: LinePiece[] = [];
+  const rest: string[] = [];
   let at = 0;
-  for (const m of marks) {
-    if (m.col > at) out.push({ text: text.slice(at, m.col) });
-    out.push({ mark: m });
+  marks.forEach((m, i) => {
+    const before = m.col > at ? text.slice(at, m.col) : '';
+    if (i < max) {
+      if (before) out.push({ text: before });
+      out.push({ mark: m });
+    } else rest.push(before, m.kind === 'nonascii' ? m.short : MARK_STAND_IN);
     at = m.col + (m.cp === 13 && m.col >= text.length ? 0 : String.fromCodePoint(m.cp).length);
-  }
-  if (at < text.length) out.push({ text: text.slice(at) });
+  });
+  if (at < text.length) rest.push(text.slice(at));
+  if (rest.length) out.push({ text: rest.join('') });
   return out;
 }
 
