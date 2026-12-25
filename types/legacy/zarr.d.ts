@@ -29,7 +29,7 @@ export class Zarr implements VolumeLike {
   bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
-  /** ms for one read of a metadata file that is not behind the others; then it is tried again */
+  /** ms for one read of a metadata file that is not behind the others, or of a listing; then it is tried again */
   static metaLimit: number;
   base: string;
   stat: { inflight: number; chunks: number; bytes: number };
@@ -39,10 +39,16 @@ export class Zarr implements VolumeLike {
   lim: { run: number };
   levels: ZarrLevel[];
   top: number;
-  /** `ends`: only the finest and the coarsest level are read; those between are null then; `later`: behind all other reads until it fires */
-  init(ends?: boolean, later?: AbortSignal): Promise<void>;
-  /** the metadata are there but no chunk of the coarsest level is */
-  held(): Promise<'all' | 'part' | 'none' | null>;
+  /**
+   * `ends`: only the finest and the coarsest level are read; those between are null then; `later`: behind all other reads until it
+   * fires; `signal`: stops the read
+   */
+  init(ends?: boolean, later?: AbortSignal, signal?: AbortSignal): Promise<void>;
+  /**
+   * whether the archive holds the whole strip, a part, or no chunk of it; null when its answer does not tell. Rejects when the archive
+   * gives no answer, or when `signal` fires. `delays`: ms before each new try after a broken connection
+   */
+  held(signal?: AbortSignal, delays?: number[]): Promise<'all' | 'part' | 'none' | null>;
   /**
    * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
    * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)
