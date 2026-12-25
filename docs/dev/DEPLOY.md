@@ -24,11 +24,13 @@ the `gh-pages` branch is no longer served and can be deleted.
 - **`build`** (`contents: read`): builds Neuroglancer at the pinned commit (`scripts/build_neuroglancer.sh`, which runs
   third-party code: Neuroglancer's build tools and dependencies, installed with `npm ci --ignore-scripts`), installs the
   root workspace from `package-lock.json` (`npm ci --ignore-scripts`: the runner is fresh, and the Neuroglancer build fills
-  only its own checkout), assembles the site (`scripts/assemble_pages.sh`), uploads it as the `github-pages` artifact with
-  `actions/upload-pages-artifact`, and prints the artifact's SHA-256. Last, `scripts/check_site_artifact.mjs` reads that
-  tar and fails the job unless it holds every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the
-  WebAssembly they load, each with its pinned size and SHA-256, and the license notice next to them), so `e2e` and
-  `deploy` never start on an artifact without them. A second runtime version is one more entry in `ORT_PAIRS`.
+  only its own checkout), assembles the site (`scripts/assemble_pages.sh`), uploads it as the artifact `site` with
+  `actions/upload-pages-artifact`, and prints the artifact's SHA-256. The name matters: GitHub seems to keep only about 50
+  artifacts named `github-pages`, the usual name, so on a busy day a copy is gone within hours (#377, Dec 2026). Last,
+  `scripts/check_site_artifact.mjs` reads that tar and fails the job unless it holds every onnxruntime-web build the site
+  loads (`ORT_PAIRS`: the JS files and the WebAssembly they load, each with its pinned size and SHA-256, and the license
+  notice next to them), so `e2e` and `deploy` never start on an artifact without them. A second runtime version is one more
+  entry in `ORT_PAIRS`.
 - **`e2e_shards`** (`contents: read`): eight parallel jobs, `End-to-end shard <k>/8`. Each downloads that artifact,
   prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
   **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
@@ -38,7 +40,7 @@ the `gh-pages` branch is no longer served and can be deleted.
   it with `actions/deploy-pages`. It checks nothing out and runs no repository code, npm or build.
 
 So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the
-one the `build` job of the same run built: the line `<sha256>  site artifact (github-pages/artifact.tar)` is the same in
+one the `build` job of the same run built: the line `<sha256>  site artifact (site/artifact.tar)` is the same in
 the build and deploy logs, and in the shard logs when the shards run. When the `tree` job vouched for the tree (below),
 the shards do not run: the deployed site is a fresh build of the tested tree that no e2e run has tested itself.
 
@@ -116,9 +118,9 @@ Markdown files at the top (README.md, CONTRIBUTING.md), because none of that is 
 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
-`github-pages` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
+`site` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
 API; a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
-each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
+each open pull request, the `site` artifact of its newest successful CI run. That run builds the pull request
 merged into its base. When a `main` run is run again, its new artifact is used only once that attempt has published it, so
 no build goes online before its tests end. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
@@ -133,7 +135,7 @@ whole. So a preview never uses parts of two versions, and nothing from a pull re
 - **When `main` changes a runtime,** the comparison is with the new live site in that very deployment, so every preview
   built before gets its own copy back. It is smaller again after its next CI run with `main` merged in. A preview that was
   open or in the browser's cache (10 minutes) at that moment may report a runtime file as not found; a reload helps.
-- **By itself.** The `github-pages` artifact of a pull request's CI run is a whole site and runs alone. Only the copy in a
+- **By itself.** The `site` artifact of a pull request's CI run is a whole site and runs alone. Only the copy in a
   deployment needs the live site above it.
 
 - **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
@@ -168,8 +170,9 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   (Dec 2026). Previews are included until the site reaches 950 MB, with 200 MB kept for production: room for about 30.
   Pull requests marked ready come first, then drafts, each the most recently built first. Those left out get a
   "not deployed" comment and come back as space frees up.
-- **Artifacts expire** after 90 days. A pull request with no successful CI run in that time loses its preview until
-  its next push. If `main`'s latest artifact has expired, the workflow fails and says so. Re-run CI on `main` to fix it.
+- **When a copy is missing.** The `site` artifacts last 90 days. A pull request without one has no preview until its next
+  push. Without `main`'s, the workflow publishes nothing: the live site stays as it is, the run fails and its log says why.
+  **Run workflow** (CI, branch `main`) makes a new one.
 
 **Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
 `assets.json`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
