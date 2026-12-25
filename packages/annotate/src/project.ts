@@ -20,7 +20,13 @@ import { sanitizeLabel, type ShapeLabel } from './trace.js';
 export const PROJECT_SCHEMA = 'hwseg.project';
 export const PROJECT_VERSION = '1.1.0';
 export const LABELS_SCHEMA = 'hwseg.labels';
-const LABELS_MAJOR = 1;
+/** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
+export const LABELS_VERSION = '1.4.0';
+/**
+ * the oldest label schema that this page opens (hwseg.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
+ * and separate pieces), and there is no release before it, so an older file is refused with a message and left as it is
+ */
+export const LABELS_OLDEST = '1.4.0';
 export const PROJECT_MANIFEST = 'project.json';
 /** Suffix of downloaded project files: a plain ZIP, so any unzip tool can open it. */
 export const PROJECT_SUFFIX = '.allineate.zip';
@@ -388,8 +394,8 @@ export function validateManifest(m: unknown): string[] {
 }
 
 /**
- * Structural checks of label document `docName` (hwseg.labels 1.x) in a project file or a label file; `form` says whether
- * chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
+ * Structural checks of label document `docName` (hwseg.labels, LABELS_OLDEST to LABELS_VERSION) in a project file or a
+ * label file; `form` says whether chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
  * sets, chunks, chunk shape, provenance records, annotations, points per outline). The deep checks (classes per task,
  * provenance of every voxel) are hwseg.labels'.
  */
@@ -407,7 +413,21 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   const e: string[] = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
-  if (!v || v[0] !== LABELS_MAJOR) e.push(`${where}.schema_version: a ${LABELS_MAJOR}.x version required`);
+  const known = parseVersion(LABELS_VERSION)!;
+  const oldest = parseVersion(LABELS_OLDEST)!;
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
+  else if (v[1] > known[1])
+    // what a newer version adds could change what is labeled (a hole, say): never guessed at
+    return [
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ` +
+        `${LABELS_VERSION}: load the page again to get the newest one`,
+    ];
+  else if (v[1] < oldest[1] || (v[1] === oldest[1] && v[2] < oldest[2]))
+    return [
+      `${where}: made with an earlier version of the label format (${String(d.schema_version)}); this page opens label files ` +
+        `of ${LABELS_OLDEST} or later only, since ${LABELS_OLDEST} changed what an outline marks (holes and separate pieces). ` +
+        'The file is unchanged.',
+    ];
   if (typeof d.doc_id !== 'string' || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;
   const shape =
@@ -424,6 +444,11 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
         const pts = g[k];
         if (Array.isArray(pts) && pts.length > L.outlinePoints)
           e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+      if (Array.isArray(g.rings_um)) {
+        const n = [g.vertices_um, ...(g.rings_um as unknown[])].reduce((s: number, r) => s + (Array.isArray(r) ? r.length : 0), 0);
+        if (Math.max(n, g.rings_um.length) > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.rings_um: ${n} points in ${g.rings_um.length + 1} rings (limit ${L.outlinePoints})`);
       }
     });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
@@ -726,8 +751,8 @@ export async function labelContentHash(tree: JsonNode): Promise<string> {
 }
 
 /**
- * The author of the version hwseg.labels records when it reads a document whose stored version held in another form (an
- * older label schema it migrates, issue #261; `REREAD_AUTHOR` in hwseg.labels). It names the library, not a person: a save
+ * The author of the version hwseg.labels records when it reads a document whose stored version held in another form (a
+ * newer patch version of the label schema, say; issue #261; `REREAD_AUTHOR` in hwseg.labels). It names the library, not a person: a save
  * without names keeps it, and it counts as no name.
  */
 export const REREAD_AUTHOR = LABELS_SCHEMA;
@@ -738,7 +763,7 @@ const REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d
  * hwseg.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
  * of the document with its own schema_version) and the history chain is unbroken: each version names the previous one's
  * hash as its parent and numbers one more, and the first has no parent. A version's hash covers the document as it was
- * written, so a document of an older label schema verifies here as it is; what hwseg.labels writes after reading it carries
+ * written, so a document of another label schema version verifies here as it is; what hwseg.labels writes after reading it carries
  * the version recording that change (docs/labels/SCHEMA.md, "Versions and diffs").
  */
 export async function labelVersionHolds(tree: JsonNode): Promise<boolean> {

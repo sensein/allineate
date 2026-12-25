@@ -2170,7 +2170,7 @@ var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
 var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
 var otherIn = (show, has) => [...has.others ?? [], ...has.near ?? []].find((k) => show.includes(k)) ?? null;
-var NAMES = { mri: "MRI", next: "the next sample", before: "the sample before" };
+var NAMES = { mri: "MRI", photo: "photo", next: "the next sample", before: "the sample before" };
 var nameOf = (r) => stainIn(r) ?? NAMES[r] ?? (isNear(r) ? r.slice(5).split("/").join(" ") : r);
 var sameImages = (a, b) => a.join() === b.join();
 function viewText(show) {
@@ -2286,8 +2286,26 @@ function installSetViews(o) {
         ...hidden(inColor(s.stain))
       });
     }
-    for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
+    for (const b of beside)
+      if (on.has(other(b.role))) {
+        if (b.layer) out.push({ ...b.layer, name: other(b.role) });
+        else bringIn(b);
+      }
     return out;
+  }
+  function bringIn(b) {
+    const { load } = b;
+    if (!load) return;
+    delete b.load;
+    const now = () => set && beside.includes(b) && changed();
+    load().then(
+      (l) => (b.layer = l, now()),
+      (e) => {
+        b.text = `The ${viewText([b.role])} cannot be shown: ${e?.message ?? String(e)}.`;
+        b.lost = true;
+        now();
+      }
+    );
   }
   function drawnIn(i, l) {
     const v = set.views[i];
@@ -2312,6 +2330,8 @@ function installSetViews(o) {
     });
     const no = new Set(hides(own));
     out[0]?.unshift(...names.filter((n) => no.has(n) || (images.has(n) || mine.has(n)) && !used.has(n)));
+    const idle = own.find((l) => images.has(l.name))?.name;
+    for (const g of out) if (!g.length && idle) g.push(idle);
     return out;
   }
   let panels = [];
@@ -2525,7 +2545,7 @@ function installSetViews(o) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i].show));
-    if (!names.size) return true;
+    if (!names.size || besideIn(set.views[i].show)?.lost) return true;
     const { managedLayers } = core.viewer.layerManager;
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
     return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
@@ -2780,7 +2800,7 @@ function installSetViews(o) {
   const askedAt = /* @__PURE__ */ new Map();
   function late(show_) {
     const b = besideIn(show_);
-    if (!b || asks(show_)) return null;
+    if (!b || b.lost || asks(show_)) return null;
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
     if (drawn) askedAt.delete(b.role);
@@ -2789,6 +2809,8 @@ function installSetViews(o) {
   }
   function empty(show_) {
     const names = new Set(namesOf(show_));
+    const b = besideIn(show_);
+    if (b && names.size && !b.layer) return !b.lost;
     const { managedLayers } = core.viewer.layerManager;
     const of = managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
     const wanted = of.filter((q) => q?.numVisibleChunksNeeded);

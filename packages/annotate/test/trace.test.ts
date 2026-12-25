@@ -330,6 +330,12 @@ describe('another pixel size for the same image (#269)', () => {
             [3 * f, 4 * f],
             [7 * f, 4 * f],
           ],
+          rings_um: [
+            [
+              [f, f],
+              [2 * f, f],
+            ],
+          ],
         },
       },
       { geometry: { points_um: [[1.5, 3 * f, 5 * f]] } },
@@ -343,6 +349,28 @@ describe('another pixel size for the same image (#269)', () => {
     const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
     expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
     expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
+  });
+  it('leaves outlines that are not rings as they are, for hwseg.labels to refuse, and does not throw on them', () => {
+    const plane = { axis: 'z', position_um: 1.5 };
+    const bad = [
+      { type: 'polyline', geometry: { plane, points_um: [[1.5, 2, 2]], rings_um: [5] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [5], rings_um: [[5]] } },
+      { type: 'polygon', geometry: { plane, vertices_um: [[2, 'a']], rings_um: 'x' } },
+      { type: 'polygon', geometry: { plane: { axis: 'q', position_um: 1.5 }, vertices_um: [[2, 2]] } },
+    ];
+    const out = JSON.parse(rescaleLabels(JSON.stringify({ ...doc(1), annotations: bad }), [1, 2, 2], [1, 4, 4]));
+    expect(
+      out.annotations.map((a: { geometry: { rings_um?: unknown; vertices_um?: unknown } }) => [
+        a.geometry.vertices_um,
+        a.geometry.rings_um,
+      ]),
+    ).toEqual([
+      [undefined, [5]],
+      [[5], [[5]]],
+      [[[2, 'a']], 'x'],
+      [[[2, 2]], undefined],
+    ]);
+    expect(out.annotations[0].geometry.points_um).toEqual([[1.5, 4, 4]]);
   });
 });
 

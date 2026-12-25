@@ -78,10 +78,11 @@ jobs:
       - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
         env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
         run: uv sync --locked --extra dev --group onnx --no-install-project
-      - name: pytest
+      - name: pytest (four processes, one for each core)
         # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
-        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1" }
-        run: .venv/bin/python -m pytest -q
+        # OMP_NUM_THREADS: torch and NumPy would start four threads in each of the four processes
+        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1", OMP_NUM_THREADS: "1" }
+        run: .venv/bin/python -m pytest -q -n 4 --dist worksteal --durations=10
 
   js:
     name: JavaScript checks
@@ -303,6 +304,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shapes_files_test.mjs
+      - name: A file that is not opened says why, on screen, at each way in (Load labels, Load project, a drop, in each mode; the front page; issue #357)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/refused_files_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }

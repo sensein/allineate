@@ -346,7 +346,7 @@ def ucfg(ybank, tmp_path, *over):
     d, _ = ybank
     base = {"data": {"bank_dir": str(d), "manifest": str(d / "manifest.csv.gz"), "sha256sums": str(d / "SHA256SUMS"),
                      "patch": [8, 32, 32], "dense": ["tissue", "nuclei"], "norm": "acquisition"},
-            "model": {"name": "unet3d", "width": 4, "depth": 3, "max_width": 16},
+            "model": {"name": "unet3d", "width": 2, "depth": 3, "max_width": 8},
             "train": {"steps": 6, "batch_size": 4, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 3},
             "augment": [{"name": "flip", "p": 1.0}, {"name": "bias", "p": 0.5}, {"name": "gamma", "p": 0.5}],
             "run": {"root": str(tmp_path / "runs"), "name": "u"}}
@@ -576,6 +576,9 @@ def test_train_batch_norm_in_log_units_and_reevaluate(ybank, tmp_path):
     re = again["splits"]["heldout_slab"]
     assert re["dense"]["tissue"]["dice"] == pytest.approx(ev["dense"]["tissue"]["dice"])
     assert re["balanced_accuracy"] == pytest.approx(ev["balanced_accuracy"])
+    # a number that any change of the weights moves (the Dice above is the same for every network that calls all tissue)
+    before, after = (s["consistency"]["tile"]["tissue_prob_mean_abs_diff"] for s in (ev, re))
+    assert after == pytest.approx(before) and before > 0
     with pytest.raises(ValueError, match="config hash"):
         R.reevaluate(rdir, overrides=["model.norm=instance"], log=lambda *a: None)
 
