@@ -39,7 +39,7 @@ The page is laid out in modes. The Channels panel goes where the mode shows the 
   stain into a channel). Opening the sample again keeps one layer per stain.
 - **Annotate**: under **Stains** in the bar at the top.
 - **Workbench**: with the other controls, folded.
-- **Compare** and **Review** do not show it.
+- **Review** does not show it.
 
 Each mode keeps the panel open or folded as you last left it there. The screenshots below show it in the controls of an
 earlier sidebar layout; the panel itself is the same.

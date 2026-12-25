@@ -814,4 +814,24 @@ describe('layers for the views (issue #306)', () => {
     core.refreshViews();
     expect(originals()).toEqual([false, true]);
   });
+  it('hide what no view draws over the images, in place, and give it back', () => {
+    const { core, viewer, before, inViewer } = start();
+    let none: string[] = [];
+    core.viewLayers = { ...core.viewLayers!, hides: () => none };
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    const cellsShown = () => inViewer().at(-1);
+    none = ['cells'];
+    core.refreshViews();
+    expect([cellsShown(), core.layers()]).toEqual([['cells', false], before]);
+    none = [];
+    core.refreshViews();
+    expect(cellsShown()).toEqual(['cells', true]);
+    none = ['cells'];
+    core.refreshViews();
+    core.patchLayer('cells', { visible: false });
+    none = [];
+    core.refreshViews();
+    expect(cellsShown()).toEqual(['cells', false]);
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
+  });
 });

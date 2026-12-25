@@ -5,9 +5,6 @@
 export * from './modes/state.js';
 export * from './modes/review.js';
 export * from './channels.js';
-// both name a type Preset: the modes' Compare preset keeps the name, the channel preset is ChannelPreset
-export type { Preset } from './modes/state.js';
-export type { Preset as ChannelPreset } from './channels.js';
 // The review panel for Python code the person did not type (issue #67, review.ts + review-panel.ts; built into demo/review.js),
 // under its own name: Review mode (./modes/review.js) reviews model output and has types of the same names.
 export * as pythonReview from './review-panel.js';

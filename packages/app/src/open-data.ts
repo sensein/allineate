@@ -55,6 +55,7 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
+import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
@@ -62,6 +63,7 @@ export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from
 export { filesIn };
 export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
 export { rescaled } from './compare/align.js';
+export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
 export { installAlign3dBar } from './compare/align3d-bar.js';
 export { alignFile } from './align-file.js';
@@ -88,6 +90,8 @@ export interface OpenDataOptions {
   turn?(): () => boolean;
   /** asks before what the person typed is dropped; true: go on */
   ask?(why: string, what: string[]): Promise<boolean | null>;
+  /** opens the slab of this page's own list that a pasted link names; false when it names none */
+  slabOf?(link: PastedLink): Promise<boolean>;
   worker?: () => Worker;
   get?: Get;
   /** reads the metadata of an OME-Zarr */
@@ -265,7 +269,7 @@ export function installOpenData(o: OpenDataOptions) {
   const input = h('input', {
     id: 'od-input',
     type: 'text',
-    placeholder: 'dandiset number, link or asset id',
+    placeholder: 'dandiset number, link (also of Neuroglancer) or asset id',
     autocomplete: 'off',
     spellcheck: false,
   });
@@ -435,9 +439,19 @@ export function installOpenData(o: OpenDataOptions) {
   const imagesText = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
 
   async function look() {
-    const t = parseTarget(input.value);
-    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or an asset id.', true);
+    let t = parseTarget(input.value);
+    const link = t ? null : readLink(input.value);
+    if (link?.elsewhere)
+      return tell(
+        'This link keeps its view on another server, and this page reads only what is in the link itself. Open it, and copy the long link.',
+        true,
+      );
+    if (link && !link.zarrs.length)
+      return tell('None of the images in this link is in the DANDI archive, and this page opens images from there.', true);
+    if (link) t = { zarr: link.zarrs[0]! };
+    if (!t) return tell('This is not a dandiset number, a link to the DANDI archive or to Neuroglancer, or an asset id.', true);
     if (!(await mayReplace())) return;
+    if (link && (await o.slabOf?.(link))) return void dlg.close();
     const mine = begin();
     keepBox.hidden = furtherButton.hidden = othersButton.hidden = true;
     tell('Asking the archive…');
@@ -450,7 +464,11 @@ export function installOpenData(o: OpenDataOptions) {
       if (mine.signal.aborted) return;
       if (own.length) siteFacts = factsIn(own);
       if (r.item) lookIn([r.item]);
-      if (r.item) return void (await examine([r.item]));
+      if (r.item) {
+        await examine([r.item], undefined, link ? leftOfLink(link.zarrs.length - 1 + link.others) : '');
+        if (link && say.className !== 'od-bad') o.log(ONLY_IMAGES);
+        return;
+      }
       if (!c || !(await list(c, mine))) return;
       // a scene is made of OME-Zarrs; a list without them needs no question to the archive
       let missing = '';
@@ -860,7 +878,8 @@ export function installOpenData(o: OpenDataOptions) {
 
   // ------------------------------------------------------------ what the files say, and what the person is asked
   /** reads the headers of the picked images, asks what is missing, and shows the image */
-  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true)) {
+  /** `note`: said with the image once it is on screen */
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '') {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
@@ -938,10 +957,10 @@ export function installOpenData(o: OpenDataOptions) {
       handle?.close();
       handle = im;
       if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
-      if (complete) return void (await put(info, r.files, local, late));
+      if (complete) return void (await put(info, r.files, local, late, note));
       tell('');
       ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
-        await put(describe(info, answer), r.files, local, late);
+        await put(describe(info, answer), r.files, local, late, note);
       });
     } catch (e) {
       const c = collection;
@@ -1019,12 +1038,12 @@ export function installOpenData(o: OpenDataOptions) {
       if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}${why}`, true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
+  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean, note = '') {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     if (late()) return;
     dlg.close();
-    await o.show({ info, files, windows, ...(local ? { local } : {}) });
+    await o.show({ info, files, windows, ...(local ? { local } : {}), ...(note ? { say: note } : {}) });
   }
 
   let answered: ((s: Said | null) => void) | null = null;

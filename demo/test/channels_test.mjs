@@ -628,8 +628,6 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const an2 = await mode('annotate'), ex2 = await mode('explore');
   check('back in Annotate and Explore the panel is open (in Annotate under Brightness)',
     an2.slot === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
-  const cmp = await mode('compare');
-  check('Compare: no channel manager on screen (its presets and pickers work on the layers)', !cmp.shown, JSON.stringify(cmp));
 }
 await ctxM.close();
 

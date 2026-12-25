@@ -84,7 +84,6 @@
   :is(body.hw-stack, body.hw-sets, body.hw-align3d) main { display:flex; flex-direction:column; } :is(body.hw-stack, body.hw-sets, body.hw-align3d) main > iframe { position:static; flex:1 1 0; min-height:0; height:auto; }
   body.hw-stack #planebar { position:static; flex:none; flex-wrap:wrap; gap:4px 10px; max-width:none; border-width:1px 0 0; border-radius:0; } body.hw-stack #planebar button { border-color:#666; background:#2b2d35; color:#eee; } body.hw-stack #planebar button:disabled { opacity:.45; } body.hw-stack #planebar :is(button[aria-pressed="true"], button.primary:not(:disabled)) { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; } body.hw-stack #plane-at { width:min(160px, 16vw); }
   body.hw-stack #plane-text { flex:0 1 auto; } body.hw-stack #planebar #plane-size.missing { border-color:#e0a040; color:#ffc56b; }
-  body.hw-stack[data-hw-mode="compare"] .hw-panel[data-for="compare"] { display:none !important; }
   #cmp-bar, .cmp-row { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; } #cmp-bar { margin-left:auto; } #cmp-counts { display:flex; gap:2px; align-items:center; } #planebar :is(#cmp-bar, .cmp-row) label.check { margin:0; color:#eee; }
   #cmp-align { flex:1 1 100%; min-width:0; max-width:100%; padding:2px 0; } #planebar.aligning > :not(#cmp-align) { display:none; } #cmp-turn { width:5em; margin:0; padding:2px 6px; } :is(#cmp-bar, #cmp-align, .cmp-row, .cmp-row *)[hidden] { display:none !important; }
   /* the lines of the panel keep their height whatever they say: a bar that grows would move the images under the mouse */
@@ -152,7 +151,6 @@
       </div>
       <button id="slabmid" type="button" hidden title="Slabs are bent, so one plane is inside the tissue at one place and outside it at another">Go to the middle of the slab here</button> <span class="note" id="slabdepth"></span>
     </div>
-    <label for="nglink">Or paste a dashboard / Neuroglancer link</label><input id="nglink" type="text" placeholder="https://neuroglancer-demo.appspot.com/#!...">
     <details id="chanpanel" style="margin-top:12px"></details>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0 4px">
     <label for="model">Model on the current view</label><select id="model"></select>
