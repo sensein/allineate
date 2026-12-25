@@ -707,7 +707,7 @@ export async function openOmeZarrs(
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
           ...beside.flatMap((b) =>
-            [reshaped(b, { voxel, ...systemOf(all[first]!) }).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`),
+            [reshaped(b, { voxel, ...systemOf(all[first]!) }, info.name).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`),
           ),
         ],
         beside,

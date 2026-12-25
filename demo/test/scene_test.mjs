@@ -20,7 +20,12 @@ const um = (n) => ({ name: n, type: 'space', unit: 'micrometer' }), ZYX = [um('z
 /** what stands at a place of the scene, in um (x, y, z) */
 const brain = (x, y, z) => Math.round(2000 + 5 * x + 3 * y + 2 * z);
 const vol = (shape, u, value) => makeZarr({ axes: ZYX, shape, chunk: [16, 32, 32], dtype: 'uint16', scale: [u, u, u], levels: 2, value });
-const bare = (shape, chunk, u) => { const [m, a] = ['zarr.json', '0/zarr.json'].map((k) => JSON.parse(vol([2, 2, 2], u, () => 0).get(k))); m.attributes.ome.multiscales[0].datasets.length = 1; Object.assign(a, { shape }); a.chunk_grid.configuration.chunk_shape = chunk; return new Map([['zarr.json', Buffer.from(JSON.stringify(m))], ['0/zarr.json', Buffer.from(JSON.stringify(a))]]); };
+/** metadata only; each level has half the rows and columns of the one before, and all planes */
+const bare = (shape, chunk, [z, u], levels = 1) => {
+  const [m, a] = ['zarr.json', '0/zarr.json'].map((k) => JSON.parse(vol([2, 2, 2], u, () => 0).get(k))), half = (n, l) => Math.ceil(n / 2 ** l); a.chunk_grid.configuration.chunk_shape = chunk;
+  m.attributes.ome.multiscales[0].datasets = Array.from({ length: levels }, (_, l) => ({ path: String(l), coordinateTransformations: [{ type: 'scale', scale: [z, u * 2 ** l, u * 2 ** l] }] }));
+  return new Map([['zarr.json', m], ...Array.from({ length: levels }, (_, l) => [`${l}/zarr.json`, { ...a, shape: [shape[0], half(shape[1], l), half(shape[2], l)] }])].map(([k, v]) => [k, Buffer.from(JSON.stringify(v))]));
+};
 // the block is turned by a quarter about z, and its first 10 columns are 0: "no data"
 const inBlock = ([z, y, x]) => [1200 - 4 * y, 400 + 4 * x, 200 + 4 * z], inFine = ([z, y, x]) => [1000 + x, 500 + y, 300 + z];
 const S = [
@@ -31,7 +36,7 @@ const S = [
   ['stains_XPCT.ome.zarr', makeZarr({ axes: [{ name: 'c', type: 'channel' }, ...ZYX], shape: [2, 8, 8, 8], chunk: [1, 8, 8, 8], dtype: 'uint16', scale: [1, 4, 4, 4], value: () => 7 })],
   ['broken_XPCT.ome.zarr', new Map()],
   // stored plane by plane, in larger and in smaller parts: cheap from the front, thousands of requests from the side. Without values: all is 0
-  ['planes_XPCT.ome.zarr', bare([3000, 900, 900], [1, 512, 512], 0.5)], ['parts_XPCT.ome.zarr', bare([3000, 900, 900], [1, 64, 64], 0.5)],
+  ['planes_XPCT.ome.zarr', bare([900, 900, 900], [1, 512, 512], [1.5, 0.5], 4)], ['parts_XPCT.ome.zarr', bare([3000, 900, 900], [1, 64, 64], [0.5, 0.5])],
 ].map(([name, store], i) => ({ asset_id: `a${i}000000-0000-4000-8000-00000000000${i}`, zarr: `b${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store }));
 const OTHER = 'b9000000-0000-4000-8000-000000000009';   // an image of another dataset
 const D = { x: [20e-6, 'm'], y: [20e-6, 'm'], z: [20e-6, 'm'] }, at = (i) => `https://dandiarchive.s3.amazonaws.com/zarr/${S[i].zarr}/|zarr3:`, range = (a, b) => ({ normalized: { range: [a, b], window: [0, 65535] } });
@@ -49,7 +54,7 @@ const scene = { title: 'Scans of A', dimensions: D, position: [55, 27, 15.5], cr
     { type: 'image', name: 'stains', source: at(3) },
     { type: 'image', name: 'broken', source: at(4) },
     { type: 'image', name: 'foreign', source: `https://dandiarchive.s3.amazonaws.com/zarr/${OTHER}/|zarr3:` },
-    { type: 'annotation', name: 'targets', source: { url: 'local://annotations', transform: { outputDimensions: D } }, annotations: [{ type: 'point', id: 'p', point: [51, 26, 16], description: 'first target' }] },
+    { type: 'annotation', name: 'targets', source: { url: 'local://annotations', transform: { outputDimensions: D } }, annotations: [{ type: 'point', id: 'p', point: [51.3, 26, 16], description: 'first target' }] },
   ] };
 const J = [['sub-A_neuroglancer_scene.json', scene], ['sub-B_neuroglancer_scene.json', { layers: [scene.layers.find((l) => l.name === 'elsewhere')] }],
   // the archive does not state the size of the third, and it is too large
@@ -139,7 +144,7 @@ const gray = (v, lo, hi) => { const g = Math.max(0, Math.min(255, (255 * (v - lo
 { const q = [1100, 420, 300], c = await seen(A, place(q), 0.05); check('its value 0 lets the whole through', near(c, gray(brain(...q), 2000, 16000), 4), c.join()); await shot(A, 'edge'); }
 check('the named place is a button', (await A.$$eval('.ll-scene button', (l) => l.map((b) => b.textContent))).join() === 'first target'); { await go(A, place([100, 100, 100]), 0.2); const t = await sizes(); check('where only the first image is, only its size is given', t === ' | whole: 20 µm per pixel', t); }
 await A.click('.ll-scene button'); await sleep(400);
-{ const v = await view(A); check('it moves the view there', near(v.at, [51.5, 26.5, 16.5], 1e-3), JSON.stringify(v)); }
+{ const v = await view(A); check('it moves the view there', near(v.at, [51.8, 26.5, 16.5], 1e-3), JSON.stringify(v)); }
 check('it is marked in the view, and is not work of the person', await A.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.type === 'annotation' && q.name === 'scene places'); return !!l && l.annotations.length === 1 && window.__shell.unsavedCount === 0; }));
 await shot(A, 'place');
 { const n = await A.evaluate(() => { const { core } = window.__shell.hook(); core.setLayers((l) => l.map((q) => (q.name === 'scene places' ? { ...q, annotations: [...q.annotations, { type: 'point', id: 'mine', point: [1, 2, 3], description: 'my own' }] } : q))); return window.__shell.unsavedCount; });
@@ -150,13 +155,15 @@ await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('t
 
 // ---- a link: it names the scene file, and the page reads it again
 { const link = await A.evaluate(() => window.__shell.shareUrl()), P = await fresh(link), u = await up(P, 'whole'), l = await layers(P); check('a link brings the scene back', !u.fail && u.how.join() === 'scene,scene' && l.map((q) => q.on).join() === 'true,true,false' && l[1].range.join() === '16000,2000', JSON.stringify([u, l]));
-  const v = await view(P), [b] = await held(P, 'image 2', [place(inBlock(B[1]))], 0.05); check('   at the same place', near(v.at, [51.5, 26.5, 16.5], 1e-2) && near(b, [brain(...inBlock(B[1]))], 1), JSON.stringify([v, b]));
-  { const n = await marks(P), t = await P.textContent('#imagenote'); check('   with its named place, and what the person added in a layer of its own', n === 'scene places: first target 51.5,26.5,16.5 | added places: my own 1,2,3 | first target 51.5,26.5,16.5' && /One mark that is not in the scene file is in the layer "added places"/.test(t), `${n} // ${t}`);
+  const v = await view(P), [b] = await held(P, 'image 2', [place(inBlock(B[1]))], 0.05); check('   at the same place', near(v.at, [51.8, 26.5, 16.5], 1e-2) && near(b, [brain(...inBlock(B[1]))], 1), JSON.stringify([v, b]));
+  { const n = await marks(P), t = await P.textContent('#imagenote'); check('   with its named place, and what the person added in a layer of its own', n === 'scene places: first target 51.8,26.5,16.5 | added places: my own 1,2,3 | first target 51.8,26.5,16.5' && /One mark that is not in the scene file is in the layer "added places"/.test(t), `${n} // ${t}`);
     check('   and it says what is not shown, as the scene does', /"elsewhere": it is not an OME-Zarr image of the archive.*Colors and other settings of the scene file are not used/.test(t) && !/changed/.test(t), t); check('   nothing of it is unsaved', await P.evaluate(() => window.__shell.unsavedCount) === 0); await P.context().close(); }
-  { const Q = await fresh(link.replace('first%20target', 'forged')); await up(Q, 'whole'); const n = await marks(Q); check('a link cannot say that the scene names another place', link.includes('first%20target') && n === 'scene places: first target 51.5,26.5,16.5 | added places: forged 51.5,26.5,16.5: my own 1,2,3 | first target 51.5,26.5,16.5', n); await Q.context().close(); }
+  { const Q = await fresh(link.replace('first%20target', 'forged')); await up(Q, 'whole'); const n = await marks(Q); check('a link cannot say that the scene names another place', link.includes('first%20target') && n === 'scene places: first target 51.8,26.5,16.5 | added places: forged 51.8,26.5,16.5: my own 1,2,3 | first target 51.8,26.5,16.5', n); await Q.context().close(); }
   J[0].doc = { ...scene, layers: scene.layers.map((l) => (l.name === 'targets' ? { ...l, annotations: [{ ...l.annotations[0], point: [40, 20, 10] }] } : l)) };
   etag = 'b'; const Q = await fresh(link); await up(Q, 'whole'); check('a scene file that was changed since is said', /scene file has changed on DANDI/.test(await Q.textContent('#imagenote')), await Q.textContent('#imagenote'));
-  { const n = await marks(Q); check('   and its places are those of now', n === 'scene places: first target 40.5,20.5,10.5 | added places: my own 1,2,3 | first target 40.5,20.5,10.5', n); } await Q.context().close(); J[0].doc = scene; etag = 'a'; }
+  { const n = await marks(Q); check('   and its places are those of now', n === 'scene places: first target 40.5,20.5,10.5 | added places: my own 1,2,3 | first target 40.5,20.5,10.5', n); } await Q.context().close();
+  { const Q = await fresh(link.replace('first%20target', 'renamed')); await up(Q, 'whole'); const n = await marks(Q); check('   but a place that a person had renamed or moved is kept', n === 'scene places: first target 40.5,20.5,10.5 | added places: renamed 51.8,26.5,16.5: my own 1,2,3 | first target 40.5,20.5,10.5', n); await Q.context().close(); }
+  J[0].doc = scene; etag = 'a'; }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); const spec = await A.evaluate(async () => (await import(new URL('open-data.js', location.href).href)).specOf(window.__shell.current.image));
   await Q.evaluate((q) => void window.__shell.openImage({ ...q, scene: { ...q.scene, dandiset: '', version: '', path: undefined } }), spec); const t = await Q.waitForSelector('#openfail:not([hidden])', { timeout: 30000 }).then((e) => e.textContent(), () => ''); check('a link cannot name the scene file of another dataset', /not of the same dataset/.test(t), t); await Q.context().close(); }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(5)'); const u = await up(Q, 'whole'), l = await layers(Q); await sleep(1500); await shot(Q, 'range');
@@ -164,14 +171,17 @@ await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('t
   { const t = await Q.textContent('#imagenote'); check('   and it is said', /"whole": its brightness is not one that its values can have/.test(t), t); } await Q.context().close(); }
 // ---- what a view costs is worked out as the images lie
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(6)'); const cost = (p) => p.waitForSelector('#od-cost', { timeout: 30000 }).then((e) => e.textContent(), () => '');
-  { const t = await cost(Q); check('planes that a scene puts upright: the page asks first', /One view of these 3 images together can need 6,0\d\d requests/.test(t), t); await shot(Q, 'cost'); } await Q.click('#od-load', { timeout: 2000 }).catch(() => {});
+  // 900 planes: two parts of each in the largest level, and one in each of the three others. The largest alone would not be asked about
+  { const t = await cost(Q); check('planes that a scene puts upright: the page asks first, and counts all levels', /One view of these 3 images together can need 4,5\d\d requests/.test(t), t); await shot(Q, 'cost'); } await Q.click('#od-load', { timeout: 2000 }).catch(() => {});
   const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote'); await sleep(1500); await shot(Q, 'cost_open'); check('it opens them then', !u.fail && u.rows.length === 3, JSON.stringify(u));
-  check('a mirrored image and one of another size are said', /"planes": The scene shows it mirrored: check left and right\. "block": The scene shows it 1\.5 times as large as its file says\./.test(t) && /mirrored/.test(u.rows[1]) && /1\.5 times as large/.test(u.rows[2]), `${t} // ${u.rows.join(' / ')}`);
+  check('a mirrored image and one of another size are said', /"planes": Next to "whole", shown mirrored: check left and right\. "block": Next to "whole", shown 1\.5 times as large as the files say\./.test(t) && /mirrored/.test(u.rows[1]) && /other size: 1\.5 times/.test(u.rows[2]), `${t} // ${u.rows.join(' / ')}`);
   check('and so are a line and a brightness that is not used', /"marks": 1 of its 2 marks are shown: the page reads single points only; "block": its brightness is not one that its values can have/.test(t), t);
   { const b = await Q.evaluate(() => document.getElementById('plane-fine').textContent); check('the bar gives a pixel as it is shown, and as the file has it', b === 'block: 6 µm per pixel, 4 by its file', b); }
   const link = await Q.evaluate(() => window.__shell.shareUrl()); await Q.context().close();
-  { const P = await fresh(link), a = await cost(P); check('a link asks too', /6,0\d\d requests/.test(a), a); await P.click('#od-back', { timeout: 2000 }).catch(() => {}); const e = await P.waitForSelector('#openfail:not([hidden])', { timeout: 10000 }).then((x) => x.textContent(), () => ''); check('   and opens nothing without a yes', /you chose not to open it/.test(e), e); await P.context().close(); }
-  { const P = await fresh(link); await P.click('#od-load', { timeout: 30000 }).catch(() => {}); const v = await up(P, 'whole'), n = await P.textContent('#imagenote'); check('   with a yes it opens, and says the same of the images', !v.fail && v.rows.length === 3 && /"planes": The scene shows it mirrored.*"marks": 1 of its 2 marks/.test(n), JSON.stringify([v, n])); await P.context().close(); } }
+  { const P = await fresh(link), a = await cost(P); check('a link asks too', /4,5\d\d requests/.test(a), a); await P.click('#od-back', { timeout: 2000 }).catch(() => {}); const e = await P.waitForSelector('#openfail:not([hidden])', { timeout: 10000 }).then((x) => x.textContent(), () => ''); check('   and opens nothing without a yes', /you chose not to open it/.test(e), e); await P.context().close(); }
+  { const P = await fresh(link); await P.click('#od-load', { timeout: 30000 }).catch(() => {}); const v = await up(P, 'whole'), n = await P.textContent('#imagenote'); check('   with a yes it opens, and says the same of the images', !v.fail && v.rows.length === 3 && /"planes": Next to "whole", shown mirrored.*"marks": 1 of its 2 marks/.test(n), JSON.stringify([v, n])); await P.context().close(); }
+  // nobody is asked again when a person switches a hidden image on
+  { const [at, state] = link.split('#s='), s = JSON.parse(decodeURIComponent(state)); s.ng.layers.find((l) => l.name === 'image 2').visible = false; const P = await fresh(`${at}#s=${encodeURIComponent(JSON.stringify(s))}`), a = await cost(P); check('   and a hidden image is asked about as well', a === 'A hidden image can need 4,500 requests when switched on.', a); await P.context().close(); } }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(7)'); const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote');
   check('an image that needs too much is left out, with the reason; the others open without a question', u.rows.length === 2 && /"planes": one view of it, as it lies here, would need 45,000 requests\. That is too much for this page/.test(t), `${t} // ${u.rows.join(' / ')}`); await shot(Q, 'left_out'); await Q.context().close(); }
 check('no other site was asked', !away.length, away.join());

@@ -1641,7 +1641,7 @@ function laidText(beside, first) {
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
 }
-function reshaped(b, first) {
+function reshaped(b, first, to) {
   const plain = { um: b.voxel, tags: [], text: "" };
   const { voxel } = first;
   if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
@@ -1656,13 +1656,14 @@ function reshaped(b, first) {
     return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
   };
   const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
   return {
     um: other ? um3 : b.voxel,
-    tags: [...other ? [evenly ? `${n(times[2])} times as large` : "stretched"] : [], ...mirrored ? ["mirrored"] : []],
-    text: [
-      !other ? "" : evenly ? `The scene shows it ${n(times[2])} times as large as its file says.` : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
-      mirrored ? "The scene shows it mirrored: check left and right." : ""
-    ].filter(Boolean).join(" ")
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(", and ")}.` : ""
   };
 }
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
