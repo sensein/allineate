@@ -133,6 +133,7 @@ try {
       check(i ? `but in the view of the stains it does (${how})` : `a corner dragged in the MRI stays, the image moves (${how})`, i ? (await form()) !== was && (await at()) === before : (await form()) === was && (await at()) !== before, `${before} to ${await at()}, ${(await form()) === was ? 'same shape' : 'changed'}`);
     }
     // the bars get higher during a drag: the views go side by side only when the button or the finger is up, and no part of the drag is lost
+    const place = await page.evaluate(() => { const n = window.__shell.hook().core.viewer.navigationState; return [[...n.position.value], n.zoomFactor.value]; });
     await page.setViewportSize({ width: 1440, height: 1100 });
     for (const how of ['mouse', 'finger']) {
       const bars = (pad) => page.evaluate((v) => { document.getElementById('hw-top').style.paddingBottom = v; }, pad), beside = async () => { const [a, b] = await places(); return a && b ? b.x > a.x + 100 : null; };
@@ -141,7 +142,8 @@ try {
       await to(10); await to(20); await bars('300px'); await page.waitForTimeout(1500); for (const d of [30, 40, 50, 60]) await to(d); said.push(await beside()); if (how === 'mouse') await page.mouse.up(); else await touch('touchEnd', []);
       await rest(); said.push(await beside()); const moved = (from - (await view())[0]) / zoom; check(`the views get other places after a drag, not during it (${how})`, said.join() === 'false,false,true' && Math.abs(moved - 60) < 2, `side by side: ${said}; moved ${moved.toFixed(1)} of 60 px`); await bars('');
     }
-    await page.setViewportSize({ width: 1440, height: 900 }); await rest();
+    await page.setViewportSize({ width: 1440, height: 900 }); await rest(); // and back to the place of before: a model runs there below
+    await page.evaluate(([p, zoom]) => { const n = window.__shell.hook().core.viewer.navigationState; n.zoomFactor.value = zoom; n.position.value = Float32Array.from(p); }, place);
     // the buttons for a finger do not lie where the next points go: the first point here is in the lower half
     await page.click('#hw-rail button[data-tool="polygon"]'); const m = await mid(1), h = (await page.locator('#ng').boundingBox()), low = [m[0], h.y + h.height * 0.75]; await touch('touchStart', [low]); await touch('touchEnd', []); await page.waitForSelector('#draft:not([hidden])', { timeout: 10000 }); const d = await page.locator('#draft').boundingBox();
     check('the buttons of a polygon leave the place of the points free', d.y + d.height < h.y + h.height / 2, JSON.stringify([low, d])); await page.screenshot({ path: path.join(OUT, 'slab_mri_draft.png') }); await page.click('#draft-cancel');
