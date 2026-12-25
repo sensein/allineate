@@ -578,6 +578,7 @@ var TraceStore = class {
     return countLabels(this.edits, task);
   }
 };
+var isRing = (r) => Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number"));
 function rescaleLabels(text, from, to, pixelAxes = []) {
   const doc = JSON.parse(text);
   const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
@@ -592,12 +593,12 @@ function rescaleLabels(text, from, to, pixelAxes = []) {
     const g = an.geometry;
     if (!g || typeof g !== "object") continue;
     const plane = g.plane;
-    if (plane && plane.axis !== void 0 && typeof plane.position_um === "number") {
+    if (plane && (plane.axis === "z" || plane.axis === "y" || plane.axis === "x") && typeof plane.position_um === "number") {
       const [pa, pb] = inPlaneAxes(plane.axis);
       plane.position_um *= k[AXIS_INDEX[plane.axis]];
       const ring = (r) => r.map(([a, b]) => [a * k[AXIS_INDEX[pa]], b * k[AXIS_INDEX[pb]]]);
-      if (Array.isArray(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
-      if (Array.isArray(g.rings_um)) g.rings_um = g.rings_um.map(ring);
+      if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+      if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
