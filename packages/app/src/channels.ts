@@ -599,10 +599,10 @@ export function channelVolume(l: LayerSpec): ChannelVolume | null {
 // ---- grids: which stains can be channels of one view, and where a channel's volume sits
 
 /**
- * Relative difference in voxel size that two stains of one acquisition may state: some strips round it (2.444 um for
- * 2.443761 um, one part in 10,000), which moves the far end of a slab by a few voxels (about 10 um).
+ * Relative difference in voxel size that two stains of one acquisition may state: some strips round it (2.564 um for
+ * 2.563262 um, three parts in 10,000), which moves the far end of a slab by a few voxels (about 10 um).
  */
-export const SP_TOL = 2e-4;
+export const SP_TOL = 3e-4;
 
 /** Whether two voxel sizes (um, z y x) are the same grid spacing (relative tolerance). */
 export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e-6): boolean {

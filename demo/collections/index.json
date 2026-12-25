@@ -330,7 +330,7 @@
    "license": "CC-BY-4.0",
    "citation": "Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina; Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan, Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn; Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft",
    "front": {
-    "text": "The 7 T MRI of a hemisphere, and 102 of its light-sheet slabs put at their place in it. Switch between them at the same place.",
+    "text": "The 7 T MRI of a hemisphere, and 102 of its light-sheet slabs put at their place in it. See a slab beside the MRI and its photo, at the same place.",
     "picture": {
      "src": "featured/mri.webp",
      "alt": "The same section of one brain twice: the MRI above, and neurons in a light-sheet slab below",
@@ -369,14 +369,15 @@
      "bytes": "Sum of the files under derivatives/EPIC and derivatives/allineate, DANDI API, 2026-12-22",
      "voxel": "OME-Zarr metadata of the MRI and the stacks",
      "license": "dataset_description.json of derivatives/EPIC and README of derivatives/allineate; the MRI comes from DANDI:000026",
-     "note": "README of derivatives/allineate: about 1.1 mm in the plane, median per slab, estimated automatically, above 2 mm in 13 slabs. The slab shown: error_in_plane_mm of slab 98 in docs/models/runs/stack/slabs.json, 2.4 to 2.9 mm by stain"
+     "note": "README of derivatives/allineate: about 1.1 mm in the plane, median per slab, estimated automatically, above 2 mm in 13 slabs. The picture: error_in_plane_mm of slab 98 in docs/models/runs/stack/slabs.json, 2.4 to 2.9 mm by stain. The slab that opens: slab 33, 1.0 to 1.1 mm"
     },
     "license_url": "https://creativecommons.org/licenses/by/4.0/",
     "cite_also": [
      "Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman, Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro, Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William; Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft"
     ],
     "browse": "Browse the volumes",
-    "note": "The places were fitted by software, with an error of about 1 mm in most slabs and 2 to 3 mm in the one shown. No anatomist has checked them.",
+    "note": "The places were fitted by software, with an error of about 1 mm in most slabs, also in the one that opens, and 2 to 3 mm in the one of the picture. No anatomist has checked them.",
+    "open": "?app=explore&sub=MITU01&stain=NN&sample=33&views=mri",
     "view": {
      "v": 1,
      "ui": {

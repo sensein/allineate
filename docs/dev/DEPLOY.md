@@ -19,6 +19,18 @@ Until step 1 is done, expect the deploy job to fail: with a branch source, Pages
 unless the environment's rules say otherwise. The site then keeps serving the last `gh-pages` commit. After the switch,
 the `gh-pages` branch is no longer served and can be deleted.
 
+## https
+
+The page works only at a secure address: https, or `http://localhost` on the computer itself. Everywhere else browsers leave out
+`crypto.subtle` and service workers (#405). **Settings > Pages > Enforce HTTPS** sends people on before anything is loaded; keep it
+on. The first script of the page (`packages/app/src/front/secure.ts`) does the same for copies that are served elsewhere:
+
+- An `http://` address without a port goes to the same address with `https://`. The path, the query and the part after `#` stay.
+  A server without https then cannot be reached; the page could not work there either.
+- An address with a port, such as `http://some-computer:8000`, stays: it is somebody's own server, and https has another port there,
+  if any. The page then says that it needs a secure address, and starts nothing. So does a page inside a frame of a page without https.
+- `localhost`, `127.0.0.1` and `[::1]` stay and work.
+
 ## What CI does
 
 - **`build`** (`contents: read`): builds Neuroglancer at the pinned commit (`scripts/build_neuroglancer.sh`, which runs

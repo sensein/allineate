@@ -357,6 +357,58 @@ describe('files of the archive', () => {
   });
 });
 
+describe('a file of the archive on a connection that stalls', () => {
+  const url = 'https://dandiarchive.s3.amazonaws.com/blobs/19f/870/19f870dd-0cf3-4ff7-b7b4-b74a32a74278';
+  /** a byte every `step` ms; the first `stall` tries stop after one byte */
+  const slow = (stall: number, step: number, asked: AbortSignal[]) =>
+    (async (_u: string, o: RequestInit) => {
+      const mute = asked.push(o.signal!) <= stall;
+      let n = 0;
+      const body = new ReadableStream<Uint8Array>({
+        start: (q) => o.signal!.addEventListener('abort', () => q.error(o.signal!.reason)),
+        async pull(q) {
+          if (mute && n) return new Promise(() => {});
+          await new Promise((r) => setTimeout(r, step));
+          if (o.signal!.aborted) return;
+          q.enqueue(new Uint8Array([n]));
+          if (++n === 5) q.close();
+        },
+      });
+      return new Response(body, { status: 206 });
+    }) as unknown as typeof fetch;
+  it('is asked for again; one that is only slow is not given up', async () => {
+    const asked: AbortSignal[] = [];
+    const f = new RemoteFile({ name: 'x', size: 5, url }, slow(1, 60, asked), [0], 200);
+    expect([...new Uint8Array(await f.arrayBuffer())]).toEqual([0, 1, 2, 3, 4]); // 300 ms in all, and never 200 without a byte
+    expect(asked.map((s) => s.aborted)).toEqual([true, false]);
+  });
+  it('and says so when nothing comes at all', async () => {
+    const never = (async (_u: string, o: RequestInit) =>
+      new Promise((_, no) => o.signal!.addEventListener('abort', () => no(o.signal!.reason as Error)))) as unknown as typeof fetch;
+    await expect(new RemoteFile({ name: 'x', size: 5, url }, never, [0], 50).arrayBuffer()).rejects.toMatchObject({
+      message: 'x could not be read (nothing came for 0.05 s)',
+      transient: true,
+    });
+  });
+  it('is not read further when it sends more than was asked for, and says so when it sends nothing', async () => {
+    let sent = 0;
+    let ended = 0;
+    const more = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          { pull: (q) => (sent++, q.enqueue(new Uint8Array(1000))), cancel: () => void ended++ },
+          { highWaterMark: 0 },
+        ),
+        { status: 206 },
+      )) as unknown as typeof fetch;
+    const read = (get: typeof fetch) => new RemoteFile({ name: 'x', size: 2500, url }, get, [0]).arrayBuffer();
+    await expect(read(more)).rejects.toThrow('x could not be read (more than the 2500 bytes asked for)');
+    expect([sent, ended]).toEqual([6, 2]); // three parts in each of two tries
+    const none = (async () => new Response(null, { status: 206 })) as unknown as typeof fetch;
+    await expect(read(none)).rejects.toThrow('x could not be read (0 bytes instead of 2500)');
+  });
+});
+
 describe('OME-XML', () => {
   it('reads tags and entities, not comments', () => {
     expect(startTags('<?xml version="1.0"?><!-- <a b="1"/> --><o:X q="a &amp; &#x3bc;" r=\'2\'><Y/></o:X>')).toEqual([

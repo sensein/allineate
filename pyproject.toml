@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy", "torch", "zarr>=3.1,<4", "fsspec", "aiohttp", "requests", "numcodecs", "pyyaml>=6,<7"]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "matplotlib"]
+dev = ["pytest", "pytest-xdist", "ruff", "matplotlib"]
 # CLAHE in hwseg.levelsets.contrast (issue #180); without it the CLAHE channel is skipped with a warning
 contrast = ["scikit-image"]
 

@@ -8,8 +8,10 @@ import {
   ALL,
   defaultSets,
   nextImage,
+  setName,
   SET_NAMES,
   stainRole,
+  noPicture,
   stainsIn,
   viewText,
   type Has,
@@ -20,6 +22,7 @@ import {
 } from './view-set.js';
 
 export { mriFor } from './slab-mri.js';
+export { photoFor } from './slab-photo.js';
 export { slabBeside } from './slab-near.js';
 export { isResultLayer, isTraceLayer } from '../modes/state.js';
 export { fitTo, isNear, readViewSet, resultsAgain } from './view-set.js';
@@ -43,7 +46,7 @@ const TIPS: Record<SetId | '', string> = {
   '': 'One view, with the channels as they are set',
   flip: 'One view: step through the stains with F',
   stains: 'Each stain in a view, and all of them combined',
-  mri: 'The MRI of the same brain, cut in the plane of the slab, beside the stains',
+  mri: 'The MRI of the same brain, cut in the plane of the slab, and the photo of the section, beside the stains',
   samples: 'This sample and the next one of the list',
   results: 'What each model found, and your labels, side by side over the same image',
 };
@@ -113,7 +116,7 @@ export function installSetBar(o: SetBarOptions) {
     const set = i?.set ?? null;
     const now = set?.set ?? '';
     // the button stays where the slab has no MRI, and says why
-    const no = offered.some((s) => s.set === 'mri') ? '' : has?.missing?.mri;
+    const no = offered.some((s) => s.set === 'mri') ? '' : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
@@ -125,12 +128,12 @@ export function installSetBar(o: SetBarOptions) {
       wide,
       has?.stains,
       has?.others,
-      has?.missing?.mri,
+      no,
     ]);
     if (key === drawn) return;
     drawn = key;
     const ids: (SetId | '')[] = offered.length || no ? ['', ...offered.map((s) => s.set)] : [];
-    const name = (id: SetId | '') => (id ? SET_NAMES[id] : CHANNELS);
+    const name = (id: SetId | '') => (id ? setName(id, has) : CHANNELS);
     const sets = wide
       ? h(
           'span',
