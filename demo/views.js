@@ -2403,7 +2403,7 @@ function installSetViews(o) {
     });
   }
   function changed() {
-    measure();
+    if (!inUse()) measure();
     core.refreshViews();
     if (layoutKey() !== laid) layout();
     draw();
@@ -2781,8 +2781,9 @@ function installSetViews(o) {
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
+    if (inUse()) return draw();
     measure();
-    if (layoutKey() === laid || inUse()) return draw();
+    if (layoutKey() === laid) return draw();
     keepPlaces();
     changed();
   }, 500);

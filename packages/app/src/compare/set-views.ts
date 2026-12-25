@@ -380,7 +380,7 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** the views changed: the layers, the grid, and what is written over them */
   function changed(): void {
-    measure();
+    if (!inUse()) measure();
     core.refreshViews();
     if (layoutKey() !== laid) layout();
     draw();
@@ -723,7 +723,8 @@ export function installSetViews(o: SetViewsOptions) {
   }
   const viewAt = (t: EventTarget | null) => panels.findIndex((p) => p.panel.element.contains(t as Node | null));
   // A drag that moves the image goes on in the panel where it began. New panels in the middle of it would lose the rest of the drag, so
-  // another grid waits until the button or the finger is up; the look twice a second makes it then.
+  // another grid waits until the button or the finger is up; the look twice a second makes it then. Until then the page is not measured
+  // either: in a smaller area only one view can fit, and the views would be taken for old ones.
   const pressed = new Set<number>();
   addEventListener(
     'pointerdown',
@@ -806,8 +807,9 @@ export function installSetViews(o: SetViewsOptions) {
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
+    if (inUse()) return draw();
     measure();
-    if (layoutKey() === laid || inUse()) return draw();
+    if (layoutKey() === laid) return draw();
     keepPlaces();
     changed(); // a panel beside the views was opened or closed
   }, 500);
