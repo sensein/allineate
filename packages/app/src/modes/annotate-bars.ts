@@ -1,5 +1,6 @@
 // The parts of Annotate's bars that need no other state of the page: the icons, what the line at the upper left says, the planes with
 // annotations on the track, and place, scale and zoom at the lower right (docs/design/UI-MODES.md). Built with createElement only.
+import { shownText } from '../../../annotate/src/project.js';
 import { scaleBar } from '../compare/arrangement.js';
 import { h } from './dom.js';
 
@@ -80,10 +81,11 @@ export function chipText(s: ChipState): { title: string; text: string } {
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
 }
 function toolText(s: ChipState): { title: string; text: string } {
+  const short = (name: string) => shownText(name, 40); // a name or label of a file can be long; the line lies over the image
   if (s.tool === 'edit')
     return s.selected
       ? {
-          title: `${s.name ?? labelName(s.selected.label)} selected`,
+          title: `${short(s.name ?? labelName(s.selected.label))} selected`,
           text: s.selected.loaded
             ? lockedText(s.selected)
             : 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
@@ -104,7 +106,7 @@ function toolText(s: ChipState): { title: string; text: string } {
         .replace('Enter', 'Finish')
     : how;
   return {
-    title: `${s.tool === 'polygon' ? 'Polygon' : 'Freehand'}: ${s.label}${s.fill && s.cut ? ', cut out' : ''}`,
+    title: `${s.tool === 'polygon' ? 'Polygon' : 'Freehand'}: ${short(s.label)}${s.fill && s.cut ? ', cut out' : ''}`,
     text: `${tap} ${s.touch ? 'Two fingers move the image.' : 'Hold Space to move the image.'}`,
   };
 }

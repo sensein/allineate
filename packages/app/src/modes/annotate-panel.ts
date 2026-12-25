@@ -2,6 +2,7 @@
 // shape, and the selected shape has a box under the list. Built with createElement and textContent only: labels, names and authors can
 // come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
 import { labelKey as key } from '../../../annotate/src/labels.js';
+import { shownText } from '../../../annotate/src/project.js';
 import { icon, labelName, type Region } from './annotate-bars.js';
 import { h } from './dom.js';
 
@@ -85,28 +86,24 @@ export function groupShapes(o: GroupInput): Group[] {
     }
     return g;
   };
-  for (const r of o.regions) {
-    const g = group(r.label);
-    if (!g.ids.length) g.color = r.color;
-    g.ids.push(r.id);
-  }
-  for (const l of [...o.added, o.current]) group(l);
-  const place = (g: Group) => o.classes.findIndex((l) => labelKey(l) === g.key);
-  const all = [...by.values()].sort((a, b) => {
-    const [i, j] = [place(a), place(b)];
-    return (i < 0 ? 99 : i) - (j < 0 ? 99 : j); // sort is stable: labels outside the set keep their order
-  });
-  let next = digits.size;
-  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
   const q = o.query.trim().toLowerCase();
   const hit = (r: PanelRegion) =>
     (o.filter === 'all' || (o.filter === 'here' ? r.here : !r.saved)) &&
     (!q || `${names.get(r.id)} ${labelName(r.label)} ${r.label.term ?? ''} ${r.plane}`.toLowerCase().includes(q));
-  for (const g of all) {
-    const mine = o.regions.filter((r) => labelKey(r.label) === g.key);
-    g.hidden = mine.length > 0 && mine.every((r) => r.hidden);
-    g.rows = mine.filter(hit);
+  // one pass over the shapes: a file can have thousands of them, each with a label of its own
+  for (const r of o.regions) {
+    const g = group(r.label);
+    if (!g.ids.length) [g.color, g.hidden] = [r.color, true];
+    g.ids.push(r.id);
+    if (!r.hidden) g.hidden = false;
+    if (hit(r)) g.rows.push(r);
   }
+  for (const l of [...o.added, o.current]) group(l);
+  const places = new Map(o.classes.map((l, i) => [labelKey(l), i]));
+  const place = (g: Group) => places.get(g.key) ?? places.size;
+  const all = [...by.values()].sort((a, b) => place(a) - place(b)); // sort is stable: labels outside the set keep their order
+  let next = digits.size;
+  for (const g of all) g.digit = digits.get(g.key) ?? (next < 9 ? String(++next) : null);
   return q || o.filter !== 'all' ? all.filter((g) => g.rows.length) : all;
 }
 
@@ -130,12 +127,15 @@ export function planeText(r: PanelRegion): string {
   const thick = b - a > 6 || (!r.drawnHere && b > a);
   return `${r.axis === 'z' ? 'plane' : `plane ${r.axis}`} ${r.plane}${thick ? ` (fills ${a} to ${b})` : ''}`;
 }
-/** what is known of a shape, in two short lines. Who drew it is said as it is stored: a name in a file is not checked */
+/**
+ * what is known of a shape, in two short lines. Who drew it is said as it is stored: a name in a file is not checked. It is cut when it
+ * is long, and its invisible characters are shown, so that it cannot turn around the words after it, such as "from a file"
+ */
 export function factLines(r: PanelRegion, stain: string): [string, string] {
-  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${r.author}` : 'no name given';
+  const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
-    [r.label.term, who, r.loaded ? 'from a file' : ''].filter(Boolean).join(' · '),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : ''].filter(Boolean).join(' · '),
   ];
 }
 
@@ -234,6 +234,23 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     );
     return b;
   };
+  /** the rows on screen and what they were drawn from: with thousands of shapes, a click must not draw them all again */
+  let drawn = new Map<string, { from: string; li: HTMLLIElement }>();
+  /** `rows`: for each row its key, what it is drawn from, and how to draw it */
+  function drawRows(rows: { key: string; from: string; draw: () => HTMLLIElement }[]) {
+    const next = new Map<string, { from: string; li: HTMLLIElement }>();
+    for (const r of rows) {
+      const old = drawn.get(r.key);
+      next.set(r.key, old?.from === r.from ? old : { from: r.from, li: r.draw() });
+    }
+    for (const [k, old] of drawn) if (next.get(k) !== old) old.li.remove();
+    drawn = next;
+    let at = ul.firstElementChild;
+    for (const { li } of next.values()) {
+      if (li === at) at = at.nextElementSibling;
+      else ul.insertBefore(li, at); // a row that stays is not taken out: it keeps the keyboard, and its place on the screen
+    }
+  }
   function headOf(g: Group): HTMLLIElement {
     const name = labelName(g.label);
     const li = h('li', { className: 'region-group', dataset: { label: g.key, hidden: g.hidden ? '1' : '0' } });
@@ -272,12 +289,20 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     const li = h('li', { dataset: { id: r.id, hidden: r.hidden ? '1' : '0' } });
     if (r.chosen) li.setAttribute('aria-current', 'true');
     if (r.filling) li.dataset.filling = '1';
-    if (fresh) li.classList.add('new');
+    if (fresh) {
+      li.classList.add('new');
+      li.addEventListener('animationend', () => li.classList.remove('new')); // the row stays, and must not flash again
+    }
     const kind = icon(iconOf(r));
     kind.style.color = r.color;
     const go = h(
       'button',
-      { type: 'button', className: 'region-go', title: `${name}: ${kindText(r)}, ${planeText(r)}. Go to it`, onclick: () => d.go(r) },
+      {
+        type: 'button',
+        className: 'region-go',
+        title: `${shownText(name)}: ${kindText(r)}, ${planeText(r)}. Go to it`,
+        onclick: () => d.go(r),
+      },
       kind,
       h('span', { className: 'region-label' }, name),
     );
@@ -420,12 +445,19 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       colorOf: d.classColor,
     });
     const unsaved = all.filter((r) => !r.saved).length;
-    const now = JSON.stringify([
-      shown.map((g) => ({ ...g, rows: g.rows.map((r) => ({ ...r, here: 0, stain: d.stain(r), name: names.get(r.id) })) })),
-      all.length,
-      unsaved,
-      filter,
+    const lines = shown.flatMap((g) => [
+      { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
+      ...g.rows.map((r) => {
+        const name = names.get(r.id)!;
+        return {
+          key: `shape ${r.id}`,
+          from: JSON.stringify([{ ...r, here: 0 }, name, d.stain(r)]),
+          draw: () => rowOf(r, name, r.id === fresh),
+        };
+      }),
     ]);
+    const now = [...lines.map((l) => l.from), all.length, unsaved, filter].join('\n');
+    let fresh = ''; // one that was just drawn, not many of a link or a file
     if (force || now !== sig) {
       sig = now;
       // the labels of the whole list, for the keys and the colors, whatever the filter leaves
@@ -451,11 +483,11 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       const li = at && ul.contains(at) ? at.closest('li') : null;
       const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at!.classList[0]! } : null; // the control that has the keyboard keeps it
       const news = known ? all.filter((r) => !known!.has(r.id)) : [];
-      const fresh = news.length === 1 ? news[0]!.id : ''; // one that was just drawn, not many of a link or a file
+      if (news.length === 1) fresh = news[0]!.id;
       const top = ul.scrollTop;
-      ul.replaceChildren(...shown.flatMap((g) => [headOf(g), ...g.rows.map((r) => rowOf(r, names.get(r.id)!, r.id === fresh))]));
+      drawRows(lines);
       ul.scrollTop = top;
-      if (held) {
+      if (held && !ul.contains(document.activeElement)) {
         const same = [...ul.children].find((x) => {
           const s = (x as HTMLElement).dataset;
           return held.id ? s.id === held.id : s.label === held.label;
