@@ -89,6 +89,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
 | `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
+| `dropped.ts` | in the service worker: ends the requests that Neuroglancer dropped (#279) | unit, e2e |
 | `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
 | `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120) | unit, e2e |
@@ -443,8 +444,12 @@ Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip
 wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
 also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps
 loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
-view needs, and reads on when a view comes back. What Neuroglancer gives up itself reaches the page through the service
-worker (`hw-cancel`) and is not read either.
+view needs, and reads on when a view comes back. What Neuroglancer gives up itself is not read either, and its place in the
+service worker (512 at most) is free at once (#279). Browsers do not tell a service worker of an aborted fetch, so
+`dropped-requests.patch` does: each request for a part of a volume has a number in a header, and Neuroglancer's worker asks for
+`virtual/dropped?<worker>=<numbers>` when it aborts some. The service worker (`dropped.ts`) ends these requests and tells the page
+(`hw-cancel`). By number and not by address, since the same part can be asked for again at once. Without a service worker, or with
+an older one, that address does not exist, and nothing else happens.
 
 **Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
@@ -465,7 +470,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
