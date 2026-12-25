@@ -88,6 +88,6 @@
  "pass": true,
  "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
  "cpu_seconds_per_view_python": 0.1452772617340088,
- "decided_status": "experimental",
- "reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)"
+ "decided_status": "retired",
+ "reason": "hand-written weights; a trained model is to replace it, issue #177"
 }

@@ -526,7 +526,8 @@ Drag the divider to resize the pane, or click its handle to fold it away.
 ![Workbench: all controls on the left, the viewer, and the Python pane with the Otsu tissue demo run on the view.](img/workbench.jpg)
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
-**show experimental models** to list the experimental ones. They may cover only part of the view, change with brightness
+**show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
+no model for vessels or cortical regions at the moment. A result may cover only part of the view, change with brightness
 or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
 and adds the result as a segmentation layer. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
 results and its card. No result has been checked against human labels yet.
@@ -561,7 +562,8 @@ and your shapes. Whoever opens it gets the same view in the same mode.
 - **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
   in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
   [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
-- A link that names a model that has since become experimental or retired still opens, and says so.
+- A link that names a model that has since left the menu (a retired one) still opens, and says so. You can still run that
+  model in this view; it does not run by itself.
 
 A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
 

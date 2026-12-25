@@ -9,7 +9,7 @@
 // - the stains do not wait for the places of the MRI, and an MRI that does not come is said.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
-import { ctl, freehand, press } from './controls.mjs';
+import { ctl, freehand, press, runNamed } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -147,8 +147,8 @@ try {
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
   // the model's work is the image in the viewer (one pass, in software here), so the viewer has one small size whatever the bars leave: about 320 x 10 px under the
   // bar of the view, some 9,000 voxels. A window of 640 x 480 left 640 x 4 px at first and 640 x 56 px with other bars, eleven times the work (as in smoke_test.mjs)
-  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000);
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
   for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
   const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
   // no result: was it started, how much image does it work on, and can one press Run
