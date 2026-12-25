@@ -2,37 +2,98 @@
 "use strict";
 (() => {
   // packages/core/src/hash-gate.ts
-  function openedByShell(w) {
-    if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  var withoutHash = (href) => href.replace(/#.*$/s, "");
+  var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+  function plainAddress(href) {
+    const u = new URL(href);
+    const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+    if (path !== u.pathname) u.pathname = path;
+    return u.href;
+  }
+  function openedByShell(w2) {
+    if (!new URLSearchParams(w2.location.search).has("embedded") || w2.parent === w2) return false;
     try {
-      return !!w.parent.__shell;
+      const parent = w2.parent;
+      return parent.location.origin === w2.location.origin && !!parent.__shell;
     } catch {
       return false;
     }
   }
-  function installHashGate(w) {
-    const gate = { opened: null, hash: null, onHash: null };
-    w.__hwHashGate = gate;
-    const kept = w.history.state?.hwOpened;
-    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
-    if (hash && !openedByShell(w)) {
+  function checkedByShell(w2) {
+    if (!openedByShell(w2)) return false;
+    const { hash } = w2.location;
+    const src = w2.frameElement?.src;
+    return w2.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+  }
+  function showHash(w2, hash, state) {
+    w2.history.replaceState(state, "", withoutHash(w2.location.href) + hash);
+    if (w2.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+  }
+  function installHashGate(w2, failed2) {
+    const gate = { opened: null, passed: "", hash: null, onHash: null };
+    const orFail = (step) => {
+      try {
+        step();
+      } catch (e) {
+        failed2(e);
+        throw e;
+      }
+    };
+    orFail(() => {
+      w2.__hwHashGate = gate;
+      w2.addEventListener(
+        "hashchange",
+        (e) => {
+          e.stopImmediatePropagation();
+          const { newURL } = e;
+          gate.hash = newURL ? new URL(newURL).hash : w2.location.hash;
+          gate.onHash?.(gate.hash);
+        },
+        true
+      );
+      Object.defineProperty(w2, "viewer", {
+        configurable: true,
+        enumerable: true,
+        get: () => void 0,
+        set: (viewer) => {
+          orFail(() => {
+            const { hash: hash2 } = w2.location;
+            if (hash2 === gate.passed) return;
+            showHash(w2, gate.passed, w2.history.state);
+            gate.hash = hash2;
+          });
+          Object.defineProperty(w2, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+        }
+      });
+      const kept = w2.history.state?.hwOpened;
+      const hash = w2.location.hash.length > 1 ? w2.location.hash : typeof kept === "string" ? kept : "";
+      if (!hash) return;
+      if (checkedByShell(w2)) {
+        gate.passed = w2.location.hash;
+        return;
+      }
       gate.opened = hash;
-      w.__hwOpenedAt = w.location.href.replace(/#.*$/s, "") + hash;
-      w.history.replaceState({ hwOpened: hash }, "", w.location.pathname + w.location.search);
-    }
-    w.addEventListener(
-      "hashchange",
-      (e) => {
-        e.stopImmediatePropagation();
-        const { newURL } = e;
-        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
-        gate.onHash?.(gate.hash);
-      },
-      true
-    );
+      w2.__hwOpenedAt = withoutHash(w2.location.href) + hash;
+      showHash(w2, "", { hwOpened: hash });
+    });
     return gate;
   }
 
   // packages/core/src/ng-early.ts
-  installHashGate(window);
+  var w = window;
+  var failed = () => {
+    window.stop();
+    const p = document.createElement("p");
+    p.setAttribute("role", "alert");
+    p.textContent = "The link in this address could not be checked, so nothing was loaded. Open it in the app page instead.";
+    const body = document.body ?? document.documentElement.appendChild(document.createElement("body"));
+    body.replaceChildren(p);
+  };
+  var plain = plainAddress(location.href);
+  var move = plain !== location.href && !openedByShell(w);
+  installHashGate(w, failed);
+  if (move) {
+    window.stop();
+    location.replace(plain);
+  }
 })();

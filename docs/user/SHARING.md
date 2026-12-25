@@ -102,7 +102,7 @@ bottom left says what was left out. **Copy link** makes links to the full page, 
 | the address of a stored state (`https://...`) | it is not fetched. The box says "the link names a state stored at ...: not loaded". Open the state in Neuroglancer yourself, and copy the link that holds all of it |
 | anything else, for example a state written as Python (`True`, `(1, 2)`) | it is not loaded. The box says "the link was not loaded: the state is neither JSON nor Neuroglancer's URL-safe form of it" |
 
-The view appears a moment after the page, once it is checked.
+The view appears a moment after the page, once it is checked. If the page cannot check a link, it loads nothing and says so.
 
 ## Links to a dandiset or one of its images
 

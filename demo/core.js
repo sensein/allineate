@@ -3722,34 +3722,80 @@ function parseNgHash(hash) {
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
 
 // packages/core/src/hash-gate.ts
+var withoutHash = (href) => href.replace(/#.*$/s, "");
+var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+function plainAddress(href) {
+  const u = new URL(href);
+  const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+  if (path !== u.pathname) u.pathname = path;
+  return u.href;
+}
 function openedByShell(w) {
   if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
   try {
-    return !!w.parent.__shell;
+    const parent = w.parent;
+    return parent.location.origin === w.location.origin && !!parent.__shell;
   } catch {
     return false;
   }
 }
-function installHashGate(w) {
-  const gate = { opened: null, hash: null, onHash: null };
-  w.__hwHashGate = gate;
-  const kept = w.history.state?.hwOpened;
-  const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
-  if (hash && !openedByShell(w)) {
+function checkedByShell(w) {
+  if (!openedByShell(w)) return false;
+  const { hash } = w.location;
+  const src = w.frameElement?.src;
+  return w.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+}
+function showHash(w, hash, state) {
+  w.history.replaceState(state, "", withoutHash(w.location.href) + hash);
+  if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+}
+function installHashGate(w, failed) {
+  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const orFail = (step2) => {
+    try {
+      step2();
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
+  };
+  orFail(() => {
+    w.__hwHashGate = gate;
+    w.addEventListener(
+      "hashchange",
+      (e) => {
+        e.stopImmediatePropagation();
+        const { newURL } = e;
+        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+        gate.onHash?.(gate.hash);
+      },
+      true
+    );
+    Object.defineProperty(w, "viewer", {
+      configurable: true,
+      enumerable: true,
+      get: () => void 0,
+      set: (viewer) => {
+        orFail(() => {
+          const { hash: hash2 } = w.location;
+          if (hash2 === gate.passed) return;
+          showHash(w, gate.passed, w.history.state);
+          gate.hash = hash2;
+        });
+        Object.defineProperty(w, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+      }
+    });
+    const kept = w.history.state?.hwOpened;
+    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+    if (!hash) return;
+    if (checkedByShell(w)) {
+      gate.passed = w.location.hash;
+      return;
+    }
     gate.opened = hash;
-    w.__hwOpenedAt = w.location.href.replace(/#.*$/s, "") + hash;
-    w.history.replaceState({ hwOpened: hash }, "", w.location.pathname + w.location.search);
-  }
-  w.addEventListener(
-    "hashchange",
-    (e) => {
-      e.stopImmediatePropagation();
-      const { newURL } = e;
-      gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
-      gate.onHash?.(gate.hash);
-    },
-    true
-  );
+    w.__hwOpenedAt = withoutHash(w.location.href) + hash;
+    showHash(w, "", { hwOpened: hash });
+  });
   return gate;
 }
 
@@ -3980,6 +4026,7 @@ export {
   pickValues,
   pixelSize,
   pixelsIn,
+  plainAddress,
   planeLevels,
   planeOf,
   precisionsOf,
@@ -4037,6 +4084,7 @@ export {
   withPageToken,
   withSlabValues,
   withWholeSlabs,
+  withoutHash,
   workerHeaders,
   xPerPixel,
   zarrArray,

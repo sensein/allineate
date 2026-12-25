@@ -348,11 +348,19 @@ Where it runs:
   the hash for the hook and takes it out of the address bar, so Neuroglancer starts empty. The hook checks the state, leaves
   out what the app page would refuse or ask about, restores the rest and says what it left out; run boxes are checked against
   the volume the state names. Nothing in the link is contacted before that, and a state stored at a URL is never fetched. If
-  the hook cannot start, the page stays empty. The frame of the app page (`openedByShell`) keeps its hash: that state was
-  checked before the frame was made. The full opening address stays in `window.__hwOpenedAt`, where the first visit's reload
+  the hook cannot start, the page stays empty. The frame of the app page keeps its hash when it is the one the app page gave
+  it (`checkedByShell`: the parent is of this origin and has `__shell`, and the frame element's `src` has this hash): that state
+  was checked before the frame was made. A page around the app page can send the frame elsewhere; such a hash is checked too. The full opening address stays in `window.__hwOpenedAt`, where the first visit's reload
   for the service worker finds it, and in the history entry until Neuroglancer writes its own state there, so that a reload
   while the page is starting finds the link again. Every other whole-state restore on such a page (Neuroglancer's state
   editor) is checked too. Share app links (`index.html#s=...`), which can ask the person. Tests: `hash-gate.test.ts`.
+- **When the gate cannot do its work, Neuroglancer does not start** (#120). `ng-early.js` lies next to `ng/index.html`, so every
+  address that finds Neuroglancer's scripts finds it too; from an address with a doubled or encoded slash, where `../ng-hook.js`
+  is not found, it opens the plain address (`plainAddress`). An error in the gate, or an address bar that does not change,
+  stops the page with a message. Neuroglancer's main script begins with a line, added by `scripts/assemble_pages.sh`, that
+  throws unless the gate is there. And since a hash can be set while Neuroglancer's scripts load, the gate looks once more in
+  the setter of `window.viewer`, which Neuroglancer sets right before it reads the address. After an update, a browser may
+  still have the `ng-early.js` from before #120: the hook then cleans the view after Neuroglancer has restored it, as before.
 - **Forms of a hash** (`parseNgHash`): JSON, and Neuroglancer's URL-safe form of it (`url-safe.ts`, the rules of `urlSafeParse` in
   its `src/util/json.ts`). Anything else is refused with a message, Python literals too: Neuroglancer's own hash does not read
   them either. Tests: `url-safe.test.ts`.
@@ -439,7 +447,8 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
   the opening `<head ...>` tag and the policy `<meta>` elements that lead it, finds the tag with an HTML parser and fails
-  the assembly if there is none; since #69, `<script src="../ng-early.js">` before Neuroglancer's first script too;
+  the assembly if there is none; since #69, `<script src="ng-early.js">` before Neuroglancer's first script too, copied next
+  to the page, with a line at the start of Neuroglancer's main script that needs it (#120);
   `scripts/check_ng_index.mjs` then fails the assembly unless each is there once, as a classic script, before
   Neuroglancer's first script).
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
