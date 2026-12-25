@@ -145,17 +145,20 @@ def test_it_runs_the_tests_of_ci():
             want.setdefault(int(re.search(r"matrix\.shard == (\d+)", s["if"]).group(1)), []).append(test.group(1))
     assert sorted(want) == jobs()["e2e"]["strategy"]["matrix"]["shard"]
     assert str(len(want)) == step("report", "The text")["env"]["SHARDS"]
-    awk = re.search(r'ONLY="\$\((awk .*?) \| paste', (ROOT / "scripts/e2e.sh").read_text(), re.S).group(1)
-    for k, names in want.items():
-        r = subprocess.run(["bash", "-c", awk], env={**os.environ, "SHARD": str(k), "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
-                           check=True, capture_output=True, text=True)  # fmt: skip
-        assert r.stdout.split() == names
+    f = re.search(r"^shards\(\) \{.*?^\}", (ROOT / "scripts/e2e.sh").read_text(), re.S | re.M).group(0)
+    r = subprocess.run(["bash", "-c", f"{f}\nshards"], env={**os.environ, "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
+                       check=True, capture_output=True, text=True)  # fmt: skip
+    got: dict[int, list[str]] = {}
+    for line in r.stdout.splitlines():
+        got.setdefault(int(line.split()[0]), []).append(line.split()[1])
+    assert got == want
 
 
 def test_the_tests_of_a_shard_have_the_settings_of_ci():
     # without COVER the runtime test runs the slowest model as well, and its time runs out (#342)
     f = re.search(r"^settings_of\(\) \{.*?^\}", (ROOT / "scripts/e2e.sh").read_text(), re.S | re.M).group(0)
-    assert '"${set_here[@]}")' in (ROOT / "scripts/e2e.sh").read_text()
+    e2e = (ROOT / "scripts/e2e.sh").read_text()   # what the step sets comes last, so nothing takes it back
+    assert e2e.index("vars+=(E2E_TEST_MINUTES=0)") < e2e.index('vars+=("${set_here[@]}")') < e2e.index('run_test "$n"')
     seen: dict[str, dict[str, str]] = {}
     for s in yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e_shards"]["steps"]:
         test = re.search(r"demo/test/([\w-]+)_test\.mjs", str(s.get("run", "")))
@@ -167,7 +170,7 @@ def test_the_tests_of_a_shard_have_the_settings_of_ci():
         got = dict(x.split("=", 1) for x in r.stdout.splitlines())
         assert got == want, test.group(1)
         seen[test.group(1)] = got
-    assert seen["runtime"] == {"COVER": "hier_regions@66@240x320"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
+    assert seen["runtime"] == {"COVER": "hier_regions@66@240x320", "E2E_TEST_MINUTES": "12"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
 
 
 # ---- the steps that write, with a stand-in for gh
