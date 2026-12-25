@@ -48,8 +48,8 @@ What a manifest for one of these would need: the asset (DANDI path and zarr URL,
 the pyramid level, a box per view in voxels and its physical origin, the voxel size and axis order (MRI volumes are
 in RAS or LPS physical space, not z-y-x light-sheet order), the split (a whole specimen is one donor, so a dataset with
 one specimen can only be an external test set, never split), the label asset and its registration to the image when
-truth exists, and the licence and citation per row. The loader needs zarr v3 reading (`hwseg.data` reads zarr v2
-only, `zarr>=2.18,<3`) and NIfTI for the label volumes.
+truth exists, and the licence and citation per row. The loader needs OME-Zarr 0.6 metadata (`hwseg.data` reads
+the transforms of 0.4 only, #242) and NIfTI for the label volumes.
 
 ## Benchmark sizes
 

@@ -3,8 +3,10 @@ versions and diffs, pseudo-label policy and agreement metrics."""
 import base64
 import copy
 import json
+import os
 import tracemalloc
 import zlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -389,6 +391,41 @@ def test_store_roundtrip(tmp_path):
     doc3 = L.read_store(tmp_path / "s.labels")
     assert doc3.label_sets["regions"].labels.data == {}
     assert doc3.equals(doc)
+
+
+def small_doc():
+    vol = L.VolumeRef(shape=(6, 20, 20), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108", asset="sub-X_SPIM.ome.zarr", level=3)
+    doc = L.LabelDocument(vol, doc_id="zarr-2-store")
+    h = doc.add_provenance("human", annotator="annotator-a", date="2026-12-15")
+    doc.add_label_set("regions", "regions", (4, 16, 16))
+    doc.add_label_set("cells", "cells", (4, 16, 16))
+    doc.paint("regions", (slice(0, 6), slice(2, 9), slice(3, 20)), "cortex", h)
+    doc.add_instance("cells", (slice(1, 3), slice(14, 18), slice(5, 9)), "nucleus_soma", h)
+    L.commit(doc, "annotator-a", "first labels", date="2026-12-15T12:00:00Z")
+    return doc
+
+
+def test_a_store_of_zarr_2_opens_and_is_written_the_same(tmp_path):
+    """tests/fixtures/labels_zarr2 is ``L.write_store(small_doc(), ...)`` run with zarr 2.18.7, before the move to zarr 3."""
+    old, new = Path(__file__).parent / "fixtures" / "labels_zarr2", tmp_path / "s"
+    doc = L.read_store(old)
+    assert doc.equals(small_doc()) and L.verify_version(doc)
+    L.write_store(doc, new)
+
+    def files(d):
+        return {f.relative_to(d).as_posix(): f.read_bytes() for f in d.rglob("*") if f.is_file()}
+    assert "arrays/regions/labels/1.0.1" in files(old) and "arrays/regions/labels/0.1.0" not in files(old)   # an empty chunk
+    assert files(new) == files(old)                          # chunk names, compressor and fill value included
+
+
+@pytest.mark.parametrize("name", ["part#2.labels", "what?.labels", "50%25 a+b.labels"])
+def test_a_store_in_a_folder_with_any_name(tmp_path, name):
+    """zarr 3.4 cuts a path that is given as a text at "#" and "?": the store could not be written, and an older one there lost its files."""
+    doc = make_doc()
+    for _ in range(2):                                       # new, then over itself
+        L.write_store(doc, str(tmp_path / name))
+        assert L.read_store(str(tmp_path / name)).equals(doc)
+    assert os.listdir(tmp_path) == [name]
 
 
 def test_store_detects_tampering(tmp_path):
