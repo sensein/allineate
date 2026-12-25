@@ -20,7 +20,7 @@ import {
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
-import { firstLayout } from './first.js';
+import { safeLayout } from './first.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -2096,7 +2096,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // a link to a view (or ?sample=, ?data=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog).
   // The list's width and the rest are as the page was drawn from its first paint (first.ts, #367).
-  const first = firstLayout(o.search, location.hash);
+  const first = safeLayout(o.search, location.hash);
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);

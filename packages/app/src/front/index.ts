@@ -4,7 +4,7 @@
 // On a computer or a tablet all of it fits on one screen: the pictures take the room that the text leaves, and front.css drops text in a
 // set order when a window is low. What is dropped is behind "Details" of each dataset.
 import { h } from '../modes/dom.js';
-import { drawFirst, firstLayout, modesCss } from '../modes/first.js';
+import { drawFirst, modesCss, safeLayout } from '../modes/first.js';
 import { FRONT_TITLE, wantsFront } from './address.js';
 import { readFeatured, type Dataset, type Featured, type Picture } from './featured.js';
 import { cover, scaleBar } from './scale.js';
@@ -120,7 +120,11 @@ function enter(): Promise<App> {
   return (entered ??= (async () => {
     await modesCss(); // the front page stays until the app can be drawn in Explore (#367)
     history.pushState(null, '', '?app=explore');
-    drawFirst(document.body, firstLayout(location.search, location.hash));
+    try {
+      drawFirst(document.body, safeLayout(location.search, location.hash));
+    } catch {
+      /* the modes code lays the page out when it is there */
+    }
     document.documentElement.dataset.page = 'app';
     document.title = APP_TITLE;
     await import('@legacy/shell.js');

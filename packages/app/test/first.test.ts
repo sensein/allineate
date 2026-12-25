@@ -1,7 +1,8 @@
 // The layout the app page starts in (issue #367): worked out from the address and what the browser keeps, before the modes code.
-import { describe, expect, it } from 'vitest';
-import { GUEST_KEY, OPEN_KEY, drawFirst, firstLayout, reviewAsked } from '../src/modes/first.js';
+import { describe, expect, it, vi } from 'vitest';
+import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout } from '../src/modes/first.js';
 import { LIST_KEY, PANE_KEY } from '../src/modes/pane.js';
+import { MODES, decodeModes } from '../src/modes/state.js';
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));
@@ -58,6 +59,74 @@ describe('the first layout', () => {
     };
     expect(at('', '', throws, throws)).toEqual(at(''));
     expect(firstLayout('', '', null, null)).toEqual(at(''));
+  });
+  it('reads any value in a link without failing, and opens the mode it names (#369)', () => {
+    const odd: unknown[] = [
+      null,
+      true,
+      0,
+      -1,
+      Infinity,
+      'x',
+      '',
+      [],
+      [1],
+      {},
+      { a: 1 },
+      { toString: 1 },
+      { toString: 1, valueOf: 1 },
+      [{ toString: 1 }],
+      [null],
+      [[[]]],
+      { length: 5 },
+    ];
+    const keys = ['app', ...MODES, 'filter', 'group', 'order', 'a', 'b', 'link', 'task', 'cls', 'stroke', 'blind', 'seed', 'i', 'items'];
+    for (const v of odd)
+      for (const k of keys) {
+        expect(at('', view({ ui: { [k]: v } })).mode).toBe('explore');
+        for (const app of MODES) {
+          expect(at('', view({ ui: { app, [k]: k === 'app' ? app : v } })).mode).toBe(app); // what else the link holds does not matter
+          for (const k2 of keys) expect(at('', view({ ui: { app, [app]: { [k2]: v }, explore: { [k2]: v } } })).mode).toBe(app);
+        }
+      }
+    const long = 'x'.repeat(1e5);
+    for (const k of keys) expect(at('', view({ ui: { app: 'compare', [k]: long } })).mode).toBe(k === 'app' ? 'explore' : 'compare');
+    for (const h of [
+      '#s=%',
+      '#s=%E0%A4%A',
+      '#s={"ui":',
+      '#s=null',
+      '#s=5',
+      '#s="x"',
+      '#s=[]',
+      view({ ui: { app: 'nope' } }),
+      '#',
+      '#r=%%%',
+      '#s=' + '['.repeat(2e5),
+    ])
+      expect(at('', h).mode).toBe('explore');
+    for (const q of ['?app=%', '?app=__proto__', '?review=%%', '?app=constructor', '?app[]=x']) expect(at(q).mode).toBe('explore');
+  });
+  it('says that a mode it cannot read is unknown, whatever its kind (#369)', () => {
+    for (const app of [{ toString: 1 }, [{ toString: 1, valueOf: 1 }], 5, null, 'paint'] as unknown[]) {
+      const d = decodeModes({ app }, '');
+      expect(d.session.mode).toBe('explore');
+      expect(d.notice).toMatch(app === null ? /^$/ : /unknown mode/);
+    }
+    expect(decodeModes({ app: 'paint' }, '').notice).toContain('("paint")');
+  });
+  it('falls back to plain Explore when the layout cannot be worked out (#369)', () => {
+    expect(safeLayout('?app=compare', '').mode).toBe('compare');
+    const get = vi.spyOn(URLSearchParams.prototype, 'get').mockImplementation(() => {
+      throw new Error('test');
+    });
+    try {
+      expect(() => firstLayout('?app=compare', '', null, null)).toThrow('test');
+      expect(safeLayout('?app=compare', '')).toEqual(PLAIN);
+    } finally {
+      get.mockRestore();
+    }
+    expect(PLAIN).toEqual(at('?app=explore'));
   });
   it('draws the layout on the body as the modes code does', () => {
     const cls = new Set<string>();

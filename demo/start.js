@@ -88,7 +88,8 @@
     let notice = "";
     if (raw !== void 0) {
       if (isMode(raw)) session.mode = raw;
-      else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
+      else
+        notice = `This link names an unknown mode${typeof raw === "string" ? ` (${JSON.stringify(raw.slice(0, 40))})` : ""}; opened in Explore.`;
     }
     const an = obj(u.annotate);
     if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
@@ -197,6 +198,14 @@
       py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
     };
   }
+  var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+  function safeLayout(search, hash) {
+    try {
+      return firstLayout(search, hash);
+    } catch {
+      return { ...PLAIN };
+    }
+  }
   function modesCss() {
     const link = document.getElementById("hw-css");
     if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
@@ -222,6 +231,7 @@
 
   // packages/app/src/front/start.ts
   var front = wantsFront(location);
+  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
@@ -229,13 +239,18 @@
     l.rel = "modulepreload";
     l.href = "shell.js";
     document.head.append(l);
-    void modesCss();
-    const first = firstLayout(location.search, location.hash);
-    new MutationObserver((_, seen) => {
-      if (!document.body) return;
-      seen.disconnect();
-      drawFirst(document.body, first);
-    }).observe(document.documentElement, { childList: true });
+    try {
+      void modesCss();
+      const first = safeLayout(location.search, location.hash);
+      new MutationObserver((_, seen) => {
+        if (!document.body) return;
+        seen.disconnect();
+        try {
+          drawFirst(document.body, first);
+        } catch {
+        }
+      }).observe(document.documentElement, { childList: true });
+    } catch {
+    }
   }
-  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
 })();

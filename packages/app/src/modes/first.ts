@@ -89,6 +89,18 @@ export function firstLayout(
   };
 }
 
+/** plain Explore: where the app opens when the layout cannot be worked out */
+export const PLAIN: FirstLayout = { mode: 'explore', explore: 'browse', list: 'list', review: 'queue', guest: false, py: 'open' };
+
+/** firstLayout, or plain Explore if anything in it fails: the layout never keeps the app from loading (the shell says what is wrong with the link) */
+export function safeLayout(search: string, hash: string): FirstLayout {
+  try {
+    return firstLayout(search, hash);
+  } catch {
+    return { ...PLAIN };
+  }
+}
+
 /**
  * The styles of the modes, in the page's `<link id="hw-css">` (demo/index.html): it has no address on the front page, which loads
  * nothing of the app. Given one while the head is read, the page is not drawn before they are there.
