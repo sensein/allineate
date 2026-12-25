@@ -403,6 +403,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     maxLength: 4000,
     placeholder: 'For example: more likely the putamen, because ...',
   });
+  const commentLabel = h('label', { htmlFor: 'hw-set-comment' });
   const back = h('button', { type: 'button', id: 'hw-set-prev', onclick: () => step(-1) }, '‹ Back ', h('kbd', {}, 'K'));
   const next = h('button', { type: 'button', id: 'hw-set-next', onclick: () => goNext() }, 'Next › ', h('kbd', {}, '⏎'));
   const maker = h('p', { className: 'note', id: 'hw-set-maker' });
@@ -430,7 +431,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     rule,
     outlineRow,
     unsure,
-    h('label', { htmlFor: 'hw-set-comment' }, 'Comment (optional; Esc leaves it)'),
+    commentLabel,
     comment,
     h('div', { className: 'hw-row' }, back, next),
     notes,
@@ -1330,6 +1331,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const s = byIdOf(id);
     if (!s || !set) return;
     flush();
+    answered = null;
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
@@ -1444,6 +1446,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     nothing = false;
     picture = true;
     render();
+    // who sees the next one for a second or longer writes about that one
+    if (answered) setTimeout(() => me === goes && (answered = null), 1000);
   }
   /** move so that `field` (height and width, in voxels of the two axes of the plane) fits into the first panel */
   function frame(axis: Axis, at: number | null, center: Pair, field: Pair) {
@@ -1659,6 +1663,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     tickClock();
     const before = patch.comment === undefined ? undefined : commentWas;
+    answered = null; // the person is with this one now
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing, before });
     clock = 0;
     saved = false;
@@ -1710,7 +1715,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const go = () => {
       if (chosen !== at) return;
       if (pressed) return void setTimeout(go, 50);
-      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+      if (document.activeElement === comment || document.activeElement === search) return;
+      goNext();
+      if (chosen !== at) answered = at;
     };
     setTimeout(go, 260);
   }
@@ -1724,6 +1731,14 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   // A comment is kept with each letter, so that a reload loses nothing. It is finished when the person leaves the field or pauses: only a
   // finished one is kept among the earlier ones when another window writes over it.
   const PAUSE = 2000;
+  /**
+   * The structure that the page has just left by itself, until the next one is really there. Who clicks the comment by then wants to say something
+   * about this one and was a moment too late: the page goes back to it (#436).
+   */
+  let answered: string | null = null;
+  comment.onfocus = () => {
+    if (answered && !nothing && !failed) void choose(answered);
+  };
   let commentFor: string | null = null;
   let commentWas: Answer | undefined; // what was there before the first of these letters
   let pausing = 0;
@@ -2079,7 +2094,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a?.comment ?? '';
-    comment.disabled = !can && document.activeElement !== comment; // not under the cursor: the letters that follow would be answers
+    commentLabel.textContent = `Comment on "${s.label.text}"${twin ? `, ${twin}` : ''} (optional; Esc leaves it)`;
+    // on also while the picture loads: the letters after a click that does nothing would be answers
+    comment.disabled = !showing(im) && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     // what the maker thought stays away until both questions are answered
     const hid = set.hidden[s.id];
