@@ -13,6 +13,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { failedRequests } from './failed_requests.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -97,7 +98,7 @@ const page = await ctx.newPage();
 const problems = [], checks = [];
 const chunk = /dandiarchive\.s3\.amazonaws\.com\/zarr\/[^?]*\/(zarr\.json|\.zarray|\.zattrs|\.zgroup|\d+\/\d+\/\d+)$/;   // a probe for another zarr version, or a chunk never written: normal
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
-page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url()) && !(chunk.test(r.url()) && [403, 404].includes(r.status()))) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
+failedRequests(page, problems, { skip: (r) => chunk.test(r.url()) && [403, 404].includes(r.status()) });
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
