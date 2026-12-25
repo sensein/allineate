@@ -30,6 +30,285 @@
     mod
   ));
 
+  // packages/core/src/shared-view.ts
+  var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  var VIEW_DEPTH = 100;
+  function deeperThan(value, max) {
+    let level = [value];
+    for (let depth = 0; ; depth++) {
+      const next = [];
+      for (const v of level) if (v && typeof v === "object") for (const x of Object.values(v)) next.push(x);
+      if (!level.some((v) => v && typeof v === "object")) return false;
+      if (depth >= max) return true;
+      level = next;
+    }
+  }
+  var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+  var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+  var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+  var CHOICES = [
+    ["sub", "subject", isSingle],
+    ["stain", "stain", isSingle],
+    ["sample", "sample", isSingle],
+    ["session", "acquisition", isSingle],
+    ["mode", "slab or strip", isSingle],
+    ["strip", "strip", isSingle],
+    ["imageId", "image", isSingle],
+    ["name", "name of the image", isSingle],
+    ["local", "image of this computer", isSingle],
+    ["app", "mode of the page", isSingle],
+    ["model", "model", isSingle],
+    ["exp", "experimental models", isSingle],
+    ["depth", "depth", isSingle],
+    ["diam", "object diameter", isSingle],
+    ["auto", "run the model again", isSingle],
+    ["alpha", "opacity", isSingle],
+    ["even", "even illumination", isSingle],
+    ["seams", "seams", isSingle],
+    ["places", "places of the strips", isSingle],
+    ["views", "views side by side", hasViews],
+    ["ch", "channels", hasChannels],
+    ["annotate", "Annotate", isRecord],
+    ["review", "Review", isRecord],
+    ["explore", "list of Explore", isRecord]
+  ];
+  function readableChoices(ui) {
+    const out = { ...ui };
+    const lost = [];
+    for (const [key, words, form] of CHOICES) {
+      if (out[key] === void 0 || form(out[key])) continue;
+      if (out[key] !== null) lost.push(words);
+      delete out[key];
+    }
+    return { ui: out, lost };
+  }
+  function readableView(saved) {
+    if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
+    const problems = [];
+    const part = (key, what) => {
+      const v = saved[key];
+      if (v === void 0 || v === null) return void 0;
+      if (!isRecord(v)) problems.push(`${what} cannot be read`);
+      else if (deeperThan(v, VIEW_DEPTH))
+        problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+      else return v;
+      return void 0;
+    };
+    const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+    if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
+    let ng = part("ng", "the state of its viewer");
+    if (ng && ng.layers !== void 0 && ng.layers !== null) {
+      const list = Array.isArray(ng.layers) ? ng.layers : null;
+      const layers = (list ?? []).filter(isRecord);
+      if (!list) problems.push("its list of layers cannot be read");
+      else if (layers.length < list.length) {
+        const n = list.length - layers.length;
+        problems.push(`${n} ${n === 1 ? "entry of its list of layers is not a layer" : "entries of its list of layers are not layers"}`);
+      }
+      if (!list || layers.length < list.length) ng = { ...ng, layers };
+    }
+    const view = { ...saved, ui, ng };
+    if (!ng) delete view.ng;
+    return { view, problems };
+  }
+  function hashValue(hash, key) {
+    const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+    return part === void 0 ? null : new URLSearchParams(part).get(key);
+  }
+  function readLinkedView(text) {
+    let saved;
+    try {
+      saved = JSON.parse(text);
+    } catch {
+      return { view: null, problems: ["it is not complete, or not a link of this page"] };
+    }
+    return readableView(saved);
+  }
+
+  // packages/app/src/modes/pane.ts
+  var PANE_KEY = "hw-py-pane";
+  var PANE_MIN_W = 300;
+  var PANE_MIN_H = 160;
+  var defaultPane = () => ({ open: true, w: 0, h: 0 });
+  var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+  function parsePane(raw) {
+    const d = defaultPane();
+    if (!raw) return d;
+    try {
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") return d;
+      return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+    } catch {
+      return d;
+    }
+  }
+  var LIST_KEY = "hw-explore-panel";
+  var LIST_WIDTHS = ["list", "thumbs", "closed"];
+  var parseListWidth = (raw) => LIST_WIDTHS.find((w) => w === raw) ?? "list";
+
+  // packages/app/src/modes/state.ts
+  var MODES = ["explore", "annotate", "review", "workbench"];
+  var isMode = (x) => typeof x === "string" && MODES.includes(x);
+  var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
+  var EXPLORE_ORDERS = ["position", "section", "date"];
+  var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
+  var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
+  function newSession(mode = "explore") {
+    return {
+      mode,
+      layouts: {},
+      annotate: { ...DEFAULT_ANNOTATE },
+      review: null,
+      explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
+    };
+  }
+  var strings = (x) => (Array.isArray(x) ? x : typeof x === "string" ? [x] : []).filter((s) => typeof s === "string").slice(0, 64);
+  var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+  var parsed = (x) => {
+    try {
+      return x ? JSON.parse(x) : void 0;
+    } catch {
+      return void 0;
+    }
+  };
+  var int = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi ? x : null;
+  function decodeModes(ui, search) {
+    const q = new URLSearchParams(search);
+    const u = obj(ui);
+    const raw = u.app ?? q.get("app") ?? void 0;
+    const session = newSession();
+    let notice = "";
+    if (raw !== void 0) {
+      if (isMode(raw)) session.mode = raw;
+      else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
+    }
+    session.annotate = decodeAnnotate(u.annotate);
+    const rv = obj(u.review);
+    const seed = int(rv.seed, 0, 2 ** 31 - 1);
+    if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
+    const ex = obj(u.explore ?? parsed(q.get("explore")));
+    session.explore.group = [...new Set(strings(ex.group))].filter((k) => EXPLORE_GROUPS.includes(k)).slice(0, 2);
+    session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+    const wanted = obj(ex.filter);
+    for (const k of EXPLORE_FILTERS) {
+      const v = wanted[k];
+      if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
+    }
+    return { session, notice };
+  }
+  function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
+    const an = obj(x);
+    const out = { ...base };
+    if (typeof an.task === "string" && an.task.length <= 40) out.task = an.task;
+    const cls = int(an.cls, 0, 255);
+    if (cls !== null) out.cls = cls;
+    if (an.stroke === "add" || an.stroke === "subtract") out.stroke = an.stroke;
+    if (typeof an.blind === "boolean") out.blind = an.blind;
+    return out;
+  }
+  var TOOLS = [
+    { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
+    { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+    { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
+  ];
+  var KEY_LIST = [
+    { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
+    {
+      title: "While you draw",
+      keys: [
+        ["Enter", "finish the shape"],
+        ["Backspace", "take back the last point"],
+        ["Esc", "cancel the shape; once more: back to Select"],
+        ["1 to 9", "choose a label"],
+        ["A or S", "close and fill: add, or cut out"]
+      ]
+    },
+    {
+      title: "Changes",
+      keys: [
+        ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
+        ["Shift + drag", "move the selected shape"],
+        ["Delete", "delete the selected shape, or the point you chose"],
+        ["H", "hide or show the selected shape"],
+        ["Ctrl or Cmd + S", "save the project"]
+      ]
+    },
+    {
+      title: "The image",
+      keys: [
+        ["Space + drag", "always moves the image; so does the middle button"],
+        ["Ctrl + wheel", "zoom (or pinch)"],
+        ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+        ["F", "next stain"],
+        ["M", "hide or show model results"],
+        ["I", "even illumination on or off"]
+      ]
+    }
+  ];
+
+  // packages/app/src/modes/first.ts
+  var OPEN_KEY = "hw-review-set";
+  var GUEST_KEY = "hw-review-guest";
+  var read = (s, key) => {
+    try {
+      return s?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  var storage = (name) => {
+    try {
+      return globalThis[name];
+    } catch {
+      return null;
+    }
+  };
+  function reviewAsked(search, hash, session = storage("sessionStorage")) {
+    const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(search).get("review") ?? "")?.[0] ?? null;
+    const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(hash)?.[1] ?? null;
+    const again = read(session, OPEN_KEY);
+    const guest = !!(named || word) || !!again && !!read(session, GUEST_KEY);
+    const other = /(^|[#&])(s|id)=/.test(hash) || /[?&](sample|data)=/.test(search);
+    return { named, word, again, guest, pending: !!(named || word || again && !other) };
+  }
+  function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
+    const s = hashValue(hash, "s");
+    const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
+    const review = reviewAsked(search, hash, session);
+    const viewLink = /(^|[#&])s=/.test(hash);
+    const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
+    return {
+      mode: review.pending ? "review" : mode,
+      explore: viewLink || /[?&](sample|id|data)=/.test(search) ? "view" : "browse",
+      list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
+      review: review.pending ? "set" : "queue",
+      guest: review.guest,
+      py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+    };
+  }
+  var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
+  function safeLayout(search, hash) {
+    try {
+      return firstLayout(search, hash);
+    } catch {
+      return { ...PLAIN };
+    }
+  }
+  function modesCss() {
+    const link2 = document.getElementById("hw-css");
+    if (!(link2 instanceof HTMLLinkElement) || link2.sheet) return Promise.resolve();
+    return new Promise((done) => {
+      link2.addEventListener("load", () => done(), { once: true });
+      link2.addEventListener("error", () => done(), { once: true });
+      link2.href = "modes.css";
+    });
+  }
+  function drawFirst(body, l) {
+    body.classList.add("hw-modes");
+    Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
+    if (l.guest) body.dataset.hwGuest = "1";
+  }
+
   // packages/app/src/front/address.ts
   var TRACKING = /^(utm_\w+|fbclid|gclid|mc_[ce]id|ref)$/;
   function wantsFront(at) {
@@ -112,6 +391,63 @@
     return site2;
   }
 
+  // packages/app/src/front/secure.ts
+  var LOCAL = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/;
+  function httpsAddress(at) {
+    const stays = at.protocol !== "http:" || at.port !== "" || LOCAL.test(at.hostname);
+    return stays ? null : at.href.replace("http:", "https:");
+  }
+  function localAddress(href) {
+    return Object.assign(new URL(href), { hostname: "localhost", username: "", password: "", search: "", hash: "" }).href;
+  }
+  function explain(w) {
+    const make = (tag, ...kids) => {
+      const e = w.document.createElement(tag);
+      e.append(...kids);
+      return e;
+    };
+    const { protocol, hostname, href } = w.location;
+    const off = "Without https, the browser turns off parts that the page needs to show images.";
+    let title = "allineate needs a secure address";
+    let text;
+    if (protocol === "http:" && !LOCAL.test(hostname))
+      text = [
+        `The address must start with https, not with http. ${off}`,
+        `Do you serve the page yourself? On the computer that serves it, ${localAddress(href)} works too.`
+      ];
+    else if (w.top !== w && !w.isSecureContext) {
+      const own = make("a", "Open allineate in its own tab");
+      Object.assign(own, { href, target: "_blank", rel: "noopener" });
+      text = [`The address of the page around this one must start with https, not with http. ${off}`, own];
+    } else {
+      title = "allineate needs a newer browser";
+      text = ["This browser is too old for the page. Update it, or use another one."];
+    }
+    const box = make("main", make("h1", title), ...text.map((x) => make("p", x)));
+    box.id = "needs-https";
+    w.document.title = title;
+    w.document.body.replaceChildren(box);
+  }
+  function needSecureAddress(w) {
+    const https = httpsAddress(w.location);
+    if (!https && w.crypto?.subtle) return;
+    if (https)
+      w.location.replace(https);
+    else
+      w.document.addEventListener("DOMContentLoaded", () => {
+        try {
+          explain(w);
+        } catch {
+          w.document.body.textContent = "allineate cannot work here. It needs an address with https and a current browser.";
+        }
+        w.document.documentElement.hidden = false;
+      });
+    w.document.documentElement.hidden = true;
+    throw new Error(
+      https ? "going to the same address with https" : "allineate cannot start: no crypto.subtle (no https, or an old browser)"
+    );
+  }
+
   // packages/app/src/front/site-label.ts
   var REPO = "https://github.com/sensein/allineate";
   function link(href, text) {
@@ -142,9 +478,11 @@
   }
 
   // packages/app/src/front/start.ts
+  needSecureAddress(window);
   var site = keepStorageApart(window);
   if (site) document.addEventListener("DOMContentLoaded", () => showSiteLabel(site));
   var front = wantsFront(location);
+  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
   document.documentElement.dataset.page = front ? "front" : "app";
   if (front) document.title = FRONT_TITLE;
   if (!front) {
@@ -152,6 +490,18 @@
     l.rel = "modulepreload";
     l.href = "shell.js";
     document.head.append(l);
+    try {
+      void modesCss();
+      const first = safeLayout(location.search, location.hash);
+      new MutationObserver((_, seen) => {
+        if (!document.body) return;
+        seen.disconnect();
+        try {
+          drawFirst(document.body, first);
+        } catch {
+        }
+      }).observe(document.documentElement, { childList: true });
+    } catch {
+    }
   }
-  document.addEventListener("DOMContentLoaded", () => void (front ? import("./front.js") : import("./shell.js")));
 })();

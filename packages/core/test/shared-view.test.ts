@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   deeperThan,
+  hashValue,
   hashWithPageToken,
   onThisSite,
   parseNgHash,
@@ -125,6 +126,33 @@ describe('reading a shared view', () => {
   it('counts levels as they are nested', () => {
     expect([0, 1, 2].map((n) => deeperThan([[7]], n))).toEqual([true, true, false]);
     expect([deeperThan(7, 0), deeperThan({}, 0), deeperThan(null, 0)]).toEqual([false, true, false]);
+  });
+});
+
+describe('one value of the # of an address', () => {
+  const view = encodeURIComponent(JSON.stringify({ v: 1, ui: { app: 'annotate', note: 'a+b & c=d' } }));
+  it('is what URLSearchParams gives for it', () => {
+    const hashes = [
+      '',
+      '#',
+      '#s',
+      '#s=',
+      `#s=${view}`,
+      `#id=${A}&s=${view}`,
+      '#s=1&s=2',
+      '#x=1',
+      '#ss=1&s=2',
+      '#s=a=b',
+      '#s=a+b%20c',
+      '#&&s=1&',
+      's=1',
+    ];
+    for (const h of hashes)
+      for (const key of ['s', 'id'])
+        expect([h, key, hashValue(h, key)]).toEqual([h, key, new URLSearchParams(h.replace(/^#/, '')).get(key)]);
+  });
+  it('is found at the end of a very long link', () => {
+    expect(hashValue('#' + 'x&'.repeat(950_000) + `s=${view}`, 's')).toBe(decodeURIComponent(view));
   });
 });
 
