@@ -98,6 +98,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   static metaLimit = 60000;                // ms for one read of a metadata file or a listing, the wait for a free connection included; none for a read behind the others
+  static newsLimit = 20000;                // ms without news from the archive until the page names the strips that still wait for a clear answer (shell.js): on a slow connection the listings wait behind the image
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();

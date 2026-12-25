@@ -186,7 +186,7 @@ let opens = 0, leaveView = () => {}, viewLeft = null;                          /
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
 function clearView(waiting, none = '') {
   if (none) document.body.dataset.hwNone = none; else delete document.body.dataset.hwNone;
-  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const wasImage = !!(current && current.image); opens++; current = null; guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
   channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
@@ -503,8 +503,8 @@ function admitView(ng, what, src, ids, base) {
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
 const looked = new Set();
 // Strips of the slabs on screen without a clear answer so far (#395): zarr id -> since when it waits without news from the archive, or 0 when its answer
-// does not tell. The note names them, those that wait after UNCLEAR_AFTER ms: missing data must not pass for empty tissue.
-const unclear = new Map(), UNCLEAR_AFTER = 10000;
+// does not tell. The note names them, those that wait after Zarr.newsLimit: missing data must not pass for empty tissue. `inNote`: those it has named so far.
+const unclear = new Map(), inNote = new Set();
 let lack = { stop: new AbortController() };                                    // the look at the strips on screen: it stops with their slab
 /** zarr ids of the strips of a slab that are left out because the archive states them on top of others; `p`: its places (ng-hook.js) */
 const notShown = (s, p) => (s.joined && p.known ? p.over.filter((id) => !p.back.includes(id)) : p.over);
@@ -517,14 +517,14 @@ function updateLacking(h, on, show) {
   const slabs = on.map((s) => ({ s, a: assets.find((q) => q.zarr === s.ids[0]) })).filter(({ a }) => a)
     .map(({ s, a }) => ({ s, a, rows: assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain) }));
   for (const id of new Set(slabs.flatMap(({ rows }) => rows.map((q) => q.zarr)))) if (!looked.has(id) && !lacking.has(id) && unclear.get(id) !== 0) {
-    strips.set(id, (current && current.members.find((m) => m.base.endsWith(id))) || new Zarr(id)); if (!unclear.has(id)) unclear.set(id, Date.now());
+    strips.set(id, (current && current.members.find((m) => m.base.endsWith(id))) || new Zarr(id)); if (!inNote.has(id)) unclear.set(id, Date.now());
   }
   const after = (ms, fn) => { const t = setTimeout(() => fn(), ms); signal.addEventListener('abort', () => clearTimeout(t)); };
   let said = '', due = false;
-  const write = async () => { const text = await lackingText(h, slabs); if (!signal.aborted) show(said = text); };
+  const write = async () => { const [text, open] = await lackingText(h, slabs); if (signal.aborted) return; for (const id of open) inNote.add(id); show(said = text); };
   const soon = () => { if (due) return; due = true; after(said ? 5000 : 1000, () => { due = false; write(); }); };   // several strips at once: a screen reader reads the whole note at each change
   // a clear answer: those that wait get their time anew, since a slow connection is not a silent archive. A strip that the note names stays named until its own answer
-  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (now - since < UNCLEAR_AFTER) unclear.set(id, now); after(UNCLEAR_AFTER + 50, write); };
+  const news = () => { const now = Date.now(); for (const [id, since] of unclear) if (since && !inNote.has(id)) unclear.set(id, now); after(Zarr.newsLimit + 50, write); };
   const look = async (id, again) => {
     const z = strips.get(id);
     try {
@@ -536,10 +536,11 @@ function updateLacking(h, on, show) {
   };
   const line = new Line(2);                                                      // two at once: the others of the browser's six connections stay free for the image
   const ask = (id, wait, again) => line.go(0, () => look(id, again), signal).catch(() => { if (!signal.aborted) after(wait, () => ask(id, Math.min(2 * wait, 300000), true)); });
-  soon(); after(UNCLEAR_AFTER + 50, write); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
+  soon(); after(Zarr.newsLimit + 50, write); Promise.all([...strips.keys()].map((id) => ask(id, 5000))).then(write);
 }
+/** the note, and the zarr ids of the strips that it names as not known */
 async function lackingText(h, slabs) {
-  const lines = [], places = await Promise.all(slabs.map(({ s }) => h.places(s.ids).catch(() => null)));
+  const lines = [], open = [], places = await Promise.all(slabs.map(({ s }) => h.places(s.ids).catch(() => null)));
   for (const [i, { s, a, rows }] of slabs.entries()) {
     for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
@@ -550,10 +551,10 @@ async function lackingText(h, slabs) {
     const shown = (what) => rows.filter((q) => s.ids.includes(q.zarr) && !off.includes(q.zarr) && lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y), none = shown('image'), part = shown('part');
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
     if (part.length) lines.push(`${names(part).replace(/^s/, 'S')} of this slab (${a.stain}) ${part.length > 1 ? 'are' : 'is'} incomplete in the archive: parts are missing, also at some zoom levels. Black areas there are missing data, not empty tissue.`);
-    const unsaid = rows.filter((q) => unclear.has(q.zarr) && Date.now() - unclear.get(q.zarr) >= UNCLEAR_AFTER && !off.includes(q.zarr)).map((q) => q.chunk).sort((x, y) => x - y);
-    if (unsaid.length) lines.push(`The archive has not said whether ${names(unsaid)} of this slab (${a.stain}) ${unsaid.length > 1 ? 'are' : 'is'} complete.`);
+    const unsaid = rows.filter((q) => unclear.has(q.zarr) && (inNote.has(q.zarr) || Date.now() - unclear.get(q.zarr) >= Zarr.newsLimit) && !off.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk); open.push(...unsaid.map((q) => q.zarr));
+    if (unsaid.length) lines.push(`The archive has not said whether ${names(unsaid.map((q) => q.chunk))} of this slab (${a.stain}) ${unsaid.length > 1 ? 'are' : 'is'} complete.`);
   }
-  return lines.join(' ');
+  return [lines.join(' '), open];
 }
 const sizeText = (s) => `${[2, 1, 0].map((a) => +s[a].toFixed(3)).join(' x ')} µm`;
 

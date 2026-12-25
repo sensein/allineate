@@ -14,8 +14,8 @@ const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const link = (ui) => `${BASE}index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui }));
 const SLAB = { sub: 'MITU01h3', stain: 'NN', sample: '4', session: NN[0].session, mode: 'slab' };
-/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` what a listing gets: 'break' (the connection), 'hang' (no answer), { status, body }, or { wait } (ms, then as in the archive) */
-async function open(url, answer, listing = () => undefined) {
+/** a page where `answer(zarr id, path in it)` gives the status of a metadata file (undefined: as in the archive), and `listing(zarr id, how often it was asked for)` what a listing gets: 'break' (the connection), 'hang' (no answer), { status, body }, or { wait } (ms, then as in the archive); `limits`: time limits of the page (Zarr) in place of its own */
+async function open(url, answer, listing = () => undefined, limits = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage(), asked = page.asked = new Map(), waits = page.waits = new Set(); page.most = 0;   // most: listings at the same time
   page.on('request', (r) => { if (r.url().includes('list-type')) { waits.add(r); page.most = Math.max(page.most, waits.size); } }); for (const e of ['requestfinished', 'requestfailed']) page.on(e, (r) => waits.delete(r));
   await ctx.addInitScript(() => { delete AbortSignal.any; });                       // as in a browser from before 2024: the slabs must open there too
@@ -36,6 +36,7 @@ async function open(url, answer, listing = () => undefined) {
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }).catch(() => {});
   });
   await page.goto(url); await page.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 });
+  await page.evaluate(async (v) => { Object.assign((await import('./zarr.js')).Zarr, v); }, limits);
   return page;
 }
 const viewer = (p) => p.waitForFunction(() => { const h = window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, null, { timeout: 90000 }).then(() => true, () => false);
@@ -106,29 +107,37 @@ p = await open(link(SLAB), holes, (id, n) => (id === NN[2].zarr && n === 1 ? 'br
 check('a listing that fails once is asked for again: both incomplete strips are named', t.trim() === cut([1, 2]), t); await p.context().close();
 
 const open_ = (k) => `The archive has not said whether strip${k.length > 1 ? 's' : ''} ${k.map((i) => NN[i].chunk).join(', ').replace(/, (\d+)$/, ' and $1')} of this slab (NN) ${k.length > 1 ? 'are' : 'is'} complete.`;
-let down = true; p = await open(link(SLAB), holes, (id) => (id === NN[2].zarr && down ? { status: 503 } : undefined));
+const SOON = { newsLimit: 8000 };                                                // the note names strips without an answer after 8 s, not 20 s: a shorter test
+let down = true; p = await open(link(SLAB), holes, (id) => (id === NN[2].zarr && down ? { status: 503 } : undefined), SOON);
 await record(p);
 await viewer(p); t = await missnote(p, 'has not said'); let n = p.asked.get(NN[2].zarr);
-check('an archive that is busy: the page names the incomplete strip, and the one without an answer', t.trim() === `${cut([1])} ${open_([2])}`, t); check('... which it asked for 3 times at most in these 10 s', n <= 3, String(n));
+check('an archive that is busy: the page names the incomplete strip, and the one without an answer', t.trim() === `${cut([1])} ${open_([2])}`, t); check('... which it asked for 3 times at most until then', n <= 3, String(n));
 await p.screenshot({ path: path.join(SHOTS, 'missing_no_answer.png') }); down = false; t = await missnote(p, '^Strips'); const said = await p.evaluate(() => window.__said);
 check('... and when the archive answers again, the note says what is missing', t.trim() === cut([1, 2]), t); check('... the note changed three times at most', said.length <= 3, JSON.stringify(said)); await p.context().close();
 
 p = await open(link(SLAB), holes, (id) => (id === NN[1].zarr ? undefined : 'hang')); await viewer(p); t = await missnote(p, 'incomplete');
 check('listings that hang do not hold back what is known', t.trim() === cut([1]), t); t = await missnote(p, 'has not said');
-check('... after some seconds the page names the strips without an answer', t.trim() === `${cut([1])} ${open_([0, 2, 3])}`, t); check('... and only two listings take a connection from the image', p.most === 2, String(p.most));
+check('... after its own limit (20 s) the page names the strips without an answer', t.trim() === `${cut([1])} ${open_([0, 2, 3])}`, t); check('... and only two listings take a connection from the image', p.most === 2, String(p.most));
 const ends = (q, re) => q.waitForEvent('requestfailed', { predicate: (r) => re.test(r.url()), timeout: 20000 }).then(() => true, () => false); let stopped = ends(p, /list-type/);
 await pick({ stain: 'YO' }); check('... they stop when another slab is opened', await stopped); await p.context().close();
 
-p = await open(link(SLAB), holes, (id) => (id === NN[0].zarr ? { status: 503 } : id === NN[2].zarr ? { status: 404 } : id === NN[3].zarr ? { status: 200, contentType: 'text/html', body: '<!doctype html><title>Sign in</title>' } : undefined)); await viewer(p); t = await missnote(p, 'has not said');
+p = await open(link(SLAB), holes, (id) => (id === NN[0].zarr ? { status: 503 } : id === NN[2].zarr ? { status: 404 } : id === NN[3].zarr ? { status: 200, contentType: 'text/html', body: '<!doctype html><title>Sign in</title>' } : undefined), SOON); await viewer(p); t = await missnote(p, 'has not said');
 check('answers that do not tell (404, a web page): the page names these strips too', t.trim() === `${cut([1])} ${open_([2, 3])}`, t);
 await p.waitForTimeout(17000); n = [0, 2, 3].map((i) => p.asked.get(NN[i].zarr)); check('... it does not ask for them again, and waits longer each time for one that is busy (0, 5 and 15 s)', n.join() === '3,1,1', String(n)); await p.context().close();
 
-// whole strips behind a slow connection: two answers after 6 s and two after 12 s, so there is news all the time
-p = await open(link(SLAB), () => undefined, () => ({ wait: 6000 })); await record(p); await viewer(p);
-for (let i = 0; i < 300 && (p.asked.size < NN.length || p.waits.size); i++) await p.waitForTimeout(100); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
-check('whole strips that answer slowly: the page says nothing about them at any time', p.asked.size === NN.length && !p.waits.size && t === '', `${p.asked.size} listings ${t}`); await p.context().close();
-// two strips hang, and the others get their turn when the time limit ends (here 11.5 s, not 60 s): the two stay named meanwhile
-p = await open(link(SLAB), () => undefined, (id) => (id === NN[0].zarr || id === NN[1].zarr ? 'hang' : undefined)); await record(p); await p.evaluate(async () => { (await import('./zarr.js')).Zarr.metaLimit = 11500; });
+// whole strips behind a slow connection, with the page's own limit: of six, two answer at once, two 12 s later and two another 12 s later. There is news in time, so none is named
+const LONG = { sub: 'MITU01', stain: 'NN', sample: '10', session: '20211012h17m50s50' }, six = assets.filter((a) => Object.entries(LONG).every(([k, v]) => a[k] === v)), turn = [];
+p = await open(link({ ...LONG, mode: 'slab' }), () => undefined, (id) => { if (!turn.includes(id)) turn.push(id); return turn.indexOf(id) < 2 ? undefined : { wait: 12000 }; }); await record(p); await viewer(p); const t0 = Date.now();
+for (let i = 0; i < 600 && (p.asked.size < six.length || p.waits.size); i++) await p.waitForTimeout(100); const took = Math.round((Date.now() - t0) / 1000); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
+check('whole strips that answer slowly: the page says nothing about them at any time', six.length === 6 && p.asked.size === 6 && !p.waits.size && took > 20 && t === '', `${p.asked.size} listings in ${took} s ${t}`); await p.context().close();
+// the strips are asked for anew when even illumination is switched: the time counts from there, and from each answer after it
+p = await open(link(SLAB), () => undefined, (id, n) => (id === NN[0].zarr || id === NN[1].zarr ? undefined : n < 3 ? 'hang' : { wait: id === NN[2].zarr ? 4000 : 10000 }), SOON); await record(p); await viewer(p);
+const askedFor = async (n) => { for (let i = 0; i < 300 && !(p.asked.get(NN[2].zarr) >= n && p.asked.get(NN[3].zarr) >= n); i++) await p.waitForTimeout(100); return Date.now(); };
+const at = [await askedFor(1)]; for (const n of [2, 3]) { await p.waitForTimeout(4500); await p.click('#even'); at.push(await askedFor(n)); }
+for (let i = 0; i < 300 && p.waits.size; i++) await p.waitForTimeout(100); await p.waitForTimeout(1500); t = await p.evaluate(() => window.__said.join(' '));
+check('... nor when they are asked for anew', [2, 3].every((i) => p.asked.get(NN[i].zarr) === 3) && !p.waits.size && t === '', `${at.slice(1).map((v, i) => ((v - at[i]) / 1000).toFixed(1)).join(' and ')} s apart ${t}`); await p.context().close();
+// two strips hang, and the others get their turn when the time limit ends (here 9.5 s, not 60 s): the two stay named meanwhile
+p = await open(link(SLAB), () => undefined, (id) => (id === NN[0].zarr || id === NN[1].zarr ? 'hang' : undefined), { ...SOON, metaLimit: 9500 }); await record(p);
 await viewer(p); t = await missnote(p, 'whether strips \\d+ and \\d+ of'); await p.waitForTimeout(3000); const kept = await p.evaluate(() => window.__said);
 check('a strip that the note names stays named until its own answer, also when others answer', kept.length > 1 && kept[0].trim() === open_([0, 1, 2, 3]) && kept.at(-1).trim() === open_([0, 1]) && kept.every((v) => new RegExp(`strips ${NN[0].chunk}(,| and) ${NN[1].chunk}\\b`).test(v)), JSON.stringify(kept)); await p.context().close();
 
