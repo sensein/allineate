@@ -1240,31 +1240,33 @@ var Behind = class {
   }
   shown;
   onLayers;
-  reads = /* @__PURE__ */ new Map();
+  /** more than one for a key when a volume is opened again while its first read waits */
+  reads = /* @__PURE__ */ new Set();
   off = null;
   due = false;
   /** runs `read`; its signal fires when the read is wanted now */
   async read(key, read) {
-    const r = { now: new AbortController(), ids: /* @__PURE__ */ new Set() };
-    this.reads.set(key, r);
+    const r = { key, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+    this.reads.add(r);
     try {
       return await read(r.now.signal);
     } finally {
-      if (this.reads.get(key) === r) this.reads.delete(key);
+      this.reads.delete(r);
       this.follow();
     }
   }
   /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
   asked(key, id) {
-    const r = this.reads.get(key);
-    if (!r) return;
-    if (id === void 0) r.now.abort();
-    else r.ids.add(id);
+    for (const r of this.reads) {
+      if (r.key !== key) continue;
+      if (id === void 0) r.now.abort();
+      else r.ids.add(id);
+    }
     this.follow();
   }
   /** follows the layers as long as a hidden volume waits */
   follow() {
-    const waits = [...this.reads.values()].some((r) => r.ids.size && !r.now.signal.aborted);
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
     if (waits) this.off ??= this.onLayers(() => this.changed());
     else {
       this.off?.();
@@ -1277,7 +1279,7 @@ var Behind = class {
     this.due = true;
     queueMicrotask(() => {
       this.due = false;
-      for (const r of this.reads.values())
+      for (const r of this.reads)
         for (const id of r.ids) {
           const s = this.shown(id);
           if (s === "shown") r.now.abort();

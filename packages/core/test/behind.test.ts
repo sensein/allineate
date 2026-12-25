@@ -96,6 +96,18 @@ describe('Behind', () => {
     expect([r.signal.aborted, l.heard.size]).toEqual([true, 0]);
     await r.end();
   });
+  it('a slab that is opened again while its first read still waits: both are wanted', async () => {
+    const l = layers({ nn: 'hidden' }),
+      first = l.start('nn');
+    l.behind.asked('nn', 'nn');
+    const again = l.start('nn');
+    l.behind.asked('nn', 'nn');
+    l.set({ nn: 'shown' });
+    await settle();
+    expect([first.signal.aborted, again.signal.aborted, l.heard.size]).toEqual([true, true, 0]);
+    await first.end();
+    await again.end();
+  });
   it('one layer of two volumes from the same strips is enough', async () => {
     const l = layers({ stored: 'hidden', joined: 'hidden' }),
       r = l.start('nn');

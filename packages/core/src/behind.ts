@@ -5,6 +5,7 @@
 export type Shown = 'shown' | 'hidden' | 'closed';
 
 interface Waiting {
+  key: string;
   now: AbortController;
   /** the hidden volumes that wait for it */
   ids: Set<string>;
@@ -12,7 +13,8 @@ interface Waiting {
 
 /** Reads that stay behind all others until somebody wants them. */
 export class Behind {
-  private readonly reads = new Map<string, Waiting>();
+  /** more than one for a key when a volume is opened again while its first read waits */
+  private readonly reads = new Set<Waiting>();
   private off: (() => unknown) | null = null;
   private due = false;
   /** `shown`: how a volume's layers are; `onLayers`: calls back when the layers change, until the function it returns is called */
@@ -23,28 +25,29 @@ export class Behind {
 
   /** runs `read`; its signal fires when the read is wanted now */
   async read<T>(key: string, read: (now: AbortSignal) => Promise<T>): Promise<T> {
-    const r: Waiting = { now: new AbortController(), ids: new Set() };
-    this.reads.set(key, r);
+    const r: Waiting = { key, now: new AbortController(), ids: new Set() };
+    this.reads.add(r);
     try {
       return await read(r.now.signal);
     } finally {
-      if (this.reads.get(key) === r) this.reads.delete(key);
+      this.reads.delete(r);
       this.follow();
     }
   }
 
   /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
   asked(key: string, id?: string): void {
-    const r = this.reads.get(key);
-    if (!r) return;
-    if (id === undefined) r.now.abort();
-    else r.ids.add(id);
+    for (const r of this.reads) {
+      if (r.key !== key) continue;
+      if (id === undefined) r.now.abort();
+      else r.ids.add(id);
+    }
     this.follow();
   }
 
   /** follows the layers as long as a hidden volume waits */
   private follow(): void {
-    const waits = [...this.reads.values()].some((r) => r.ids.size && !r.now.signal.aborted);
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
     if (waits) this.off ??= this.onLayers(() => this.changed());
     else {
       this.off?.();
@@ -58,7 +61,7 @@ export class Behind {
     this.due = true;
     queueMicrotask(() => {
       this.due = false;
-      for (const r of this.reads.values())
+      for (const r of this.reads)
         for (const id of r.ids) {
           const s = this.shown(id);
           if (s === 'shown') r.now.abort();
