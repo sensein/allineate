@@ -124,11 +124,13 @@
       e.append(...kids);
       return e;
     };
-    const { protocol, hostname, port, pathname, href } = w.location;
+    const { protocol, hostname, pathname, href } = w.location;
     const more = make("p");
-    if (protocol === "http:" && !LOCAL.test(hostname))
-      more.append(`Do you serve the page yourself? On the computer that serves it, http://localhost:${port}${pathname} works too.`);
-    else if (w.top !== w) {
+    if (protocol === "http:" && !LOCAL.test(hostname)) {
+      const local = new URL(pathname, href);
+      local.hostname = "localhost";
+      more.append(`Do you serve the page yourself? On the computer that serves it, ${local.href} works too.`);
+    } else if (w.top !== w) {
       const own = make("a", "Open allineate in its own tab");
       Object.assign(own, { href, target: "_blank", rel: "noopener" });
       more.append("The page around this one has no secure address. ", own);
@@ -136,7 +138,10 @@
     const box = make(
       "main",
       make("h1", "allineate needs a secure address"),
-      make("p", "The address must start with https://. Without it, the browser turns off parts that the page needs to show images."),
+      make(
+        "p",
+        "The address must start with https, not with http. Without https, the browser turns off parts that the page needs to show images."
+      ),
       more
     );
     box.id = "needs-https";
