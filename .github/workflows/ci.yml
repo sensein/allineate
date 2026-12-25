@@ -301,6 +301,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/preview_path_test.mjs
+      - name: The count of requests to the live DANDI API (one that starts as its page closes is not counted, one past the stubs is; issue 414)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/dandi_stub_test.mjs
       - name: The sandbox and a preview under the live site (storage of their own, the label, links and project files; #377)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

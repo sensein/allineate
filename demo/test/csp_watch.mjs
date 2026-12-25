@@ -75,7 +75,7 @@ export function watchCsp(browser, { ignore = [] } = {}) {
     page.once('close', () => { ctx.close().catch(() => {}); });
     return page;
   };
-  const all = () => [...violations, ...reached().map((s) => `the live DANDI API was reached (${s.seen} requests, ${s.stubbed} stubbed)`)];
+  const all = () => [...violations, ...reached().map((s) => `the live DANDI API was reached (${s.live.length} of ${s.seen} requests: ${s.live[0]})`)];
   return {
     violations, install,
     ok: () => all().length === 0,
