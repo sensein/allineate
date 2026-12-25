@@ -238,7 +238,7 @@ jobs:
     # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # the longest shard (5, the segmentation runtime) runs ~14.5 min, ~16 on a slow runner; a hang stops at E2E_TEST_MINUTES
+    timeout-minutes: 30   # the longest shards (1, 4 and 6) run ~20 min, up to 25 on a slow runner; a hang stops at E2E_TEST_MINUTES
     strategy:
       fail-fast: false   # every shard reports, so one run shows every failing test
       matrix:
@@ -526,10 +526,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
-      # -- the segmentation runtime test, alone in shard 5 (~14 min, up to 16 on a slow runner)
+      # -- the segmentation runtime test, alone in shard 5 (~6 min, up to 9 on a slow runner)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@24" }
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@66@240x320" }
         run: node demo/test/runtime_test.mjs
       # -- the project file test and, further up, fill_wait: shard 6 (~14 min; model runs regenerated in three fresh profiles on software WebGPU)
       - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)
