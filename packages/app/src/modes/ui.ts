@@ -2376,7 +2376,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
-  /** the line in the top bar that names the data on screen: from the start too, as what it says decides the rows of the bar in a small window (#367) */
+  /** the line in the top bar that names the data on screen. What it says decides the rows of the bar in a small window (#367) */
   function renderDataLine() {
     const cur = shell.current;
     const strip = byId<HTMLSelectElement>('strip');
@@ -2463,7 +2463,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   applyListWidth();
   explore.show(first.explore);
   render();
+  // the line in the bar from the start, and at once when the shell says what it opens in place of a slab (a link to an image)
   renderDataLine();
+  new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ['data-hw-none'] });
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
     get mode() {
