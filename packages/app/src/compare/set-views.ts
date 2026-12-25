@@ -58,8 +58,8 @@ export interface SetInfo {
 export type Range = Pick<ChannelDisplay, 'lo' | 'hi' | 'gamma'>;
 export interface SetViewsOptions {
   core: ViewerCore;
-  /** a shape is drawn or dragged: then no view may show another image; the person is told why */
-  drawing(): boolean;
+  /** a shape is drawn or dragged: then no view may show another image; the person is told why, unless the page only looks */
+  drawing(look?: boolean): boolean;
   /** a tool that draws is chosen: it works in the views of stains only */
   tool?(): boolean;
   /** the device had no more memory: that is why a picture does not come, not the archive */
@@ -831,7 +831,7 @@ export function installSetViews(o: SetViewsOptions) {
   );
   for (const t of ['pointerup', 'pointercancel'] as const) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
   addEventListener('pointermove', (e) => e.buttons || pressed.delete(e.pointerId), true);
-  const inUse = () => o.drawing() || pressed.size > 0;
+  const inUse = () => o.drawing(true) || pressed.size > 0;
   addEventListener(
     'mousemove',
     (e) => {
