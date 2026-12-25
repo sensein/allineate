@@ -542,6 +542,37 @@ def test_many_small_rings_count_against_the_point_limit():
     assert any("10003 points in 3334 rings (limit 10000)" in e for e in L.validate(d))
 
 
+def test_fill_means_nothing_on_a_box():
+    # properties.fill is about polygons (traced shapes): a box with fill false marks its voxels, as before 1.4.0
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    box = {"min_um": [0, 0, 0], "max_um": [4, 4, 4]}
+    b = doc.add_annotation("box", "tissue", 1, box, properties={"fill": False})
+    assert not L.is_outline_only(doc.annotations[b]) and doc.rasterize_annotation(b, "tissue") == 4
+
+
+@pytest.mark.parametrize("where", ["a vertex", "a ring point", "the plane", "the voxel size", "the origin", "the schema version"])
+def test_numbers_too_large_are_refused_with_a_reason(where):
+    # 10**400 does not fit a float, and int() refuses a 5000-digit string: both are a SchemaError, not a crash
+    doc = make_doc()
+    doc.add_annotation("polygon", "tissue", 1, {"plane": Z, "vertices_um": SQUARE, "rings_um": [HOLE]}, ann_id="r")
+    d = json.loads(json.dumps(doc.to_dict()))
+    g = next(x for x in d["annotations"] if x["id"] == "r")["geometry"]
+    big = 10 ** 400
+    {"a vertex": lambda: g["vertices_um"][0].__setitem__(0, big),
+     "a ring point": lambda: g["rings_um"][0][0].__setitem__(1, big),
+     "the plane": lambda: g["plane"].__setitem__("position_um", big),
+     "the voxel size": lambda: d["volume"]["voxel_size_um"].__setitem__(1, big),
+     "the origin": lambda: d["volume"].__setitem__("origin_um", [big, 0.0, 0.0]),
+     "the schema version": lambda: d.__setitem__("schema_version", "1." + "9" * 5000 + ".0")}[where]()
+    assert L.validate(d)
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(d)
+    if where == "the schema version":
+        from hwseg import project as P
+        assert P._label_doc_errors(d, "x", "inline")
+
+
 def test_rasterize_polygon_and_box():
     doc = make_doc()
     doc.add_label_set("tissue", "tissue", (4, 16, 16))
