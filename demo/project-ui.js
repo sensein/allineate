@@ -115,6 +115,27 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     throw new Error('the viewer did not start with the project\'s view');
   }
 
+  /** the viewer's hook, to take labels. A file picked or dropped on the front page comes while the viewer starts: then it waits for the viewer and its image (#357) */
+  async function readyHook(timeoutMs = 120000) {
+    const up = (h) => h && h.ready && h.trace, now = hook();
+    if (up(now)) return now;
+    for (const t0 = Date.now(); Date.now() - t0 < timeoutMs; await sleep(300)) {
+      try { const h = hook(); if (up(h) && (h.viewState().layers || []).some((l) => l.type === 'image')) return h; } catch (e) { /* starting */ }
+    }
+    throw new Error('the viewer is not ready yet');
+  }
+  /** "Load labels", or a label file dropped: trace-ui checks its size before it reads it (#77); what is wrong is said as for a project file (#357) */
+  async function loadLabels(file) {
+    const r = await (await readyHook()).trace.loadFile(file);
+    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines`); wrong.delete(NOT_OPENED);
+  }
+  /** a file dropped in Review, where a .json is read as a review set: a label or project file is loaded as elsewhere (#357); false: not one */
+  async function takes(file) {
+    const kind = file.size <= PROJECT_LIMITS.jsonBytes ? sniffProject(new Uint8Array(await file.arrayBuffer())) : 'unknown';
+    if (kind !== 'labels-json' && kind !== 'project-json') return false;
+    void guarded(load, NOT_OPENED)(file); return true;
+  }
+
   async function loadLabelText(h, text, what) {
     const r = await h.trace.loadJson(text);
     return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines`;
@@ -123,10 +144,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
   async function load(file) {
     if (file.size > PROJECT_LIMITS.fileBytes) throw new Error(`${file.name} has ${(file.size / 2 ** 20).toFixed(0)} MB (limit ${PROJECT_LIMITS.fileBytes / 2 ** 20} MB)`);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (sniffProject(bytes) === 'labels-json') {                                   // a label file dropped here: same as "Load labels"
-      const h = hook(); if (!h || !h.trace) throw new Error('the viewer is not ready yet');
-      say(await loadLabelText(h, new TextDecoder().decode(bytes), `loaded labels from ${file.name}`)); wrong.delete(NOT_OPENED); return;
-    }
+    if (sniffProject(bytes) === 'labels-json') return loadLabels(file);           // a label file dropped here: same as "Load labels"
     const p = await readProject(bytes);                                            // validated; nothing in it has run
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
     const lost = unsaved(hasView ? p.manifest.view.ui || {} : null);
@@ -184,5 +202,6 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     body.classList.remove('proj-drop'); if (!ours(e)) return; e.preventDefault();
     const f = e.dataTransfer.files[0]; if (f) guarded(load, NOT_OPENED)(f);
   });
-  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), get busy() { return state.busy; }, get last() { return state.last; } };   // for tests
+  window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), takes, get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
+  return window.__project;
 }
