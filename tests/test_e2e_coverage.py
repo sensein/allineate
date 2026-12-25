@@ -201,6 +201,21 @@ def test_runner_order_classes_and_summary(layout, tmp_path):
 
 @needs_bash
 @needs_node
+@pytest.mark.parametrize("by_hand, minutes", [(None, "12"), ("40", "40"), ("0", "0")])
+def test_a_time_limit_set_by_hand_wins_over_the_one_in_ci_yml(tmp_path, by_hand, minutes):
+    """The other settings of the step stay (issue #414)."""
+    root, site = _layout(tmp_path, {"extra": "console.log('has', env.E2E_TEST_MINUTES, env.COVER); process.exit(0);"}, [], [])
+    (root / ".github/workflows/ci.yml").write_text(
+        "jobs:\n  e2e_shards:\n    steps:\n      - name: extra\n        if: matrix.shard == 1\n"
+        '        env: { SITE: "${{ runner.temp }}/site", COVER: "x@66", E2E_TEST_MINUTES: "12" }\n        run: node demo/test/extra_test.mjs\n'
+    )
+    env = {"NODE_OPTIONS": "", "E2E_TEST_MINUTES": by_hand or ""}
+    r, _ = _run(root, "--shard", "1", "--site", str(site), "--out", str(tmp_path / "out"), tmp_path=tmp_path, env=env)
+    assert r.returncode == 0 and f"has {minutes} x@66" in r.stdout, r.stdout + r.stderr
+
+
+@needs_bash
+@needs_node
 def test_runner_retries_once_only_when_a_playwright_call_hung(tmp_path):
     """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, demo/test/guard.mjs) is run once more; nothing else is (issue #184)."""
     hang = "E2E-TIMEOUT page.evaluate(() => 1) did not return within 90 s"
