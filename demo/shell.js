@@ -104,7 +104,7 @@ const setPickers = (at) => {
 };
 // ---- unsaved work. A new view drops what was drawn in the one before, and another slab ends the review. Before that the page asks
 // once (in the page, #leave), with the choice to stay; it does not ask when nothing would be lost.
-const OWN_NOTES = /^(allineate|hwseg) |^py: |^scene places$/;                                  // annotation layers that model runs and Python make
+const OWN_NOTES = /^(allineate|hwseg) |^py: /;                                                 // annotation layers that model runs and Python make
 /** the annotations drawn with Neuroglancer's own tools (outlines of traced shapes, `trace-…`, belong to the traced labels) */
 const drawnNotes = (h) => (h.viewState().layers || []).filter((l) => l.type === 'annotation' && !OWN_NOTES.test(l.name)).flatMap((l) => (l.annotations || [])
   .filter((a) => !/^trace-/.test(a.id || '')).map((a) => JSON.stringify([l.name, a.id, a.type, a.point, a.points, a.pointA, a.pointB, a.center, a.radii, a.description])));
@@ -339,7 +339,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     const say = [im.say];
     let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
     if (im.dress && !ng) im.dress(state);
-    if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
+    if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); if (im.places) say.push(im.places(state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = `ng/index.html?embedded=1&image=${info.id}${info.zarr && asIs ? `&window=${im.dress && state.layers[0].shaderControls?.value ? 'beside' : 'auto'}` : ''}#!` + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);

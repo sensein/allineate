@@ -3368,6 +3368,53 @@ function brightnessOf(s, info) {
   };
 }
 var PLACES = "scene places";
+var ADDED = "added places";
+var RED = "#ff5050";
+var inOrder2 = (dimensions, at) => Object.keys(obj4(dimensions)).map((a) => at["zyx".indexOf(a)] ?? 0);
+var placesLayer = (state, points) => ({
+  type: "annotation",
+  name: PLACES,
+  // the viewer's own axes: others would move the view (inViewerSpace)
+  source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
+  annotationColor: RED,
+  annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: inOrder2(state.dimensions, p.at), description: p.name }))
+});
+function placesAgain(state, points, same) {
+  const all = state.layers;
+  const was = all.filter((l) => l.type === "annotation" && l.name === PLACES);
+  if (!was.length) return "";
+  const own = was.map((l) => {
+    const axes = obj4(obj4(l.source).transform).outputDimensions ?? state.dimensions;
+    const isIts = (a) => {
+      const p = points[Number(/^scene(\d+)$/.exec(String(a.id))?.[1] ?? NaN)];
+      if (!same) return /^scene\d+$/.test(String(a.id));
+      const [at, q] = [p ? inOrder2(axes, p.at) : [], list3(a.point)];
+      return !!p && a.type === "point" && a.description === p.name && at.every((v, k) => Math.abs(v - Number(q[k])) <= 1e-3 + 1e-6 * Math.abs(v));
+    };
+    return { ...l, annotations: (l.annotations ?? []).filter((a) => !isIts(a)) };
+  });
+  const first = all.indexOf(was[0]);
+  const rest = all.filter((l) => !was.includes(l));
+  const its = points.length ? [{ ...placesLayer(state, points), ...was[0].visible === false ? { visible: false } : {} }] : [];
+  let n = 0;
+  for (const l of own.filter((q) => q.annotations.length)) {
+    n += l.annotations.length;
+    const there = rest.find((q) => q.name === ADDED && JSON.stringify(q.source) === JSON.stringify(l.source));
+    const into = there ?? { ...l, name: ADDED, annotationColor: "#ffd040", annotations: [] };
+    for (let k = 2; !there && rest.some((q) => q.name === into.name); k++) into.name = `${ADDED} ${k}`;
+    const ids = new Set((into.annotations ??= []).map((a) => a.id));
+    for (const a of l.annotations) {
+      let id = String(a.id);
+      for (let k = 0; ids.has(id) || /^scene\d+$/.test(id); k++) id = `added${k}`;
+      ids.add(id);
+      into.annotations.push({ ...a, id });
+    }
+    if (!there) rest.push(into);
+  }
+  rest.splice(Math.min(first, rest.length), 0, ...its);
+  state.layers = rest;
+  return n ? `${n === 1 ? "One mark that is" : `${n} marks that are`} not in the scene file ${n === 1 ? "is" : "are"} in the layer "${ADDED}".` : "";
+}
 function dressed(state, s, back, info) {
   const step2 = Math.min(...info.voxel.map((v) => v ?? 1));
   if (s.position) state.position = [...applied(back, [s.position[2], s.position[1], s.position[0]])].reverse();
@@ -3386,15 +3433,7 @@ function dressed(state, s, back, info) {
     if (range) l.shaderControls = { ...obj4(l.shaderControls), value: { range } };
   }
   const points = info.scene?.points ?? [];
-  if (points.length)
-    state.layers.push({
-      type: "annotation",
-      name: PLACES,
-      // the viewer's own axes: others would move the view (inViewerSpace)
-      source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
-      annotationColor: "#ff5050",
-      annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: [...p.at].reverse(), description: p.name }))
-    });
+  if (points.length) state.layers.push(placesLayer(state, points));
 }
 
 // packages/app/src/layer-list.ts
@@ -4515,15 +4554,15 @@ function installOpenData(o) {
     h("div", { className: "od-row" }, moreButton, furtherButton, othersButton),
     keepBox
   );
-  const inOrder2 = (l) => {
+  const inOrder3 = (l) => {
     const o2 = sort === "section" || sort === "position" || sort === "contrast" ? inStackOrder(
       l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
       sort
     ).map((x) => x.i) : ordered(l, sort);
     return reverse ? o2.reverse() : o2;
   };
-  const shownItems = () => inOrder2(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
-  const inListOrder = inOrder2;
+  const shownItems = () => inOrder3(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
+  const inListOrder = inOrder3;
   function renderList() {
     const names = /* @__PURE__ */ new Set();
     twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
@@ -5006,6 +5045,7 @@ function installOpenData(o) {
       files,
       windows,
       ...local ? { local } : {},
+      ...info.scene ? { places: (state) => placesAgain(state, info.scene.points, !moved) } : {},
       ...text5 ? { say: text5 } : {}
     };
   }

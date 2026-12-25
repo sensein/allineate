@@ -233,8 +233,67 @@ interface Layer {
   shaderControls?: unknown;
 }
 type State = { dimensions?: unknown; position: number[]; crossSectionScale: number; layers: object[] };
-/** the layer with the named places of a scene */
+/** the layer with the named places of a scene, and one for what a person added to it */
 export const PLACES = 'scene places';
+export const ADDED = 'added places';
+const RED = '#ff5050';
+type Points = NonNullable<VolumeInfo['scene']>['points'];
+type Marks = { type: string; name: string; visible?: boolean; annotationColor?: string; source?: unknown; annotations?: Obj[] };
+/** a place (z, y, x) in the order that the view or a layer names its axes */
+const inOrder = (dimensions: unknown, at: Three) => Object.keys(obj(dimensions)).map((a) => at['zyx'.indexOf(a)] ?? 0);
+const placesLayer = (state: State, points: Points): Marks => ({
+  type: 'annotation',
+  name: PLACES,
+  // the viewer's own axes: others would move the view (inViewerSpace)
+  source: { url: 'local://annotations', transform: { outputDimensions: state.dimensions } },
+  annotationColor: RED,
+  annotations: points.map((p, i) => ({ type: 'point', id: `scene${i}`, point: inOrder(state.dimensions, p.at), description: p.name })),
+});
+/**
+ * The named places in a view that a link or project file holds: those of the scene file, whatever the link says, so that it cannot claim a place
+ * that the dataset does not state. In place. What a person added to their layer or changed in it is kept, in a layer of its own; returns that in
+ * words. `same`: the scene file is as when the view was saved; else a place that differs is only an old one.
+ */
+export function placesAgain(state: State, points: Points, same: boolean): string {
+  const all = state.layers as Marks[];
+  const was = all.filter((l) => l.type === 'annotation' && l.name === PLACES);
+  if (!was.length) return '';
+  const own = was.map((l) => {
+    const axes = obj(obj(l.source).transform).outputDimensions ?? state.dimensions;
+    const isIts = (a: Obj) => {
+      const p = points[Number(/^scene(\d+)$/.exec(String(a.id))?.[1] ?? NaN)];
+      if (!same) return /^scene\d+$/.test(String(a.id));
+      const [at, q] = [p ? inOrder(axes, p.at) : [], list(a.point)];
+      return (
+        !!p && a.type === 'point' && a.description === p.name && at.every((v, k) => Math.abs(v - Number(q[k])) <= 1e-3 + 1e-6 * Math.abs(v))
+      );
+    };
+    return { ...l, annotations: (l.annotations ?? []).filter((a) => !isIts(a)) };
+  });
+  const first = all.indexOf(was[0]!);
+  const rest = all.filter((l) => !was.includes(l));
+  const its = points.length ? [{ ...placesLayer(state, points), ...(was[0]!.visible === false ? { visible: false } : {}) }] : [];
+  let n = 0;
+  for (const l of own.filter((q) => q.annotations.length)) {
+    n += l.annotations.length;
+    const there = rest.find((q) => q.name === ADDED && JSON.stringify(q.source) === JSON.stringify(l.source));
+    const into: Marks = there ?? { ...l, name: ADDED, annotationColor: '#ffd040', annotations: [] };
+    for (let k = 2; !there && rest.some((q) => q.name === into.name); k++) into.name = `${ADDED} ${k}`;
+    const ids = new Set((into.annotations ??= []).map((a) => a.id));
+    for (const a of l.annotations) {
+      let id = String(a.id);
+      for (let k = 0; ids.has(id) || /^scene\d+$/.test(id); k++) id = `added${k}`;
+      ids.add(id);
+      into.annotations.push({ ...a, id });
+    }
+    if (!there) rest.push(into);
+  }
+  rest.splice(Math.min(first, rest.length), 0, ...its);
+  state.layers = rest;
+  return n
+    ? `${n === 1 ? 'One mark that is' : `${n} marks that are`} not in the scene file ${n === 1 ? 'is' : 'are'} in the layer "${ADDED}".`
+    : '';
+}
 /** Shows an opened image as the scene does: place and zoom, how much of each image is seen, its brightness, the named places. In place. */
 export function dressed(state: State, s: Scene, back: Affine, info: VolumeInfo): void {
   const step = Math.min(...info.voxel.map((v) => v ?? 1));
@@ -255,13 +314,5 @@ export function dressed(state: State, s: Scene, back: Affine, info: VolumeInfo):
     if (range) l.shaderControls = { ...obj(l.shaderControls), value: { range } };
   }
   const points = info.scene?.points ?? [];
-  if (points.length)
-    state.layers.push({
-      type: 'annotation',
-      name: PLACES,
-      // the viewer's own axes: others would move the view (inViewerSpace)
-      source: { url: 'local://annotations', transform: { outputDimensions: state.dimensions } },
-      annotationColor: '#ff5050',
-      annotations: points.map((p, i) => ({ type: 'point', id: `scene${i}`, point: [...p.at].reverse(), description: p.name })),
-    });
+  if (points.length) state.layers.push(placesLayer(state, points));
 }
