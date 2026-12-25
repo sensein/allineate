@@ -99,6 +99,24 @@ export function withPageToken(text: string, site: string, token: string): string
   return text.replace(VIRTUAL_SOURCE, (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
 }
 
+/**
+ * Layers a person allowed, with this page's token in the sources that are this site's own volumes (`<site>virtual/...`, as
+ * classifySource writes them) and nowhere else: a source on another site loads from the address the person saw, whatever is in it,
+ * and never carries the token.
+ */
+export function layersWithPageToken<L>(layers: readonly L[], site: string, token: string): L[] {
+  const own = new URL('virtual/', site).href;
+  const point = (url: unknown) =>
+    typeof url === 'string' && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf('://') + 3).startsWith(own)
+      ? withPageToken(url, site, token)
+      : url;
+  const source = (s: unknown) => (s && typeof s === 'object' && 'url' in s ? { ...s, url: point(s.url) } : point(s));
+  return layers.map((l) => {
+    const from = (l as { source?: unknown }).source;
+    return from === undefined ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
+}
+
 /** `withPageToken` for a Neuroglancer URL hash (`#!` + the state as JSON, raw or percent-encoded); other hashes unchanged. */
 export function hashWithPageToken(hash: string, site: string, token: string): string {
   if (!hash.startsWith('#!')) return hash;
