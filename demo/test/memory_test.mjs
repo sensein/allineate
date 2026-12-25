@@ -21,13 +21,13 @@ async function open(look) {
   await ctx.addInitScript(() => { const read = Response.prototype.arrayBuffer, s = (window.__noRoom = { n: 0, failed: 0 }); Response.prototype.arrayBuffer = function () { if (s.n > 0 && /\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) { s.n--; s.failed++; return Promise.reject(new RangeError('Out of memory')); } return read.call(this); }; });
   // the parts of the slab that the service worker asked the page for: how many wait for an answer now, waited together at most, and the longest wait
   await ctx.addInitScript(() => {
-    const s = window.__parts = { wait: new Set(), most: 0, longest: 0 }, sw = navigator.serviceWorker; if (!sw) return; const add = sw.addEventListener;
-    sw.addEventListener = (type, f, ...o) => add.call(sw, type, type !== 'message' ? f : (e) => {
-      const port = e.ports[0]; if (!e.data || e.data.kind !== 'virtual' || e.data.which !== 'slab') return f.call(sw, e);
+    const s = window.__parts = { wait: new Set(), most: 0, longest: 0 }, add = EventTarget.prototype.addEventListener;   // not navigator.serviceWorker here: read so early, it serves no page
+    EventTarget.prototype.addEventListener = function (type, f, ...o) { return add.call(this, type, type !== 'message' || !(this instanceof ServiceWorkerContainer) ? f : (e) => {
+      const port = e.ports[0]; if (!e.data || e.data.kind !== 'virtual' || e.data.which !== 'slab') return f.call(this, e);
       const me = { since: Date.now() }, send = port.postMessage; s.wait.add(me); s.most = Math.max(s.most, s.wait.size);
       port.postMessage = (...a) => { s.wait.delete(me); s.longest = Math.max(s.longest, Date.now() - me.since); return send.apply(port, a); };
-      return f.call(sw, e);
-    }, ...o);
+      return f.call(this, e);
+    }, ...o); };
   });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01&stain=NN&sample=99`);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && window.__shell.current && window.__modes); }, null, { timeout: 180000 }); return page;
