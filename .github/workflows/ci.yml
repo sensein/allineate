@@ -287,6 +287,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/preview_path_test.mjs
+      - name: The sandbox and a preview under the live site (storage of their own, the label, links and project files; #377)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/sandbox_test.mjs
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
