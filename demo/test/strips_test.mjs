@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { writeProject } from '../project.js';
 import { watchCsp } from './csp_watch.mjs';
-import { runNamed } from './controls.mjs';
+import { runNamed, toWorkbench } from './controls.mjs';
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -90,7 +90,7 @@ const upWith = async (q, n) => { for (let i = 0; i < 240; i++) { if ((await show
 
 // a model run on the slab with corrected places, in strip 5, which only they show
 const VIEW = await p.evaluate((e) => { const h = window.__shell.hook(), v = document.getElementById('ng').contentWindow.viewer, n = h.core.dimensionNames(), q = v.position.value, s = e.stains.NN.strips[4], k = e.knots[4]; q[n.indexOf('y')] = (s[2] + 1024 * 3.625 - k[2]) / 3.625; v.position.value = Float32Array.from(q); v.crossSectionScale.value = 40; return [...v.position.value]; }, table[NN]);
-await p.setViewportSize({ width: 821, height: 220 }); await p.click('#hw-modeswitch button[data-mode="workbench"]'); await p.waitForTimeout(3000);
+await p.setViewportSize({ width: 821, height: 220 }); await toWorkbench(p); await p.waitForTimeout(3000);
 await p.waitForFunction(() => window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {}); await p.evaluate(() => { window.__since = Date.now(); }); await runNamed(p, 'hier_regions');   // by name: it left the menu (#177)
 let ran = {}; for (let i = 0; i < 300 && !ran.msg; i++) {
   await p.waitForTimeout(1000); ran = await p.evaluate(() => { const h = window.__shell.hook(), c = (h.last && h.last.counts) || []; return { msg: (h.events || []).filter((e) => e.t >= window.__since && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), tissue: c.slice(1).reduce((a, b) => a + b, 0), places: h.resultPlaces() }; }); }

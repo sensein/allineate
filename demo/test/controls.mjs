@@ -55,11 +55,27 @@ export async function openData(page) {
 }
 /** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
 export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
+/** an open page goes to Workbench, which has no button any more (#450) */
+export const toWorkbench = (page) => page.evaluate(() => window.__modes.setMode('workbench'));
 /**
  * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
  * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px
  */
 export const VIEW = { width: 2544, height: 944 };
+/**
+ * As a person does it: zoom in with the wheel beside the middle of the image, then press Fit. `ok` when the zoom changed the view and
+ * Fit brings back the middle of the image, at the size in which it opened (`opened`, from `lookOf`) or near it.
+ */
+export async function zoomThenFit(page, opened) {
+  const b = await (await page.$('#ng')).boundingBox(); await page.mouse.move(b.x + b.width * 0.7, b.y + b.height * 0.6);
+  await page.keyboard.down('Control'); for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -240); await page.waitForTimeout(100); } await page.keyboard.up('Control');
+  await page.waitForTimeout(500); const near = await lookOf(page); await page.click('#hw-fit'); await page.waitForTimeout(500); const all = await lookOf(page);
+  return { ok: near.scale < opened.scale / 2 && all.scale / opened.scale > 0.7 && all.scale / opened.scale < 1.5 && all.off < 0.02 && near.off > 0.02, text: JSON.stringify({ opened, near, all }) };
+}
+/** the zoom, and how far from its middle the image is looked at (in parts of its size) */
+export const lookOf = (page) => page.evaluate(() => { const c = window.__shell.current, h = window.__shell.hook(), n = h.core.dimensionNames(), at = h.core.position(), of = { z: 0, y: 1, x: 2 };
+  const lo = (d) => (c.ids.length > 1 ? 0 : Math.round((c.off[of[d]] || 0) / (c.sp[of[d]] || 1)));
+  return { scale: h.core.viewer.navigationState.zoomFactor.value, off: Math.max(...['x', 'y'].map((d) => Math.abs(at[n.indexOf(d)] - lo(d) - c.shape[of[d]] / 2) / c.shape[of[d]])) }; });
 /** a key pressed in the element matching `sel` (keydown then keyup, as the page's handlers read them) */
 export async function key(page, sel, k) {
   return page.evaluate(([s, kk]) => {

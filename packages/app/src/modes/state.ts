@@ -7,6 +7,8 @@ import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
 export const MODES = ['explore', 'annotate', 'review', 'workbench'] as const;
 export type ModeName = (typeof MODES)[number];
+/** the modes the top bar shows. Workbench is going away (#450): it opens at ?app=workbench, and for code that waits for a yes */
+export const SHOWN_MODES = ['explore', 'annotate', 'review'] as const satisfies readonly ModeName[];
 export const isMode = (x: unknown): x is ModeName => typeof x === 'string' && (MODES as readonly string[]).includes(x);
 
 export interface ModeSpec {
@@ -111,13 +113,13 @@ const int = (x: unknown, lo: number, hi: number): number | null =>
 
 /**
  * Read the mode from a link: the `ui` object of `#s=` and the query string (`?app=<mode>`). Links without a mode, older
- * links included, open in Explore. Untrusted input: every field is checked and anything malformed falls back to its
- * default.
+ * links included, open in Explore. So does a view that was shared from Workbench: only `?app=workbench` opens that (#450).
+ * Untrusted input: every field is checked and anything malformed falls back to its default.
  */
 export function decodeModes(ui: unknown, search: string): DecodedModes {
   const q = new URLSearchParams(search);
   const u = obj(ui);
-  const raw = u.app ?? q.get('app') ?? undefined;
+  const raw = (u.app === 'workbench' ? null : u.app) ?? q.get('app') ?? undefined;
   const session = newSession();
   let notice = '';
   if (raw !== undefined) {
@@ -155,9 +157,9 @@ export function decodeAnnotate(x: unknown, base: AnnotateState = DEFAULT_ANNOTAT
   return out;
 }
 
-/** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). */
+/** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). Workbench is never named (#450). */
 export function encodeModes(s: ModeSession): Record<string, unknown> {
-  const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
+  const out: Record<string, unknown> = { ...(s.mode === 'workbench' ? {} : { app: s.mode }), annotate: { ...s.annotate } };
   if (s.review) out.review = { ...s.review };
   const { group, order, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;

@@ -38,7 +38,6 @@ The page is laid out in modes. The Channels panel goes where the mode shows the 
   already in the view, hidden; the boxes show or hide them, and the panel colors them (a preset or a color turns a hidden
   stain into a channel). Opening the sample again keeps one layer per stain.
 - **Annotate**: under **Stains** in the bar at the top.
-- **Workbench**: with the other controls, folded.
 - **Review** does not show it.
 
 Each mode keeps the panel open or folded as you last left it there. The screenshots below show it in the controls of an
@@ -46,9 +45,9 @@ earlier sidebar layout; the panel itself is the same.
 
 ## Open a multi-channel view
 
-Pick a subject, sample and stain as usual (Explore, or the Data section in Workbench), then open **Channels**. The panel
-lists the stains imaged in the same acquisition (same subject, sample and session). The main stain (the Data section's
-stain) is ticked and cannot be unticked: it is the first channel. Tick another stain to add it; untick it to remove it. 165 of the 234 acquisitions in
+Pick a subject, sample and stain as usual (in Explore), then open **Channels**. The panel
+lists the stains imaged in the same acquisition (same subject, sample and session). The main stain (the one
+you opened) is ticked and cannot be unticked: it is the first channel. Tick another stain to add it; untick it to remove it. 165 of the 234 acquisitions in
 the dataset have more than one stain. When an acquisition has only one, the panel says so.
 
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):

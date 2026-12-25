@@ -33,7 +33,7 @@ What is saved:
 
 | Part | How it is stored |
 | --- | --- |
-| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Review or Workbench). |
+| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate or Review). |
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
@@ -59,14 +59,14 @@ Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywh
    there. Annotate's settings come back as saved, and the shapes the annotation list hid stay hidden. A setting the page
    does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
    the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your review.** The page switches to Workbench, where a banner says the file carries Python
+5. **Python layers wait for your review.** The page opens the Python pane, and a banner says the file carries Python
    code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
    file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
    data each layer reads. Until you choose **Allow on this data until reload**, the layer's volume answers "waiting for
    approval" and nothing runs. Approval applies to this load, to this exact code and to that data: the same code on other
    data is asked about again, and loading the file again asks again.
-6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor (shown in
-   Workbench) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
+6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor (in the
+   Python pane) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
    you trust it.
 
 A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.

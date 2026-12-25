@@ -118,8 +118,8 @@ export interface ExploreDeps {
   onScreen(): OpenedSample['at'] | null;
   /** called when the list or the viewing layout is shown, so the page can relayout */
   onState(state: ExploreState): void;
-  /** switch to another mode ("All controls" opens Workbench) */
-  goMode(mode: 'workbench' | 'annotate'): void;
+  /** go on to Annotate */
+  toAnnotate(): void;
   /** a status message (errors from opening a sample) */
   log(msg: string, kind?: 'info' | 'error'): void;
   catalogUrl: string;
@@ -132,6 +132,8 @@ export interface ExploreApi {
   view: HTMLElement;
   /** where the viewing layout holds the channel manager (#18); the page moves it in */
   chanSlot: HTMLElement;
+  /** where the information about the open image stands (demo/shell.js, updateInfo) */
+  infoSlot: HTMLElement;
   /** the stains of the opened sample, each with a box: the first lines of the channel manager while Explore shows it */
   ticks: HTMLElement;
   readonly state: ExploreState;
@@ -508,7 +510,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' }, chans);
   const vImages = h('div', { id: 'hw-ex-images', className: 'hw-ex-stains', role: 'group', 'aria-label': 'images of this sample' });
   const vNote = h('p', { id: 'hw-ex-note', className: 'note hw-ex-warn' });
+  const metaHead = h('h4', {});
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
+  const infoSlot = h('div', { id: 'hw-ex-info' }); // what the page knows about any open image, a file of the person's own too (#450)
   const sideHead = h('h4', {}, 'From the sidecar');
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
@@ -529,16 +533,12 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     vImages,
     vNote,
     chanSlot,
-    h('h4', {}, 'Sample'),
+    metaHead,
     vMeta,
+    infoSlot,
     sideHead,
     vSide,
-    h(
-      'div',
-      { className: 'hw-row hw-ex-next' },
-      h('button', { type: 'button', onclick: () => d.goMode('annotate') }, 'Annotate'),
-      h('button', { type: 'button', onclick: () => d.goMode('workbench') }, 'All controls'),
-    ),
+    h('div', { className: 'hw-row hw-ex-next' }, h('button', { type: 'button', onclick: () => d.toAnnotate() }, 'Annotate')),
   );
 
   let active = false;
@@ -1294,6 +1294,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!s) return;
     channels = ch;
     vTitle.textContent = nameOf(s);
+    metaHead.textContent = 'Sample';
     vImages.replaceChildren(...(s.stains.length > 1 ? chips(s, primary) : []));
     vNote.textContent = notesOf(s);
     vNote.hidden = !vNote.textContent;
@@ -1336,7 +1337,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function renderChannels() {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
-    if (!opened) vTitle.textContent = 'The view you opened';
+    if (!opened) {
+      vTitle.textContent = 'The view you opened';
+      metaHead.textContent = 'Image';
+      sideHead.hidden = true;
+    }
     const waits = d.viewSetOn();
     chanSig = JSON.stringify([waits, list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])]);
     chans.replaceChildren(
@@ -1461,7 +1466,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         }
         showCatalog(snapshot, snapshot, why);
       } catch (e) {
-        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
+        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); reload the page to try again.`;
       } finally {
         settle();
       }
@@ -1472,6 +1477,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     browse,
     view,
     chanSlot,
+    infoSlot,
     ticks: chans,
     get state() {
       return state;
