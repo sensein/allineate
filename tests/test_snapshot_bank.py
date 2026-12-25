@@ -50,10 +50,11 @@ def phantom(shape=(32, 112, 192)):
 
 def write_strip(path, vol, translation_um, spacing_um=(10.0, 10.0, 10.0), nlev=4):
     import zarr
-    g = zarr.open_group(str(path), mode="w")
+    g = zarr.open_group(str(path), mode="w", zarr_format=2)              # as DANDI:000108: zarr v2, "/" in the chunk names
     ds, v = [], vol.astype(np.float32)
     for l in range(nlev):
-        g.create_dataset(str(l), data=v.astype(np.uint16)[None, None], chunks=(1, 1, 16, 32, 64))
+        g.create_array(str(l), data=v.astype(np.uint16)[None, None], chunks=(1, 1, 16, 32, 64),
+                       chunk_key_encoding=dict(name="v2", separator="/"))
         sc = [1.0, 1.0] + [s * 2**l for s in spacing_um]
         ds.append(dict(path=str(l), coordinateTransformations=[dict(type="scale", scale=sc),
                                                                dict(type="translation", translation=[0, 0, *translation_um])]))
