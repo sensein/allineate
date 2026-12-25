@@ -1,7 +1,7 @@
 /* The front page (issue #289, packages/app/src/front). Colors come from index.html. Sizes of text are in rem, so that a larger text size of
    the browser counts; the page may then scroll. From 821 px of width on, everything fits on one screen: the pictures take the room that the
    text leaves, and some text goes when there is less room (at the end of this file). */
-[data-page="front"] body > :not(#front, #site-label, dialog[open]) { display:none; }
+[data-page="front"] body > :not(#front, #site-label, #hw-css-note, dialog[open]) { display:none; }   /* #hw-css-note: the app could not be shown (#426) */
 [data-page="app"] #front { display:none; }
 /* the label of the sandbox and of a preview (issue #377): above the front page, whose cards reach the lower edge, and below the app,
    whose menus open at a fixed distance from the top */

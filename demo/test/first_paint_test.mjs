@@ -47,8 +47,8 @@ const settled = (p) => p.waitForFunction(() => !!window.__modes, null, { timeout
 const hashView = (href) => { try { return JSON.parse(new URLSearchParams(new URL(href, BASE).hash.slice(1)).get('s')); } catch { return null; } };
 
 // every frame from the start of the page until the viewer is ready
-const look = async (name, p, { mode, still = true, view = null }) => {
-  const remote = view && view.ui.mode === 'image', ok = await (remote ? settled(p) : ready(p));
+const look = async (name, p, { mode, still = true, view = null, image = true }) => {
+  const remote = (view && view.ui.mode === 'image') || !image, ok = await (remote ? settled(p) : ready(p));
   const f = await p.evaluate(() => window.__painted);
   const wrong = f.filter((x) => !x.modes || x.mode !== mode || x.sidebar || (x.pressed && x.pressed !== mode));
   check(`${name}: ${remote ? 'the modes code is there' : 'the viewer gets ready'}`, ok);
@@ -92,6 +92,8 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   check(`${size}, an old link that names Compare: the page says it opened in Explore`, /unknown mode \("compare"\); opened in Explore/.test(said), said);
   await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
   await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
+  // ?data= lists a dandiset and opens no image: the top bar has no state of even illumination, and the first frame knows it (#426)
+  await p.goto('about:blank'); await p.goto(BASE + 'index.html?data=000108'); await look(`${size}, ?data= that lists a dandiset`, p, { mode: 'explore', image: false });
   await ctx.close();
 }
 // a link that cannot be read in full (#369): the app still loads, in Explore, and says what is wrong with the link. And when
@@ -119,7 +121,8 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   await ctx.close();
 }
 // a preview keeps what it keeps apart from the live site (#377): start.js does that before it reads anything, so a preview is drawn
-// from the review set this tab has open in the preview, not from the one it has open in the live site
+// from the review set this tab has open in the preview, not from the one it has open in the live site. With no image open, the
+// state of even illumination is empty and keeps no room in the top bar (#426)
 {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   await ctx.addInitScript(WATCH);
@@ -130,13 +133,60 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
     await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
     await p.goto(BASE + 'pr-1/index.html?app=explore');
     const up = await settled(p), f = await p.evaluate(() => window.__painted);
-    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar) };
+    const room = await p.evaluate(() => {   // the width of what the even state's button says, without its padding
+      const b = document.getElementById('evenstate'), cs = getComputedStyle(b);
+      return b.textContent ? null : Math.round(b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    });
+    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar), top: [...new Set(f.map((x) => x.main[1]))].join(), room };
   };
   let r = await kept('a-set-of-the-live-site', null);
   check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
   r = await kept(null, 'a-set-of-the-preview');
   check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
+  check('... the empty even state keeps no room, and the viewer does not move', r.room === 0 && r.top === '44', JSON.stringify(r));
   await ctx.close();
+}
+// modes.css late or not at all (#426): the page is never drawn without it. A late file: nothing shows until it is there, then the page
+// is drawn in its mode, and the viewer does not move; on the front page, "Open a folder" shows the app once it is there. A file that
+// does not come: after 15 s the page says so (without the styles of the modes), and "Try again" loads it again; when the file comes
+// after all, the page goes on by itself
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const css = { delay: 0, hang: false }, held = [];   // hang: requests are held, until release()
+  await ctx.route(/\/modes\.css$/, async (r) => { if (css.hang) return void held.push(r); if (css.delay) await new Promise((t) => setTimeout(t, css.delay)); await r.continue(); });
+  const release = async () => { css.hang = false; for (const r of held.splice(0)) await r.continue().catch(() => {}); };   // the file comes after all
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const note = () => p.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => p.textContent('#hw-css-note p'), () => '');
+  for (const d of [3500, 6000]) {
+    css.delay = d; await p.goto('about:blank'); await p.goto(link({}), { waitUntil: 'commit' });
+    const f = await look(`modes.css after ${d / 1000} s`, p, { mode: 'explore', view: slab });
+    check(`modes.css after ${d / 1000} s: nothing is drawn before it is there`, f.length > 0 && f[0].t >= d, f[0] && f[0].t);
+  }
+  css.delay = 3500; await p.goto(BASE + 'index.html'); await p.click('#f-folder');
+  await look('modes.css after 3.5 s, "Open a folder" on the front page', p, { mode: 'explore', image: false });
+  check('... the front page stays until it is there, then the dialog opens', await p.evaluate(() => !!document.querySelector('dialog[open]') && document.documentElement.dataset.page === 'app'));
+  css.delay = 0; css.hang = true; await p.goto('about:blank'); await p.goto(link({}), { waitUntil: 'commit' });
+  const said = await note(), hidden = await p.evaluate(() => getComputedStyle(document.body).visibility === 'hidden' && !window.__painted.length);
+  check('modes.css does not come: the page says so, and shows nothing else', /did not load/.test(said) && hidden, said);
+  css.hang = false; held.length = 0; await Promise.all([p.waitForEvent('framenavigated'), p.click('#hw-css-note button')]);
+  await look('modes.css does not come: "Try again" when it answers', p, { mode: 'explore', view: slab });
+  css.hang = true; await p.goto('about:blank'); await p.goto(link({}), { waitUntil: 'commit' });
+  const late = await note(); await release();
+  await look('modes.css does not come, then comes: the page goes on by itself', p, { mode: 'explore', view: slab });
+  check('... and what it said is gone', /did not load/.test(late) && !(await p.$('#hw-css-note')), late);
+  await ctx.close();
+  // the front page, in a browser that has not had the file yet: one that has keeps it in memory and does not ask again
+  const c2 = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await c2.route(/\/modes\.css$/, () => {});   // never answered
+  const q = await c2.newPage();
+  q.on('pageerror', (e) => errs.push(e.message));
+  await q.goto(BASE + 'index.html'); await q.click('#f-folder');
+  const front = await q.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => q.textContent('#hw-css-note p'), () => '');
+  const stays = await q.evaluate(() => document.documentElement.dataset.page === 'front' && !!document.getElementById('front')?.checkVisibility());
+  check('modes.css does not come: "Open a folder" on the front page says so, and the front page stays', /did not load/.test(front) && stays, front);
+  await c2.close();
 }
 // a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
 // and usable about as soon as with a short one

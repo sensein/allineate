@@ -36,7 +36,7 @@ import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
-import { safeLayout } from './first.js';
+import { modesCss, safeLayout } from './first.js';
 import {
   PANE_KEY,
   PANE_MIN_H,
@@ -303,12 +303,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let linkSlab: ReviewSlab | null = null; // the slab a link's queue belongs to: the first one on screen
   const { shell } = o;
 
-  // the page has them already: start.js loads them in its head, to draw the page in its mode from the first paint (#367)
-  if (![...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((l) => l.href === o.css && l.sheet))
-    await new Promise<void>((res) => {
-      const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
-      document.head.append(link);
-    });
+  // the styles of the modes: the wait start.js began in the head, to draw the page in its mode from the first paint (#367). The
+  // page is not drawn without them; when they are late, it says so, and goes on when they come (#426)
+  await modesCss();
   document.body.classList.add('hw-modes');
   const app = byId('app')!;
 

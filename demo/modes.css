@@ -1,5 +1,6 @@
 /* UI modes (issue #19, docs/design/UI-MODES.md): loaded by demo/modes.js only behind ?ui=modes. A mode is a CSS grid of
    the same #app container; the Neuroglancer frame (main) never moves, only its grid area changes. */
+html[data-page="app"] body { visibility:visible; }   /* demo/index.html hides the app's page until these styles are there (#426) */
 body.hw-modes { font-size:13px; }
 body.hw-modes aside { display:none; }
 #hw-top { flex:none; display:flex; align-items:center; gap:12px; padding:5px 12px; min-height:44px; background:var(--panel); border-bottom:1px solid var(--line); position:relative; z-index:30; }
@@ -27,10 +28,8 @@ body.hw-modes aside { display:none; }
 body.hw-modes > #banner { display:flex; flex-direction:column; justify-content:center; min-height:44px; }
 @media (max-width:820px) {
   body.hw-modes:not([data-hw-guest]) > #banner { min-height:107px; justify-content:flex-end; } body.hw-modes > #banner ~ #app main { max-height:60vh; }
+  body.hw-modes[data-hw-image="none"]:not([data-hw-guest]) > #banner { min-height:75px; }   /* no image opens: no state of even illumination, one row less (#426) */
 }
-/* until the state of even illumination is known, its button keeps the room of "whole slabs only" (what an image shows): the bar
-   wraps as it will then, and on a narrow window it does not move the viewer up and down again (#367) */
-#hw-top #evenstate:empty::before { content:'whole slabs only'; }
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
 #hw-top #hw-save-project { white-space:nowrap; } #hw-unsaved { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:9px; background:#b8640a; color:#fff; font-size:11px; font-weight:600; text-align:center; } #hw-unsaved[hidden] { display:none; }
