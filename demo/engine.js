@@ -3,6 +3,8 @@
 // Heads: Q=Wq x, K=Wk x (4 dims), V=Wv.x (scalar), local softmax attention in a physical-radius window,
 // output Wo * attn added to the residual. MLP: x += W2 relu(W1 x + b1). Nothing is trained.
 
+import { planSteps } from './hier.js';
+
 export function parseProgram(js) {
   if (typeof js === 'string') js = JSON.parse(js);
   const dense = (m) => {
@@ -121,7 +123,7 @@ export function runCPU(prog, logI, dims, sp) {
 
 // ------------------------------------------------------------------ WebGPU engine
 const WGSL = /* wgsl */ `
-struct P { N:u32, Z:u32, Y:u32, X:u32, d:u32, rz:u32, ry:u32, rx:u32, olo:u32, ohi:u32, ilo:u32, ihi:u32, h:u32, nglob:u32, spz:f32, spy:f32, spx:f32, _p0:u32, _p1:u32, _p2:u32 };
+struct P { N:u32, Z:u32, Y:u32, X:u32, d:u32, rz:u32, ry:u32, rx:u32, olo:u32, ohi:u32, ilo:u32, ihi:u32, h:u32, nglob:u32, spz:f32, spy:f32, spx:f32, first:u32, last:u32, _p2:u32 };
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read_write> x: array<f32>;
 @group(0) @binding(2) var<storage, read> w: array<f32>;
@@ -131,10 +133,11 @@ struct P { N:u32, Z:u32, Y:u32, X:u32, d:u32, rz:u32, ry:u32, rx:u32, olo:u32, o
 @group(0) @binding(6) var<storage, read> logi: array<f32>;
 @group(0) @binding(7) var<storage, read_write> part: array<f32>;
 
-fn tok(g: vec3<u32>) -> u32 { return g.x + g.y * 4194240u; }
+// a dispatch may cover a part of the tokens, from p.first up to p.last; its rows are 65535 workgroups of 64
+fn tok(g: vec3<u32>) -> u32 { return p.first + g.x + g.y * 4194240u; }
 
 @compute @workgroup_size(64) fn embed(@builtin(global_invocation_id) g: vec3<u32>) {
-  let t = tok(g); if (t >= p.N) { return; }
+  let t = tok(g); if (t >= p.last) { return; }
   let plane = p.Y * p.X;
   let z = t / plane; let y = (t % plane) / p.X; let xx = t % p.X;
   let pz = (f32(z) - f32(p.Z - 1u) * 0.5) * p.spz;
@@ -147,7 +150,7 @@ fn tok(g: vec3<u32>) -> u32 { return g.x + g.y * 4194240u; }
 }
 
 @compute @workgroup_size(64) fn qkv(@builtin(global_invocation_id) g: vec3<u32>) {
-  let t = tok(g); if (t >= p.N) { return; }
+  let t = tok(g); if (t >= p.last) { return; }
   let z = t / (p.Y * p.X); if (z < p.ilo || z > p.ihi) { return; }
   let d = p.d; let N = p.N;
   var qa = vec4<f32>(0.0); var ka = vec4<f32>(0.0); var vv = 0.0;
@@ -163,7 +166,7 @@ fn tok(g: vec3<u32>) -> u32 { return g.x + g.y * 4194240u; }
 }
 
 @compute @workgroup_size(64) fn attn(@builtin(global_invocation_id) g: vec3<u32>) {
-  let t = tok(g); if (t >= p.N) { return; }
+  let t = tok(g); if (t >= p.last) { return; }
   let plane = p.Y * p.X;
   let z = i32(t / plane); let y = i32((t % plane) / p.X); let xx = i32(t % p.X);
   if (u32(z) < p.olo || u32(z) > p.ohi) { return; }
@@ -203,14 +206,14 @@ var<workgroup> sh: array<f32, 256>;
   part[256] = a / f32(p.N);
 }
 @compute @workgroup_size(64) fn gapply(@builtin(global_invocation_id) g: vec3<u32>) {
-  let t = tok(g); if (t >= p.N) { return; }
+  let t = tok(g); if (t >= p.last) { return; }
   let z = t / (p.Y * p.X); if (z < p.olo || z > p.ohi) { return; }
   let d = p.d; let N = p.N; let mean = part[256];
   for (var c = 0u; c < d; c++) { let wo = w[9u*d + c]; if (wo != 0.0) { x[c * N + t] += wo * mean; } }
 }
 
 @compute @workgroup_size(64) fn mlp(@builtin(global_invocation_id) g: vec3<u32>) {
-  let t = tok(g); if (t >= p.N) { return; }
+  let t = tok(g); if (t >= p.last) { return; }
   let z = t / (p.Y * p.X); if (z < p.olo || z > p.ohi) { return; }
   let d = p.d; let N = p.N; let h = p.h;
   var xv: array<f32, 96>; var dl: array<f32, 96>;
@@ -277,7 +280,13 @@ export class GPUEngine {
     return g;
   }
 
-  // Run a tile; returns {name: Float32Array(Y*X)} for plane zc of every named output.
+  // Run a tile; returns {name: Float32Array(Y*X)} for plane zc of every named output. With opts.between the GPU work goes out in up to
+  // `opts.steps` steps of equal work, as for hier programs (planSteps, #163): it is called between two steps, with the device idle, and
+  // when it throws, the steps that are left are never submitted. So a cancelled tile holds the worker for one step, not to its end.
+  // Steps cost time on a fast GPU: the device idles for a few ms at each wait, and a dispatch in parts takes longer than in one. So as
+  // many steps go out as one as fit in `opts.longest` ms, by the time of the steps before, and for the first step by the tile before
+  // (prog._pace, ms per unit of work). A tile shorter than that goes out whole, without a wait; only the first one of a program can not
+  // know, and starts with a single step.
   async run(prog, logI, dims, sp, zc, opts = {}) {
     const dev = this.device, [Z, Y, X] = dims, N = Z * Y * X, d = prog.d;
     if (d > 96) throw new Error("d>96 unsupported");
@@ -290,51 +299,72 @@ export class GPUEngine {
     const bv = dev.createBuffer({ size: 4 * N, usage: U.STORAGE });
     const bl = this._buf(logI, U.STORAGE);
     const bp = dev.createBuffer({ size: 4 * 257, usage: U.STORAGE });
-    const enc = dev.createCommandEncoder();
-    const uniforms = [];
-    const dispatch = (name, wbuf, o) => {
-      const ub = new ArrayBuffer(80), u = new Uint32Array(ub), f = new Float32Array(ub);
-      u.set([N, Z, Y, X, d, o.rz || 0, o.ry || 0, o.rx || 0, o.olo, o.ohi, o.ilo, o.ihi, o.h || 0, 0]);
-      f[14] = sp[0]; f[15] = sp[1]; f[16] = sp[2];
-      const ubuf = dev.createBuffer({ size: 80, usage: U.UNIFORM | U.COPY_DST });
-      dev.queue.writeBuffer(ubuf, 0, ub); uniforms.push(ubuf);
-      const bg = dev.createBindGroup({ layout: this.bgl, entries: [
-        { binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: { buffer: bx } },
-        { binding: 2, resource: { buffer: wbuf || this.dummy } }, { binding: 3, resource: { buffer: bq } },
-        { binding: 4, resource: { buffer: bk } }, { binding: 5, resource: { buffer: bv } },
-        { binding: 6, resource: { buffer: bl } }, { binding: 7, resource: { buffer: bp } }] });
-      const pass = enc.beginComputePass();
-      pass.setPipeline(this.pl[name]); pass.setBindGroup(0, bg);
-      if (name === 'gsum') pass.dispatchWorkgroups(256);
-      else if (name === 'gfin') pass.dispatchWorkgroups(1);
-      else { const nwg = Math.ceil(N / 64); pass.dispatchWorkgroups(Math.min(nwg, 65535), Math.ceil(nwg / 65535)); }
-      pass.end();
+    const uniforms = [], ds = [], plane = Y * X;
+    // [lo, hi]: the planes whose tokens work here (the shader leaves the others alone, so they get no threads); work: per token
+    const dispatch = (name, wbuf, o, [lo, hi], work) => ds.push({ name, wbuf, o, first: lo * plane, n: (hi - lo + 1) * plane, work });
+    const once = (name, wbuf, o, n) => ds.push({ name, wbuf, o, first: 0, n, work: name === 'gsum' ? N : 257 });
+    const encode = (enc, { name, wbuf, o, first }, t0, t1) => {
+      const pass = (from, to, groups) => {
+        const ub = new ArrayBuffer(80), u = new Uint32Array(ub), f = new Float32Array(ub);
+        u.set([N, Z, Y, X, d, o.rz || 0, o.ry || 0, o.rx || 0, o.olo, o.ohi, o.ilo, o.ihi, o.h || 0, 0]);
+        f[14] = sp[0]; f[15] = sp[1]; f[16] = sp[2]; u[17] = from; u[18] = to;
+        const ubuf = dev.createBuffer({ size: 80, usage: U.UNIFORM | U.COPY_DST });
+        dev.queue.writeBuffer(ubuf, 0, ub); uniforms.push(ubuf);
+        const bg = dev.createBindGroup({ layout: this.bgl, entries: [
+          { binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: { buffer: bx } },
+          { binding: 2, resource: { buffer: wbuf || this.dummy } }, { binding: 3, resource: { buffer: bq } },
+          { binding: 4, resource: { buffer: bk } }, { binding: 5, resource: { buffer: bv } },
+          { binding: 6, resource: { buffer: bl } }, { binding: 7, resource: { buffer: bp } }] });
+        const c = enc.beginComputePass();
+        c.setPipeline(this.pl[name]); c.setBindGroup(0, bg); c.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535)); c.end();
+      };
+      // one pass, whatever its size: a tile above 4.2 million tokens in two passes per dispatch took 8 to 17 % longer
+      pass(first + t0, first + t1, name === 'gsum' ? 256 : name === 'gfin' ? 1 : Math.ceil((t1 - t0) / 64));
     };
-    dispatch('embed', null, { olo: 0, ohi: Z - 1, ilo: 0, ihi: Z - 1 });
+    dispatch('embed', null, { olo: 0, ohi: Z - 1, ilo: 0, ihi: Z - 1 }, [0, Z - 1], 11);
     prog.layers.forEach((L, li) => {
       const [olo, ohi] = ranges[li], [ilo, ihi] = inRanges[li];
       L.heads.forEach((h, hi) => {
         const r0 = radiusVox(h, sp), r = r0 && r0.map((v, i) => Math.min(v, Math.max(1, dims[i] - 1)));
         if (r) {
-          dispatch('qkv', W[li].heads[hi], { ilo, ihi, olo, ohi });
-          dispatch('attn', W[li].heads[hi], { rz: r[0], ry: r[1], rx: r[2], olo, ohi, ilo, ihi });
+          dispatch('qkv', W[li].heads[hi], { ilo, ihi, olo, ohi }, inRanges[li], 9 * d);
+          dispatch('attn', W[li].heads[hi], { rz: r[0], ry: r[1], rx: r[2], olo, ohi, ilo, ihi }, ranges[li], 12 * (2 * r[0] + 1) * (2 * r[1] + 1) * (2 * r[2] + 1));
         } else {
-          dispatch('qkv', W[li].heads[hi], { ilo: 0, ihi: Z - 1, olo, ohi });
-          dispatch('gsum', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 });
-          dispatch('gfin', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 });
-          dispatch('gapply', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 });
+          dispatch('qkv', W[li].heads[hi], { ilo: 0, ihi: Z - 1, olo, ohi }, [0, Z - 1], 9 * d);
+          once('gsum', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 }, 0);
+          once('gfin', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 }, 1);
+          dispatch('gapply', W[li].heads[hi], { olo, ohi, ilo: 0, ihi: Z - 1 }, ranges[li], d);
         }
       });
-      if (L.mlp) dispatch('mlp', W[li].mlp, { h: L.mlp.h, olo, ohi, ilo, ihi });
+      if (L.mlp) dispatch('mlp', W[li].mlp, { h: L.mlp.h, olo, ohi, ilo, ihi }, ranges[li], 2 * L.mlp.h * d);
     });
-    const names = opts.names || Object.keys(prog.out), plane = Y * X, span = plane * (zhi - zc + 1);
+    const names = opts.names || Object.keys(prog.out), span = plane * (zhi - zc + 1);
     const stage = dev.createBuffer({ size: 4 * span * names.length, usage: U.MAP_READ | U.COPY_DST });
-    names.forEach((n, i) => enc.copyBufferToBuffer(bx, 4 * (prog.out[n] * N + zc * plane), stage, 4 * span * i, 4 * span));
-    dev.queue.submit([enc.finish()]);
-    await stage.mapAsync(GPUMapMode.READ);
-    const all = new Float32Array(stage.getMappedRange().slice(0));
-    stage.unmap();
-    [bx, bq, bk, bv, bl, bp, stage, ...uniforms].forEach((b) => b.destroy());
+    let all;
+    try {
+      const parts = planSteps(ds, opts.steps ?? 16), last = parts.length - 1, start = performance.now();
+      const work = ds.reduce((a, o) => a + o.work * Math.max(1, o.n), 0), fit = (ms) => Math.max(1, Math.floor((opts.longest ?? 250) / Math.max(ms, 0.1)));
+      let n = !opts.between ? parts.length : prog._pace ? fit(prog._pace * work / parts.length) : 1;   // steps that go out as one
+      for (let k = 0, since = 0; k <= last; k += n) {
+        if (k) {
+          await dev.queue.onSubmittedWorkDone();
+          const each = (performance.now() - since) / n; await opts.between(k, parts.length); n = fit(each);
+        }
+        const enc = dev.createCommandEncoder(), to = Math.min(last, k + n - 1), whole = []; since = performance.now();
+        for (const [one, t0, t1] of parts.slice(k, to + 1).flat()) {   // the parts of a dispatch together again
+          const z = whole[whole.length - 1]; if (z && z[0] === one) z[2] = t1; else whole.push([one, t0, t1]);
+        }
+        for (const [one, t0, t1] of whole) encode(enc, one, t0, t1);
+        if (to === last) names.forEach((n, i) => enc.copyBufferToBuffer(bx, 4 * (prog.out[n] * N + zc * plane), stage, 4 * span * i, 4 * span));
+        dev.queue.submit([enc.finish()]);
+      }
+      await stage.mapAsync(GPUMapMode.READ);
+      all = new Float32Array(stage.getMappedRange().slice(0));
+      stage.unmap();
+      prog._pace = (performance.now() - start) / work;
+    } finally {
+      [bx, bq, bk, bv, bl, bp, stage, ...uniforms].forEach((b) => b.destroy());
+    }
     const out = {};
     names.forEach((n, i) => { out[n] = all.subarray(i * span, (i + 1) * span); });
     return out;

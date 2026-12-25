@@ -79,6 +79,30 @@ SwiftShader times vary by about a factor of 2 between runs: an earlier run on an
 (`fable_blobs_v2`), 9.7 s (`fable_vessels_v2`), 282 s (`hier_regions`) and 5.0 s (composite) for the same tiles. The cause
 was not investigated; the nodes are shared with other jobs.
 
+## GPU steps of a program tile (#163)
+
+A program tile goes to the GPU in steps, so that a cancel does not have to wait for the whole tile. Each wait and each cut dispatch
+costs time on a fast GPU, so a tile predicted to take less than 250 ms goes out whole. `scripts/bench_steps.mjs` compares this
+checkout with other code: the two take turns in one page on one device. `--values` also compares every channel of every `fable_*`
+program bit for bit.
+
+```bash
+git archive origin/main demo | tar -x -C <dir>
+PW_DIR=<dir with node_modules/playwright> node scripts/bench_steps.mjs hw <dir>/demo out.json --runs 15 --values   # on a GPU node
+```
+
+2026-12-24, NVIDIA L40S, 15 runs each, against main without steps (3c13fcee). ms, median (quartiles). "Free after a cancel" is the
+time from a cancel at a random moment of the tile until the device is free: median, longest.
+
+| program, tile (z x y x x) | main | with steps | first tile of a program: main, with steps | free after a cancel |
+| ------------------------- | ---: | ---------: | ----------------------------------------: | ------------------: |
+| fable_blobs_v2, 5 x 562 x 562 | 38.4 (38.3-38.5) | 38.5 (38.4-38.5) | 38.6, 39.9 | 22.6, 37.2 |
+| fable_vessels_v2, 5 x 400 x 400 | 35.2 (35.1-35.3) | 35.2 (35.1-35.3) | 35.3, 36.6 | 18.1, 34.0 |
+| fable_blobs_v2, 21 x 226 x 226 | 25.5 (25.3-25.6) | 25.5 (25.5-25.6) | 25.5, 25.4 | 13.4, 24.9 |
+| fable_vessels_v2, 21 x 512 x 512 | 227.9 (227.4-228.5) | 229.3 (227.9-230.1) | 229.8, 230.6 | 116.3, 222.3 |
+| fable_tissue, 1 x 1024 x 1024 | 97.6 (96.8-97.8) | 97.6 (97.3-97.8) | 96.3, 104.3 | 49.8, 95.2 |
+| fable_layers, 1 x 256 x 256 | 62.5 (62.3-63.4) | 62.5 (62.3-62.9) | 62.9, 71.1 | 31.3, 60.6 |
+
 ## What the numbers say
 
 - **Hierarchical models are bound by the model part** (97-99% of a tile): about 4 s per 401 x 401 x 13 tile on the L40S,

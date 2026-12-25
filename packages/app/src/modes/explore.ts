@@ -91,7 +91,13 @@ export interface ExploreShell {
     opening?: () => void;
   }): Promise<OpenedSample | null>;
   /** an image of another dataset (entries.ts), by its assets */
-  openEntry?(o: { assets: readonly SpecAsset[]; facts: readonly Facts[]; opening?: () => void; same?: boolean }): Promise<void>;
+  openEntry?(o: {
+    assets: readonly SpecAsset[];
+    facts: readonly Facts[];
+    opening?: () => void;
+    same?: boolean;
+    say?: string;
+  }): Promise<void>;
 }
 export interface ExploreDeps {
   shell: ExploreShell;
@@ -136,7 +142,7 @@ export interface ExploreApi {
   /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
   /** the first image of the list opens and the list stays; false when none did */
-  openFirst(): Promise<boolean>;
+  openFirst(say?: string): Promise<boolean>;
   /** open the next (1) or the previous (-1) sample of the list */
   go(by: number): void;
   /** the slab that a view of another sample shows: `next` or `before` in the list, or `slab:<subject>/<sample>/<stain>` */
@@ -1200,7 +1206,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ open
   let openings = 0;
   /** `choice`: the person chose this stain (a card, a stain's button), not a step along the list. `leavesList`: the full list closes */
-  async function openNow(s: Sample, primary: CatalogSlab, choice = true, part?: { session: string; strip?: string }, leavesList = true) {
+  async function openNow(
+    s: Sample,
+    primary: CatalogSlab,
+    choice = true,
+    part?: { session: string; strip?: string },
+    leavesList = true,
+    say = '',
+  ) {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -1230,7 +1243,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     try {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
+        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return;
@@ -1263,14 +1276,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
     return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ''} of ${a?.count ?? ''}` : String(a?.count ?? '');
   }
-  /** the page starts on the list of one of the other datasets: its first image opens beside it. False when none was opened */
-  async function openFirst(): Promise<boolean> {
+  /** the page starts on the list of one of the other datasets: its first image opens beside it, and says `say`. False when none was opened */
+  async function openFirst(say = ''): Promise<boolean> {
     load();
     await others_;
     if (openings) return true; // the person was faster
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, undefined, false);
+    await openNow(first.s, first.primary, false, undefined, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels: Channel[] = [];
