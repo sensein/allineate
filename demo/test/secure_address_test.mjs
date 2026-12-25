@@ -10,7 +10,7 @@ import { resolveRequest } from '../../scripts/serve_site.mjs';
 
 const SITE = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8473);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
-const file = (url) => { const f = resolveRequest(SITE, new URL(url, 'http://x').pathname); return f && { status: 200, contentType: mime[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) }; };
+const file = (at) => { const f = resolveRequest(SITE, at); return f && { status: 200, contentType: mime[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) }; };
 const AROUND = '<!doctype html><iframe src="http://allineate.test/?app=explore#!x" width="900" height="500"></iframe>';
 const srv = http.createServer((q, r) => { const f = q.headers.host === 'around.test' ? { contentType: 'text/html', body: AROUND } : file(q.url); r.writeHead(f ? 200 : 404, f ? { 'content-type': f.contentType } : {}); r.end(f ? f.body : ''); });
 await new Promise((ok) => srv.listen(PORT, '127.0.0.1', ok));
@@ -22,7 +22,7 @@ const check = (name, ok, detail = '') => { if (!ok) bad++; console.log((ok ? 'PA
 const tab = async (viewport = { width: 1200, height: 800 }) => {
   const c = await browser.newContext({ viewport }), p = await c.newPage(); p.asked = []; p.errs = [];
   p.on('request', (r) => p.asked.push(r.url())); p.on('pageerror', (e) => p.errs.push(e.message));
-  await c.route('https://allineate.test/**', (r) => r.fulfill(file(r.request().url()) || { status: 404 }));
+  await c.route('https://allineate.test/**', (r) => r.fulfill(file(new URL(r.request().url()).pathname) || { status: 404 }));
   return p;
 };
 const TITLE = 'allineate needs a secure address';
