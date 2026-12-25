@@ -73,6 +73,8 @@ const WAIT = 30_000;
 const SAY = 250;
 /** after this long without a part of a picture beside the stains, the page says that the archive does not answer */
 const LONG = 15_000;
+/** a press with a drawing tool in a picture beside the stains: the view says for so long where one can draw */
+const ANSWER = 2500;
 /** colors that stay apart where stains lie over each other */
 const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4aa8ff' };
 /** below this width of an image, one view is shown at a time */
@@ -100,6 +102,7 @@ export function installSetViews(o: SetViewsOptions) {
   const known = new Set<string>();
   let set: ViewSet | null = null;
   let told: () => void = () => {};
+  let answers: (ms: number) => void = () => {};
   /** a view keeps showing the image before until the next one is there */
   let going: { view: number; from: Role[]; slow: boolean } | null = null;
   /** what the page had before the views */
@@ -708,7 +711,6 @@ export function installSetViews(o: SetViewsOptions) {
       const slow = late(set!.views[i]!.show);
       const name = nameOf(set!.views[i]!.show);
       h.say.style.display = wait || here || lost || slow ? '' : 'none';
-      h.say.classList.toggle('low', here);
       h.say.textContent = here
         ? 'Draw in a view of a stain'
         : lost ||
@@ -803,9 +805,10 @@ export function installSetViews(o: SetViewsOptions) {
       if (e.button || !o.tool?.() || !besideIn(set!.views[seen()[k]!]!.show)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      noDraw = performance.now() + 2500;
+      noDraw = performance.now() + ANSWER;
+      answers(ANSWER);
       draw();
-      setTimeout(draw, 2600);
+      setTimeout(draw, ANSWER + 100);
     },
     true,
   );
@@ -893,6 +896,10 @@ export function installSetViews(o: SetViewsOptions) {
     },
     onChange(cb: () => void) {
       told = cb;
+    },
+    /** a view answers a press for `ms`: a note of the page that can lie over it steps back for so long */
+    onAnswer(cb: (ms: number) => void) {
+      answers = cb;
     },
     /** pictures that can stand beside the stains, known only after the set began; the other samples that the views show stay */
     offer(others: readonly Beside[]) {

@@ -394,6 +394,7 @@ function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode
 // ---- view sets of a slab (issue #306): which stains stand in which view. The description and the control are view-sets.js, the views live in the
 // Neuroglancer page. The set stays when one goes to the next slab, and between Explore and Annotate; the other modes put it aside.
 let viewSet = null;                                                              // what the person picked; null: one view, as set in Channels
+let answerEnds = 0;
 const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => isSlab(c) || !!c && (c.image ? !isStack(c.image) && !c.image.beside : c.at.mode === 'strip'), IMAGE = 'Image';   // one image or one strip alone: its results and labels side by side. Not a stack: nothing makes results for one yet
 /** what was drawn and what models found on the image on screen */
@@ -474,6 +475,7 @@ async function syncSets(mode = modeNow()) {
     const chosen = viewSet = withoutPlaces(viewSet), shows = (s) => JSON.stringify(s.views.map((v) => v.show)), fitted = shows(fit.set); let starts = true;
     h.sets.onChange(() => { if (h.sets.on && !starts) { const now = withoutPlaces(h.sets.set()), { layout: _, ...same } = chosen; viewSet = shows(now) !== fitted ? now : shows(chosen) === fitted ? now : { ...same, ...(now.layout ? { layout: now.layout } : {}) }; } refreshSets(); });
     h.sets.start(c.stains.map((st) => all.find((s) => s.stain === st)), fit.set, { width: c.shape[2] * c.sp[2], height: c.shape[1] * c.sp[1] }, [...b.list, ...near.list]); starts = false; setBar.say(fit.note);
+    h.sets.onAnswer((ms) => { document.body.classList.add('hw-answer'); clearTimeout(answerEnds); answerEnds = setTimeout(() => document.body.classList.remove('hw-answer'), ms); });   // "Draw in a view of a stain": the note about thick planes would cover it
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
       for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined

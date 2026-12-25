@@ -852,8 +852,6 @@ body.hwv-many .neuroglancer-layer-group-viewer { padding-top:${HEAD}px; box-sizi
 .hwv-scale i { display:block; height:4px; background:#fff; }
 .hwv-none { position:absolute; inset:0; margin:auto; width:fit-content; height:fit-content; max-width:80%; }
 .hwv-none { padding:8px 14px; border-radius:8px; font-size:14px; }
-/* the answer to a press, in the lower part: a note of the page can lie over the middle */
-.hwv-none.low { top:auto; bottom:48px; }
 .hwv-next { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); width:max-content; max-width:90%; }
 .hwv-next { padding:4px 12px; border-radius:8px; background:#ffe14d; color:#111; font:600 13px/1.4 system-ui, sans-serif; }
 body.hwv-points .neuroglancer-panel, body.hwv-points .neuroglancer-panel * { cursor:crosshair !important; }
@@ -2190,6 +2188,7 @@ function bestGrid(n, width, height, shape, layout = "auto", head = 0) {
 var WAIT = 3e4;
 var SAY = 250;
 var LONG = 15e3;
+var ANSWER = 2500;
 var COLORS = { NN: "#4be06b", YO: "#ff5be0", LEC: "#4aa8ff" };
 var NARROW = 330;
 var alone = (stain) => `view: ${stain}`;
@@ -2203,6 +2202,8 @@ function installSetViews(o) {
   const known = /* @__PURE__ */ new Set();
   let set = null;
   let told = () => {
+  };
+  let answers = () => {
   };
   let going = null;
   let was = null;
@@ -2739,7 +2740,6 @@ function installSetViews(o) {
       const slow = late(set.views[i].show);
       const name = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.classList.toggle("low", here);
       h2.say.textContent = here ? "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
@@ -2817,9 +2817,10 @@ function installSetViews(o) {
       if (e.button || !o.tool?.() || !besideIn(set.views[seen()[k]].show)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      noDraw = performance.now() + 2500;
+      noDraw = performance.now() + ANSWER;
+      answers(ANSWER);
       draw();
-      setTimeout(draw, 2600);
+      setTimeout(draw, ANSWER + 100);
     },
     true
   );
@@ -2904,6 +2905,10 @@ function installSetViews(o) {
     },
     onChange(cb) {
       told = cb;
+    },
+    /** a view answers a press for `ms`: a note of the page that can lie over it steps back for so long */
+    onAnswer(cb) {
+      answers = cb;
     },
     /** pictures that can stand beside the stains, known only after the set began; the other samples that the views show stay */
     offer(others) {
