@@ -2047,6 +2047,46 @@ function deeperThan(value, max) {
     level = next;
   }
 }
+var isSingle = (x) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
+var hasViews = (x) => isRecord(x) && Array.isArray(x.views);
+var hasChannels = (x) => isRecord(x) && Array.isArray(x.channels);
+var CHOICES = [
+  ["sub", "subject", isSingle],
+  ["stain", "stain", isSingle],
+  ["sample", "sample", isSingle],
+  ["session", "acquisition", isSingle],
+  ["mode", "slab or strip", isSingle],
+  ["strip", "strip", isSingle],
+  ["imageId", "image", isSingle],
+  ["name", "name of the image", isSingle],
+  ["local", "image of this computer", isSingle],
+  ["app", "mode of the page", isSingle],
+  ["model", "model", isSingle],
+  ["exp", "experimental models", isSingle],
+  ["depth", "depth", isSingle],
+  ["diam", "object diameter", isSingle],
+  ["auto", "run the model again", isSingle],
+  ["alpha", "opacity", isSingle],
+  ["even", "even illumination", isSingle],
+  ["seams", "seams", isSingle],
+  ["places", "places of the strips", isSingle],
+  ["views", "views side by side", hasViews],
+  ["ch", "channels", hasChannels],
+  ["annotate", "Annotate", isRecord],
+  ["compare", "Compare", isRecord],
+  ["review", "Review", isRecord],
+  ["explore", "list of Explore", isRecord]
+];
+function readableChoices(ui) {
+  const out = { ...ui };
+  const lost = [];
+  for (const [key, words2, form] of CHOICES) {
+    if (out[key] === void 0 || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words2);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
 function readableView(saved) {
   if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
   const problems = [];
@@ -2059,7 +2099,8 @@ function readableView(saved) {
     else return v;
     return void 0;
   };
-  const ui = part("ui", "the choices of its view") ?? {};
+  const { ui, lost } = readableChoices(part("ui", "the choices of its view") ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(", ")}`);
   let ng = part("ng", "the state of its viewer");
   if (ng && ng.layers !== void 0 && ng.layers !== null) {
     const list = Array.isArray(ng.layers) ? ng.layers : null;

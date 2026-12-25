@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
+const ROOT = process.env.SITE, SHOTS = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);
 const srv = http.createServer((q, r) => { let f = path.resolve(base, '.' + decodeURIComponent(q.url.split('?')[0].split('#')[0])); if (q.url.endsWith('/')) f = path.join(f, 'index.html');
@@ -99,7 +99,7 @@ check(`link naming ${hierId}: its model is selected and the toggle is on`, r.mod
     'a very deeply nested view': [`{"v":1,"ui":${JSON.stringify(ui)},"ng":{"layers":[${JSON.stringify(image)}],"title":${deep}}}`, `The link could not be read in full: ${A}.`],
   };
   const layersNow = (page) => page.evaluate(() => { try { return JSON.parse(decodeURIComponent(new URL(document.getElementById('ng').src).hash.slice(2))).layers.map((l) => l.name); } catch { return []; } });
-  const noteNow = (page) => page.evaluate(() => { const e = document.getElementById('missnote'); return e.checkVisibility() ? e.textContent : ''; });
+  const noteNow = (page) => page.evaluate(() => { const e = document.getElementById('imagenote'), b = e.getBoundingClientRect(); return e.checkVisibility() && e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) ? e.firstChild.textContent : ''; });   // what a person sees: nothing lies over it
   for (const [what, [text, says]] of Object.entries(bad)) {
     const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));
     await page.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(text)}`);
@@ -111,6 +111,35 @@ check(`link naming ${hierId}: its model is selected and the toggle is on`, r.mod
       check('the page works after such a link: another slab opens, and the note is gone', at === '98' && !(await noteNow(page)).includes('link') && !errs.length, JSON.stringify({ at, note: await noteNow(page), errs }));
     }
     await page.close();
+  }
+  // the message is seen in every mode, and when no slab opens (#361)
+  const cut = '{"v":1,"ui":', lost = 'The link could not be read: it is not complete, or not a link of this page.', at = (rest) => `http://127.0.0.1:${PORT}/index.html${rest}`;
+  for (const mode of ['explore', 'annotate', 'compare', 'review', 'workbench']) {
+    const page = await browser.newPage(); await page.goto(at(`?app=${mode}#s=${mode === 'review' ? '' : encodeURIComponent(cut)}`));   // and one with no text at all
+    const seen = await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).then(() => noteNow(page), () => 'no slab opened'); await page.screenshot({ path: path.join(SHOTS, `cut_${mode}.png`) });
+    await page.click('#imagenote button', { timeout: 5000 }).catch(() => {});
+    check(`a link that was cut off, in ${mode}: the message is over the image, and OK takes it away`, seen === lost && !(await noteNow(page)), JSON.stringify([seen, await noteNow(page)])); await page.close();
+  }
+  {
+    const page = await browser.newPage(); await page.goto(at(`?data=x#s=${encodeURIComponent(cut)}`)); await page.waitForFunction(() => document.querySelector('dialog[open]'), null, { timeout: 60000 }).catch(() => {}); await page.screenshot({ path: path.join(SHOTS, 'cut_data.png') });
+    const under = await page.evaluate(() => document.querySelector('#imagenote span').checkVisibility()); await page.keyboard.press('Escape'); await page.waitForTimeout(2500); const seen = await noteNow(page);
+    check('an address that asks for data and has such a link too: the message is there, also after the dialog', under && seen === lost, JSON.stringify([under, seen])); await page.close();
+  }
+  {   // every choice that the page writes into a link, with a value that has no text form: in a link, one by one in a saved view, and in a project file
+    const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept()); await page.goto(link({ mode: 'strip', app: 'annotate' }));
+    await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {});
+    const saved = await page.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))), no = { toString: 1, valueOf: 1 }, keys = [...new Set([...Object.keys(saved.ui), 'views', 'ch', 'compare', 'review', 'explore', 'places', 'seams'])], all = Object.fromEntries(keys.map((k) => [k, [no]]));
+    const one = await page.evaluate(async ([{ ui: u, ng }, ks, bad]) => { const out = [], e = document.getElementById('imagenote'); for (const k of ks) for (const v of [bad, [bad]]) await window.__shell.restore({ ui: { ...u, [k]: v }, ng })
+      .then(() => (e.hidden ? !Array.isArray(v) && ['annotate', 'compare', 'review', 'explore'].includes(k) : /^The view could not be read in full: these choices of its view cannot be read: [^,]+\.$/.test(e.firstChild.textContent)) || out.push(`${k}: ${e.hidden ? 'no message' : e.firstChild.textContent}`), (err) => out.push(`${k}: ${err.message}`));   // an object without a known field is an empty choice of these four
+      return out; }, [saved, keys, no]);
+    check(`a saved view with one choice that has no text form opens and names it: each of ${keys.length}`, keys.length > 18 && !one.length && !errs.length, JSON.stringify({ keys, one, errs }));
+    const file = await page.evaluate(async ([ui_, ng]) => { const { bytes } = await (await import('./project.js')).writeProject({ ng, ui: ui_ }); const t = await window.__project.load(new File([bytes], 'odd.allineate.zip')).then(() => '', (e) => e.message); return t || JSON.stringify(window.__project.last); }, [{ ...all, skip: [no] }, saved.ng]), said = await noteNow(page);
+    check('a project file with all of them like that loads, and the page names them', /"ok":true/.test(file) && /^The view could not be read in full: these choices of its view cannot be read: subject, stain, sample, /.test(said) && !errs.length, JSON.stringify({ file, said, errs })); await page.close();
+    const p2 = await browser.newPage(); p2.on('pageerror', (e) => errs.push(e.message)); await p2.goto(at(`#s=${encodeURIComponent(JSON.stringify({ v: 1, ui: all, ng: saved.ng }))}`));
+    await p2.waitForFunction(() => window.__modes && window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {}); const t = await noteNow(p2); await p2.screenshot({ path: path.join(SHOTS, 'choices.png') });
+    check('a link with all of them like that opens, and the page names them', /^The link could not be read in full: these choices of its view cannot be read: subject, stain, sample, /.test(t) && !errs.length, JSON.stringify({ t, errs })); await p2.close();
+    const p3 = await browser.newPage(); await p3.goto(at(`#s=${encodeURIComponent(JSON.stringify({ v: 1, ui: { ...saved.ui, sub: 'x '.repeat(20000) }, ng: saved.ng }))}`)); await p3.waitForFunction(() => window.__shell?.current, null, { timeout: 60000 }).catch(() => {});
+    const long = await p3.evaluate(() => ({ text: document.querySelector('#imagenote span').textContent, high: document.getElementById('imagenote').getBoundingClientRect().height })); check('a very long name in a link is cut in the message', /names (x ){20}… /.test(long.text) && long.high > 0 && long.high < 200, JSON.stringify(long).slice(0, 300)); await p3.close();
   }
   {   // a setting of the view with a wrong value: Neuroglancer names it, in the viewer
     const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message));

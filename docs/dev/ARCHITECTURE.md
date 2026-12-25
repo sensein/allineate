@@ -304,9 +304,11 @@ browser, plus pan-cancel promptness, continuous mode and main-thread responsiven
 
 A link or a project file may also hold something that is no view at all (issue #356). `readLinkedView` and `readableView`
 (`packages/core/src/shared-view.ts`, pure) read it first: a part of the wrong form, an entry of the layer list that is no
-layer, and anything nested deeper than 100 levels are left out, and the page says what it was (`problemsText`). The work on
-a long link must grow with its length only: a pattern that looks for an address is tried where a string begins, not at every
-place in the text. `packages/core/test/shared-view.test.ts` times links of 300 KB.
+layer, a choice of `ui` that is not of its form (`CHOICES`: one value, or an object that its reader checks further) and
+anything nested deeper than 100 levels are left out, and the page says what it was (`problemsText`), over the viewer. A new
+key of `ui` gets a line in `CHOICES`. The work on a long link must grow with its length only: a pattern that looks for an
+address is tried where a string begins, not at every place in the text. `packages/core/test/shared-view.test.ts` times links
+of 300 KB.
 
 A link, a project file and (later) a peer message carry a Neuroglancer state that someone else wrote. Before any of it
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:

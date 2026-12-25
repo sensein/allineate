@@ -1,5 +1,6 @@
 // A link that is not what a link should be (packages/core/src/shared-view.ts, issue #356): what of it can be read, what the person is
-// told, and that a long one is read in a short time. The browser side: demo/test/link_contents_test.mjs.
+// told, and that a long one is read in a short time. The browser side: demo/test/link_restore_test.mjs and
+// link_contents_test.mjs.
 import { describe, expect, it } from 'vitest';
 import {
   deeperThan,
@@ -26,7 +27,7 @@ const read = (x: unknown) => readLinkedView(JSON.stringify(x));
 
 describe('reading a shared view', () => {
   it('an ordinary view is read as it is', () => {
-    const v = { v: 1, ui: { sub: 'MITU01', ch: [{ a: 1 }] }, ng: { layers: [layer], position: [1, 2, 3] } };
+    const v = { v: 1, ui: { sub: 'MITU01', later: [{ a: 1 }] }, ng: { layers: [layer], position: [1, 2, 3] } };
     expect(read(v)).toEqual({ view: v, problems: [] });
     expect(readableView(v).view!.ng).toBe(v.ng);
     expect(read({ v: 1, ui: v.ui })).toEqual({ view: { v: 1, ui: v.ui }, problems: [] });
@@ -73,7 +74,54 @@ describe('reading a shared view', () => {
         reason: 'the state is nested too deeply (more than 100 levels)',
       });
     }
-    expect(readLinkedView(`{"ui":{"ch":${deep(20)}},"ng":{"layout":${deep(VIEW_DEPTH - 1)}}}`).problems).toEqual([]);
+    expect(readLinkedView(`{"ui":{"later":${deep(20)}},"ng":{"layout":${deep(VIEW_DEPTH - 1)}}}`).problems).toEqual([]);
+  });
+  it('a choice that is one value: text, a number, true or false, or it is left out and named', () => {
+    const words = {
+      ...{ sub: 'subject', stain: 'stain', sample: 'sample', session: 'acquisition', mode: 'slab or strip', strip: 'strip' },
+      ...{ imageId: 'image', name: 'name of the image', local: 'image of this computer', app: 'mode of the page', model: 'model' },
+      ...{ exp: 'experimental models', depth: 'depth', diam: 'object diameter', auto: 'run the model again', alpha: 'opacity' },
+      ...{ even: 'even illumination', seams: 'seams', places: 'places of the strips' },
+    };
+    const noText = { toString: 1, valueOf: 1 };
+    for (const [key, word] of Object.entries(words)) {
+      for (const v of ['', 'x', 0, 7, -1e308, true, false]) {
+        const r = readableView({ ui: { [key]: v, later: noText } });
+        expect(r).toEqual({ view: { ui: { [key]: v, later: noText } }, problems: [] });
+      }
+      for (const v of [noText, [noText], [null, [noText]], {}, [], ['x']])
+        expect(read({ ui: { [key]: v, other: 1 } })).toEqual({
+          view: { ui: { other: 1 } },
+          problems: [`these choices of its view cannot be read: ${word}`],
+        });
+      expect(read({ ui: { [key]: null } })).toEqual({ view: { ui: {} }, problems: [] }); // not chosen
+    }
+    const all = readableView({ ui: Object.fromEntries(Object.keys(words).map((k) => [k, noText])), ng: { layers: [layer] } });
+    expect(all.view).toEqual({ ui: {}, ng: { layers: [layer] } });
+    expect(problemsText(all, 'link')).toBe(
+      `The link could not be read in full: these choices of its view cannot be read: ${Object.values(words).join(', ')}.`,
+    );
+  });
+  it('a choice that holds others: of the form its reader starts from, or it is left out and named', () => {
+    const good = {
+      views: { views: [{ plane: 2 }], active: 0 },
+      ch: { v: 1, channels: [] },
+      annotate: { task: 'layers' },
+      compare: { a: ['x'], b: [], link: [] },
+      review: { seed: 1, i: 0 },
+      explore: { group: [], order: 'date' },
+    };
+    expect(read({ ui: good })).toEqual({ view: { ui: good }, problems: [] });
+    const words = { views: 'views side by side', ch: 'channels', annotate: 'Annotate', compare: 'Compare', review: 'Review' };
+    for (const [key, word] of Object.entries({ ...words, explore: 'list of Explore' })) {
+      for (const v of [7, 'x', true, [], [good], ...(key === 'views' || key === 'ch' ? [{}, { [key]: 7 }] : [])])
+        expect(read({ ui: { ...good, [key]: v } })).toEqual({
+          view: { ui: Object.fromEntries(Object.entries(good).filter(([k]) => k !== key)) },
+          problems: [`these choices of its view cannot be read: ${word}`],
+        });
+      expect(read({ ui: { [key]: null } })).toEqual({ view: { ui: {} }, problems: [] });
+    }
+    for (const image of [7, {}, { files: 7 }]) expect(read({ ui: { image } })).toEqual({ view: { ui: { image } }, problems: [] }); // its reader refuses it
   });
   it('counts levels as they are nested', () => {
     expect([0, 1, 2].map((n) => deeperThan([[7]], n))).toEqual([true, true, false]);

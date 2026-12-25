@@ -32,7 +32,7 @@ const names = (p) => p.evaluate(() => {
   const h = window.__shell.hook(), v = (i) => document.getElementById(i).value, c = window.__shell.current, t = (i) => { const e = document.getElementById(i); return e && !e.hidden ? e.textContent : ''; };
   let share = null; try { const s = JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s')).ui; share = [s.sub, s.stain, s.sample, s.session].join('/'); } catch (e) { share = 'none: ' + e.message; }
   return { pick: [v('sub'), v('stain'), v('sample'), v('session')].join('/'), current: c && [c.at.sub, c.at.stain, c.at.sample, c.at.session].join('/'), share, line: document.getElementById('hw-dataline').textContent,
-    id: h && h.core ? ((h.core.layerSourceUrls().find((u) => /\/slab\//.test(u)) || '').split('/slab/')[1] || '').slice(0, 36) : null, wait: t('openwait'), fail: t('openfail'), notes: t('missnote') + t('evennote') + t('slabdepth') };
+    id: h && h.core ? ((h.core.layerSourceUrls().find((u) => /\/slab\//.test(u)) || '').split('/slab/')[1] || '').slice(0, 36) : null, wait: t('openwait'), fail: t('openfail'), notes: t('imagenote') + t('missnote') + t('evennote') + t('slabdepth') };
 });
 const is = (n, at) => { const k = [at.sub, at.stain, at.sample, at.session].join('/'), a = byId.get(n.id); return !!a && [a.sub, a.stain, a.sample, a.session].join('/') === k && n.pick === k && n.current === k && n.share === k && n.line.startsWith(`${at.sub} · ${at.stain} · sample ${at.sample}`) && !n.wait && !n.fail; };
 const settled = async (p, stain, extra) => { const ok = await shown(p, stain); await sleep(extra); const n = await names(p); return { ok: ok && is(n, AT(stain)), n: JSON.stringify(n).slice(0, 420) }; };
