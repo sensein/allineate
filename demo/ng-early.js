@@ -119,7 +119,8 @@
       let at = w2;
       while (at && !Object.getOwnPropertyDescriptor(at, name)) at = Object.getPrototypeOf(at);
       const { get } = Object.getOwnPropertyDescriptor(at ?? {}, name) ?? {};
-      if (!get) continue;
+      if (!at) continue;
+      if (!get) throw new Error(`${name} cannot be kept apart from the live site's`);
       let store;
       const mine = () => store ??= storageUnder(get.call(w2), prefix);
       Object.defineProperty(w2, name, { configurable: true, enumerable: true, get: mine });
@@ -133,10 +134,11 @@
       db.deleteDatabase = function(name) {
         return deleteDatabase.call(this, prefix + name);
       };
-      db.databases = async function() {
-        const all = await databases.call(this);
-        return all.filter((d) => d.name?.startsWith(prefix)).map((d) => ({ ...d, name: d.name.slice(prefix.length) }));
-      };
+      if (databases)
+        db.databases = async function() {
+          const all = await databases.call(this);
+          return all.filter((d) => d.name?.startsWith(prefix)).map((d) => ({ ...d, name: d.name.slice(prefix.length) }));
+        };
     }
     const Channel = w2.BroadcastChannel;
     if (Channel)

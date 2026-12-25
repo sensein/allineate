@@ -1,5 +1,5 @@
-// The label at the lower edge of a site that is not the live one (issue #377): what it is, which version it shows, that drafts and
-// settings here are separate (nested-site.ts in core), and the way to the live site. On the front page and in every mode.
+// The label of a site that is not the live one (issue #377): what it is, which version it shows, that drafts and settings here are
+// separate (nested-site.ts in core), and the way to the live site. Above the front page, and below the app in every mode (front.css).
 const REPO = 'https://github.com/sensein/allineate';
 
 function link(href: string, text: string): HTMLAnchorElement {

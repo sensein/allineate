@@ -188,7 +188,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 - A preview built before this was on `main` shares the live site's storage until its next CI run with `main` merged in. What a
   person kept in such a preview is still there, on the live site.
 
-**The label.** At the lower edge of the front page and of every mode, a preview says "Preview of pull request <n>", and the
+**The label.** Above the front page, and below the app in every mode, a preview says "Preview of pull request <n>", and the
 sandbox "Sandbox" with its commit (`version.json`), with a link to the live site (`packages/app/src/front/site-label.ts`). Both
 go by the address of the page, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
 checks the storage, the label, links and project files with one site at all three addresses.

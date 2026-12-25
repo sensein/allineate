@@ -142,6 +142,12 @@ describe('what a page keeps in the browser', () => {
     expect(keepStorageApart(w)).toBe('staging');
     expect(() => w.localStorage).toThrow('blocked');
   });
+
+  it('a page that cannot keep its storage apart does not start', () => {
+    const w = browser().open(`${LIVE}staging/`);
+    Object.defineProperty(w, 'sessionStorage', { configurable: true, value: new FakeStorage() });
+    expect(() => keepStorageApart(w)).toThrow('sessionStorage cannot be kept apart');
+  });
 });
 
 describe('the pages', () => {
