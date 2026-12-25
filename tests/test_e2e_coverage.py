@@ -75,15 +75,28 @@ def test_smoke_runs_first_in_ci_and_has_a_live_mode():
 def test_e2e_list_agrees_with_ci_and_the_slurm_only_list():
     r = subprocess.run(["bash", str(E2E), "--list"], check=False, capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stderr
-    rows = [line.split("\t") for line in r.stdout.splitlines()]
+    rows = [[c.strip() for c in line.split("\t")] for line in r.stdout.splitlines()]
     names = [row[0] for row in rows]
     rest = sorted((t for t in e2e_tests() if t != "smoke"), key=lambda s: s.encode())  # C-locale order
     assert names == ["smoke", *rest]
     ci, so = ci_tests(), slurm_only()
-    for name, cls, live, reason in rows:
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e_shards"]["steps"]
+    shard = {n: str(s["if"]).split()[-1] for s in steps for n in NAME.findall(str(s.get("run", "")))}
+    for name, cls, k, live, reason in rows:
         assert cls == ("ci" if name in ci else "slurm-only"), name
+        assert k == (f"shard {shard[name]}" if name in shard else "-"), name
         assert reason == so.get(name, ""), name
         assert (live == "live") == ("process.env.LIVE" in (TESTS_DIR / f"{name}_test.mjs").read_text()), name
+
+
+@needs_bash
+def test_e2e_list_shows_one_shard_alone():
+    def run(*a):
+        return subprocess.run(["bash", str(E2E), "--list", *a], check=False, capture_output=True, text=True, cwd=ROOT)
+
+    every, one = run().stdout.splitlines(), run("--shard", "5")
+    assert one.returncode == 0 and one.stdout.splitlines() == [r for r in every if r.split("\t")[2] == "shard 5"] != [], one.stderr
+    assert run("--shard", "99").returncode == 2 and run("--shard", "x").returncode == 2
 
 
 def test_live_check_runs_e2e_in_live_mode():
@@ -163,12 +176,12 @@ def test_runner_order_classes_and_summary(layout, tmp_path):
     root, site = layout
     r, _ = _run(root, "--list", tmp_path=tmp_path)
     assert r.returncode == 0, r.stderr
-    assert [line.split("\t")[:3] for line in r.stdout.splitlines()] == [
-        ["smoke", "ci", "live"],
-        ["alpha", "ci", "-"],
-        ["beta", "ci", "-"],
-        ["diag", "slurm-only", "-"],
-        ["zeta", "slurm-only", "-"],
+    assert [line.split()[:4] for line in r.stdout.splitlines()] == [
+        ["smoke", "ci", "-", "live"],  # no step of this ci.yml names a shard
+        ["alpha", "ci", "-", "-"],
+        ["beta", "ci", "-", "-"],
+        ["diag", "slurm-only", "-", "-"],
+        ["zeta", "slurm-only", "-", "-"],
     ]
     out = tmp_path / "out"
     r, calls = _run(root, "--site", str(site), "--out", str(out), tmp_path=tmp_path)
@@ -278,7 +291,7 @@ def test_runner_rejects_bad_usage_and_unclassified_tests(layout, tmp_path):
         assert r.returncode == 2 and msg in r.stderr and not calls, (args, r.stderr)
     (root / "demo/test/extra_test.mjs").write_text("process.exit(0);\n")  # a new test that nobody classified
     r, _ = _run(root, "--list", tmp_path=tmp_path)
-    assert r.returncode == 1 and "extra\tunlisted" in r.stdout
+    assert r.returncode == 1 and ["extra", "unlisted"] in [line.split()[:2] for line in r.stdout.splitlines()]
 
 
 @needs_bash

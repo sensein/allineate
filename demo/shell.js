@@ -384,7 +384,7 @@ let compareBar = null;
 async function startViews(h) {
   const c = current; if (!c || !c.image || !isStack(c.image) || !h.views) return;
   compareBar ||= import('./open-data.js').then((m) => m.installCompareBar({ bar: $('planebar'), views: () => comparing() }));
-  const bar = await compareBar; if (current !== c) return;
+  const bar = await compareBar; await undrawn(h); if (current !== c) return;
   h.views.onChange(() => { planeKey = ''; showPlanes(); bar.refresh(); }, () => { c.aligned = true; });
   for (const t of ['keydown', 'keyup']) $('ng').contentWindow.addEventListener(t, bar.onKey, true);
   h.views.start(c.image, c.arrangement); modeViews(); bar.refresh();
@@ -395,6 +395,13 @@ function modeViews(mode = window.__modes && window.__modes.mode) { syncSets(mode
 // Neuroglancer page. The set stays when one goes to the next slab, and between Explore and Annotate; the other modes put it aside.
 let viewSet = null;                                                              // what the person picked; null: one view, as set in Channels
 let answerEnds = 0;
+/** Someone draws a shape or drags one. The views then neither open, close nor start again: the image would move under the outline, and it would go on at other places (#417) */
+const draws = (h) => hook() === h && !!(h && h.trace && h.trace.hold('')), DRAWN_FIRST = 'A shape is being drawn. Finish it first.';
+/** f(), as soon as nobody draws */
+function onceDrawn(h, f) { if (draws(h)) setTimeout(onceDrawn, 100, h, f); else f(); }
+const undrawn = (h) => new Promise((r) => onceDrawn(h, r));
+/** the views start again: the pictures in them have changed. Views that are only opening have made theirs already, and make them anew */
+function startAgain(h) { const c = current; if (c && c.setting) c.anew = true; else onceDrawn(h, () => { if (hook() !== h) return; if (setsOn()) h.sets.stop(); syncSets(); }); }
 const SET_MODES = ['explore', 'annotate'], modeNow = () => window.__modes && window.__modes.mode, setsOn = () => { const h = hook(); return !!(h && h.ready && h.sets && h.sets.on); };
 const isSlab = (c) => !!c && !c.image && c.at.mode === 'slab', hasSets = (c) => isSlab(c) || !!c && (c.image ? !isStack(c.image) && !c.image.beside : c.at.mode === 'strip'), IMAGE = 'Image';   // one image or one strip alone: its results and labels side by side. Not a stack: nothing makes results for one yet
 /** what was drawn and what models found on the image on screen */
@@ -413,7 +420,7 @@ function fitResults(h) {
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
 const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
-  pick(set) { viewSet = set; forgetPhotos(PHOTO_LATE); const h = hook(); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
+  pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = set; forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
@@ -473,10 +480,10 @@ async function nearOf(set, c, h) {
 }
 /** one more view with another slab (the menu of the views, and the details in Explore's list) */
 async function showBeside(role) {
-  const c = current, h = hook(); if (!isSlab(c) || !h || !h.ready || !h.sets) return setBar.say('Open a sample first.');
+  const c = current, h = hook(); if (!isSlab(c) || !h || !h.ready || !h.sets) return setBar.say('Open a sample first.'); if (draws(h)) return setBar.say(DRAWN_FIRST);
   if (role === `slab:${c.at.sub}/${c.at.sample}/${c.at.stain}`) return setBar.say('This sample is on screen already.');
   if (!h.sets.on) { viewSet = { set: 'samples', views: [{ show: [`stain:${c.at.stain}`] }, { show: [role] }], active: 0, ...(role === 'next' ? {} : { changed: true }) }; return syncSets(); }
-  setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); if (current !== c || !h.sets.on) return;
+  setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); await undrawn(h); if (current !== c || !h.sets.on) return;
   setBar.say(b.no || (h.sets.info().set.views.length > 3 ? 'Four views at most.' : '')); if (!b.no) { h.sets.bring(b); h.sets.add([role]); }
 }
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over }) => ({ show, ...(over ? { over } : {}) })) };   // where views look by themselves is kept for this slab only
@@ -492,7 +499,8 @@ async function syncSets(mode = modeNow()) {
     const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));
     const more = !isSlab(c) ? [] : await hiddenStains(stainsOf(c).filter((st) => !have.has(st)), c.at, c.sp, c.off, { cx: 0, cy: 0, z: 0, p: 1 }, c.skip, h);
     const near = isSlab(c) ? await nearOf(viewSet, c, h) : { list: [], has: {} };
-    if (current !== c || !viewSet || !SET_MODES.includes(modeNow())) return;
+    if (draws(h)) { setBar.say(DRAWN_FIRST); await undrawn(h); if (current === c) setBar.say(''); }
+    if (current !== c || c.anew || !viewSet || !SET_MODES.includes(modeNow())) return;
     if (more.length) h.core.setLayers((cur) => { const i = cur.reduce((k, l, j) => (l.type === 'image' ? j + 1 : k), 0); cur.splice(i, 0, ...more.map((m) => m.layer)); return cur; });
     const all = found(); c.stains = isSlab(c) ? stainsOf(c).filter((st) => all.some((s) => s.stain === st)) : [IMAGE];
     c.channels.push(...more.filter((m) => !c.channels.some((q) => q.layer === m.layer.name)).map((m) => ({ stain: m.stain, layer: m.layer.name })));
@@ -506,7 +514,7 @@ async function syncSets(mode = modeNow()) {
     h.sets.onMatch((stains) => { const l = all.filter((s) => stains.includes(s.stain)); if (l.length === 1) return channels.auto(l[0].layer);   // as "auto" in Channels, which one image follows
       for (const s of l) channels.rangeOf(s.layer, true).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {}); });
     for (const s of all) channels.rangeOf(s.layer).then((r) => { if (r && current === c) h.sets.setRanges({ [s.stain]: r }); }, () => {});   // each stain its own range where they are combined
-  } catch (e) { banner.log('the views are not available: ' + e.message, 'error'); } finally { c.setting = false; refreshSets(); }
+  } catch (e) { banner.log('the views are not available: ' + e.message, 'error'); } finally { c.setting = false; refreshSets(); if (c.anew) { c.anew = false; if (current === c) syncSets(); } }
 }
 // the bar under an opened image: its plane (slider, buttons, Page Up and Page Down) and its pixel size
 let planeKey = '';
@@ -738,7 +746,7 @@ function evenSay(text, slabs) {
 function swapEven(h) {
   const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
   h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
-  if (setsOn() && viewSet && viewSet.views.some((v) => v.show.some(isNear))) { h.sets.stop(); syncSets(); }   // the other slab too
+  if (current && current.setting || setsOn() && viewSet && viewSet.views.some((v) => v.show.some(isNear))) startAgain(h);   // the other slab too, and stains that are only being added
 }
 async function updateEven(h) {
   const on = slabLayers(h), results = h.resultPlaces ? h.resultPlaces() : [], key = JSON.stringify([on, results]), fresh = h !== evenView;
@@ -834,7 +842,7 @@ $('even').onchange = () => {
   askedSeams = false;
   const h = hook(); if (!(h && h.ready)) { evenAsked = true; return; }            // the viewer takes it when it has started
   if (slabLayers(h).length) swapEven(h);                                         // one strip: the next slab takes it
-  if ((places || photoPlaces) && isSlab(current) && current.joins) { if (setsOn()) h.sets.stop(); syncSets(); }   // the MRI and the photo follow the places of the strips
+  if ((places || photoPlaces) && isSlab(current) && current.joins) startAgain(h);   // the MRI and the photo follow the places of the strips
 };
 const toggleEven = () => { $('even').checked = !$('even').checked; $('even').onchange(); };
 const showEven = (on) => { $('evenpop').hidden = !on; $('evenstate').setAttribute('aria-expanded', String(on)); };

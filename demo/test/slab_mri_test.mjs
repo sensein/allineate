@@ -270,6 +270,32 @@ try {
     check('and the line about the tool stands under the first', !!chip && chip.y - top >= Math.min(...v.map((q) => q.head[1] + q.head[3])), JSON.stringify([chip, top])); await o.screenshot({ path: path.join(OUT, `slab_mri_touch_${width}x${height}.png`) }); await o.context().close();
   }
 
+  // The views wait for a shape that is being drawn (#417). They are opened by a link and come late, in the middle of an outline: it lies where the same one lay that was drawn before
+  for (const tool of ['freehand', 'polygon']) {
+    let come; const held = new Promise((r) => { come = r; }), c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await stubDandiApi(c, infoOf); await c.route('**/slab-places.json', (r) => held.then(() => r.fallback()));
+    const q = await c.newPage(), m = q.mouse; q.on('pageerror', (e) => errs.push(e.message)); await q.goto(`${BASE}?app=annotate&sub=MITU01&stain=NN&sample=99&views=mri`); await ready(q);
+    await q.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; }); await q.waitForFunction(() => window.__shell.hook().trace.options().on); await q.click(`#hw-rail button[data-tool="${tool}"]`); await q.waitForTimeout(1500);   // Annotate opens with Select, a moment after the slab
+    const shapes = () => q.evaluate(() => window.__shell.hook().trace.shapes().map((x) => x.vertices)), far = (l) => (l.length > 1 && l.at(-1).length === l.at(-2).length ? Math.max(...l.at(-1).flatMap((v, i) => v.map((x, k) => Math.abs(x - l.at(-2)[i][k])))) : Infinity);
+    /** an outline around the middle of `box`; `middle` happens when half of it is there */
+    const draw = async (box, middle = async () => {}) => {
+      const x = box.x + box.width / 2, y = box.y + box.height / 2, at = [[x - 60, y - 40], [x + 60, y - 40], [x + 60, y + 40], [x - 60, y + 40]], n = (await shapes()).length;
+      if (tool === 'freehand') { await m.move(...at[0]); await m.down(); await m.move(...at[1], { steps: 6 }); await middle(); for (const p of [...at.slice(2), [x - 60, y - 38]]) await m.move(...p, { steps: 6 }); await m.up(); }
+      else { for (const p of at.slice(0, 2)) await m.click(...p); await middle(); for (const p of [...at.slice(2), at[0]]) await m.click(...p); }
+      await q.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 60000 }).catch(() => {});
+    };
+    const whole = await q.locator('#ng').boundingBox(), opens = (ms) => q.waitForFunction(() => window.__shell.hook().sets.on, null, { timeout: ms }).then(() => true, () => false); let early = null, why = '';
+    const even = () => q.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => +/~j/.test(JSON.stringify(l.source))).join(''));   // 1: with even illumination
+    await draw(whole); await draw(whole, async () => { come(); early = await opens(8000); why = await q.textContent('#set-note'); if (tool === 'polygon') await q.evaluate(() => window.__shell.toggleEven()); }); const off = far(await shapes()), late = await opens(60000);
+    check(`${tool}: the views that come in the middle wait for the shape, and it lies where it was drawn`, early === false && late && off < 0.2, `open too early: ${early}, open after it: ${late}, ${off} voxels away`); check(`${tool}: meanwhile the page says what they wait for`, /^A shape is being drawn/.test(why) && !(await q.textContent('#set-note')), why);
+    if (tool === 'polygon') {   // they start again when even illumination is switched, and a person can choose others: not in the middle of a shape either
+      await on(q, 3); await loaded(q); const off = await even(); check('even illumination that is switched off while they wait is off in all stains', off === '000', off); const box = await q.frameLocator('#ng').locator('.hwv').nth(2).boundingBox(), same = () => ng(q).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((x) => x.sliceView).every((x) => x.element.dataset.same)); let kept = null, said = '';
+      await ng(q).evaluate(() => { for (const x of window.__hwNg.core.viewer.display.panels) x.element.dataset.same = '1'; });
+      await draw(box); await draw(box, async () => { await q.evaluate(() => window.__shell.toggleEven()); await q.click('#set-menu'); await q.locator('.vs-pop button', { hasText: /^Channels$/ }).click(); said = await q.textContent('#set-note'); await q.waitForTimeout(2000); kept = await same(); });
+      const apart = far(await shapes()); await q.waitForFunction(() => ![...document.getElementById('ng').contentWindow.__hwNg.core.viewer.display.panels].some((x) => x.element.dataset.same), null, { timeout: 60000 }).catch(() => {}); const anew = !(await same());
+      await on(q, 3); const back = await even(); check('the views start again only after the shape', kept === true && anew && apart < 0.2 && back === '111', `${kept} ${anew}, ${apart} voxels away, ${back}`); check('and a button for them says why nothing happens', /^A shape is being drawn/.test(said), said); }
+    await q.context().close();
+  }
+
   // what does not come is said, and holds up nothing else
   const with_ = async (glob, how) => { const c = await browser.newContext({ viewport: { width: 1440, height: 900 } }); await stubDandiApi(c, infoOf); await c.route(glob, how); const q = await c.newPage(); await q.goto(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`); await ready(q); return q; };
   { const q = await with_('**/slab-places.json', () => {}); await q.click('#set-stains'); const t = Date.now(); await on(q, 4); check('the stains do not wait for the places of the MRI', Date.now() - t < 15000, `${Date.now() - t} ms`); await q.context().close(); }
