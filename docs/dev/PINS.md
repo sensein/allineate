@@ -80,7 +80,8 @@ downloads the locked distributions afresh (about 300 MB, most of it CPU torch) a
 `scripts/build_neuroglancer.sh` fetches exactly the pinned commit and checks it out over the build checkout
 (`checkout --force`, then `git clean`, so an earlier run's patches and untracked files go). It checks
 `git rev-parse HEAD` against the full SHA and that no tracked file is modified, and only then patches, installs and
-builds: `annotation-to-json.patch`, `no-eval.patch`, `zarr3-jpegxl.patch` and `scale-bar.patch` to the source, `npm ci --ignore-scripts`,
+builds: `annotation-to-json.patch`, `no-eval.patch`, `zarr3-jpegxl.patch`, `scale-bar.patch` and
+`server-error-retry.patch` to the source, `npm ci --ignore-scripts`,
 `numcodecs-no-eval.patch` to the installed numcodecs, `no_eval_test.mjs`, `npm run build`, `check_ng_eval.mjs`
 (`docs/dev/ARCHITECTURE.md`, "Neuroglancer without code from strings"). It refuses a short SHA, a tag or a branch name.
 `--fetch-only` stops after the checks; the CI `build` job uses it to key the build cache on the commit, Neuroglancer's
@@ -136,6 +137,7 @@ A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: 
 | `numcodecs-no-eval.patch` | not proposed yet; it belongs to numcodecs.js, not to Neuroglancer (#108) |
 | `zarr3-jpegxl.patch` | the codec itself is in [pull request 1082](https://github.com/google/neuroglancer/pull/1082); the checks of damaged and wrong images are ours |
 | `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
+| `server-error-retry.patch` | not proposed yet; the draft is in #445. The rule that leaves out the page's own site stays with us |
 
 ### Building without install scripts
 
