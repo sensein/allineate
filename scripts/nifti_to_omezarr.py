@@ -12,12 +12,13 @@ NIfTI does, so every level has its own translation. The original affine is also 
 
 Levels: means of 2 x 2 x 2 voxels; at an odd end, of the voxels that exist.
 
-Needs nibabel and zarr 3 (the package itself is pinned to zarr 2): uv run --with "zarr>=3.1" --with nibabel."""
+Needs nibabel, which is not a dependency of the package: uv run --with nibabel."""
 import argparse
 import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -85,7 +86,7 @@ def main():
     if not a.check_only:
         if os.path.exists(a.zarr):
             raise SystemExit(f"{a.zarr} exists")
-        g = zarr.open_group(a.zarr, mode="w", zarr_format=3)
+        g = zarr.open_group(Path(a.zarr), mode="w", zarr_format=3)
         w, ds = np.ascontiguousarray(v), []
         for lv in range(a.levels):
             up = tuple(-(-n // CHUNK) * CHUNK for n in w.shape)
@@ -133,7 +134,7 @@ def main():
         json.dump(side, open(a.sidecar, "w"), indent=2)
 
     # ------------------------------------------------------------------------------------------------------------ check
-    g = zarr.open_group(a.zarr, mode="r")
+    g = zarr.open_group(Path(a.zarr), mode="r")
     same = bad = 0
     z0 = g["0"]
     for k in range(0, v.shape[0], CHUNK):
