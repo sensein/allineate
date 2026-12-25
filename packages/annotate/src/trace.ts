@@ -938,6 +938,10 @@ export class TraceStore {
   }
 }
 
+/** a ring of 2-D points [[a, b], ...] as rescaleLabels moves it */
+const isRing = (r: unknown): r is [number, number][] =>
+  Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
@@ -945,9 +949,6 @@ export class TraceStore {
  * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for hwseg.labels
  * to refuse with a reason, and nothing here throws on it.
  */
-const isRing = (r: unknown): r is [number, number][] =>
-  Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
-
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
   const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as Record<string, unknown>;
