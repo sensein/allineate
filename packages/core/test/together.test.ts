@@ -9,6 +9,7 @@ import {
   laidAgain,
   laidText,
   layTogether,
+  reshaped,
   share,
   SAME,
   type Affine,
@@ -151,4 +152,55 @@ it('the transform as Neuroglancer takes it: lengths over lengths, the shift in v
   near(t[2]!, [0, 1, 0, 0, 12]);
   near(t[3]!, [0, 0, 0, 1, 0]);
   expect(besideOf('zarr://https://dandiarchive.s3.amazonaws.com/zarr/aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa/', { beside: [] })).toBe(-1);
+});
+
+describe('what a scene does to an image beside turning and moving it', () => {
+  type Voxel = [number | null, number | null, number | null];
+  const by = (matrix: Affine, o: object = {}, first: object = {}) =>
+    reshaped({ how: 'scene', voxel: [2, 2, 2] as Voxel, matrix, ...o }, { voxel: [20, 20, 20] as Voxel, ...first }, 'whole');
+  const same = scale(0.1);
+  it('nothing is said of an image that is turned, moved, or up to 5 % larger', () => {
+    const [c, s] = [Math.cos(0.4) / 10, Math.sin(0.4) / 10];
+    for (const matrix of [
+      same,
+      scale(0.1, [4, 5, 6]),
+      scale(0.104),
+      m([0.1, 0, 0, 0], [0, c, -s, 7], [0, s, c, 0]),
+      m([0, 0, 0.1, 0], [0.1, 0, 0, 0], [0, 0.1, 0, 0]),
+    ])
+      expect(by(matrix)).toEqual({ um: [2, 2, 2], tags: [], text: '' });
+  });
+  it('another size', () => {
+    expect(by(scale(0.5))).toEqual({
+      um: [10, 10, 10],
+      tags: ['other size: 5 times'],
+      text: 'Next to "whole", shown 5 times as large as the files say.',
+    });
+    const long = by(m([0.1, 0, 0, 0], [0, 0.2, 0, 0], [0, 0, 0.1, 0]));
+    expect([long.um, long.tags]).toEqual([[2, 4, 2], ['other shape']]);
+    expect(long.text).toBe('Next to "whole", shown 1 times as long in x, 2 in y and 1 in z as the files say.');
+    // a voxel that is not a cube
+    expect(by(m([1, 0, 0, 0], [0, 0.1, 0, 0], [0, 0, 0.1, 0]), { voxel: [20, 2, 2] }).tags).toEqual([]);
+  });
+  it('left and right', () => {
+    const other = m([0.1, 0, 0, 0], [0, 0.1, 0, 0], [0, 0, -0.1, 50]);
+    // which of the two the scene mirrors cannot be seen from their places
+    const text = 'Next to "whole", shown mirrored: check left and right.';
+    expect(by(other)).toEqual({ um: [2, 2, 2], tags: ['mirrored'], text });
+    const both = by(m([0, 0, 0.5, 0], [0, 0.5, 0, 0], [0.5, 0, 0, 0]));
+    expect(both.tags).toEqual(['other size: 5 times', 'mirrored']);
+    expect(both.text).toBe('Next to "whole", shown 5 times as large as the files say, and mirrored: check left and right.');
+    // its file says that its pixels run from right to left
+    const system = { space: 'physical', matrix: m([2, 0, 0, 0], [0, 2, 0, 0], [0, 0, -2, 0]) };
+    expect(by(other, { system }).tags).toEqual([]);
+    expect(by(same, { system }).tags).toEqual(['mirrored']);
+    expect(by(same, {}, { system }).tags).toEqual(['mirrored']);
+    // two half turns are none
+    expect(by(m([0.1, 0, 0, 0], [0, -0.1, 0, 0], [0, 0, -0.1, 0])).tags).toEqual([]);
+  });
+  it('only a scene is meant, and only where sizes are known', () => {
+    expect(by(scale(0.5), { how: 'hand' }).text).toBe('');
+    expect(by(scale(0.5), { voxel: [null, 2, 2] }).text).toBe('');
+    expect(by(scale(0.5), {}, { voxel: [null, null, null] }).text).toBe('');
+  });
 });

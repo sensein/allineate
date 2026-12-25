@@ -138,11 +138,14 @@ export function installAlign3dBar(o: Align3dBarOptions) {
     refresh();
   }
   async function finish(): Promise<void> {
-    const hand = now()?.result();
+    const v = now();
+    const hand = v?.result();
     if (!hand) return;
+    const { changed } = v!.info()!;
     const i = target;
     stop();
-    await o.apply(i, hand);
+    // the image lies there already: laid again, it would count as work that is not saved
+    if (changed) await o.apply(i, hand);
   }
   for (const type of ['keydown', 'keyup'] as const)
     doc.defaultView!.addEventListener(

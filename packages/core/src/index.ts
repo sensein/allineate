@@ -12,6 +12,7 @@ export * from './zarrface.js';
 export * from './wanted.js';
 export * from './behind.js';
 export * from './zarrimage.js';
+export * from './answer.js';
 export * from './align3d.js';
 export * from './together.js';
 export * from './chunkvalues.js';

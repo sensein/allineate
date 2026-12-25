@@ -2,7 +2,8 @@
 // Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
-import { archiveJson, costOfView, openOmeZarrs, readOmeZarr, viewCost, type GetJson } from '../src/omezarr.js';
+import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type ScenePlace } from '../src/omezarr.js';
+import { costOfView, viewCost } from '../src/view-cost.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const URL_ = (c: string) => `https://dandiarchive.s3.amazonaws.com/zarr/${ID(c)}/`;
@@ -449,14 +450,14 @@ describe('slides', () => {
     expect(same.notes[0]).toMatch(/placed by the space "s{79}\u2026"/);
   });
   it('the memory of all images together is counted, and asked about', async () => {
-    // stored in one part of 1.6 GB
+    // stored in one part of 2 GB
     const big = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
-      arr3([4, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 10000, 10000] } } }),
+      arr3([5, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [5, 10000, 10000] } } }),
     ]);
     const get = from({ a: big, b: big });
-    expect(await openOmeZarrs([file('a')], get)).toMatchObject({ cost: '', heavy: false });
+    expect((await openOmeZarrs([file('a')], get)).cost()).toBe('');
     const two = await openOmeZarrs([file('a'), file('b')], get);
-    expect([two.heavy, two.cost]).toEqual([true, 'One view of these 2 images together can need 3.2 GB of memory. They open slowly.']);
+    expect(two.cost()).toBe('One view of these 2 images together can need 4 GB of memory. They open slowly.');
   });
   it('volumes and slides without a common space are open together, not aligned', async () => {
     const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
@@ -512,20 +513,20 @@ describe('what a view costs', () => {
     );
   it('an ordinary pyramid costs nothing worth a word', async () => {
     const r = await read(plane(30000, 512, 7));
-    expect(r.cost.parts).toBeLessThan(20);
+    expect(r.cost.parts).toBeLessThan(30);
     expect(costOfView(r.cost)).toBe('');
   });
   it('small parts, or no small version: the person is asked', async () => {
-    const r = await read(plane(12000, 256));
-    expect(r.cost.parts).toBe(47 * 47);
-    expect(costOfView(r.cost)).toMatch(/can need 2,209 requests/);
-    expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost).toMatch(/2,209/);
-    expect(costOfView({ parts: 10, bytes: 2.6e9 })).toMatch(/2\.6 GB of memory/);
+    const r = await read(plane(14000, 256));
+    expect(r.cost.parts).toBe(55 * 55);
+    expect(costOfView(r.cost)).toMatch(/can need 3,025 requests/);
+    expect((await openOmeZarrs([file('a')], from({ a: plane(14000, 256) }))).cost()).toMatch(/3,025/);
+    expect(costOfView({ parts: 10, bytes: 3.4e9 })).toMatch(/3\.4 GB of memory/);
   });
   it('what no page can load is refused', async () => {
     await expect(read(plane(30000, 64))).rejects.toThrow(/219,961 requests/);
     await expect(read(plane(9_999_999, 512))).rejects.toThrow(/too much for this page/);
-    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/3,600,000 requests/);
+    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/4,725,000 requests/); // 2400 x 1500 parts, a quarter of it, and a sixteenth
     await expect(read(plane(90000, 90000))).rejects.toThrow(/8\.1 GB of memory/);
   });
   /** two levels of a plane, `step` apart */
@@ -535,11 +536,13 @@ describe('what a view costs', () => {
       arr3([Math.ceil(n / step), Math.ceil(n / step)], { data_type: 'uint8' }),
     ]);
   it('a large step between two levels keeps the fine one in use far too long', async () => {
-    await expect(read(gap(9_000_000, 100_000))).rejects.toThrow(/19,775,390,625 requests/);
+    // the coarse one adds four parts and one
+    await expect(read(gap(9_000_000, 100_000))).rejects.toThrow(/19,775,390,629 requests/);
     // the fine level is asked for until a pixel of the screen is about as large as 500 of its own
-    await expect(read(gap(100_000, 1000))).rejects.toThrow(/2,442,969 requests/);
-    expect((await read(gap(4000, 10))).cost.parts).toBe(63 * 63);
-    expect((await read(gap(4000, 2))).cost.parts).toBe(32 * 32); // the coarser one, 2,000 pixels wide, is the larger part here
+    await expect(read(gap(100_000, 1000))).rejects.toThrow(/2,442,973 requests/);
+    expect((await read(gap(4000, 10))).cost.parts).toBe(63 * 63 + 7 * 7);
+    // seen whole, the coarser one alone needs 32 x 32: a little nearer the two need more
+    expect((await read(gap(4000, 2))).cost.parts).toBe(38 * 24 + 19 * 12);
   });
   it('voxels that are far thicker than wide keep the fine level in use too, when the levels are coarser on z as well', () => {
     const L = (z: number) => [
@@ -548,8 +551,24 @@ describe('what a view costs', () => {
       { shape: [z === 1 ? 100 : 25, 500, 500], chunk: [64, 64, 64], pixel: [50 * z * z, 40, 40] },
     ];
     const cost = (z: number) => viewCost(L(z), ['z', 'y', 'x'], 1, 'uint8').parts;
-    expect(cost(2)).toBe(313 * 313);
-    expect(cost(1)).toBe(157 * 157); // here only the step from 2 to 40 counts
+    expect(cost(2)).toBe(313 * 313 + 157 * 157 + 8 * 8);
+    expect(cost(1)).toBe(157 * 157 + 8 * 8); // here only the step from 2 to 40 counts
+  });
+  it('a slide whose thickness grows from level to level is asked about in a volume, not alone or on another slide', async () => {
+    const step = (l: number) => [scale(4 * 2 ** l, 2 ** l, 2 ** l), move(2 * (2 ** l - 1), (2 ** l - 1) / 2, (2 ** l - 1) / 2)];
+    const levels = [0, 1, 2, 3, 4, 5, 6];
+    const slide = v3(
+      { axes: um('z', 'y', 'x'), datasets: sets(...levels.map(step)) },
+      levels.map((l) => arr3([1, 16000 / 2 ** l, 16000 / 2 ** l], { data_type: 'uint8' })),
+    );
+    const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(20, 20, 20)]) }, [arr3([50, 800, 800])]);
+    const get = from({ a: slide, b: slide, c: block });
+    const scene = new Map(['a', 'b', 'c'].map((c) => [ID(c), { matrix: null }]));
+    const cost = async (...l: string[]) =>
+      (await openOmeZarrs(l.map((c) => file(c)), get, undefined, l.length > 1 ? { scene, first: 0 } : undefined)).cost(); // prettier-ignore
+    expect(await cost('a')).toBe('');
+    expect(await cost('a', 'b')).toBe('');
+    expect(await cost('c', 'a')).toMatch(/^One view of these 2 images together can need 1\d,\d{3} requests/);
   });
   it('planes in parts of their own: a word about the views across them', async () => {
     const s = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
@@ -642,5 +661,84 @@ describe('more of what a file can say', () => {
     const q = zarrLayerSource(opened.info) as unknown as { transform: { matrix: number[][]; inputDimensions: object } }[];
     expect(q.map((p) => p.transform.matrix[0]![3])).toEqual([0.5, 1.5]);
     expect(Object.keys(q[0]!.transform.inputDimensions)).toEqual(['z', 'y', 'x']);
+  });
+});
+
+// Where the viewer puts these files in a scene was measured with an untouched Neuroglancer: the numbers here follow the same rules
+describe('a file of 0.6 in a scene', () => {
+  const sys = (name: string, unit?: string) => ({ name, axes: ['z', 'y', 'x'].map((a) => space(a, unit)) });
+  const way = (input: string, output: string, affine: number[][]) => ({
+    type: 'affine',
+    input: { name: input },
+    output: { name: output },
+    affine,
+  });
+  /** voxels of 6 x 5 x 4 um, the first one with its middle at 13, 17, 19 in the file's own space */
+  const six = (systems: Json[], ways: Json[] = []) =>
+    v3(
+      {
+        coordinateSystems: systems,
+        datasets: sets([
+          { type: 'sequence', transformations: [scale(6, 5, 4), move(13, 17, 19)], input: { path: '0' }, output: { name: 'physical' } },
+        ]),
+        ...(ways.length ? { coordinateTransformations: ways } : {}),
+      },
+      [arr3([40, 40, 40])],
+      '0.6',
+    );
+  const physical = sys('physical', 'micrometer');
+  const [a, b] = [sys('a', 'micrometer'), sys('b', 'micrometer')];
+  // turned about x, `k` times as large, and moved
+  const turn = (k: number, z: number, y: number, x: number) => [[0.8 * k, 0.6 * k, 0, z], [-0.6 * k, 0.8 * k, 0, y], [0, 0, k, x]]; // prettier-ignore
+  /** opens it on an image of voxels of 1 um: the place of the middle of the voxel 10, 20, 30 there in um, and the spaces to choose from */
+  const lies = async (store: Json, place: ScenePlace = { matrix: null }) => {
+    const base = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([900, 900, 900])]);
+    const scene = new Map<string, ScenePlace>([[ID('a'), { matrix: null }], [ID('b'), place]]); // prettier-ignore
+    const { opened, spaces } = await openOmeZarrs([file('a'), file('b')], from({ a: base, b: store }), undefined, { scene, first: 0 });
+    const at = opened.info.beside![0]!.matrix.map((r) => r[0]! * 10.5 + r[1]! * 20.5 + r[2]! * 30.5 + r[3]! - 0.5);
+    return { at: at.map((v) => +v.toFixed(6)), spaces: [...spaces!] };
+  };
+  // the middle of that voxel in the file's own space
+  const [z, y, x] = [73, 117, 139];
+  const through = ([p, q, r]: number[][]) => [p, q, r].map((m) => +(m![0]! * z + m![1]! * y + m![2]! * x + m![3]!).toFixed(6));
+
+  it('lies in the further space that it names, also when that has another size, or its own space has no unit', async () => {
+    const turned = turn(1, 150, 300, 250);
+    expect(through(turned)).toEqual([278.6, 349.8, 389]);
+    expect((await lies(six([physical, a], [way('physical', 'a', turned)]))).at).toEqual([278.6, 349.8, 389]);
+    const large = turn(1.3, 120, 300, 250);
+    expect((await lies(six([physical, a], [way('physical', 'a', large)]))).at).toEqual(through(large));
+    expect((await lies(six([sys('physical'), a], [way('physical', 'a', large)]))).at).toEqual(through(large));
+  });
+  it('lies in its own space when it names no other one, or only says how another one gets there', async () => {
+    expect(await lies(six([physical]))).toEqual({ at: [z, y, x], spaces: [] });
+    expect((await lies(six([physical, a], [way('a', 'physical', turn(1, 1, 2, 3))]))).at).toEqual([z, y, x]);
+  });
+  it('goes one step, not along a chain', async () => {
+    const chain = await lies(six([physical, a, b], [way('a', 'b', turn(1, 9, 9, 9)), way('physical', 'a', turn(1, 150, 300, 250))]));
+    expect(chain).toEqual({ at: [278.6, 349.8, 389], spaces: [] });
+  });
+  it('lies in the first of several further spaces, and the page gets their names', async () => {
+    const [one, two] = [way('physical', 'a', turn(1, 150, 300, 250)), way('physical', 'b', turn(1, 420, 120, 300))];
+    const r = await lies(six([physical, b, a], [one, two]));
+    expect(r).toEqual({ at: [278.6, 349.8, 389], spaces: [[ID('b'), ['a', 'b']]] });
+    expect((await lies(six([physical, a, b], [two, one]))).at).toEqual(through(turn(1, 420, 120, 300)));
+  });
+  it('is not put into a second space when the first one cannot be used', async () => {
+    const [one, two] = [way('physical', 'a', turn(1, 150, 300, 250)), way('physical', 'b', turn(1, 420, 120, 300))];
+    await expect(lies(six([physical, sys('a'), b], [one, two]))).rejects.toThrow(/b\.ome\.zarr: it does not give the size of its voxels/);
+  });
+  it('with a matrix of the scene, its voxels have the size of the further space', async () => {
+    const store = six([physical, a], [way('physical', 'a', turn(0.7, 150, 300, 250))]);
+    // rows x, y, z; columns the dimensions of the file: z, y, x
+    const r = await lies(store, { matrix: [[0, 0, 1, 100], [0, 1, 0, 200], [1, 0, 0, 300]] }); // prettier-ignore
+    expect(r.at).toEqual([300 + 10 * 4.2, 200 + 20 * 3.5, 100 + 30 * 2.8]);
+    const plain = await lies(six([physical]), { matrix: [[0, 0, 1, 100], [0, 1, 0, 200], [1, 0, 0, 300]] }); // prettier-ignore
+    expect(plain.at).toEqual([360, 300, 220]);
+  });
+  it('turns with the names that a scene gives to the axes of the file, without a matrix', async () => {
+    expect((await lies(six([physical]), { matrix: null, names: ['z', 'y', 'x'] })).at).toEqual([z, y, x]);
+    expect((await lies(six([physical]), { matrix: null, names: ['x', 'y', 'z'] })).at).toEqual([x, y, z]);
+    expect((await lies(six([physical]), { matrix: null, names: ['x', 'z', 'y'] })).at).toEqual([y, x, z]);
   });
 });
