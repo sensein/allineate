@@ -536,6 +536,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: Requests that Neuroglancer drops (the archive held up while the view moves twelve times; their places in the service worker come back; issue #279; about a minute)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/dropped_test.mjs
       # -- the segmentation runtime test (~6 min, up to 9 on a slow runner, so a hang is stopped after 12)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
