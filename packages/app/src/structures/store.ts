@@ -44,7 +44,34 @@ const open = (): Promise<IDBDatabase> =>
     r.onblocked = () => rej(new Error('the store is in use'));
     r.onerror = () => rej(r.error ?? new Error('IndexedDB'));
   });
-async function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
+const PATIENCE = 20;
+let patience = PATIENCE;
+export const storeIsSlow = (): boolean => patience < PATIENCE;
+/** the store did not answer in time. `done`: it did it after all */
+export class StoreSlow extends Error {
+  constructor(readonly done: Promise<unknown>) {
+    super('the store does not answer');
+  }
+}
+/**
+ * Some browsers leave a request without any answer. That is a store that keeps nothing: nobody waits for it for good, and not long again.
+ * Counted in steps of a quarter second, so that a page that was busy for a while does not take its own pause for that of the store.
+ */
+function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
+  const work = transact(mode, stores, f).finally(() => (patience = PATIENCE));
+  return new Promise((res, rej) => {
+    let left = patience;
+    let timer = 0;
+    const wait = () => {
+      if (left--) return void (timer = window.setTimeout(wait, 250));
+      patience = 2;
+      rej(new StoreSlow(work));
+    };
+    wait();
+    work.then(res, rej).finally(() => clearTimeout(timer));
+  });
+}
+async function transact<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransaction) => () => T): Promise<T> {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
@@ -95,11 +122,20 @@ export const keepReview = (sha256: string, merge: (now: KeptReview | undefined) 
   });
 export const dropReview = (sha256: string): Promise<unknown> =>
   run('readwrite', [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
+/** nothing is lost with it: its answers are in a file, or there are none. A half answer and a comment count, too. */
+export function mayGo(r: Pick<KeptReview, 'saved' | 'done' | 'answers'>): boolean {
+  if (r.saved || r.done) return r.saved;
+  try {
+    return !(JSON.parse(r.answers) as { answers?: unknown[] }).answers?.length;
+  } catch {
+    return true; // nothing that could be read again
+  }
+}
 /** Old reviews go when there are many, but never one with answers that were not saved to a file. */
 export async function tidyReviews(): Promise<void> {
   const all = await keptReviews();
   for (const r of all.slice(KEEP))
-    if (r.saved || !r.done) {
+    if (mayGo(r)) {
       all.splice(all.indexOf(r), 1);
       const last = !all.some((q) => setOf(q) === setOf(r));
       await run('readwrite', [REVIEWS, SETS], (t) => {

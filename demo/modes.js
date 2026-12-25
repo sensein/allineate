@@ -63,6 +63,191 @@ function setLayersVisible(viewer, names, visible) {
   return changed;
 }
 
+// packages/app/src/compare/align.ts
+var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
+function readAlign(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
+  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+    return void 0;
+  return {
+    set,
+    turn,
+    ...o.mirror === true ? { mirror: true } : {},
+    ...scale !== 1 ? { scale } : {},
+    x: px,
+    y: py,
+    how: o.how === "outline" ? "outline" : "hand"
+  };
+}
+
+// packages/app/src/compare/arrangement.ts
+function scaleBar(um, px) {
+  const max = um * px;
+  const ten = 10 ** Math.floor(Math.log10(max));
+  const v = [5, 2, 1].map((k) => k * ten).find((k) => k <= max * (1 + 1e-9)) ?? ten;
+  const n = (q) => String(+q.toPrecision(3));
+  return { px: v / um, text: v >= 1e3 ? `${n(v / 1e3)} mm` : v < 1 ? `${n(v * 1e3)} nm` : `${n(v)} µm` };
+}
+
+// packages/app/src/modes/dom.ts
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === void 0 || v === null) continue;
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
+      el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
+  return el;
+}
+var byId = (id) => document.getElementById(id);
+function controlNodes(id) {
+  const el = byId(id);
+  if (!el) return [];
+  const wrap = el.parentElement;
+  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
+  const lab = document.querySelector(`label[for="${id}"]`);
+  return lab ? [lab, el] : [el];
+}
+function adopt(into, ids) {
+  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
+}
+function setControl(id, value) {
+  const el = byId(id);
+  if (!el) return;
+  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
+    if (el.checked === value) return;
+    el.checked = value;
+  } else {
+    if (el.value === String(value)) return;
+    el.value = String(value);
+  }
+  el.dispatchEvent(new Event("change"));
+}
+function section(title, open2 = true, ...kids) {
+  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
+  return d;
+}
+function download(name, text3, type) {
+  const a2 = h("a", { download: name });
+  a2.href = URL.createObjectURL(new Blob([text3], { type }));
+  document.body.append(a2);
+  a2.click();
+  a2.remove();
+  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
+}
+var isTextField = (t) => {
+  const el = t;
+  if (!el || typeof el.tagName !== "string") return false;
+  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
+  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
+};
+
+// packages/app/src/modes/annotate-bars.ts
+var PATHS = {
+  edit: ["M5 3l12 9-6 1-3 6z"],
+  freehand: ["M2 14c1-9 5-11 7-7s-3 9 1 9 5-8 8-8"],
+  polygon: ["M10 2l8 6-3 9H5L2 8z"],
+  fill: ["M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z", "M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z"]
+};
+var NS = "http://www.w3.org/2000/svg";
+function icon(name) {
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [i, d] of (PATHS[name] ?? []).entries()) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    if (i) p.setAttribute("class", "solid");
+    svg.append(p);
+  }
+  return svg;
+}
+var labelName = (l) => {
+  const t = l.source === "list" ? l.text.replace(/_/g, " ") : l.text;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+function fillText(r) {
+  const cut = r.mode === "subtract";
+  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+}
+function chipText(s) {
+  const said = toolText(s);
+  return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
+}
+function toolText(s) {
+  if (s.tool === "edit")
+    return s.selected ? {
+      title: `${labelName(s.selected.label)} selected`,
+      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+    } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
+  const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
+  const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
+  return {
+    title: `${s.tool === "polygon" ? "Polygon" : "Freehand"}: ${s.label}${s.fill && s.cut ? ", cut out" : ""}`,
+    text: `${tap} ${s.touch ? "Two fingers move the image." : "Hold Space to move the image."}`
+  };
+}
+function planeMarks(regions, axis, lo, hi) {
+  const marks = /* @__PURE__ */ new Map();
+  for (const r of regions) {
+    if (r.axis !== axis || r.plane < lo || r.plane > hi) continue;
+    const at = hi > lo ? 100 * (r.plane - lo) / (hi - lo) : 0;
+    const k = Math.round(at * 2);
+    const m = marks.get(k);
+    if (!m) marks.set(k, { plane: r.plane, at, colors: [r.color], n: 1 });
+    else {
+      m.n++;
+      if (!m.colors.includes(r.color) && m.colors.length < 5) m.colors.push(r.color);
+    }
+  }
+  return [...marks.values()].sort((a2, b) => a2.plane - b.plane);
+}
+function drawMarks(into, marks, axis, go) {
+  const key = JSON.stringify([axis, marks]);
+  if (into.dataset.key === key) return;
+  into.dataset.key = key;
+  into.replaceChildren(
+    ...marks.map((m) => {
+      const what = `Plane ${axis} ${m.plane}: ${m.n} annotation${m.n === 1 ? "" : "s"}`;
+      const b = h("button", { type: "button", title: what, "aria-label": what, tabIndex: -1, onclick: () => go(m.plane) });
+      b.style.left = `${m.at}%`;
+      const part = 100 / m.colors.length;
+      b.style.background = `linear-gradient(${m.colors.map((c, i) => `${c} ${i * part}% ${(i + 1) * part}%`).join()})`;
+      return b;
+    })
+  );
+}
+function umPerPixel(v) {
+  const n = v?.navigationState;
+  const info = n?.displayDimensionRenderInfo?.value;
+  const zoom = n?.zoomFactor?.value;
+  if (!info?.canonicalVoxelPhysicalSize || !zoom || info.displayDimensionUnits?.[0] !== "m") return null;
+  return zoom * info.canonicalVoxelPhysicalSize * 1e6;
+}
+function drawScale(bar, um) {
+  bar.hidden = um === null;
+  if (um === null) return;
+  const s = scaleBar(um, 110);
+  bar.style.width = `${s.px}px`;
+  if (bar.textContent !== s.text) bar.textContent = s.text;
+}
+function zoomBy(v, by2) {
+  const z = v?.navigationState?.zoomFactor;
+  if (z && Number.isFinite(z.value)) z.value *= by2;
+}
+var thousands = (n) => Math.floor(n).toLocaleString("en-US");
+function placeText(names, at) {
+  return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
+}
+
 // packages/app/src/modes/catalog.ts
 var BUILT_IN = {
   id: "000108",
@@ -354,63 +539,6 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
   };
 }
 
-// packages/app/src/modes/dom.ts
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === void 0 || v === null) continue;
-    if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
-      el[k] = v;
-    else el.setAttribute(k, String(v));
-  }
-  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
-  return el;
-}
-var byId = (id) => document.getElementById(id);
-function controlNodes(id) {
-  const el = byId(id);
-  if (!el) return [];
-  const wrap = el.parentElement;
-  if (wrap && wrap.tagName === "LABEL" && wrap.classList.contains("check")) return [wrap];
-  const lab = document.querySelector(`label[for="${id}"]`);
-  return lab ? [lab, el] : [el];
-}
-function adopt(into, ids) {
-  for (const id of ids) for (const n of controlNodes(id)) into.append(n);
-}
-function setControl(id, value) {
-  const el = byId(id);
-  if (!el) return;
-  if (typeof value === "boolean" && el instanceof HTMLInputElement) {
-    if (el.checked === value) return;
-    el.checked = value;
-  } else {
-    if (el.value === String(value)) return;
-    el.value = String(value);
-  }
-  el.dispatchEvent(new Event("change"));
-}
-function section(title, open2 = true, ...kids) {
-  const d = h("details", { className: "hw-sec", open: open2 }, h("summary", {}, title), ...kids);
-  return d;
-}
-function download(name, text3, type) {
-  const a2 = h("a", { download: name });
-  a2.href = URL.createObjectURL(new Blob([text3], { type }));
-  document.body.append(a2);
-  a2.click();
-  a2.remove();
-  setTimeout(() => URL.revokeObjectURL(a2.href), 6e4);
-}
-var isTextField = (t) => {
-  const el = t;
-  if (!el || typeof el.tagName !== "string") return false;
-  if (el.tagName === "INPUT") return !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(el.type);
-  return el.tagName === "TEXTAREA" || el.isContentEditable === true;
-};
-
 // packages/app/src/modes/explore.ts
 import { Slab } from "./zarr.js";
 
@@ -669,7 +797,7 @@ var CONTENT = /^(?:[0-9a-f]{6}|\.{6})+$/;
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -762,25 +890,6 @@ var TRACE_OUTLINE_SHADER = `void main() {
 }`;
 var TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace("dot(uSubspaceMatrix[a], uSubspaceMatrix[a]) > 0.0 && ", "");
 var VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
-
-// packages/app/src/compare/align.ts
-var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
-function readAlign(x) {
-  const o = x && typeof x === "object" ? x : {};
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
-    return void 0;
-  return {
-    set,
-    turn,
-    ...o.mirror === true ? { mirror: true } : {},
-    ...scale !== 1 ? { scale } : {},
-    x: px,
-    y: py,
-    how: o.how === "outline" ? "outline" : "hand"
-  };
-}
 
 // packages/app/src/dandi.ts
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
@@ -1015,7 +1124,7 @@ var MODE_SPECS = {
     layout: "keep",
     ui: { showTopBar: null, showLayerPanel: null }
   },
-  annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: null, showLayerPanel: false } },
+  annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
   compare: { label: "Compare", hint: "Two linked views side by side", layout: "compare", ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: "Review",
@@ -1103,9 +1212,8 @@ function encodeModes(s) {
 }
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
-  { name: "Freehand", id: "freehand", key: "d", how: "drag around a region" },
-  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter or a double-click finishes" },
-  { name: "Line", id: "line", key: "l", how: "drag, or click the points; Enter finishes" }
+  { name: "Freehand", id: "freehand", key: "d", how: "drag to draw a line; end where you started to close it" },
+  { name: "Polygon", id: "polygon", key: "p", how: "click the corners; Enter ends, the first corner closes" }
 ];
 var KEY_LIST = [
   { title: "Tools", keys: TOOLS.map((t) => [t.key.toUpperCase(), `${t.name}: ${t.how}`]) },
@@ -1115,8 +1223,8 @@ var KEY_LIST = [
       ["Enter", "finish the shape"],
       ["Backspace", "take back the last point"],
       ["Esc", "cancel the shape; once more: back to Select"],
-      ["1 to 9", "choose a class"],
-      ["A or S", "add, or subtract"]
+      ["1 to 9", "choose a label"],
+      ["A or S", "close and fill: add, or cut out"]
     ]
   },
   {
@@ -1124,7 +1232,8 @@ var KEY_LIST = [
     keys: [
       ["Ctrl or Cmd + Z", "undo; with Shift: do it again"],
       ["Shift + drag", "move the selected shape"],
-      ["Delete", "delete the chosen point; with Shift: the shape"],
+      ["Delete", "delete the selected shape, or the point you chose"],
+      ["H", "hide or show the selected shape"],
       ["Ctrl or Cmd + S", "save the project"]
     ]
   },
@@ -1133,7 +1242,8 @@ var KEY_LIST = [
     keys: [
       ["Space + drag", "always moves the image; so does the middle button"],
       ["Ctrl + wheel", "zoom (or pinch)"],
-      ["Wheel or , .", "next plane, plane before"],
+      ["Wheel or , .", "plane before, next plane; with Shift + , . ten planes"],
+      ["F", "next stain"],
       ["M", "hide or show model results"],
       ["I", "even illumination on or off"]
     ]
@@ -2526,6 +2636,51 @@ function reviewCsv(s) {
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
 
+// packages/app/src/structures/around.ts
+var DRAWN = 0;
+var WIDE = 1e9;
+function filled(l, view) {
+  if (l.finiteRank >= 3) return l;
+  const t = Array.from(l.transform);
+  for (let d = l.finiteRank; d < 3; d++) {
+    t[12 + d] = view[12 + d] - WIDE / 2;
+    t[5 * d] = WIDE;
+  }
+  return { size: l.size, transform: t, finiteRank: l.finiteRank };
+}
+function touches(l, at, box) {
+  for (let o = 0; o < 3; o++) {
+    let [lo, hi] = [l.transform[12 + o], l.transform[12 + o]];
+    for (let i = 0; i < 3; i++) {
+      const step2 = l.transform[4 * i + o] * l.size[i];
+      const [p, q] = [at[i] * step2, (at[i] + 1) * step2];
+      lo += Math.min(p, q);
+      hi += Math.max(p, q);
+    }
+    if (hi <= box.min[o] || lo >= box.max[o]) return false;
+  }
+  return true;
+}
+var middle = (v) => [v[0], v[1], v[2]].sort((a2, b) => a2 - b)[1];
+function blocksAround(views, layer, box) {
+  const out = /* @__PURE__ */ new Map();
+  for (const v of views)
+    for (const level of v.visibleLayers.get(layer)?.visibleSources ?? []) {
+      const l = filled(level.chunkLayout, v.projectionParameters.value.invViewMatrix);
+      v.forEachVisibleChunk(level, l, (key) => {
+        const at = level.chunkDisplayDimensionIndices.map((d) => d < 0 ? 0 : level.curPositionInChunks[d] ?? 0);
+        while (at.length < 3) at.push(0);
+        if (!touches(l, at, box)) return;
+        const size3 = middle(level.effectiveVoxelSize);
+        const n = out.get(size3) ?? { here: 0, missing: 0 };
+        if (level.source.chunks.get(key)?.state === DRAWN) n.here++;
+        else n.missing++;
+        out.set(size3, n);
+      });
+    }
+  return out;
+}
+
 // packages/annotate/src/trace.ts
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
@@ -2902,17 +3057,52 @@ var latest = (a2, b) => a2 > b ? a2 : b;
 var sameLabel = (a2, b) => a2?.text === b?.text && a2?.term === b?.term;
 var replaced = (was, next) => was.name !== null && was.name !== next.name || was.outline !== null && was.outline !== next.outline || was.correct_label !== null && !sameLabel(was.correct_label, next.correct_label);
 var EARLIER = 50;
+var said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
+function lastOf(all) {
+  const drop = new Set([true, false].flatMap((kind) => all.filter((q) => said_(q) === kind).slice(0, -EARLIER)));
+  return all.filter((q) => !drop.has(q));
+}
 var withoutEarlier = (a2) => {
   const q = { ...a2 };
   delete q.earlier;
+  delete q.comment_open;
   return q;
 };
+var DEAD = 12e4;
+var stillOpen = (q, at) => !!q.comment_open && !(Date.parse(at) - Date.parse(q.commented) > DEAD);
+var commentOf = (q) => ({
+  structure: q.structure,
+  name: null,
+  outline: null,
+  correct_label: null,
+  comment: q.comment,
+  shown: q.shown,
+  at: "",
+  judged: "",
+  commented: q.commented,
+  changed: q.commented,
+  seconds: 0,
+  view: null,
+  ...q.comment_from ? { comment_from: q.comment_from } : {},
+  ...q.comment_in ? { comment_in: q.comment_in } : {},
+  ...q.comment_since ? { comment_since: q.comment_since } : {}
+});
+var commentKey = (q) => JSON.stringify([q.comment, q.comment_in ?? "", q.comment_from ?? ""]);
+var sameComment = (p, q) => commentKey(p) === commentKey(q);
+var ownComment = (q, window2) => q.comment_in === window2 && !q.comment_from;
+var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && // (words of before that stand in it count only when it is finished: while it is typed they can go again)
+(!p.comment_open && p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
   const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
   const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
   const commented = patch.comment !== void 0 ? after(at.now, was?.commented) : was?.commented ?? "";
+  let back = patch.comment !== void 0 && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  if (back && was) {
+    for (const q of [was, ...was.earlier ?? []])
+      if (q.comment && q.comment_in === back.comment_in && q.comment_from === back.comment_from && q.commented > back.commented) back = q;
+  }
   const next = {
     structure: s.id,
     name: was?.name ?? null,
@@ -2920,6 +3110,7 @@ function answer(a2, s, patch, at) {
     correct_label: was?.correct_label ?? null,
     comment: was?.comment ?? "",
     ...patch,
+    ...back ? { comment: back.comment } : {},
     shown: { version: shownVersion(s).version, label: s.label },
     at: looked ? at.now : was?.at ?? "",
     judged,
@@ -2929,24 +3120,43 @@ function answer(a2, s, patch, at) {
     view: looked ? at.view : was?.view ?? null,
     ...(judges ? s.id in a2.notesSeen : was?.after_notes) ? { after_notes: true } : {},
     ...!judges && was?.from ? { from: was.from } : {},
-    ...patch.comment === void 0 ? { ...was?.comment_from ? { comment_from: was.comment_from } : {}, ...was?.comment_in ? { comment_in: was.comment_in } : {} } : at.window ? { comment_in: at.window } : {}
+    ...patch.comment === void 0 ? {
+      ...was?.comment_from ? { comment_from: was.comment_from } : {},
+      ...was?.comment_in ? { comment_in: was.comment_in } : {},
+      ...was?.comment_since ? { comment_since: was.comment_since } : {},
+      ...was?.comment_open ? { comment_open: true } : {}
+    } : back ? {
+      ...back.comment_from ? { comment_from: back.comment_from } : {},
+      ...back.comment_in ? { comment_in: back.comment_in, comment_since: commented } : {},
+      ...back.comment_open ? { comment_open: true } : {}
+    } : {
+      ...at.window ? {
+        comment_in: at.window,
+        comment_since: was && ownComment(was, at.window) ? was.comment_since ?? was.commented : commented
+      } : {},
+      ...at.typing ? { comment_open: true } : {}
+    }
   };
   if (next.name === "not there") next.outline = null;
   if (next.name === "right") next.correct_label = null;
   const earlier = [...was?.earlier ?? [], ...was && (replaced(was, next) || judges && was.from) ? [withoutEarlier(was)] : []];
-  if (earlier.length) next.earlier = earlier.slice(-EARLIER);
+  if (was?.comment && next.comment !== was.comment && !ownComment(was, at.window) && !stillOpen(was, commented)) {
+    if (!earlier.some((q) => sameComment(q, was))) earlier.push(commentOf(was));
+  }
+  const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
+  if (others.length) next.earlier = lastOf(others);
   return { ...a2, by: { ...a2.by, [s.id]: next } };
 }
-var judgmentKey = (a2) => JSON.stringify(
-  a2.name === null && a2.outline === null && !a2.correct_label ? [a2.comment] : [a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]
-);
+var judgmentKey = (a2) => said_(a2) ? JSON.stringify([a2.judged, a2.name, a2.outline, a2.correct_label?.text, a2.correct_label?.term]) : commentKey(a2);
 function joinAnswer(a2, b) {
   const [ka, kb] = [judgmentKey(a2), judgmentKey(b)];
-  const said_ = (q) => q.name !== null || q.outline !== null || q.correct_label !== null;
   const [won, lost] = a2.judged > b.judged || a2.judged === b.judged && ka >= kb ? [a2, b] : [b, a2];
   const said = a2.commented > b.commented || a2.commented === b.commented && a2.comment >= b.comment ? a2 : b;
   const chain = /* @__PURE__ */ new Map();
-  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  for (const q of [...a2.earlier ?? [], ...b.earlier ?? []]) {
+    const p = chain.get(judgmentKey(q));
+    if (!p || p.commented < q.commented) chain.set(judgmentKey(q), q);
+  }
   chain.delete(judgmentKey(won));
   if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
@@ -2954,26 +3164,13 @@ function joinAnswer(a2, b) {
     if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
       chain.delete(k);
   const unsaid = said === a2 ? b : a2;
-  chain.delete(JSON.stringify([said.comment]));
-  if (unsaid.comment && !said.comment.includes(unsaid.comment) && (!said.comment_in || said.comment_in !== unsaid.comment_in) && (said.comment_in || unsaid.comment_in || said.comment_from !== unsaid.comment_from) && ![...chain.values()].some((q) => q.comment === unsaid.comment))
-    chain.set(JSON.stringify([unsaid.comment]), {
-      structure: unsaid.structure,
-      name: null,
-      outline: null,
-      correct_label: null,
-      comment: unsaid.comment,
-      shown: unsaid.shown,
-      at: "",
-      judged: "",
-      commented: unsaid.commented,
-      changed: unsaid.commented,
-      seconds: 0,
-      view: null,
-      ...unsaid.comment_from ? { comment_from: unsaid.comment_from } : {},
-      ...unsaid.comment_in ? { comment_in: unsaid.comment_in } : {}
-    });
+  chain.delete(commentKey(said));
+  for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
+  for (const q of [unsaid, ...a2.earlier ?? [], ...b.earlier ?? []])
+    if (q.comment && !stillOpen(q, said.commented) && (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) && ![said, ...chain.values()].some((p) => sameComment(p, q) && p.commented >= q.commented || steppedTo(q, p)))
+      chain.set(commentKey(q), commentOf(q));
   const when = (q) => q.judged || q.commented;
-  const earlier = [...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0).slice(-EARLIER);
+  const earlier = lastOf([...chain.values()].sort((p, q) => when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0));
   return {
     structure: won.structure,
     name: won.name,
@@ -2991,6 +3188,8 @@ function joinAnswer(a2, b) {
     ...won.from ? { from: won.from } : {},
     ...said.comment_from ? { comment_from: said.comment_from } : {},
     ...said.comment_in ? { comment_in: said.comment_in } : {},
+    ...said.comment_since ? { comment_since: said.comment_since } : {},
+    ...said.comment_open ? { comment_open: true } : {},
     ...earlier.length ? { earlier } : {}
   };
 }
@@ -3035,7 +3234,7 @@ function exportAnswers(set, sha256, a2, saved, page = { app: "allineate", images
       saved,
       app: page.app,
       images: page.images,
-      answers: order.filter((id) => a2.by[id] && (isDone(a2.by[id]) || a2.by[id].comment || a2.by[id].name || a2.by[id].outline)).map((id) => a2.by[id]),
+      answers: order.filter((id) => a2.by[id] && (said_(a2.by[id]) || a2.by[id].comment || a2.by[id].earlier?.length)).map((id) => a2.by[id]),
       open: order.filter((id) => !isDone(a2.by[id])),
       notes_seen: a2.notesSeen
     },
@@ -3094,14 +3293,16 @@ function readAnswers(text3, set, sha256) {
       ...v.after_notes === true ? { after_notes: true } : {},
       ...s(v.from, 200) ? { from: s(v.from, 200) } : {},
       ...s(v.comment_from, 200) ? { comment_from: s(v.comment_from, 200) } : {},
-      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {}
+      ...s(v.comment_in, 20) ? { comment_in: s(v.comment_in, 20) } : {},
+      ...s(v.comment_since, 40) ? { comment_since: s(v.comment_since, 40) } : {},
+      ...v.comment_open === true ? { comment_open: true } : {}
     };
   };
   const by2 = {};
   for (const v of Array.isArray(j.answers) ? j.answers : []) {
     const a2 = one(v);
     if (!a2) continue;
-    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 100).map(one);
+    const earlier = (Array.isArray(v.earlier) ? v.earlier : []).slice(0, 2 * EARLIER).map(one);
     if (earlier.some((q) => q)) a2.earlier = earlier.filter((q) => !!q);
     by2[a2.structure] = a2;
   }
@@ -3459,7 +3660,31 @@ var open = () => new Promise((res, rej) => {
   r.onblocked = () => rej(new Error("the store is in use"));
   r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
 });
-async function run(mode, stores, f) {
+var PATIENCE = 20;
+var patience = PATIENCE;
+var storeIsSlow = () => patience < PATIENCE;
+var StoreSlow = class extends Error {
+  constructor(done) {
+    super("the store does not answer");
+    this.done = done;
+  }
+  done;
+};
+function run(mode, stores, f) {
+  const work = transact(mode, stores, f).finally(() => patience = PATIENCE);
+  return new Promise((res, rej) => {
+    let left = patience;
+    let timer = 0;
+    const wait = () => {
+      if (left--) return void (timer = window.setTimeout(wait, 250));
+      patience = 2;
+      rej(new StoreSlow(work));
+    };
+    wait();
+    work.then(res, rej).finally(() => clearTimeout(timer));
+  });
+}
+async function transact(mode, stores, f) {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
@@ -3492,10 +3717,18 @@ var keepReview = (sha256, merge) => run("readwrite", [REVIEWS], (t) => {
   return () => void 0;
 });
 var dropReview = (sha256) => run("readwrite", [REVIEWS], (t) => got(t.objectStore(REVIEWS).delete(sha256)));
+function mayGo(r) {
+  if (r.saved || r.done) return r.saved;
+  try {
+    return !JSON.parse(r.answers).answers?.length;
+  } catch {
+    return true;
+  }
+}
 async function tidyReviews() {
   const all = await keptReviews();
   for (const r of all.slice(KEEP))
-    if (r.saved || !r.done) {
+    if (mayGo(r)) {
       all.splice(all.indexOf(r), 1);
       const last = !all.some((q) => setOf(q) === setOf(r));
       await run("readwrite", [REVIEWS, SETS], (t) => {
@@ -3657,6 +3890,7 @@ function whereText(name, f, all) {
 }
 
 // packages/app/src/structures/panel.ts
+var WHO_KEY = "hw-review-who";
 var LAYOUT_OF = { z: "xy", y: "xz", x: "yz" };
 var DOWN = { z: "y", y: "z", x: "y" };
 var STAIN_NAMES = { YO: "nuclei", NN: "neurons", LEC: "vessels", NPY: "NPY", SST: "SST", CR: "calretinin" };
@@ -3702,6 +3936,7 @@ function installStructures(o) {
   let goes = 0;
   let saved = true;
   let kept2 = true;
+  let slow = false;
   let outlinesOn = true;
   const switchedOff = /* @__PURE__ */ new Set();
   let others = true;
@@ -3773,7 +4008,7 @@ function installStructures(o) {
     h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
     h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
     h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
-    h("button", { type: "button", id: "hw-set-close", onclick: () => close() }, "Close this review")
+    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review")
   );
   let answersSaid = "";
   const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
@@ -3796,7 +4031,7 @@ function installStructures(o) {
         ]);
       }
       if (!answers || how === null || how === "no") return;
-      if (how === "theirs") await become(theirs);
+      if (how === "theirs" && !await become(theirs)) return;
       const before = Object.keys(answers.by).length;
       const NONE = "not named";
       answers = how === "mix" ? { ...mergeAnswers({ ...answers, reviewer: mine || NONE }, { ...a2, reviewer: theirs || NONE }), reviewer: mine } : mergeAnswers(answers, { ...a2, reviewer: answers.reviewer || theirs });
@@ -4050,10 +4285,8 @@ function installStructures(o) {
       const n = Object.keys(answers.by).length;
       const theirs = samePerson(was, to) || !to ? void 0 : await keptReview(reviewKey(sha, to));
       if (samePerson(was, to) || !was && !theirs) await rename(to);
-      else if (!n) {
-        await become(to);
-        moved_ = true;
-      } else {
+      else if (!n) moved_ = await become(to);
+      else {
         const how = !to ? "stay" : await ask(
           `${n === 1 ? "The answer" : `The ${n} answers`} here ${n === 1 ? "is" : "are"} ${was ? `of ${was}` : "without a name"}.`,
           [
@@ -4062,10 +4295,8 @@ function installStructures(o) {
             ["same", was ? `Same person: change the name to ${to}` : `They are of ${to}`]
           ]
         );
-        if (how === "new") {
-          await become(to);
-          moved_ = true;
-        } else if (how === "same") await rename(to);
+        if (how === "new") moved_ = await become(to);
+        else if (how === "same") await rename(to);
         else reviewer.value = answers?.reviewer ?? was;
       }
     }
@@ -4085,13 +4316,13 @@ function installStructures(o) {
     });
   }
   async function become(to) {
-    if (!set || !answers) return;
+    if (!set || !answers) return false;
     flush();
+    await keep();
     if (!mayDrop()) {
       reviewer.value = answers.reviewer;
-      return;
+      return false;
     }
-    await keep();
     const old = await keptReview(reviewKey(sha, to));
     let next_ = newAnswers(now(), to);
     let saved_ = true;
@@ -4112,6 +4343,7 @@ function installStructures(o) {
     } else startText();
     render2();
     void choose(firstId());
+    return true;
   }
   const cardBody = h("div", { className: "hw-card-body" });
   const card = h("div", { id: "hw-set-card", hidden: true, role: "dialog", "aria-label": "About this review" }, cardBody);
@@ -4174,9 +4406,9 @@ function installStructures(o) {
         "dl",
         { className: "hw-keys" },
         ...(window.matchMedia("(pointer: coarse)").matches ? [
-          ["Two fingers", "move and zoom the image"],
-          ["One finger", "up and down: go through the planes"],
-          ["Buttons", "under the image: stains, outlines, zoom"]
+          ["One finger", "moves the image"],
+          ["Two fingers", "zoom, down to single cells"],
+          ["Under the image", "the planes, stains, outlines and zoom"]
         ] : [
           ["Drag", "move the image"],
           ["Wheel", "go through the planes"],
@@ -4222,15 +4454,17 @@ function installStructures(o) {
     history.replaceState(history.state, "", u);
   }
   const mayDrop = () => {
-    const n = set && answers && !kept2 && !saved ? Object.keys(answers.by).length : 0;
-    return !n || window.confirm(
-      `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?
+    const all = set && answers && !kept2 && !saved ? Object.keys(answers.by) : [];
+    const last = all.filter((id) => pendingIds.has(id));
+    const what = last.length && last.length < all.length ? `This browser did not keep your last answers (${last.map((id) => byIdOf(id)?.label.text ?? id).join(", ")}), and they` : `This browser keeps nothing, and ${all.length} answers`;
+    return !all.length || window.confirm(`${what} are not in a file yet. Go on without them?
 
-Cancel, and press "Save my answers" to keep them.`
-    );
+Cancel, and press "Save my answers" to keep them.`);
   };
   window.addEventListener("beforeunload", (e) => {
-    if (!set || !answers || kept2 || saved || !Object.keys(answers.by).length) return;
+    flush();
+    if (!set || !answers || saved || !Object.keys(answers.by).length) return;
+    if (kept2 && (noted || !pendingIds.size)) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -4250,10 +4484,13 @@ Cancel, and press "Save my answers" to keep them.`
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
+  const SLOW = "This browser is slow to find the review. Load the page again in a moment, before you start over.";
   async function openKept(sum, who) {
     const text3 = await keptSet(sum);
     if (text3 === void 0)
-      return complain(["This browser does not hold the set any more. Open its file again: your answers are still here."]);
+      return complain([
+        storeIsSlow() ? SLOW : "This browser does not hold the set any more. Open its file again: your answers are still here."
+      ]);
     if (await openText(text3, sum, who)) address(null);
   }
   async function openText(text3, sum, who) {
@@ -4264,10 +4501,16 @@ Cancel, and press "Save my answers" to keep them.`
     }
     flush();
     clearTerm();
-    if (!mayDrop()) return false;
     await writing;
+    if (!mayDrop()) return false;
     const hash = sum ?? await sha256Of(text3);
-    const old = who ? await keptReview(who) : await lastReview(hash);
+    let mine = who;
+    try {
+      const here = sessionStorage.getItem(WHO_KEY);
+      if (here?.startsWith(reviewKey(hash, ""))) mine ??= here;
+    } catch {
+    }
+    const old = (mine ? await keptReview(mine) : void 0) ?? (who ? void 0 : await lastReview(hash));
     goes++;
     card.hidden = true;
     [set, sha] = [read2, hash];
@@ -4344,12 +4587,15 @@ Cancel, and press "Save my answers" to keep them.`
   const NOTE = "hw-review-note:";
   const tab = Math.random().toString(36).slice(2, 10);
   const pendingIds = /* @__PURE__ */ new Set();
+  let noted = true;
   function note() {
     if (!set || !answers) return;
     const by2 = Object.fromEntries([...pendingIds].filter((id) => answers.by[id]).map((id) => [id, answers.by[id]]));
     try {
       localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by: by2 }, now()));
+      noted = true;
     } catch {
+      noted = false;
     }
   }
   const dropNote = (k) => {
@@ -4365,6 +4611,28 @@ Cancel, and press "Save my answers" to keep them.`
       return [];
     }
   };
+  const noteAt = (k) => {
+    try {
+      return localStorage.getItem(k) ?? "";
+    } catch {
+      return "";
+    }
+  };
+  function takeNotes() {
+    const read2 = [];
+    for (const k of noteKeys(sha)) {
+      if (k === `${NOTE}${sha}:${tab}`) continue;
+      try {
+        const text3 = noteAt(k);
+        const a2 = readAnswers(text3, set, sha);
+        if (!answers || !samePerson(a2.reviewer, answers.reviewer)) continue;
+        answers = mergeAnswers(answers, a2);
+        read2.push([k, text3]);
+      } catch {
+      }
+    }
+    return read2;
+  }
   const keptAs = (id, of, a2, saved_, at) => {
     const p = progress2(of, a2, showing);
     return {
@@ -4390,12 +4658,21 @@ Cancel, and press "Save my answers" to keep them.`
     if (!set || !answers) return writing;
     const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
     const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
+    try {
+      sessionStorage.setItem(WHO_KEY, who);
+    } catch {
+    }
     busy = true;
     const write = async () => {
       do {
         more_ = false;
         if (!same()) break;
         const goingIn = /* @__PURE__ */ new Map();
+        const written = () => {
+          if (goingIn.size) windows_?.postMessage(id);
+          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+        };
         try {
           await keepReview(who, (now_) => {
             if (!same()) return null;
@@ -4417,11 +4694,19 @@ Cancel, and press "Save my answers" to keep them.`
             return keptAs(id, of, all, saved, Date.now());
           });
           kept2 = true;
-          if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
-          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
-        } catch {
+          written();
+        } catch (e) {
           kept2 = false;
+          slow = e instanceof StoreSlow;
+          const late2 = () => {
+            written();
+            if (!same() || pendingIds.size) return;
+            kept2 = true;
+            renderSaved();
+            startText();
+          };
+          if (e instanceof StoreSlow) e.done.then(late2, () => {
+          });
         }
       } while (more_);
       busy = false;
@@ -4438,10 +4723,15 @@ Cancel, and press "Save my answers" to keep them.`
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && set) void keep();
   });
-  function close() {
+  async function close() {
     flush();
     clearTerm();
-    if (!mayDrop()) return;
+    const it = set;
+    if (pendingIds.size) {
+      saveNote.textContent = "One moment: your last answers are being kept.";
+      await writing;
+    }
+    if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -4452,6 +4742,7 @@ Cancel, and press "Save my answers" to keep them.`
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(WHO_KEY);
       sessionStorage.removeItem(GUEST_KEY);
     } catch {
     }
@@ -4465,8 +4756,13 @@ Cancel, and press "Save my answers" to keep them.`
     if (await settleName()) return;
     if (!set || !answers) return;
     flush();
+    const read2 = takeNotes();
     await keep();
     if (!set || !answers) return;
+    if (kept2) {
+      for (const [k, text3] of read2) if (noteAt(k) === text3) dropNote(k);
+    }
+    if (read2.length) render2();
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), "application/json");
     saved = true;
@@ -4511,35 +4807,67 @@ Cancel, and press "Save my answers" to keep them.`
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
   }
-  const PATIENCE = 3e4;
-  const levelCounts = () => {
+  const PATIENCE2 = 3e4;
+  const drawnLayers = () => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = o.core()?.viewer.layerManager?.managedLayers ?? [];
-    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+    return all.filter((m) => m.visible && on.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []).flatMap((layer) => layer.renderScaleHistogram ? [{ layer, counts: layer.renderScaleHistogram }] : []);
   };
   const framesDrawn = () => {
     try {
-      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
+      return new Map(drawnLayers().map(({ counts: q }) => [q, q.frameNumber]));
     } catch {
       return /* @__PURE__ */ new Map();
     }
   };
+  const aroundOrNull = (...a2) => {
+    try {
+      return blocksAround(...a2);
+    } catch {
+      return null;
+    }
+  };
+  function aroundIt() {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c) return null;
+    const m = madeShape(s);
+    const b = boxOf(outlinesWith(s, m));
+    const names = c.dimensionNames();
+    const min = [-Infinity, -Infinity, -Infinity];
+    const max = [Infinity, Infinity, Infinity];
+    const shown = c.viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? [];
+    for (let i = 0; i < 3; i++) {
+      const k = IN_PLANE[m.axis].indexOf(names[shown[i] ?? -1]);
+      if (k !== 0 && k !== 1) continue;
+      const room = (b.max[k] - b.min[k]) * 0.15;
+      [min[i], max[i]] = [b.min[k] - room, b.max[k] + room];
+    }
+    return { min, max };
+  }
   function pictureNow(before) {
     const layers = [];
     try {
-      for (const q of levelCounts()) {
+      const box = aroundIt();
+      const views = [...o.core()?.viewer.display.panels ?? []].flatMap(
+        (p) => p.sliceView ? [p.sliceView] : []
+      );
+      for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue;
         let [have, asked2] = [Infinity, Infinity];
-        if (before?.get(q) !== q.frameNumber)
+        if (before?.get(q) !== q.frameNumber) {
+          const near2 = box ? aroundOrNull(views, layer, box) : null;
+          for (const [voxel, n] of near2 ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
             for (let k = 0; k < q.numBins; k++) {
               here += q.value[row * q.numBins * 2 + k];
               missing += q.value[row * q.numBins * 2 + q.numBins + k];
             }
-            if (here && !missing) have = Math.min(have, voxel);
+            if (!near2?.size && here && !missing) have = Math.min(have, voxel);
             asked2 = Math.min(asked2, voxel);
           }
+        }
         layers.push({ have, asked: asked2 });
       }
     } catch {
@@ -4625,6 +4953,14 @@ Cancel, and press "Save my answers" to keep them.`
       return false;
     }
   };
+  const stale = () => {
+    try {
+      const panels = [...o.core()?.viewer.display.panels ?? []];
+      return panels.some((p) => p.sliceView?.renderingStale === true);
+    } catch {
+      return true;
+    }
+  };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function choose(id, again2 = false) {
     const s = byIdOf(id);
@@ -4640,11 +4976,12 @@ Cancel, and press "Save my answers" to keep them.`
     late = nothing = false;
     failed = "";
     chosen = s.id;
+    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? "";
     const im = imageOf(s);
     ready = ready && !again2 && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false;
     notes.open = false;
-    render2();
+    drawNow();
     list2.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     if (!showing(im)) return;
     const fail = (e) => {
@@ -4721,12 +5058,12 @@ Cancel, and press "Save my answers" to keep them.`
       if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
       if (waited > 300 && !right.classList.contains("hw-wait")) render2();
-      const now_ = pictureNow(sharp() || waited > 5e3 ? void 0 : before);
+      const now_ = pictureNow(!stale() && (sharp() || waited > 5e3) ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
-      late = !!coarse && performance.now() - coarse > PATIENCE;
+      late = !!coarse && performance.now() - coarse > PATIENCE2;
       if (late) break;
-      const none = !coarse && waited > PATIENCE;
+      const none = !coarse && waited > PATIENCE2;
       if (nothing !== none) {
         nothing = none;
         renderSign();
@@ -4774,6 +5111,7 @@ Cancel, and press "Save my answers" to keep them.`
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best);
   };
+  const outlinesWith = (s, m) => shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []);
   async function lookAt(what) {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -4794,7 +5132,7 @@ Cancel, and press "Save my answers" to keep them.`
     const [u, v] = IN_PLANE[p.axis].map(unitOf);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
-    const box = boxOf(shapesOf(s).flatMap((q) => q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
+    const box = boxOf(outlinesWith(s, m));
     const size3 = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     const least = (k) => m.axis === p.axis ? place.field[k] * 0.2 : 0;
@@ -4920,11 +5258,16 @@ Cancel, and press "Save my answers" to keep them.`
       clock += Math.min(t - clockAt, 2e3);
     clockAt = t;
   };
-  function put(patch) {
+  function put(patch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
+    if (asked !== s) {
+      drawNow();
+      if (patch.comment === void 0) return;
+    }
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab });
+    const before = patch.comment === void 0 ? void 0 : commentWas;
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -4932,7 +5275,7 @@ Cancel, and press "Save my answers" to keep them.`
     void keep();
   }
   function say(patch) {
-    if (!canAnswer()) return;
+    if (!canAnswer() && (patch.name !== void 0 || patch.outline !== void 0)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
     render2();
@@ -4965,9 +5308,12 @@ Cancel, and press "Save my answers" to keep them.`
   function soon() {
     const at = chosen;
     (right.contains(document.activeElement) ? document.activeElement : null)?.blur();
-    setTimeout(() => {
-      if (chosen === at) goNext();
-    }, 260);
+    const go = () => {
+      if (chosen !== at) return;
+      if (pressed) return void setTimeout(go, 50);
+      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+    };
+    setTimeout(go, 260);
   }
   function step2(d) {
     const ids = showable();
@@ -4976,18 +5322,27 @@ Cancel, and press "Save my answers" to keep them.`
     if (to) void choose(to);
   }
   let guest = false;
+  const PAUSE = 2e3;
   let commentFor = null;
+  let commentWas;
+  let pausing = 0;
   comment.oninput = () => {
+    if (commentFor !== chosen) commentWas = answers?.by[chosen ?? ""];
     commentFor = chosen;
-    flushComment();
+    takeComment(true);
+    clearTimeout(pausing);
+    pausing = window.setTimeout(flushComment, PAUSE);
   };
-  function flushComment() {
+  const flushComment = () => takeComment(false);
+  function takeComment(typing) {
     if (commentFor === null || commentFor !== chosen || !answers) return;
-    commentFor = null;
-    const text3 = comment.value.trim();
-    if (text3 !== (answers.by[chosen]?.comment ?? "")) {
-      put({ comment: text3 });
+    if (!typing) {
+      clearTimeout(pausing);
+      commentFor = null;
     }
+    const text3 = comment.value.trim();
+    const was = answers.by[chosen];
+    if (text3 !== (was?.comment ?? "") || !typing && was?.comment_open) put({ comment: text3 }, typing);
   }
   function flush() {
     flushComment();
@@ -5084,10 +5439,58 @@ Cancel, and press "Save my answers" to keep them.`
     ].filter(Boolean);
     return parts.length ? [parts.join(", "), a2.name === "wrong" || a2.outline === "off" ? "no" : "unsure"] : ["right", "yes"];
   };
+  let [pressed, owed] = [false, false];
+  const press = (on) => document.body.classList.toggle("hw-pressing", pressed = on);
+  const held = () => pressed && (owed = true);
+  let asked = null;
+  let begunOn = null;
+  const drawNow = () => {
+    press(false);
+    owed = false;
+    render2();
+  };
+  const letGo = () => {
+    if (!pressed) return;
+    press(false);
+    if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
+  };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const at = e.target;
+      const own = [left, right, below, card, sign].some((box) => box.contains(at));
+      begunOn = set && { asked, on: own ? at.closest("button") : null, till: Infinity };
+      press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
+    },
+    true
+  );
+  for (const k of ["pointerup", "pointercancel", "contextmenu"])
+    window.addEventListener(
+      k,
+      (e) => {
+        letGo();
+        if (!begunOn) return;
+        const { on } = begunOn;
+        begunOn.till = e.timeStamp + 500;
+        setTimeout(() => on && document.activeElement === on && on.blur());
+      },
+      true
+    );
+  right.addEventListener(
+    "click",
+    (e) => {
+      if (!e.detail || !begunOn || e.timeStamp > begunOn.till || begunOn.asked === asked) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  window.addEventListener("pointermove", (e) => !e.buttons && letGo(), true);
+  window.addEventListener("blur", letGo);
   function renderSaved() {
-    if (!answers) return;
+    if (!answers || held()) return;
     save.classList.toggle("hw-main", !saved);
-    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : "This browser keeps nothing. Save the file before you close the page.";
+    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : slow ? "This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page." : "This browser keeps nothing. Save the file before you close the page.";
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle("hw-warn", !kept2);
   }
@@ -5143,7 +5546,7 @@ Cancel, and press "Save my answers" to keep them.`
     rows = { of: `${sha} ${refused.size}`, by: by2 };
   }
   function renderList() {
-    if (!set || !answers) return;
+    if (!set || !answers || held()) return;
     if (rows.of !== `${sha} ${refused.size}`) buildList();
     const p = progress2(set, answers, showing);
     title.textContent = set.title;
@@ -5152,7 +5555,7 @@ Cancel, and press "Save my answers" to keep them.`
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text3, kind] = badge(answers.by[id]);
       if (mark.textContent !== text3) mark.textContent = text3;
-      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : "";
+      mark.title = [text3, answers.by[id]?.from && `answered by ${answers.by[id].from}`].filter(Boolean).join(", ");
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute("aria-current", "true");
       else go.removeAttribute("aria-current");
@@ -5172,10 +5575,12 @@ Cancel, and press "Save my answers" to keep them.`
   }
   const coverageText = (s) => s.coverage === "sample" ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ""}` : s.coverage_note ?? "";
   function renderRight() {
+    if (held()) return;
     renderSign();
     const can = canAnswer();
     const s = byIdOf(chosen);
     right.classList.toggle("hw-wait", !can);
+    asked = s;
     if (!s || !set || !answers) {
       right.classList.add("hw-none");
       return;
@@ -5231,7 +5636,7 @@ Cancel, and press "Save my answers" to keep them.`
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    comment.disabled = !can;
+    comment.disabled = !can && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     const hid = set.hidden[s.id];
     notes.hidden = !hid || !isDone(a2);
@@ -5248,6 +5653,7 @@ Cancel, and press "Save my answers" to keep them.`
   }
   let belowKey = "";
   function renderBelow() {
+    if (held()) return;
     const s = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
     if (!s || !v) return;
@@ -5306,6 +5712,7 @@ Cancel, and press "Save my answers" to keep them.`
   function key(e) {
     if (!set) return false;
     if (!card.hidden || settling) return false;
+    if (pressed && (e.key.length === 1 || e.key === "Enter")) drawNow();
     const k = e.key.toLowerCase();
     const at = e.target;
     const onButton = !!at && /^(BUTTON|SUMMARY)$/.test(at.tagName) && at.matches(":focus-visible");
@@ -5335,8 +5742,8 @@ Cancel, and press "Save my answers" to keep them.`
     else return false;
     return true;
   }
-  const { named, word, again, pending, ...asked } = reviewAsked(o.search, o.hash);
-  guest = asked.guest;
+  const { named, word, again, pending, guest: byAddress } = reviewAsked(o.search, o.hash);
+  guest = byAddress;
   try {
     if (named || word) sessionStorage.setItem(GUEST_KEY, "1");
   } catch {
@@ -5396,7 +5803,9 @@ Cancel, and press "Save my answers" to keep them.`
         return;
       }
       const text3 = again ? await keptSet(again) : void 0;
-      if (text3 !== void 0) await openText(text3, again);
+      if (text3 !== void 0) return void await openText(text3, again);
+      o.onChange(false);
+      entrySay.textContent = storeIsSlow() ? SLOW : "This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.";
     },
     openText,
     setActive(v) {
@@ -5471,6 +5880,7 @@ var CLASS_COLORS = {
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var ALL_PLANES = "4panel";
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
+var PLANE_KEYS = { ",": -1, ".": 1, "<": -10, ">": 10 };
 async function installModes(o) {
   const decoded = decodeModes(o.ui, o.search);
   let session = decoded.session;
@@ -5523,8 +5933,9 @@ async function installModes(o) {
       title: projPanel ? "Save this session as a project file, or load one (or drop it on the page)" : "Project files are not available",
       onclick: () => showProject(!projOpen)
     },
-    "Project"
+    "▾"
   );
+  project.setAttribute("aria-label", "Project and label files");
   if (projPanel) {
     const close = h("button", { type: "button", id: "hw-projpop-close", onclick: () => showProject(false) }, "Close");
     projPop.append(h("h3", {}, "Project file"), ...[...projPanel.children].filter((n) => n.tagName !== "SUMMARY"), close);
@@ -5571,28 +5982,41 @@ async function installModes(o) {
   const even = byId("evenctl");
   if (even) top.append(even);
   if (copy) {
-    copy.textContent = "Copy link";
+    copy.textContent = "Share";
+    copy.title = "Copy a link to this view";
     top.append(copy);
   }
   const unsavedN = h("span", { id: "hw-unsaved", hidden: true });
+  const savedText = h("span");
+  const saved = h("span", { id: "hw-saved", role: "status" }, "", unsavedN, savedText);
   const save = h(
     "button",
     { type: "button", id: "hw-save-project", disabled: !projPanel, onclick: () => byId("proj-save")?.click() },
-    "Save ",
-    unsavedN
+    "Save"
   );
+  let savedAt = "";
+  let savedSaid = "";
+  let savedKey = "";
   function renderSave() {
     const n = shell.unsavedCount ?? 0;
-    const text3 = String(n);
-    if (unsavedN.textContent === text3 && save.title) return;
-    unsavedN.textContent = text3;
+    const said = byId("proj-status")?.textContent ?? "";
+    if (said !== savedSaid && /^saved /.test(said)) savedAt = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 5);
+    savedSaid = said;
+    const key = `${n} ${savedAt}`;
+    if (key === savedKey) return;
+    savedKey = key;
+    unsavedN.textContent = String(n);
     unsavedN.hidden = !n;
+    savedText.textContent = n ? " not saved" : savedAt ? `Saved ${savedAt}` : "";
+    saved.dataset.n = String(n);
+    save.classList.toggle("on", n > 0);
     const what = n === 0 ? "Nothing new to save." : `${n} change${n === 1 ? " is" : "s are"} not saved.`;
-    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S). Options are under Project.`;
+    save.title = `${what} Saves a project file with this view and your annotations (Ctrl or Cmd + S).`;
     save.setAttribute("aria-label", n ? `Save, ${n} not saved` : "Save");
   }
   renderSave();
-  top.append(save, project);
+  top.append(saved, h("span", { className: "hw-saves" }, save, project));
+  if (copy) top.append(copy);
   document.body.prepend(top);
   document.body.append(projPop);
   const panel = (mode, area, ...kids) => {
@@ -5742,12 +6166,12 @@ async function installModes(o) {
   };
   const selectGroup = toolGroup("Select");
   const drawGroup = toolGroup("Draw");
-  const lookGroup = toolGroup("Look");
   for (const { name, id, key, how } of TOOLS) {
     const b = h(
       "button",
       { type: "button", title: `${name} (${key.toUpperCase()}): ${how}`, dataset: { tool: id }, onclick: () => setTool(id) },
-      name
+      icon(id),
+      h("span", {}, name)
     );
     b.setAttribute("aria-keyshortcuts", key.toUpperCase());
     toolButtons.set(id, b);
@@ -5796,7 +6220,7 @@ async function installModes(o) {
     if (back) button.focus();
     return true;
   }
-  function popButton(id, text3, title, ...kids) {
+  function popButton(id, text3, title, face, ...kids) {
     const pop = h("div", { id: `${id}-pop`, className: "hw-pop", role: "group", "aria-label": text3, hidden: true }, ...kids);
     const button = h(
       "button",
@@ -5804,6 +6228,7 @@ async function installModes(o) {
         type: "button",
         id,
         title,
+        "aria-label": text3,
         "aria-expanded": "false",
         "aria-controls": pop.id,
         onclick: () => {
@@ -5816,7 +6241,7 @@ async function installModes(o) {
           placePop();
         }
       },
-      `${text3} ▾`
+      face
     );
     pop.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && closePop(true)) e.stopPropagation();
@@ -5850,7 +6275,7 @@ async function installModes(o) {
     "Back to Review"
   );
   const palette = h("div", { id: "hw-palette", role: "listbox", "aria-label": "Class" });
-  const labelSec = h("section", { id: "hw-labels" }, h("h3", {}, "Label for new shapes"));
+  const labelSec = h("section", { id: "hw-labels" });
   adopt(labelSec, ["trace-task"]);
   labelSec.append(palette);
   const found = h("div", { id: "hw-pick-found" });
@@ -5870,25 +6295,70 @@ async function installModes(o) {
   const ont = pick.querySelector("#trace-label-ont");
   if (ont)
     ont.title = "Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.";
-  const addBtn = h("button", { type: "button", id: "hw-add", onclick: () => setStroke("add") }, "Add ", h("kbd", {}, "A"));
-  const subBtn = h("button", { type: "button", id: "hw-sub", onclick: () => setStroke("subtract") }, "Subtract ", h("kbd", {}, "S"));
-  const strokeGroup = h("div", { className: "hw-tools", id: "hw-stroke", role: "group", "aria-label": "How it draws" }, addBtn, subBtn);
+  const chose = () => {
+    if (closePop()) byId("ng")?.focus();
+  };
+  labelSec.addEventListener("click", (e) => {
+    if (e.target.closest(".hw-cls, #trace-label-results button")) chose();
+  });
+  labelSec.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target === search && !search?.value) chose();
+  });
+  const labelPop = popButton("hw-label", "Label", "Label for what you draw next (keys 1 to 9)", "", labelSec);
+  const labelBtn = labelPop.querySelector("button");
+  const labelSwatch = h("i", { className: "hw-swatch" });
+  const labelText = h("span");
+  labelBtn.append(labelSwatch, labelText, h("span", { className: "note" }, "▾"));
+  const fillBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-fill",
+      title: "Off: you get the line you drew. On: each new shape is closed and filled",
+      onclick: () => setFill(!byId("trace-fill")?.checked)
+    },
+    icon("fill"),
+    "Close and fill"
+  );
+  const addBtn = h("button", { type: "button", id: "hw-add", title: "Add (A)", onclick: () => setStroke("add") }, "Add");
+  const subBtn = h(
+    "button",
+    { type: "button", id: "hw-sub", title: "Cut out of what is there (S)", onclick: () => setStroke("subtract") },
+    "Cut out"
+  );
+  const strokeGroup = h("div", { id: "hw-stroke", role: "group", "aria-label": "How it draws" }, fillBtn, addBtn, subBtn);
   adopt(strokeGroup, ["trace-fill"]);
-  strokeGroup.querySelector("label:has(#trace-fill)")?.setAttribute("title", "Fill closed shapes into the label set");
-  const fillText = strokeGroup.querySelector("label:has(#trace-fill)")?.lastChild;
-  if (fillText) fillText.textContent = " Fill";
-  const undoGroup = h("div", { className: "hw-tools", role: "group", "aria-label": "Undo and redo" });
+  const selFill = h("button", { type: "button", id: "hw-sel-fill", onclick: () => fillSelected() });
+  const selGroup = h("div", { id: "hw-sel", role: "group", "aria-label": "The selected shape", hidden: true }, selFill);
+  adopt(selGroup, ["trace-del-shape"]);
+  const delBtn = selGroup.querySelector("#trace-del-shape");
+  if (delBtn) {
+    delBtn.textContent = "Delete";
+    delBtn.title = "Delete the shape (Delete)";
+  }
+  const options = h("div", { id: "hw-opt" }, strokeGroup, selGroup);
+  const undoGroup = h("div", { className: "hw-undo", role: "group", "aria-label": "Undo and redo" });
   adopt(undoGroup, ["trace-undo", "trace-redo"]);
+  for (const [id, sign, word] of [
+    ["trace-undo", "↶", "Undo"],
+    ["trace-redo", "↷", "Redo"]
+  ]) {
+    const b = undoGroup.querySelector(`#${id}`);
+    if (!b) continue;
+    b.replaceChildren(sign, ...id === "trace-undo" ? [h("span", { className: "hw-word" }, " Undo")] : []);
+    b.setAttribute("aria-label", word);
+    b.title = id === "trace-undo" ? "Undo (Ctrl or Cmd + Z)" : "Redo (Ctrl or Cmd + Shift + Z)";
+  }
   const editSec = h("section", { id: "hw-shape" }, h("h3", {}, "Shape you edit"));
   adopt(editSec, ["trace-edit"]);
   editSec.hidden = true;
   const regions = byId("regionspanel");
   const refList = h("div", { id: "hw-ref", role: "group", "aria-label": "Reference overlay" });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
-  const resultsBox = popButton(
-    "hw-results",
-    "Results",
-    "Model results over the image: show, hide, or label blind",
+  const resultsSec = h(
+    "section",
+    {},
+    h("h3", {}, "Results of software"),
     refList,
     h(
       "label",
@@ -5897,10 +6367,10 @@ async function installModes(o) {
         title: "For a gold set: hides model results, Python layers and other labels. The label file does not say that you labeled blind."
       },
       blind,
-      "Label blind"
+      "Hide results of software (blind)"
     )
   );
-  const advSec = h("section", {}, h("h3", {}, "Outlines"));
+  const advSec = h("section", {}, h("h3", {}, "Smooth and simplify new outlines"));
   adopt(advSec, ["trace-simplify", "trace-smooth", "trace-polylines", "trace-clear", "trace-status"]);
   const annSec = h("section", {});
   adopt(annSec, ["trace-annotator"]);
@@ -5912,18 +6382,110 @@ async function installModes(o) {
   adopt(labelFiles, ["trace-export", "trace-load"]);
   const projClose = projPop.querySelector("#hw-projpop-close");
   if (projClose) projClose.before(annSec, labelFiles);
-  lookGroup.append(popButton("hw-stains", "Stains", "Stains, colors and brightness of the image", chanSlot("annotate")), resultsBox);
-  const alignBtn = h(
+  const openData = byId("open-data");
+  const about = byId("bn-about");
+  const bannerRow = openData?.parentElement ?? null;
+  const moreFirst = h("section", { className: "hw-items" });
+  const viewerBtn = h(
     "button",
-    { type: "button", id: "hw-align", disabled: true, onclick: () => byId("cmp-align-open")?.click() },
-    "Align…"
+    {
+      type: "button",
+      id: "hw-ngown",
+      title: "Neuroglancer's own bar and list of layers, for special cases",
+      onclick: () => setNgOwn(!ngOwn)
+    },
+    "Viewer controls (Neuroglancer)"
   );
-  toolGroup("Align", alignBtn);
-  rail.append(strokeGroup, undoGroup);
-  toolGroup("More", popButton("hw-more", "More", "How outlines are kept, and Clear", advSec), keysBtn);
+  const moreLast = h("section", { className: "hw-items" }, viewerBtn);
+  const moreState = h("section", {}, h("h3", {}, "What the page does now"));
+  const morePop = popButton(
+    "hw-more",
+    "More",
+    "More: open data, results, outlines, the viewer, about",
+    "•••",
+    moreFirst,
+    resultsSec,
+    advSec,
+    moreLast,
+    moreState
+  );
+  const listBtn = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-list",
+      title: "Show or hide the list of annotations",
+      "aria-pressed": "true",
+      onclick: () => setList(!listOn)
+    },
+    "List"
+  );
+  const own = h("span", { id: "hw-own" }, listBtn, keysBtn, morePop);
+  top.append(own);
+  let listOn = true;
+  function setList(on) {
+    listOn = on;
+    document.body.classList.toggle("hw-nolist", !on);
+    listBtn.setAttribute("aria-pressed", String(on));
+  }
+  let ngOwn = false;
+  function setNgOwn(on) {
+    ngOwn = on;
+    viewerBtn.setAttribute("aria-pressed", String(on));
+    const v = viewer();
+    if (v) setUiVisibility(v, ngUi(MODE_SPECS.annotate.ui));
+    plainViewer();
+  }
+  const plainViewer = () => byId("ng")?.contentDocument?.body?.classList.toggle("hw-plain", session.mode === "annotate" && !ngOwn);
+  const ngUi = (u) => session.mode === "annotate" && ngOwn ? { showTopBar: null, showLayerPanel: null } : u;
+  const chip = h("div", { id: "hw-chip", role: "status" });
+  const stainBtns = h("span", { id: "hw-stainbtns", role: "group", "aria-label": "Stain" });
+  const brightPop = popButton(
+    "hw-bright",
+    "Brightness and color",
+    "Brightness and color of the image",
+    "☀ Brightness",
+    chanSlot("annotate")
+  );
+  const look2 = h("div", { id: "hw-fl" }, stainBtns, brightPop);
+  const posBtn = h("button", {
+    type: "button",
+    id: "hw-pos",
+    title: "Place under the pointer. Click to copy it",
+    onclick: () => void copyPlace()
+  });
+  const scale = h("span", { id: "hw-scale", role: "img", "aria-label": "Scale bar" });
+  const zoomBtn = (sign, name, by2) => h("button", { type: "button", title: name, "aria-label": name, onclick: () => zoomBy(viewer(), by2) }, sign);
+  const place = h(
+    "div",
+    { id: "hw-fr" },
+    posBtn,
+    scale,
+    zoomBtn("−", "Zoom out", 1.4),
+    zoomBtn("+", "Zoom in", 1 / 1.4),
+    h("button", { type: "button", id: "hw-fit", title: "The whole image", onclick: () => fitView() }, "Fit")
+  );
+  document.querySelector("main")?.append(chip, look2, place);
+  const setbar = byId("setbar");
+  const setbarHome = h("span", { hidden: true });
+  setbar?.before(setbarHome);
+  function placeShared() {
+    const here = session.mode === "annotate";
+    if (here) {
+      if (openData) moreFirst.append(openData);
+      if (about) moreLast.append(about);
+      moreState.append(status);
+      if (even) brightPop.querySelector(".hw-pop").append(even);
+      if (setbar) look2.append(setbar);
+    } else {
+      if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
+      dataLine.after(status, ...even ? [even] : []);
+      if (setbar) setbarHome.after(setbar);
+    }
+  }
+  rail.append(labelPop, options, undoGroup);
   app.append(rail);
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
-  const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
     type: "range",
     id: "hw-plane-slider",
@@ -5933,20 +6495,27 @@ async function installModes(o) {
     oninput: () => goPlane(+planeSlider.value)
   });
   const nav = (txt, d, title) => h("button", { type: "button", title, onclick: () => stepPlane(d) }, txt);
-  const below = h(
+  const marks = h("span", { id: "hw-marks", role: "group", "aria-label": "Planes with annotations" });
+  const track = h("div", { id: "hw-track" }, planeSlider, marks);
+  planeSlider.setAttribute("aria-label", "Plane");
+  const planeNav = h(
     "div",
-    { id: "hw-planenav", className: "hw-panel", dataset: { for: "annotate", area: "below" } },
+    { id: "hw-planenav", role: "group", "aria-label": "Plane" },
+    nav("‹", -1, "Previous plane (,)"),
     planeSel,
-    nav("«", -10, "Back 10 planes"),
-    nav("‹", -1, "Previous plane"),
     planeLabel,
-    planeRange,
-    planeSlider,
-    nav("›", 1, "Next plane"),
-    nav("»", 10, "Forward 10 planes")
+    nav("›", 1, "Next plane (.)"),
+    track
   );
-  app.append(below);
-  panel("annotate", "right", backToReview, labelSec, regions, editSec).id = "hw-side";
+  rail.append(planeNav);
+  const coarse = matchMedia("(pointer: coarse)");
+  const placeTrack = () => {
+    if (coarse.matches) document.querySelector("main")?.append(track);
+    else planeNav.append(track);
+  };
+  placeTrack();
+  coarse.addEventListener("change", placeTrack);
+  panel("annotate", "right", backToReview, regions, editSec).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
   const pickA = h("div", { className: "hw-pick", id: "hw-pick-a" });
@@ -6312,7 +6881,10 @@ async function installModes(o) {
     const v = viewer();
     if (!v) return;
     if (plan.layout !== null && !shell.ownsLayout) setLayout(v, plan.layout);
-    setUiVisibility(v, plan.ui);
+    setUiVisibility(v, ngUi(plan.ui));
+    const own2 = v;
+    for (const k of ["showScaleBar", "showAxisLines"]) if (own2[k]) own2[k].value = session.mode !== "annotate";
+    plainViewer();
     shell.modeViews?.(session.mode);
   }
   const ngButtons = ["explore", "compare", "workbench"].map((m) => {
@@ -6369,8 +6941,10 @@ async function installModes(o) {
   }
   function render2() {
     document.body.dataset.hwMode = session.mode;
+    closePop();
     placeChannels();
     structures.setActive(session.mode === "review");
+    placeShared();
     explore.setActive(session.mode === "explore");
     checkRoom();
     if (regions) regions.dataset.live = session.mode === "annotate" ? "1" : "0";
@@ -6437,6 +7011,20 @@ async function installModes(o) {
       );
       palette.append(row);
     }
+    renderLabel();
+  }
+  function labelNow() {
+    const own2 = shell.hook()?.trace?.options?.().label;
+    const cls = +(byId("trace-cls")?.value ?? NaN);
+    return labelName(own2 ?? { text: CLASS_NAMES[cls] ?? String(cls), source: "list" });
+  }
+  function renderLabel() {
+    const cls = +(byId("trace-cls")?.value ?? NaN);
+    labelSwatch.style.background = CLASS_COLORS[cls] ?? "#999";
+    const name = labelNow();
+    if (labelText.textContent === name) return;
+    labelText.textContent = name;
+    labelBtn.setAttribute("aria-label", `Label: ${name}`);
   }
   function setClass(cls) {
     setControl("trace-cls", String(cls));
@@ -6449,6 +7037,22 @@ async function installModes(o) {
     addBtn.setAttribute("aria-pressed", String(s === "add"));
     subBtn.setAttribute("aria-pressed", String(s === "subtract"));
   }
+  function setFill(on) {
+    setControl("trace-fill", on);
+    if (!on) setStroke("add");
+    syncTool();
+  }
+  const drawsShape = () => currentTool === "freehand" || currentTool === "polygon";
+  const chosenShape = () => {
+    const t = shell.hook()?.trace;
+    const id = t?.selection?.()?.id;
+    return id && t?.regions?.().find((x) => x.id === id) || null;
+  };
+  function fillSelected() {
+    const x = chosenShape();
+    const run2 = x && shell.hook()?.trace?.edit?.(x.id, x.closed ? { op: "fill", fill: !x.fill } : { op: "close", fill: true });
+    run2?.catch(() => void 0);
+  }
   function setTool(t) {
     currentTool = t;
     setControl("trace-tool", t);
@@ -6459,15 +7063,100 @@ async function installModes(o) {
     const tool = byId("trace-tool")?.value ?? currentTool;
     if (toolButtons.has(tool)) currentTool = tool;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
-    editSec.hidden = currentTool !== "edit" || !shell.hook()?.trace?.selection?.();
-    strokeGroup.classList.toggle("hw-off", currentTool === "edit");
+    const shape = currentTool === "edit" ? chosenShape() : null;
+    editSec.hidden = !shape;
+    const fill = !!byId("trace-fill")?.checked;
+    strokeGroup.hidden = !drawsShape();
+    fillBtn.setAttribute("aria-pressed", String(fill));
+    addBtn.hidden = subBtn.hidden = !fill;
+    selGroup.hidden = !shape;
+    if (shape) {
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
+    }
+    const cut = byId("trace-mode")?.value === "subtract";
+    const said = chipText({
+      tool: currentTool,
+      label: labelNow(),
+      fill,
+      cut,
+      selected: shape,
+      touch: coarse.matches,
+      blind: session.annotate.blind
+    });
+    const key = JSON.stringify([said, labelSwatch.style.background, currentTool]);
+    if (chip.dataset.key === key) return;
+    chip.dataset.key = key;
+    const dot = h("i", { className: "hw-swatch", hidden: currentTool === "edit" });
+    dot.style.background = labelSwatch.style.background;
+    chip.replaceChildren(dot, h("b", {}, said.title), h("span", {}, said.text));
   }
-  function syncAlign() {
-    const open2 = byId("cmp-align-open");
-    const can = !!open2 && !open2.disabled && !open2.closest("[hidden]");
-    alignBtn.disabled = !can;
-    alignBtn.title = can ? "Lay one image on another one" : "For two or more images side by side. Open them under Views.";
-    alignBtn.setAttribute("aria-pressed", String(!!shell.hook()?.views?.info?.().align));
+  function placeNow() {
+    const c = core();
+    if (!c) return null;
+    const m = c.viewer.mouseState;
+    return { names: Object.keys(c.state().dimensions ?? {}), at: m?.active && m.position?.length ? m.position : c.position() };
+  }
+  function updatePlace() {
+    const c = core();
+    if (!c) return;
+    const names = planeNames.length ? planeNames : planeNames = Object.keys(c.state().dimensions ?? {});
+    const m = c.viewer.mouseState;
+    const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
+    if (posBtn.textContent !== text3) posBtn.textContent = text3;
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
+  }
+  let planeNames = [];
+  async function copyPlace() {
+    const p = placeNow();
+    if (!p) return;
+    const c = core().position();
+    const text3 = p.names.map((n, i) => `${n} ${Math.floor(c[i] ?? 0)}`).join(", ");
+    await navigator.clipboard?.writeText(text3).then(
+      () => shell.tell?.(`Copied: ${text3}`),
+      () => shell.tell?.(text3)
+    );
+  }
+  function fitView() {
+    const p = planeInfo();
+    const v = viewer();
+    const cur = shell.current;
+    const el = [...v?.display?.panels ?? []].find((q) => q.sliceView && q.element?.clientWidth)?.element;
+    const um = umPerPixel(v);
+    if (!v || !cur || !el) return;
+    const axis = p?.axis ?? "z";
+    const names = Object.keys(core().state().dimensions ?? {});
+    const pos = [...core().position()];
+    const side = (n) => (cur.shape[SHAPE_INDEX[n]] ?? 1) * (cur.sp[SHAPE_INDEX[n]] ?? 1);
+    const flat = ["x", "y", "z"].filter((n) => n !== axis);
+    for (const n of flat) {
+      const i = names.indexOf(n);
+      const lo = cur.ids.length > 1 ? 0 : Math.round((cur.off[SHAPE_INDEX[n]] ?? 0) / (cur.sp[SHAPE_INDEX[n]] ?? 1));
+      if (i >= 0) pos[i] = lo + (cur.shape[SHAPE_INDEX[n]] ?? 1) / 2;
+    }
+    const across = axis === "x" ? "z" : "x";
+    const down = flat.find((n) => n !== across);
+    setCamera(v, pos);
+    const z = v.navigationState?.zoomFactor;
+    const now = um ?? z?.value;
+    if (z && now) z.value *= 1.04 * Math.max(side(across) / el.clientWidth, side(down) / el.clientHeight) / now;
+  }
+  let stainKey = "";
+  function renderStains() {
+    const s = shell.stainButtons?.() ?? null;
+    const key = JSON.stringify(s);
+    if (key === stainKey) return;
+    stainKey = key;
+    const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
+    stainBtns.replaceChildren(
+      ...(s?.all ?? []).map((n) => {
+        const b = h("button", { type: "button", title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
+        b.setAttribute("aria-pressed", String(!!s?.on.includes(n)));
+        return b;
+      })
+    );
+    if (held) [...stainBtns.children].forEach((b) => b.textContent === held && b.focus());
   }
   function straighten() {
     viewer()?.navigationState?.pose?.orientation?.reset();
@@ -6525,7 +7214,6 @@ async function installModes(o) {
   function setBlind(on) {
     session.annotate.blind = on;
     blind.checked = on;
-    resultsBox.querySelector("button").textContent = on ? "Results: blind ▾" : "Results ▾";
     const v = viewer();
     if (!v) return renderRef();
     if (on) {
@@ -6536,6 +7224,7 @@ async function installModes(o) {
       blindHidden = [];
     }
     renderRef();
+    syncTool();
   }
   function enterAnnotate(again = false) {
     const a2 = session.annotate;
@@ -6628,7 +7317,8 @@ async function installModes(o) {
     if (d < 0) return null;
     const slab = cur.ids.length > 1;
     const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
-    return { axis, d, lay, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+    const steps = !document.body.classList.contains("hw-image") || document.body.classList.contains("hw-cut");
+    return { axis, d, lay, steps, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
   }
   function updatePlane() {
     planeSel.disabled = !!shell.viewSetOn;
@@ -6637,8 +7327,9 @@ async function installModes(o) {
     if (document.activeElement !== planeSel && [...planeSel.options].some((q) => q.value === p.lay))
       planeSel.value = PLANE_AXIS[String(p.lay)] ? Object.keys(PLANE_AXIS).find((k) => PLANE_AXIS[k] === p.axis) : String(p.lay);
     const z = Math.floor(p.pos[p.d] ?? 0);
-    planeLabel.textContent = `plane ${p.axis} ${z}`;
-    planeRange.textContent = `of ${p.lo} - ${p.hi}`;
+    planeLabel.textContent = `${p.axis} ${z}`;
+    planeLabel.title = `Plane ${z} of ${p.lo} to ${p.hi}`;
+    drawMarks(marks, planeMarks(shell.hook()?.trace?.regions?.() ?? [], p.axis, p.lo, p.hi), p.axis, goPlane);
     planeSlider.min = String(p.lo);
     planeSlider.max = String(p.hi);
     if (document.activeElement !== planeSlider) planeSlider.value = String(z);
@@ -6827,8 +7518,8 @@ async function installModes(o) {
     }
     const panelPx = byId("ng")?.clientWidth || 800;
     const widthVox = cur.shape[SHAPE_INDEX.x] ?? 1;
-    const scale = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
-    return { seed, n: 20, base: [...s.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale) ? scale : void 0 };
+    const scale2 = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
+    return { seed, n: 20, base: [...s.position ?? c.position()], ranges, crossSectionScale: Number.isFinite(scale2) ? scale2 : void 0 };
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
@@ -7052,6 +7743,7 @@ async function installModes(o) {
       const cls = classForKey(e.key, classes());
       const tool = TOOLS.find((t2) => t2.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
+      const chosen = k === "h" ? t?.regions?.().find((x) => x.chosen) ?? null : null;
       const draft = !inFrame(e) && !(e.key === "Enter" && onControl(e)) && !e.target.closest?.('[role="dialog"]');
       used = true;
       if (e.key === "Escape" && closePop(true)) {
@@ -7062,11 +7754,17 @@ async function installModes(o) {
         t.select?.(null);
       } else if (k === " " && (inFrame(e) || overImage()) && !onControl(e))
         t?.hand?.(handHeld = true);
-      else if (e.key === "?" || k === "h" && !e.shiftKey) showKeys();
+      else if (e.key === "?") showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id);
       } else if (cls !== null) setClass(cls);
-      else if (k === "a" || k === "s") setStroke(k === "a" ? "add" : "subtract");
+      else if ((k === "a" || k === "s") && drawsShape()) {
+        setFill(true);
+        setStroke(k === "a" ? "add" : "subtract");
+        syncTool();
+      } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
+      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
+      else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
       else if (k === "m") flashReference();
       else used = false;
     } else if (session.mode === "review" && structures.open) {
@@ -7094,6 +7792,22 @@ async function installModes(o) {
     toolIn = core();
     syncTool();
   });
+  setInterval(() => {
+    if (session.mode === "annotate" && !covered) updatePlace();
+  }, 120);
+  function placeFeet() {
+    const m = document.querySelector("main");
+    const ng = byId("ng")?.getBoundingClientRect();
+    const r = m.getBoundingClientRect();
+    if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
+    let head = 0;
+    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
+    }
+    m.style.setProperty("--hw-head", `${head}px`);
+  }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
   let tick = 0;
@@ -7107,11 +7821,14 @@ async function installModes(o) {
     const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
     const image = cur?.at?.mode === "image" ? cur.at.name : void 0;
     const none = cur ? void 0 : document.body.dataset.hwNone;
-    dataLine.textContent = image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
+    dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
+    dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     syncReview();
     renderSave();
     if (!c) return;
     if (c !== seenCore) {
+      planeNames = [];
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
@@ -7119,8 +7836,8 @@ async function installModes(o) {
       parkedHidden.clear();
       presetShown.clear();
       parked = [];
-      const own = shell.current?.layout;
-      if (own !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own;
+      const own2 = shell.current?.layout;
+      if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
       const names = new Set(c.layers().map((l) => l.name));
       if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false;
       if (session.mode === "compare" && !shell.ownsLayout) openCompare();
@@ -7138,7 +7855,9 @@ async function installModes(o) {
     if (session.mode === "annotate") {
       updatePlane();
       syncTool();
-      syncAlign();
+      renderLabel();
+      renderStains();
+      placeFeet();
       if (tick % 2 === 0) renderRef();
       void checkThickness();
       const help = viewer()?.helpPanelState?.location;
