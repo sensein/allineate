@@ -236,7 +236,7 @@ are stored; chunk keys follow the zarr v2 convention, so each one maps to a zarr
 <name>.labels/
   labels.json         manifest: everything except annotations; per array the chunk list with sha256 per chunk
   annotations.json    the annotation list, canonical JSON (sorted keys, one field per line)
-  arrays/<set>/labels zarr v2 array (DirectoryStore, "." separator, empty chunks not written)
+  arrays/<set>/labels zarr v2 array (a directory, "." separator, blosc lz4, empty chunks not written)
   arrays/<set>/prov   zarr v2 array (semantic sets only)
 ```
 
