@@ -107,7 +107,8 @@ Why this is safe: identical trees hold the same code, tests, lock files and `ci.
 exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
 ran was the pull request's own, the one now on `main`. `deploy` checks every result by name. `python` and `js` may be
 `skipped` only when `tree` vouched. A failed or cancelled job never deploys (`tests/test_ci_workflows.py` checks every
-combination).
+combination). A pull request run that skipped the browser tests (docs/dev/E2E.md, "When they are skipped") leaves no marker, and
+`ci_vouch.py` misses its shards: `main` then runs everything.
 
 **Rebase right before merging.** The tree on `main` matches the tested one only when the pull request was up to date with
 `main` when its CI ran. So, right before merging: rebase the branch onto `main` (or "Update branch"), push, wait for CI
