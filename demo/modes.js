@@ -4436,6 +4436,7 @@ function installStructures(o) {
   const save = h("button", { type: "button", id: "hw-set-save", onclick: () => void saveFile() }, "Save my answers");
   const saveNote = h("p", { className: "note", id: "hw-set-kept" });
   const list2 = h("div", { id: "hw-set-list" });
+  const moreSay = h("p", { className: "note", id: "hw-set-more-say", role: "status" });
   const more = h(
     "details",
     { className: "hw-sec" },
@@ -4443,7 +4444,8 @@ function installStructures(o) {
     h("button", { type: "button", id: "hw-set-about", onclick: () => showCard("start") }, "About this review"),
     h("button", { type: "button", id: "hw-set-link", onclick: () => void copySet() }, "Copy a link to this set"),
     h("button", { type: "button", id: "hw-set-load", onclick: () => answersFile.click() }, "Load answers from a file"),
-    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review")
+    h("button", { type: "button", id: "hw-set-close", onclick: () => void close() }, "Close this review"),
+    moreSay
   );
   let answersSaid = "";
   const answersFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, id: "hw-set-answers" });
@@ -4451,6 +4453,7 @@ function installStructures(o) {
     const f = answersFile.files?.[0];
     answersFile.value = "";
     if (!f || !set) return;
+    moreSay.textContent = "";
     try {
       const a2 = readAnswers(await f.text(), set, sha);
       await settleName();
@@ -4477,7 +4480,7 @@ function installStructures(o) {
       await keep();
       render2();
     } catch (e) {
-      saveNote.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
+      moreSay.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
     }
   };
   const left = h(
@@ -4984,7 +4987,7 @@ Cancel, and press "Save my answers" to keep them.`);
     started = false;
     ready = picture = false;
     windowsOf = "";
-    answersSaid = "";
+    answersSaid = moreSay.textContent = "";
     switchedOff.clear();
     entrySay.textContent = "";
     try {
@@ -5204,6 +5207,8 @@ Cancel, and press "Save my answers" to keep them.`);
     void keep();
   }
   async function copySet() {
+    moreSay.textContent = "";
+    const of = sha;
     const word2 = await packSet(setText);
     let said = "This set is too large for a link. Send the file.";
     if (word2) {
@@ -5215,7 +5220,7 @@ Cancel, and press "Save my answers" to keep them.`);
         said = "The link could not be copied.";
       }
     }
-    saveNote.textContent = said;
+    if (set && sha === of) moreSay.textContent = said;
   }
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
