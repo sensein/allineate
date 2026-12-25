@@ -171,7 +171,7 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   Pull requests marked ready come first, then drafts, each the most recently built first. Those left out get a
   "not deployed" comment and come back as space frees up.
 - **When a copy is missing.** The `site` artifacts last 90 days. A pull request without one has no preview until its next
-  push. Without `main`'s, nothing is published: the live site stays as it is, the workflow fails and its log says so.
+  push. Without `main`'s, the workflow publishes nothing: the live site stays as it is, the run fails and its log says why.
   **Run workflow** (CI, branch `main`) makes a new one.
 
 **Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
