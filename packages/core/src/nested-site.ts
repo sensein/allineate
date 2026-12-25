@@ -1,8 +1,8 @@
 // A site that is served inside another one (docs/dev/DEPLOY.md): the sandbox at `staging/` (issue #377) and the preview of pull
 // request <n> at `pr-<n>/`, both under the live site. A browser keeps one storage for the whole origin, so without this module they
 // would share drafts, names and settings with the live site. The first script of each page (start.ts, ng-early.ts) calls
-// `keepStorageApart` before any other code runs. It prevents mix-ups. It is no protection against harmful code: that needs an
-// address of its own (issue #68).
+// `keepStorageApart` before any code that reads or keeps something. It prevents mix-ups. It is no protection against harmful code:
+// that needs an address of its own (issue #68).
 
 /** The path of a nested site, relative to the site around it. */
 export const NESTED_SITE = /^(?:pr-\d+|staging)\//;
