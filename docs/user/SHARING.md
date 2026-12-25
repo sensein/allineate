@@ -48,7 +48,7 @@ like the code and the view it contains.
 **Export labels (JSON)** first shows what the file records:
 
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
-- for your labels, the **annotator name** you gave (it stands under **Project**) and the **export time**;
+- for your labels, the **annotator name** you gave (it stands in the menu ▾ beside **Save**) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
 - every name that stays in the file if you omit yours, with the field it is in (see below).

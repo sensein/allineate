@@ -194,6 +194,10 @@ describe('shape operations', () => {
     const line = mk({ kind: 'line', closed: false, fill: false });
     expect(applyShapeOp(line, { op: 'close', fill: true })).toEqual({ kind: 'polygon', closed: true, fill: true, vertices: s.vertices });
     expect(applyShapeOp(line, { op: 'open' })).toHaveProperty('error');
+    expect(applyShapeOp(line, { op: 'fill', fill: true })).toHaveProperty('error');
+    const outline = applyShapeOp(s, { op: 'fill', fill: false }) as typeof s;
+    expect(outline).toEqual({ kind: s.kind, closed: true, fill: false, vertices: s.vertices });
+    expect(applyShapeOp(outline, { op: 'fill', fill: true })).toHaveProperty('fill', true);
   });
 });
 

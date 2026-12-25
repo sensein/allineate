@@ -10,14 +10,14 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 
 ## Save
 
-1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
+1. Click ▾ beside **Save** in the top bar. Its panel holds the save options, **Save project** and **Load project**.
    **Save** beside it, or Ctrl or Cmd + S, saves at once with the options as they are set there.
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
-   - **include names** (on by default). Stores the annotator name ("Your name or initials" under **Project**) as the file's author, in the
+   - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
      who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
@@ -41,7 +41,7 @@ What is saved:
 
 ## Load
 
-Use **Load project** (top bar, **Project**) or drop the file anywhere on the page outside the viewer. The page:
+Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywhere on the page outside the viewer. The page:
 
 1. Checks the file before using anything in it: the schema, the version, sizes and entry counts, and that every label chunk
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.

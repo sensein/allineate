@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  endsAtStart,
   rescaleLabels,
   TraceStore,
   changedVoxels,
@@ -319,5 +320,24 @@ describe('another pixel size for the same image (#269)', () => {
     const um = JSON.parse(rescaleLabels(JSON.stringify(px), [1, 2, 2], [1, 50, 50], ['z']));
     expect(um).toEqual({ ...doc(25), volume: { ...doc(25).volume, pixel_axes: ['z'] } }); // the old checksum is gone
     expect(JSON.parse(rescaleLabels(JSON.stringify(um), [1, 50, 50], [1, 2, 2], []))).toEqual(doc(1));
+  });
+});
+
+describe('endsAtStart', () => {
+  const line = (n: number, f: (t: number) => [number, number]) => Array.from({ length: n }, (_, i) => f(i / (n - 1)));
+  const ring = (r: number, part = 1) => line(40, (t) => [r * Math.cos(2 * Math.PI * part * t), r * Math.sin(2 * Math.PI * part * t)]);
+  it('closes a line that comes back to its start', () => {
+    expect(endsAtStart(ring(40))).toBe(true);
+    expect(endsAtStart(ring(40, 0.95))).toBe(true); // 12.5 pixels short
+    expect(endsAtStart(ring(40, 0.8))).toBe(false);
+  });
+  it('leaves a short line drawn slowly open', () => {
+    expect(endsAtStart(line(20, (t) => [14 * t, 0]))).toBe(false);
+    expect(endsAtStart(line(20, (t) => [14 * t, 2 * Math.sin(9 * t)]))).toBe(false);
+    expect(endsAtStart(line(30, () => [5, 5]))).toBe(false); // a press that did not move
+  });
+  it('gives a finger more room', () => {
+    expect(endsAtStart(ring(60, 0.94))).toBe(false);
+    expect(endsAtStart(ring(60, 0.94), 2)).toBe(true);
   });
 });
