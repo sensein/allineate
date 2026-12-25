@@ -936,6 +936,22 @@ function parseCatalog(json) {
   };
 }
 var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+function acquisitionsOf(rows, slab, left = []) {
+  const by2 = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (r.sub !== slab.sub || r.sample !== slab.sample || r.stain !== slab.stain || left.includes(r.zarr)) continue;
+    by2.set(r.session, [...by2.get(r.session) ?? [], r]);
+  }
+  const day = (session) => sessionDate(session) || session;
+  const time = (session) => session.replace(/^\d{8}h(\d\d)m(\d\d).*$|^.*$/, (_, h2, m) => h2 ? ` ${h2}:${m}` : "");
+  const days = [...by2.keys()].map(day);
+  return [...by2].map(([session, strips]) => ({
+    session,
+    when: day(session) + (days.filter((x) => x === day(session)).length > 1 ? time(session) : ""),
+    strips: strips.sort((a2, b) => a2.chunk - b.chunk),
+    count: new Set(strips.map((r) => r.chunk)).size
+  })).sort((a2, b) => b.count - a2.count || b.session.localeCompare(a2.session));
+}
 var datasetOrder = (a2, b) => Number(b === BUILT_IN.id) - Number(a2 === BUILT_IN.id) || a2.localeCompare(b);
 var subjectOrder = (a2, b) => {
   const rank = (s) => s === "MITU01" ? "" : s;
@@ -1631,7 +1647,7 @@ function parseEntries(json, dataset) {
 var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a2, i) => a2.asset === files[i].asset || !!a2.path && a2.path === files[i].path);
 
 // packages/app/src/modes/state.ts
-var MODES = ["explore", "annotate", "compare", "review", "workbench"];
+var MODES = ["explore", "annotate", "review", "workbench"];
 var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
@@ -1641,7 +1657,6 @@ var MODE_SPECS = {
     ui: { showTopBar: null, showLayerPanel: null }
   },
   annotate: { label: "Annotate", hint: "Trace regions plane by plane", layout: "xy", ui: { showTopBar: false, showLayerPanel: false } },
-  compare: { label: "Compare", hint: "Two linked views side by side", layout: "compare", ui: { showTopBar: null, showLayerPanel: null } },
   review: {
     label: "Review",
     hint: "Judge labeled structures, or a queue of views",
@@ -1655,19 +1670,16 @@ var MODE_SPECS = {
     ui: { showTopBar: null, showLayerPanel: null }
   }
 };
-var LINK_KEYS = ["position", "zoom", "plane"];
 var EXPLORE_GROUPS = ["dataset", "subject", "contrast", "region", "month"];
 var ARRANGE_KEY = "hw-explore-arrange";
 var EXPLORE_ORDERS = ["position", "section", "date"];
 var EXPLORE_FILTERS = ["dataset", "subject", "contrast", "region", "text"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
-var DEFAULT_COMPARE = { a: [], b: [], link: [...LINK_KEYS] };
 function newSession(mode = "explore") {
   return {
     mode,
     layouts: {},
     annotate: { ...DEFAULT_ANNOTATE },
-    compare: { ...DEFAULT_COMPARE, link: [...LINK_KEYS] },
     review: null,
     explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} }
   };
@@ -1693,10 +1705,6 @@ function decodeModes(ui, search) {
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
-  const cm = obj2(u.compare);
-  session.compare.a = strings(cm.a);
-  session.compare.b = strings(cm.b);
-  if (Array.isArray(cm.link)) session.compare.link = LINK_KEYS.filter((k) => cm.link.includes(k));
   const rv = obj2(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
@@ -1722,7 +1730,6 @@ function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
-  if (s.compare.a.length || s.compare.b.length) out.compare = { a: [...s.compare.a], b: [...s.compare.b], link: [...s.compare.link] };
   if (s.review) out.review = { ...s.review };
   const { group, order, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;
@@ -1770,114 +1777,20 @@ var KEY_LIST = [
   }
 ];
 var isGroupLayout = (l) => !!l && typeof l === "object" && (l.type === "row" || l.type === "column");
-function planSwitch(s, to, current, compare) {
+function planSwitch(s, to, current) {
   const session = { ...s, layouts: { ...s.layouts }, mode: to };
   if (current !== void 0 && s.mode !== to) session.layouts[s.mode] = current;
   const spec = MODE_SPECS[to];
   let layout;
-  if (spec.layout === "compare") layout = compare;
-  else if (session.layouts[to] !== void 0 && !isGroupLayout(session.layouts[to])) layout = session.layouts[to] ?? null;
+  if (session.layouts[to] !== void 0 && !isGroupLayout(session.layouts[to])) layout = session.layouts[to] ?? null;
   else if (spec.layout === "keep") layout = isGroupLayout(current) ? session.layouts.explore ?? "xy" : null;
   else layout = spec.layout;
-  if (layout !== null && isGroupLayout(layout) && spec.layout !== "compare") layout = "xy";
+  if (layout !== null && isGroupLayout(layout)) layout = "xy";
   return { session, layout, ui: { ...spec.ui } };
 }
 var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
-function defaultPairing(layers) {
-  const shown = layers.filter((l) => l.visible !== false);
-  const a2 = shown.filter((l) => !isResultLayer(l)).map((l) => l.name);
-  const b = shown.filter((l) => l.type === "image" || isResultLayer(l)).map((l) => l.name);
-  return { a: a2, b };
-}
-function pairingFor(c, layers) {
-  const names = layers.map((l) => l.name);
-  const keep = (want) => names.filter((n) => want.includes(n));
-  let { a: a2, b } = { a: keep(c.a), b: keep(c.b) };
-  if (!a2.length && !b.length) ({ a: a2, b } = defaultPairing(layers));
-  return { a: a2, b };
-}
-var COMPARE_EXPLAINER = "Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. Pick a preset, or tick the layers of each side.";
-var COMPARE_EMPTY = "Run a model or draw an annotation to compare.";
-var isLabelLayer = (l) => l.name.startsWith("trace: ");
-function comparePresets(layers, channels = []) {
-  const names = new Set(layers.map((l) => l.name));
-  const chans = channels.filter((c) => names.has(c.layer));
-  const image = chans[0]?.layer ?? layers.find((l) => l.type === "image")?.name;
-  const base = image ? [image] : [];
-  const results = layers.filter(isResultLayer).map((l) => l.name);
-  const labels = layers.filter(isLabelLayer).map((l) => l.name);
-  const outlines = layers.filter((l) => l.name === "trace outlines").map((l) => l.name);
-  const need = (what) => `Needs ${what.join(" and ")}.`;
-  const mvl = !!results.length && !!labels.length;
-  return [
-    {
-      id: "model-vs-labels",
-      label: "Model output vs your labels",
-      enabled: mvl,
-      hint: mvl ? `A: your labels (${labels.join(", ")}); B: ${results[0]}` : need([
-        ...results.length ? [] : ["a model result (run a model in Workbench)"],
-        ...labels.length ? [] : ["your labels (draw in Annotate)"]
-      ]),
-      a: mvl ? [...base, ...labels, ...outlines] : [],
-      b: mvl ? [...base, results[0]] : [],
-      show: mvl ? [results[0], ...labels] : []
-    },
-    {
-      id: "two-stains",
-      label: chans.length >= 2 ? `Two stains of the same slab (${chans[0].stain} vs ${chans[1].stain})` : "Two stains of the same slab",
-      enabled: chans.length >= 2,
-      hint: chans.length >= 2 ? `A: ${chans[0].stain}; B: ${chans[1].stain}` : need(["a sample with two or more stains (open one in Explore)"]),
-      a: chans.length >= 2 ? [chans[0].layer] : [],
-      b: chans.length >= 2 ? [chans[1].layer] : [],
-      show: chans.length >= 2 ? [chans[0].layer, chans[1].layer] : []
-    },
-    {
-      id: "two-models",
-      label: "Two models",
-      enabled: results.length >= 2,
-      hint: results.length >= 2 ? `A: ${results[0]}; B: ${results[1]}` : need(["two model results (run two models in Workbench)"]),
-      a: results.length >= 2 ? [...base, results[0]] : [],
-      b: results.length >= 2 ? [...base, results[1]] : [],
-      show: results.length >= 2 ? [results[0], results[1]] : []
-    },
-    {
-      id: "two-annotators",
-      label: "Two annotators' labels",
-      enabled: false,
-      hint: "Needs #25: labels from more than one annotator in one view.",
-      a: [],
-      b: [],
-      show: []
-    }
-  ];
-}
-var opensOnStains = (layers, channels = []) => !layers.some(isResultLayer) && comparePresets(layers, channels).some((p) => p.id === "two-stains" && p.enabled);
-var compareIsEmpty = (layers, channels = []) => !comparePresets(layers, channels).some((p) => p.enabled);
-function compareLayout(a2, b, link, cam) {
-  const group = (layers) => {
-    const g = { type: "viewer", layers: [...layers], layout: "xy" };
-    if (!link.includes("position") && cam.position) g.position = { link: "unlinked", value: [...cam.position] };
-    if (!link.includes("zoom") && cam.crossSectionScale !== void 0)
-      g.crossSectionScale = { link: "unlinked", value: cam.crossSectionScale };
-    if (!link.includes("plane") && cam.crossSectionOrientation)
-      g.crossSectionOrientation = { link: "unlinked", value: [...cam.crossSectionOrientation] };
-    return g;
-  };
-  return { type: "row", children: [group(a2), group(b)] };
-}
-var parkedLayers = (layers, a2, b) => layers.map((l) => l.name).filter((n) => !a2.includes(n) && !b.includes(n));
-var unpark = (p, parked) => ({
-  a: p.a.filter((n) => !parked.includes(n)),
-  b: p.b
-});
-function pairingOf(layout) {
-  if (!layout || typeof layout !== "object" || layout.type !== "row" || !Array.isArray(layout.children) || layout.children.length !== 2)
-    return null;
-  const [ga, gb] = layout.children.map((c) => strings(obj2(c).layers));
-  return ga && gb ? { a: ga, b: gb } : null;
-}
 var paletteKeys = (classes) => classes.map((cls, i) => ({ cls, key: i < 9 ? String(i + 1) : null }));
 var blindHides = (layers) => layers.filter((l) => l.visible !== false && l.type !== "image" && !isTraceLayer(l)).map((l) => l.name);
 
@@ -2136,21 +2049,16 @@ function buildExplore(d) {
     order.s.value = arrangement.order;
   }
   fillArrange();
+  const orderInWords = () => ORDER_TEXT[arrangement.order] ?? "";
   const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k] ?? k).join(", then ");
   const count = h("p", { className: "note", id: "hw-ex-count" });
-  const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
+  const clear = h(
+    "button",
+    { type: "button", id: "hw-ex-clear", onclick: () => clearFilters(), title: "Show every sample, without groups" },
+    "Clear"
+  );
   const list2 = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
   const none = h("p", { className: "note", id: "hw-ex-none", hidden: true }, "No sample matches the filters. › shows them.");
-  const allControls = h(
-    "button",
-    {
-      type: "button",
-      id: "hw-ex-all",
-      title: "The full control panel (data pickers, models, display) is in Workbench",
-      onclick: () => d.goMode("workbench")
-    },
-    "Show all controls"
-  );
   const chosenText = h("span", { id: "hw-ex-active" });
   const filterButton = h(
     "button",
@@ -2175,7 +2083,7 @@ function buildExplore(d) {
     intro,
     h("div", { className: "hw-ex-top" }, fText, filterButton),
     filterPanel,
-    h("div", { className: "hw-ex-bar" }, count, chosenText, clear, allControls),
+    h("div", { className: "hw-ex-bar" }, count, chosenText, clear),
     none,
     list2
   );
@@ -2214,7 +2122,6 @@ function buildExplore(d) {
       "div",
       { className: "hw-row hw-ex-next" },
       h("button", { type: "button", onclick: () => d.goMode("annotate") }, "Annotate"),
-      h("button", { type: "button", onclick: () => d.goMode("compare") }, "Compare"),
       h("button", { type: "button", onclick: () => d.goMode("workbench") }, "All controls")
     )
   );
@@ -2262,6 +2169,8 @@ function buildExplore(d) {
   function clearFilters() {
     for (const k of Object.keys(filters)) delete filters[k];
     fText.value = "";
+    arrangement = { ...arrangement, group: [] };
+    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -2326,6 +2235,7 @@ function buildExplore(d) {
       "p",
       { className: "hw-ex-meta" },
       [
+        entry && nameOf(s),
         datasets.length > 1 && !filters.dataset && nameOfSet(s.dataset),
         stainsOf(s).some((x) => x.stain) && `${stainsOf(s).length} stain${stainsOf(s).length > 1 ? "s" : ""}`,
         stainsOf(s).length < s.stains.length && "photo",
@@ -2333,12 +2243,66 @@ function buildExplore(d) {
         formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
         formatBytes(s.bytes),
         (!entry || s.region) && `region: ${s.region ?? NO_REGION}`,
-        s.date && `acquired ${s.date}`
+        s.date && `acquired ${s.date}`,
+        placeText2(s)
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
     const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
-    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`;
+    const lost = `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and ${broken > 1 ? "are" : "is"} left out.`;
+    const parts = h("div", { className: "hw-ex-parts" });
+    const sayParts = () => {
+      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const first = all.find((a2) => a2.session === primary.sessions[0]) ?? all[0];
+      const many = all.length > 1;
+      const strips = all.flatMap((a2) => [
+        many ? h("span", { className: "note" }, a2.when) : null,
+        h(
+          "span",
+          { className: "hw-ex-strips" },
+          ...a2.strips.map(
+            (r) => h(
+              "button",
+              {
+                type: "button",
+                className: "hw-ex-strip",
+                title: `Open strip ${r.chunk} alone`,
+                "aria-label": `Open strip ${r.chunk} alone${many ? `, ${a2.when}` : ""}`,
+                onclick: () => void openNow(s, primary, true, { session: a2.session, strip: r.zarr })
+              },
+              String(r.chunk)
+            )
+          )
+        )
+      ]);
+      parts.replaceChildren(
+        ...many ? [
+          h(
+            "p",
+            { className: "note" },
+            `${primary.stain} was acquired ${all.length} times. A click on the sample opens ${first.when}.`
+          ),
+          h(
+            "div",
+            { className: "hw-ex-acqs" },
+            ...all.map(
+              (a2) => h(
+                "button",
+                {
+                  type: "button",
+                  className: "hw-ex-acq",
+                  title: "Open this acquisition",
+                  dataset: { session: a2.session },
+                  onclick: () => void openNow(s, primary, true, { session: a2.session })
+                },
+                `${a2.when} · ${a2.count} strip${a2.count === 1 ? "" : "s"}`
+              )
+            )
+          )
+        ] : [],
+        ...all.length ? [h("details", {}, h("summary", {}, "Strips"), ...strips)] : []
+      );
+    };
     const more = h(
       "div",
       { className: "hw-ex-more", hidden: true },
@@ -2346,6 +2310,16 @@ function buildExplore(d) {
       side,
       broken ? h("p", { className: "note hw-ex-warn" }, lost) : null,
       notesOf(s) ? h("p", { className: "note hw-ex-warn" }, notesOf(s)) : null,
+      !entry && d.shell.showBeside ? h(
+        "button",
+        {
+          type: "button",
+          className: "hw-ex-beside",
+          onclick: () => d.shell.showBeside(`slab:${primary.sub}/${primary.sample}/${primary.stain}`)
+        },
+        "Show beside the sample on screen"
+      ) : null,
+      parts,
       canOpen(primary) ? null : h(
         "p",
         { className: "hw-ex-out" },
@@ -2369,7 +2343,9 @@ function buildExplore(d) {
         onclick: () => {
           more.hidden = !more.hidden;
           details.setAttribute("aria-expanded", String(!more.hidden));
-          if (!more.hidden && !entry) sayFile();
+          if (more.hidden || entry) return;
+          sayFile();
+          sayParts();
         }
       },
       "▾"
@@ -2391,7 +2367,7 @@ function buildExplore(d) {
             {
               type: "button",
               className: "hw-ex-name hw-ex-open",
-              title: primary.stain ? `Open with ${primary.stain}` : "Open",
+              title: `Open ${nameOf(s)}${primary.stain ? ` (${primary.stain})` : ""}`,
               onclick: () => void openNow(s, primary)
             },
             nameOf(s)
@@ -2430,9 +2406,15 @@ function buildExplore(d) {
     else li.hwLoad();
     return li;
   }
+  const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
+  function placeText2(s) {
+    const how = placed(s);
+    if (how === "measured") return "place along the brain: measured";
+    if (how === "assumed") return "place along the brain: from the samples beside it, not measured";
+    return `place along the brain: ${how === "stated" ? "as the data state it" : "not known"}`;
+  }
   function sayOrder() {
     const of = samples.filter((s) => !filters.dataset || s.dataset === filters.dataset);
-    const placed = (s) => s.stains[0]?.entry ? s.stains.find((x) => x.entry?.facts.position !== void 0)?.entry?.facts.from : positions[s.sub]?.[s.sample]?.[1];
     const subs = /* @__PURE__ */ new Map();
     for (const s of of) subs.set(`${s.dataset}/${s.sub}`, [...subs.get(`${s.dataset}/${s.sub}`) ?? [], s]);
     const all = [...subs.values()];
@@ -2444,10 +2426,10 @@ function buildExplore(d) {
     const rest = [measured.length + stated.length < all.length ? "other subjects" : "", but].filter(Boolean);
     const numbered = of.some((s) => /\d/.test(s.stains[0]?.entry ? s.stains[0].entry.facts.section ?? "" : s.sample));
     const tail = rest.length === 2 ? `${rest[0]}, and ${rest[1]},` : rest[0] ?? "";
-    const beside = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
+    const beside2 = measured.map((l) => [l[0].sub, l.filter((s) => placed(s) === "assumed").length]).filter(([, n]) => n).map(([x, n]) => `${counted(n)} of ${x} ${n === 1 ? "is" : "are"} placed by the samples beside ${n === 1 ? "it" : "them"}.`).join(" ");
     const known = [
       measured.length ? `Measured for ${names(measured)}.` : "",
-      beside && `${beside[0].toUpperCase()}${beside.slice(1)}`,
+      beside2 && `${beside2[0].toUpperCase()}${beside2.slice(1)}`,
       stated.length ? `As the data state it for ${names(stated)}.` : "",
       tail && `${tail[0].toUpperCase()}${tail.slice(1)} stand by their number.`
     ];
@@ -2459,7 +2441,7 @@ function buildExplore(d) {
     const unlisted = othersThere && !one ? filters.dataset : void 0;
     title.textContent = one ? `DANDI ${one.id}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : "Samples of all datasets";
     const cite = one?.citations.length ? `Cite: ${one.citations.join(" And: ")}` : "";
-    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear filters" shows the samples of the others.' : "";
+    about.textContent = one ? [one.license && `License: ${one.license}.`, cite].filter(Boolean).join(" ") : unlisted ? 'Explore has no list of this dataset. "Clear" shows the samples of the others.' : "";
     about.hidden = !about.textContent;
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id;
   }
@@ -2469,9 +2451,8 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`].filter(Boolean).join(" · ");
-    chosenText.title = chosenText.textContent;
-    clear.disabled = !Object.keys(filters).length;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()].filter(Boolean).join(" · ");
+    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect();
     cards = [];
@@ -2628,6 +2609,31 @@ function buildExplore(d) {
       PRESSES
     );
   }
+  async function beside(role, stain) {
+    load();
+    await listed;
+    const found = (s, p) => ({
+      sub: s.sub,
+      sample: p.sample,
+      stain: p.stain,
+      session: p.sessions[0] ?? "",
+      skip: s.stains.flatMap((x) => x.broken)
+    });
+    if (role.startsWith("slab:")) {
+      const [sub, sample, st] = role.slice(5).split("/");
+      const s = samples.find((x) => x.sub === sub && stainsOf(x).some((q) => !q.entry && q.sample === sample));
+      const p = s && (stainsOf(s).find((q) => q.stain === st) ?? stainsOf(s)[0]);
+      return s && p ? found(s, p) : { no: `${sub} ${sample} is not in the list.` };
+    }
+    const at = here();
+    const by2 = role === "next" ? 1 : -1;
+    const is = (c) => c.s.key === at?.key;
+    const slabs_ = cards.filter((c, i) => stainsOf(c.s).some((q) => !q.entry) && cards.findIndex((q) => q.s === c.s) === i);
+    const to = stepIn(slabs_, is, by2);
+    if (!to) return { no: `This sample is not in the list${Object.keys(filters).length ? ": the filters leave it out" : ""}.` };
+    if (is(to)) return { no: `This is the ${by2 > 0 ? "last" : "first"} sample of the list.` };
+    return found(to.s, stainsOf(to.s).find((q) => q.stain === stain) ?? openStain(to.s, stain));
+  }
   function fillFilters() {
     const o = filterOptions(filterSamples(samples, filters.dataset ? { dataset: filters.dataset } : {}));
     const put = (sel, k, all, values, note = () => "") => {
@@ -2672,7 +2678,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, leavesList = true, say = "") {
+  async function openNow(s, primary, choice = true, part, leavesList = true, say = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -2681,7 +2687,7 @@ function buildExplore(d) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const e = primary.entry;
     if (e && (!("assets" in e.open) || !d.shell.openEntry)) return d.log("this page cannot open this image yet", "error");
-    const chans2 = e ? [] : channelsWith(s, primary).map((x) => x.stain);
+    const chans2 = e || part?.strip ? [] : channelsWith(s, primary).map((x) => x.stain);
     let n = 0;
     const at = here();
     const now = samples.find((x) => x.key === at?.key);
@@ -2691,6 +2697,7 @@ function buildExplore(d) {
       failedAt = "";
       if (e && leavesList) tell("");
       opened = s;
+      openedPart = part;
       asked = { key: s.key, stain: primary.stain };
       if (choice) chosen = primary.stain;
       document.body.dataset.hwExploreOpening = "1";
@@ -2709,7 +2716,8 @@ function buildExplore(d) {
         sub: s.sub,
         sample: primary.sample,
         stain: primary.stain,
-        session: primary.sessions[0],
+        session: part?.session ?? primary.sessions[0],
+        ...part?.strip ? { strip: part.strip } : {},
         channels: chans2,
         skip: s.stains.flatMap((x) => x.broken),
         opening
@@ -2726,16 +2734,23 @@ function buildExplore(d) {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
+  function stripsText(p) {
+    if (!openedPart) return String(p.strips);
+    const { session, strip } = openedPart;
+    const a2 = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    return strip ? `strip ${a2?.strips.find((r) => r.zarr === strip)?.chunk ?? ""} of ${a2?.count ?? ""}` : String(a2?.count ?? "");
+  }
   async function openFirst(say = "") {
     load();
     await others_;
     if (openings) return true;
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, false, say);
+    await openNow(first.s, first.primary, false, void 0, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
+  let openedPart;
   function renderOpened(primary, ch) {
     const s = opened;
     if (!s) return;
@@ -2753,8 +2768,11 @@ function buildExplore(d) {
         "All stains",
         stainsOf(s).map((x) => x.stain).join(", ")
       ],
-      ["Acquired", primary.entry?.date ?? primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
-      ["Strips", primary.entry ? "" : String(primary.strips)],
+      [
+        "Acquired",
+        primary.entry?.date ?? (openedPart ? [openedPart.session] : primary.sessions).map(sessionDate).filter(Boolean).join(", ")
+      ],
+      ["Strips", primary.entry ? "" : stripsText(primary)],
       ["Voxel", formatVoxel(primary.voxel)],
       ["Size (this stain)", formatBytes(primary.bytes)],
       ["Region", primary.region ?? (primary.entry ? "" : NO_REGION)],
@@ -2911,6 +2929,7 @@ function buildExplore(d) {
     ready,
     openFirst,
     go,
+    beside,
     tick,
     setWidth,
     setActive,
@@ -6485,7 +6504,7 @@ async function installModes(o) {
   });
   const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
-  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "nglink"]);
+  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
@@ -7014,36 +7033,6 @@ async function installModes(o) {
   panel("annotate", "right", backToReview, regions, annots.box).id = "hw-side";
   const coarseBox = h("div", { id: "hw-coarse", role: "status", hidden: true });
   document.querySelector("main")?.append(coarseBox);
-  const pickA = h("div", { className: "hw-pick", id: "hw-pick-a" });
-  const pickB = h("div", { className: "hw-pick", id: "hw-pick-b" });
-  const linkBoxes = /* @__PURE__ */ new Map();
-  const links = h("div", { className: "hw-links" }, h("span", { className: "note" }, "Link"));
-  const LINK_LABEL = { position: "position", zoom: "zoom", plane: "plane orientation" };
-  for (const k of LINK_KEYS) {
-    const c = h("input", { type: "checkbox", checked: true, onchange: () => setLink(k, c.checked) });
-    linkBoxes.set(k, c);
-    links.append(h("label", { className: "check" }, c, LINK_LABEL[k]));
-  }
-  const presetRow = h("div", { className: "hw-presets", id: "hw-presets", role: "group", "aria-label": "Presets" });
-  const emptyState = h(
-    "div",
-    { id: "hw-cmp-empty", hidden: true, role: "status" },
-    h("b", {}, COMPARE_EMPTY),
-    " ",
-    h("button", { type: "button", onclick: () => setMode("annotate") }, "Annotate"),
-    h("button", { type: "button", onclick: () => setMode("workbench") }, "Run a model (Workbench)"),
-    h("button", { type: "button", onclick: () => showData() }, "Open a sample with several stains (Explore)")
-  );
-  panel(
-    "compare",
-    "above",
-    h("p", { id: "hw-cmp-explain" }, COMPARE_EXPLAINER),
-    h("div", { className: "hw-presets-wrap" }, h("span", { className: "note" }, "Presets"), presetRow),
-    emptyState,
-    h("div", { className: "hw-group" }, h("b", {}, "A"), pickA),
-    h("div", { className: "hw-group" }, h("b", {}, "B"), pickB),
-    h("div", { className: "hw-cmp-actions" }, links, h("button", { type: "button", id: "hw-swap", onclick: () => swap() }, "Swap A and B"))
-  );
   const structures = installStructures({
     shell,
     core: () => core(),
@@ -7324,55 +7313,6 @@ async function installModes(o) {
   };
   const core = () => hook()?.core ?? null;
   const viewer = () => core()?.viewer ?? null;
-  const camera = () => {
-    const s = core()?.state();
-    return s ? {
-      position: s.position,
-      crossSectionScale: s.crossSectionScale,
-      crossSectionOrientation: s.crossSectionOrientation
-    } : {};
-  };
-  let parked = [];
-  const parkedHidden = /* @__PURE__ */ new Set();
-  let sidesChosen = session.compare.a.length > 0 || session.compare.b.length > 0;
-  function openCompare() {
-    if (sidesChosen) return;
-    const layers = core()?.layers() ?? [];
-    const channels = shell.current?.channels ?? [];
-    session.compare = { ...session.compare, a: [], b: [] };
-    if (!opensOnStains(layers, channels)) return;
-    presetOn = "two-stains";
-    fillSides(comparePresets(layers, channels).find((p) => p.id === presetOn));
-  }
-  const compareNow = () => {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const p = pairingFor(session.compare, layers);
-    session.compare = { ...session.compare, a: p.a, b: p.b };
-    parked = parkedLayers(layers, p.a, p.b);
-    const v = viewer();
-    if (v) {
-      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
-      const back = [...parkedHidden].filter((n) => !parked.includes(n));
-      setLayersVisible(v, back, true);
-      for (const n of back) parkedHidden.delete(n);
-    }
-    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
-  };
-  function unparkAll() {
-    const v = viewer();
-    if (v) {
-      setLayersVisible(
-        v,
-        [...parkedHidden].filter((n) => !presetShown.has(n)),
-        true
-      );
-      setLayersVisible(v, [...presetShown], false);
-    }
-    parkedHidden.clear();
-    presetShown.clear();
-    parked = [];
-  }
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
@@ -7383,14 +7323,12 @@ async function installModes(o) {
     plainViewer();
     shell.modeViews?.(session.mode);
   }
-  const ngButtons = ["explore", "compare", "workbench"].map((m) => {
+  const ngButtons = [explore.view, displaySec].map((at) => {
     const b = h("button", { type: "button", className: "hw-ng-panel", onclick: () => toggleNgPanel() }, "Neuroglancer panel");
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
-    return [m, b];
+    at.append(b);
+    return b;
   });
-  explore.view.append(ngButtons[0][1]);
-  byId("hw-swap")?.after(ngButtons[1][1]);
-  displaySec.append(ngButtons[2][1]);
   function toggleNgPanel() {
     const l = viewer()?.selectedLayer;
     if (l) l.visible = !l.visible;
@@ -7398,25 +7336,19 @@ async function installModes(o) {
   }
   function renderNgPanel() {
     const on = !!viewer()?.selectedLayer?.visible;
-    for (const [, b] of ngButtons) b.setAttribute("aria-pressed", String(on));
+    for (const b of ngButtons) b.setAttribute("aria-pressed", String(on));
   }
   function setMode(to) {
     const from = session.mode;
     const v = viewer();
     if (from !== to) shell.beforeMode?.(to);
-    if (to === "compare" && from !== to && !shell.ownsLayout) openCompare();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
-    if (from === "compare" && to !== "compare") unparkAll();
-    const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" && !shell.ownsLayout ? compareNow() : "xy");
+    const plan = planSwitch(session, to, v ? getLayout(v) : void 0);
     session = plan.session;
     applyViewer(plan);
     render2();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
-    if (to === "compare") {
-      renderPickers();
-      renderPresets(true);
-    }
     if (to === "workbench") renderWbLayers();
   }
   function chooseMode(to, then = () => setMode(to)) {
@@ -7859,123 +7791,6 @@ async function installModes(o) {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
-  let presets = [];
-  let presetKey = "";
-  let presetOn = "";
-  const presetShown = /* @__PURE__ */ new Set();
-  function renderPresets(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    presets = comparePresets(layers, shell.current?.channels ?? []);
-    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
-    if (key === presetKey && !force) return;
-    presetKey = key;
-    presetRow.replaceChildren(
-      ...presets.map(
-        (p) => h(
-          "button",
-          {
-            type: "button",
-            className: "hw-preset",
-            dataset: { preset: p.id },
-            disabled: !p.enabled,
-            title: p.hint,
-            "aria-pressed": String(p.id === presetOn),
-            onclick: () => applyPreset(p.id)
-          },
-          p.label,
-          p.id === "two-annotators" ? h("span", { className: "hw-needs" }, " (needs #25)") : null
-        )
-      )
-    );
-    emptyState.hidden = presets.some((p) => p.enabled);
-  }
-  function fillSides(p) {
-    const v = viewer();
-    if (v) for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
-    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
-  }
-  function applyPreset(id) {
-    const p = presets.find((x) => x.id === id);
-    const v = viewer();
-    if (!p || !p.enabled || !v) return;
-    presetOn = p.id;
-    sidesChosen = true;
-    fillSides(p);
-    relayoutCompare();
-    renderPresets(true);
-  }
-  let pickerKey = "";
-  function renderPickers(force = false) {
-    const c = core();
-    const layers = c ? c.layers() : [];
-    const names = layers.map((l) => l.name);
-    const hidden = new Set(layers.filter((l) => l.visible === false).map((l) => l.name));
-    const key = JSON.stringify([names, [...hidden], session.compare.a, session.compare.b]);
-    if (key === pickerKey && !force) return;
-    pickerKey = key;
-    for (const [box, side] of [
-      [pickA, "a"],
-      [pickB, "b"]
-    ]) {
-      box.replaceChildren();
-      for (const n of names) {
-        const cb = h("input", {
-          type: "checkbox",
-          checked: session.compare[side].includes(n) && !hidden.has(n),
-          onchange: () => toggleGroupLayer(side, n, cb.checked)
-        });
-        box.append(h("label", { className: "check", title: n }, cb, n));
-      }
-    }
-    for (const [k, cb] of linkBoxes) cb.checked = session.compare.link.includes(k);
-  }
-  function relayoutCompare() {
-    const v = viewer();
-    if (v && session.mode === "compare") setLayout(v, compareNow());
-    renderPickers(true);
-  }
-  function toggleGroupLayer(side, name, on) {
-    presetOn = "";
-    sidesChosen = true;
-    const v = viewer();
-    if (on && v && !parkedHidden.has(name)) for (const n of setLayersVisible(v, [name], true)) presetShown.add(n);
-    const cur = session.compare[side].filter((n) => n !== name);
-    session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
-    relayoutCompare();
-  }
-  function setLink(k, on) {
-    const link = LINK_KEYS.filter((x) => x === k ? on : session.compare.link.includes(x));
-    session.compare = { ...session.compare, link };
-    relayoutCompare();
-  }
-  function swap() {
-    sidesChosen = true;
-    session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
-    relayoutCompare();
-  }
-  function watchCompare() {
-    const v = viewer();
-    const c = core();
-    if (!v || !c) return;
-    let raw;
-    try {
-      raw = pairingOf(getLayout(v));
-    } catch {
-      return;
-    }
-    if (!raw) return;
-    const p = unpark(raw, parked);
-    const names = new Set(c.layers().map((l) => l.name));
-    const lost = (now, want) => !now.length && want.some((n) => names.has(n));
-    if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
-      session.compare = { ...session.compare, ...p };
-      presetOn = "";
-      sidesChosen = true;
-    }
-    renderPickers();
-  }
   const slabNow = () => {
     const cur = shell.current;
     if (!cur) return null;
@@ -8357,19 +8172,12 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       byId("ng")?.contentWindow?.addEventListener("pointerdown", () => closePop(), true);
       blindHidden = [];
-      parkedHidden.clear();
-      presetShown.clear();
-      parked = [];
       const own2 = shell.current?.layout;
       if (own2 !== void 0 && !shell.ownsLayout) session.layouts[session.mode] = own2;
-      const names = new Set(c.layers().map((l) => l.name));
-      if (![session.compare.a, session.compare.b].every((side) => side.some((n) => names.has(n)))) sidesChosen = false;
-      if (session.mode === "compare" && !shell.ownsLayout) openCompare();
-      const plan = planSwitch(session, session.mode, void 0, session.mode === "compare" && !shell.ownsLayout ? compareNow() : "xy");
+      const plan = planSwitch(session, session.mode, void 0);
       applyViewer(session.mode === "review" && structures.open ? { ...plan, layout: null } : plan);
       if (session.mode === "annotate") enterAnnotate(true);
       if (session.mode === "review") enterReview();
-      if (session.mode === "compare") renderPickers(true);
     }
     const pending = shell.hook()?.pendingPy ?? [];
     if (pending.some((p) => !seenPy.has(p.id))) {
@@ -8389,10 +8197,6 @@ async function installModes(o) {
         help.visible = false;
         showKeys();
       }
-    }
-    if (session.mode === "compare" && !shell.ownsLayout && tick % 2 === 0) {
-      watchCompare();
-      renderPresets();
     }
     structures.tick();
     renderNgPanel();
@@ -8445,6 +8249,7 @@ async function installModes(o) {
       setPlane(to);
     },
     dropReview: dropReview2,
+    beside: explore.beside,
     notice: decoded.notice,
     structures
   };
@@ -8452,17 +8257,13 @@ async function installModes(o) {
 }
 export {
   ARRANGE_KEY,
-  COMPARE_EMPTY,
-  COMPARE_EXPLAINER,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
-  DEFAULT_COMPARE,
   EXPLORE_FILTERS,
   EXPLORE_GROUPS,
   EXPLORE_ORDERS,
   KEY_LIST,
-  LINK_KEYS,
   MAX_ITEMS,
   MAX_QUEUE_BYTES,
   MODES,
@@ -8471,28 +8272,19 @@ export {
   TOOLS,
   blindHides,
   clampIndex,
-  compareIsEmpty,
-  compareLayout,
-  comparePresets,
   decide,
   decodeAnnotate,
   decodeModes,
-  defaultPairing,
   emptyReview,
   encodeModes,
   exportReview,
   installModes,
   isGroupLayout,
-  isLabelLayer,
   isMode,
   isResultLayer,
   isTraceLayer,
   newSession,
-  opensOnStains,
-  pairingFor,
-  pairingOf,
   paletteKeys,
-  parkedLayers,
   planSwitch,
   progress,
   randomQueue,
@@ -8501,6 +8293,5 @@ export {
   rng,
   sameStrips,
   slabTitle,
-  step,
-  unpark
+  step
 };

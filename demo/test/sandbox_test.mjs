@@ -2,7 +2,7 @@
 // (issue #377; docs/dev/DEPLOY.md, "PR previews"). The live site is opened first and keeps drafts and settings. Then:
 // - neither nested site shows them, and nothing either one keeps, changes, clears or deletes touches them: every kind of storage
 //   of the page and of the viewer's frame is compared as the browser itself holds it, read from a page without scripts;
-// - each has its own drafts again after a reload, and messages between tabs stay within one site;
+// - each has its own drafts again after a reload, also at an oddly encoded address, and messages between tabs stay within one site;
 // - the label says which site this is, on the front page and in every mode, and covers nothing; the live site has none;
 // - the sandbox's service worker is its own; a link and a project file made in the sandbox open in the sandbox.
 // Env: SITE (assembled tree with ng/), PORT, SHOT_DIR
@@ -15,7 +15,8 @@ import { resolveRequest } from '../../scripts/serve_site.mjs';
 const SITE = path.resolve(process.env.SITE), PORT = +(process.env.PORT || 8437), OUT = process.env.SHOT_DIR || '.';
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
 const srv = http.createServer((q, r) => {   // one build under three addresses, as GitHub Pages serves a deployment
-  const m = /^\/allineate(?:\/(?:staging|pr-1)(?=\/))?(\/.*)$/.exec(q.url), f = m && resolveRequest(SITE, m[1]);
+  const at = path.posix.normalize(decodeURIComponent(q.url.split('?')[0]));
+  const m = /^\/allineate(?:\/(?:staging|pr-1)(?=\/))?(\/.*)$/.exec(at), f = m && resolveRequest(SITE, m[1]);
   if (!f) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
 });
@@ -91,6 +92,11 @@ for (const [who, base] of [['live', LIVE], ...nested]) {
   await p.goto(base + '?app=explore'); await app(p); const r = await reads(p);
   check(`${who}: has its own drafts again`, same(r, { code: `# code of the ${who === 'live' ? 'live site' : who}`, name: who, notes: 1, annotator: `${who} annotator`, who, set: `a set of ${who}` }), JSON.stringify(r));
 }
+// a server reads an oddly encoded address in another way than the browser: here it gives the preview's page, and the live site's page with the preview's scripts
+for (const odd of ['.%2F', '..%2F']) {
+  await p.goto(`${PR}${odd}?app=explore`); await app(p); const r = await reads(p), says = await p.evaluate(() => document.getElementById('site-label')?.innerText || '');
+  check(`preview: at the address ${odd}, too, it has its label and its own drafts`, r.name === 'preview' && r.code === '# code of the preview' && says.startsWith('Preview of pull request 1'), JSON.stringify([says, r]));
+}
 
 // ---- messages between tabs
 { const tabs = []; for (const base of [LIVE, SANDBOX, SANDBOX, PR]) { const t = await ctx.newPage(); await t.goto(base); await t.waitForSelector('#front'); tabs.push(t); }
@@ -108,6 +114,7 @@ for (const [who, base] of nested) {
   let l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-front.png`) });
   check(`${who}: the front page says what it is, with a link to the live site`, l && l.text.startsWith(TEXT[who]) && l.seen && same(l.links, LINKS[who]), JSON.stringify(l));
   check(`${who}: it stands above the front page and covers nothing of it`, await t.evaluate(() => { const f = document.getElementById('front').getBoundingClientRect(), b = document.getElementById('site-label')?.getBoundingClientRect(); return !!b && b.bottom <= f.top + 0.5; }));
+  const fits = await t.evaluate(() => [document.documentElement.scrollHeight, innerHeight]); check(`${who}: the front page fits in the window with it`, fits[0] <= fits[1], fits.join());
   await t.goto(base + '?app=explore'); await app(t);
   for (const mode of ['explore', 'annotate', 'review', 'workbench']) { await t.evaluate((m) => window.__modes.setMode(m), mode); await t.waitForTimeout(700); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-${mode}.png`) });
     check(`${who}: the label is seen in ${mode} and covers nothing`, l && l.text.startsWith(TEXT[who]) && l.seen && l.free && l.h < 40, JSON.stringify(l)); }

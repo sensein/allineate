@@ -17,7 +17,7 @@ window.
 4. [Draw and label regions (Annotate)](#4-draw-and-label-regions-annotate)
 5. [Save and reload a project](#5-save-and-reload-a-project)
 6. [Export the labels](#6-export-the-labels)
-7. [Compare two views](#7-compare-two-views)
+7. [Compare samples and results](#7-compare-samples-and-results)
 8. [Review](#8-review)
 9. [Models and Python (Workbench)](#9-models-and-python-workbench)
 10. [Share a link](#10-share-a-link)
@@ -43,7 +43,7 @@ skips it.
 
 The top bar is the same in every mode:
 
-- the **mode switch**: Explore, Annotate, Compare, Review and Workbench. Switching modes keeps the view, the layers and
+- the **mode switch**: Explore, Annotate, Review and Workbench. Switching modes keeps the view, the layers and
   your drawings;
 - the **data line** (for example `MITU01 · YO · sample 98 · whole slab`), which goes back to the list of samples;
 - the **status** of the page. Click the arrow next to it to see the running tasks and the log;
@@ -58,10 +58,10 @@ To run the app from a checkout instead, see the [developer guide](../dev/GUIDE.m
 The app opens in Explore. The left side lists every sample (slab) of DANDI 000108, read live from the DANDI API. If the
 API does not answer, the app uses a stored copy of the list and says so.
 
-![Explore: the samples of subject MITU01 that have YO, each with a thumbnail, its stains and its metadata.](img/explore.jpg)
+![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
 
 1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
-   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear filters** shows everything again.
+   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear** shows everything again, without groups.
 2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
    stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
    sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
@@ -71,7 +71,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 4. Click the thumbnail or the name to open the sample. Click a stain to open it with that stain as the main channel.
 
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
-the sample's metadata, and buttons that go on to Annotate, Compare or all the controls. **‹ All samples** goes back to the
+the sample's metadata, and buttons that go on to Annotate or all the controls, or show it beside the sample on screen. **‹ All samples** goes back to the
 list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
 and the page says so. The browser remembers the groups and the order.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
@@ -86,10 +86,14 @@ different sections, and the page says so.
 thumbnails only, and then closes it; **›** goes back. The key **T** goes through the three widths. Click a thumbnail to open its sample; the sample
 on screen has a frame. The page remembers the width. In a small window the thumbnails are a row under the image.
 
-**Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
-strip, and a box for a pasted DANDI or Neuroglancer link) still work.
+**Another acquisition, or one strip.** Some slabs were imaged more than once. The details of a sample (**▾**) then list the
+acquisitions with their dates and strips, the whole ones first; click one to open it. Under **Strips** each number opens that strip
+alone.
 
 ### Open other images
+
+**A link of a dashboard or of Neuroglancer** goes into **Open data** too. A slab of this list opens as a slab, any other image as an
+image. Only the images are used, not the colors or the position, and the page says how many images of the link it does not show.
 
 **Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
 
@@ -281,8 +285,8 @@ that you draw in one view shows in all of them. You can draw in the views of sta
 ### Compare stains and sections
 
 Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
-contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Annotate
-and in Compare. You can draw in every view.
+contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Explore
+and in Annotate. You can draw in every view.
 
 ![Four views of made-up sections: three stains of one section and a neighboring section, aligned by hand. A shape drawn on the Nissl
 image is an outline in the others.](img/compare-images.jpg)
@@ -466,22 +470,24 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
 says so on the image, in every mode, and does not change the file.
 
-## 7. Compare two views
+## 7. Compare samples and results
 
-**Compare** shows two sets of layers of one sample side by side, A on the left and B on the right, linked by position, zoom and plane
-orientation.
-
-![Compare with the preset "Two stains of the same slab": YO on the left, NN on the right.](img/compare.jpg)
-
-For a stack of images from **Open data**, Compare shows two images instead. See
+The row above the image has the views, in Explore and in Annotate. The menu on the name of each view changes what it shows. For the
+stains of a slab see [Stains of a slab side by side](#stains-of-a-slab-side-by-side), for a stack of images see
 [Compare stains and sections](#compare-stains-and-sections).
 
-- A **preset** fills both sides at once: *Model output vs your labels*, *Two stains of the same slab* or *Two models*.
-  A preset you cannot use yet is grayed out and says what it needs (for example a model result, or your labels).
-  *Two annotators' labels* waits for merging (#25).
-- Or tick the layers of each side by hand under **A** and **B**.
-- Untick **position**, **zoom** or **plane orientation** to unlink them. **Swap A and B** swaps the sides.
-- **Run both** and **Disagreement** are not built yet.
+- **Samples**: this sample and the next one of the list. They move and zoom together. `J` goes to the next sample, and the view beside it
+  follows. **+ View** also adds the sample before, and **Show beside the sample on screen**, in the details of a sample, adds any other.
+- **Results**: your labels and what each model or Python run found, each over the same image. It is there when there is a result.
+  A result that comes later gets its own view. In Annotate, every view shows your labels, so you see what you draw. One strip alone has it too.
+  Under **Over it** in the menu of a view you choose which labels and results are drawn in that view.
+
+![The set Samples: slab 99 above and the next slab below, turned to the same place.](img/compare.jpg)
+
+Slabs of MITU01 are turned and moved to the same place by their fit to the MRI. This is approximate, and nobody has checked it. Where the
+place is not known, the two lie middle on middle, and the view says so. In depth, the planes on which the two open lie on each other. Shape and
+size stay as they are in the file. You can draw on the sample that is open, not on the ones beside it. Labels, models and exports belong to
+the open sample only.
 
 ## 8. Review
 
@@ -603,8 +609,8 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | A voxel brush, an eraser, a fill tool and points (the shape tools exist) | [#21](https://github.com/sensein/allineate/issues/21) |
 | Editing shapes loaded from a project or a label file | [#254](https://github.com/sensein/allineate/issues/254) |
 | Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
+| Two annotators' labels side by side, and a map of where two results differ | [#25](https://github.com/sensein/allineate/issues/25), [#16](https://github.com/sensein/allineate/issues/16) |
 | Correcting and adding outlines in a review, label images, HiP-CT and MRI in a review | [#288](https://github.com/sensein/allineate/issues/288) |
-| Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
 | Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |

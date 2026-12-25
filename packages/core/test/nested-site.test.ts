@@ -71,6 +71,32 @@ describe('which site a page belongs to', () => {
     ['%73taging/ng%2Findex.html', 'staging'],
     ['pr-12/', 'pr-12'],
     ['pr-12/ng/', 'pr-12'],
+    // a server gives the nested site's page at these addresses, too (tried on GitHub Pages)
+    ['pr-12/.%2F', 'pr-12'],
+    ['pr-12/.%2f/', 'pr-12'],
+    ['pr-12/x%2F..%2Findex.html', 'pr-12'],
+    ['pr-12/ng%2F..%2F', 'pr-12'],
+    ['pr-12/ng/x%2F..%2Findex.html', 'pr-12'],
+    ['pr-12/index.html%2F..', 'pr-12'],
+    ['pr-12%2F', 'pr-12'],
+    ['%70r%2D%31%32/', 'pr-12'],
+    ['x%2F..%2Fpr-12/', 'pr-12'],
+    ['ng%2F..%2Fpr-12%2F', 'pr-12'],
+    ['%FF/..%2Fpr-12/', 'pr-12'],
+    // and at these the live site's page, with the scripts of the nested site
+    ['pr-12/..%2F', 'pr-12'],
+    ['pr-12/%2E%2E%2Findex.html', 'pr-12'],
+    ['pr-12//..%2F', 'pr-12'],
+    ['pr-12/x%2F..%2F..%2F', 'pr-12'],
+    // encoded twice, "." and "/" are characters of a name; so is a backslash
+    ['pr-12/%252E%252E%2F..%2F/', 'pr-12'],
+    ['pr-12/x%5C..%2F..%2F/', 'pr-12'],
+    ['%2570r-12/', null],
+    // the live site at such an address
+    ['.%2F', null],
+    ['x%2F..%2Findex.html', null],
+    ['ng/..%2F', null],
+    ['..%2Fallineate/', null],
     // not a nested site: a file of that name, another name, or a name further up (a site served inside a folder of that name)
     ['staging', null],
     ['staging2/', null],

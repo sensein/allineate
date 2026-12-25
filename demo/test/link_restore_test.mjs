@@ -132,7 +132,7 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   }
   // the message is seen in every mode, and when no slab opens (#361)
   const cut = '{"v":1,"ui":', lost = 'The link could not be read: it is not complete, or not a link of this page.', at = (rest) => `http://127.0.0.1:${PORT}/index.html${rest}`;
-  for (const mode of ['explore', 'annotate', 'compare', 'review', 'workbench']) {
+  for (const mode of ['explore', 'annotate', 'review', 'workbench']) {
     const page = await browser.newPage(); await page.goto(at(`?app=${mode}#s=${mode === 'review' ? '' : encodeURIComponent(cut)}`));   // and one with no text at all
     const seen = await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).then(() => noteNow(page), () => 'no slab opened'); await page.screenshot({ path: path.join(SHOTS, `cut_${mode}.png`) });
     await page.click('#imagenote button', { timeout: 5000 }).catch(() => {});
@@ -146,9 +146,9 @@ check('the toggle lists models, and none with hand-written weights (#177)', r.ex
   {   // every choice that the page writes into a link, with a value that has no text form: in a link, one by one in a saved view, and in a project file
     const page = await browser.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept()); await page.goto(link({ mode: 'strip', app: 'annotate' }));
     await page.waitForFunction(() => window.__shell?.current && window.__shell.hook()?.ready, null, { timeout: 60000 }).catch(() => {});
-    const saved = await page.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))), no = { toString: 1, valueOf: 1 }, keys = [...new Set([...Object.keys(saved.ui), 'views', 'ch', 'compare', 'review', 'explore', 'places', 'seams'])], all = Object.fromEntries(keys.map((k) => [k, [no]]));
+    const saved = await page.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))), no = { toString: 1, valueOf: 1 }, keys = [...new Set([...Object.keys(saved.ui), 'views', 'ch', 'review', 'explore', 'places', 'seams'])], all = Object.fromEntries(keys.map((k) => [k, [no]]));
     const one = await page.evaluate(async ([{ ui: u, ng }, ks, bad]) => { const out = [], e = document.getElementById('imagenote'); for (const k of ks) for (const v of [bad, [bad]]) await window.__shell.restore({ ui: { ...u, [k]: v }, ng })
-      .then(() => (e.hidden ? !Array.isArray(v) && ['annotate', 'compare', 'review', 'explore'].includes(k) : /^The view could not be read in full: these choices of its view cannot be read: [^,]+\.$/.test(e.firstChild.textContent)) || out.push(`${k}: ${e.hidden ? 'no message' : e.firstChild.textContent}`), (err) => out.push(`${k}: ${err.message}`));   // an object without a known field is an empty choice of these four
+      .then(() => (e.hidden ? !Array.isArray(v) && ['annotate', 'review', 'explore'].includes(k) : /^The view could not be read in full: these choices of its view cannot be read: [^,]+\.$/.test(e.firstChild.textContent)) || out.push(`${k}: ${e.hidden ? 'no message' : e.firstChild.textContent}`), (err) => out.push(`${k}: ${err.message}`));   // an object without a known field is an empty choice of these three
       return out; }, [saved, keys, no]);
     check(`a saved view with one choice that has no text form opens and names it: each of ${keys.length}`, keys.length > 18 && !one.length && !errs.length, JSON.stringify({ keys, one, errs }));
     const file = await page.evaluate(async ([ui_, ng]) => { const { bytes } = await (await import('./project.js')).writeProject({ ng, ui: ui_ }); const t = await window.__project.load(new File([bytes], 'odd.allineate.zip')).then(() => '', (e) => e.message); return t || JSON.stringify(window.__project.last); }, [{ ...all, skip: [no] }, saved.ng]), said = await noteNow(page);

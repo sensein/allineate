@@ -11,7 +11,7 @@ repeat them.
 | CI jobs, deployment, skipping a tree that already passed, PR previews | [DEPLOY.md](DEPLOY.md) |
 | Pinned build inputs (actions, Python, Neuroglancer, npm) and how to bump them | [PINS.md](PINS.md) |
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
-| The modes UI (Explore, Annotate, Compare, Review, Workbench) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
+| The modes UI (Explore, Annotate, Review, Workbench) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
 | Opening other images: files, links, readers | [docs/design/DATA-SOURCES.md](../design/DATA-SOURCES.md) |
 | Using the app | [docs/user/GUIDE.md](../user/GUIDE.md) |
 
@@ -39,7 +39,7 @@ and so on.
 ## How the page works
 
 1. `demo/index.html` loads `shell.js`. The shell builds the controls and registers the service worker `sw.js`. Then
-   `modes.js` (built from `packages/app/src/modes/`) arranges the controls into the five modes and the top bar.
+   `modes.js` (built from `packages/app/src/modes/`) arranges the controls into the four modes and the top bar.
 2. Explore lists the samples of DANDI 000108 from the DANDI API. If the API does not answer, it uses the snapshot
    `demo/catalog.json`. Opening a sample loads it into our own Neuroglancer build, which runs in an iframe
    (`ng/index.html`). A stitched slab is a virtual volume. The service worker routes its chunk requests to the page that
