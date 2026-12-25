@@ -1,8 +1,9 @@
 // The layout the app page starts in (issue #367): worked out from the address and what the browser keeps, before the modes code.
 import { describe, expect, it, vi } from 'vitest';
+import { VIEW_DEPTH } from '../../core/src/shared-view.js';
 import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout } from '../src/modes/first.js';
 import { LIST_KEY, PANE_KEY } from '../src/modes/pane.js';
-import { MODES, decodeModes } from '../src/modes/state.js';
+import { MODES } from '../src/modes/state.js';
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));
@@ -107,13 +108,13 @@ describe('the first layout', () => {
       expect(at('', h).mode).toBe('explore');
     for (const q of ['?app=%', '?app=__proto__', '?review=%%', '?app=constructor', '?app[]=x']) expect(at(q).mode).toBe('explore');
   });
-  it('says that a mode it cannot read is unknown, whatever its kind (#369)', () => {
-    for (const app of [{ toString: 1 }, [{ toString: 1, valueOf: 1 }], 5, null, 'paint'] as unknown[]) {
-      const d = decodeModes({ app }, '');
-      expect(d.session.mode).toBe('explore');
-      expect(d.notice).toMatch(app === null ? /^$/ : /unknown mode/);
-    }
-    expect(decodeModes({ app: 'paint' }, '').notice).toContain('("paint")');
+  it('reads a link as the shell does: a choice that cannot be read is left out, and a view too deep is not read (#356)', () => {
+    const filtered = { explore: { filter: { dataset: '000108' } } };
+    expect(at('', view({ ui: { app: 'compare', ...filtered } }))).toMatchObject({ mode: 'compare', list: 'thumbs' });
+    expect(at('', view({ ui: { app: { toString: 1 }, ...filtered } }))).toMatchObject({ mode: 'explore', list: 'thumbs' });
+    let deep: unknown = 1;
+    for (let i = 0; i <= VIEW_DEPTH; i++) deep = [deep];
+    expect(at('', view({ ui: { app: 'compare', ...filtered, deep } }))).toMatchObject({ mode: 'explore', explore: 'view', list: 'list' });
   });
   it('falls back to plain Explore when the layout cannot be worked out (#369)', () => {
     expect(safeLayout('?app=compare', '').mode).toBe('compare');

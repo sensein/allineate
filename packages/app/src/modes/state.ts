@@ -133,8 +133,7 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   let notice = '';
   if (raw !== undefined) {
     if (isMode(raw)) session.mode = raw;
-    else
-      notice = `This link names an unknown mode${typeof raw === 'string' ? ` (${JSON.stringify(raw.slice(0, 40))})` : ''}; opened in Explore.`;
+    else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
   session.annotate = decodeAnnotate(u.annotate);
   const cm = obj(u.compare);
