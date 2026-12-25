@@ -230,6 +230,9 @@ describe('volume URLs and ids', () => {
     expect(hashWithPageToken('#!' + encodeURIComponent(state), site, T)).toMatch(/^#!%7B/);
     expect(hashWithPageToken('#!' + state, site, T)).toBe('#!' + withPageToken(state, site, T));
     for (const h of ['', '#', '#!{"layers":[]}', '#s=abc', '#!%E0%A4%A']) expect(hashWithPageToken(h, site, T)).toBe(h);
+    // Neuroglancer's URL-safe form (issue #120): each source is changed by itself
+    const safe = (s: string) => `#!{'layers':[{'source':'precomputed://https://other.example/data'}_{'source':'precomputed://${s}virtual/`;
+    expect(hashWithPageToken(`${safe('https://old.example/')}slab/a'}]}`, site, T)).toBe(`${safe(site)}${T}/slab/a'}]}`);
   });
   it('responses the worker makes up are never sniffed or cached', () => {
     expect(RESPONSE_HEADERS).toEqual({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
