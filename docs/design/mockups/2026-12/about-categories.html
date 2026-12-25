@@ -96,11 +96,11 @@ mark{background:#ffe27a;color:#1c1c1a;border-radius:2px;padding:0 1px}.dark mark
   <span class="seg" id="o-screen"><button data-v="desktop">Desktop</button><button data-v="ipad">iPad</button><button data-v="phone">Phone</button></span>
   <span class="seg" id="o-theme"><button data-v="light">Light</button><button data-v="dark">Dark</button></span>
   <span class="seg" id="o-state"><button data-v="ok">Loaded</button><button data-v="failed">Cannot be loaded</button></span>
-  <span class="n">The row, the search, the entries, arrows, Tab and Esc work. Text from demo/credits.json at e4435a762f7ab906d10df81a715ac335f65dfb06.</span>
+  <span class="n">The row, the search, the entries, arrows, Tab and Esc work. Text from demo/credits.json at d7fa11df8fb3da9d651decdc3a3c889a07365fb2.</span>
   <span class="n newkey">new in credits.json</span>
 </div>
 <div id="stage"><div id="dev" class="light">
-  <div id="url"><span>sensein.github.io/allineate/<b id="url-q">?about=about</b></span></div>
+  <div id="url"><span>sensein.group/allineate/<b id="url-q">?about=about</b></span></div>
   <div id="page">
     <div id="hw-top"><span id="hw-modeswitch"><button class="on">Explore</button><button>Annotate</button><button>Review</button><button>Workbench</button></span>
       <span id="hw-status"><span id="bn-dot"></span><span>DANDI:000108 &middot; MITU01, YO, sample 98</span></span><button id="open-data">Open data</button><button id="bn-about" aria-haspopup="dialog">About</button></div>
@@ -118,7 +118,7 @@ mark{background:#ffe27a;color:#1c1c1a;border-radius:2px;padding:0 1px}.dark mark
 'use strict';
 // The texts come from credits.json as the page has it; nothing is read as HTML (createElement and textContent only).
 const C = JSON.parse(document.getElementById('credits').textContent);
-const SITE = 'https://sensein.github.io/allineate/', COMMIT = 'e4435a762f7ab906d10df81a715ac335f65dfb06';
+const SITE = 'https://sensein.group/allineate/', COMMIT = 'd7fa11df8fb3da9d651decdc3a3c889a07365fb2';
 const $ = (id) => document.getElementById(id);
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
