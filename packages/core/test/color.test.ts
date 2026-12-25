@@ -32,7 +32,7 @@ describe('the shader of a color image', () => {
   it('is one that the page writes, for one image and for a stack', () => {
     for (const s of [false, true]) {
       expect(isColorShader(colorShader(s))).toBe(true);
-      expect(ownFileShader(fileShader(3, true, s))).not.toBeNull();
+      expect(ownFileShader(fileShader(3, true, s))).toBe(colorShader(s));
     }
     expect(ownFileShader(colorShader(true).replace('1.0 - v', 'v'))).toBeNull();
   });

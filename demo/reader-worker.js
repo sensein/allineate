@@ -85,6 +85,24 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -1293,7 +1311,7 @@ var OpenedImage = class _OpenedImage {
     }
     return out;
   }
-  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display */
+  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display, and all of them */
   async window(z) {
     const p = await this.plane(this.levels.length - 1, z);
     const n = p.width * p.height;
@@ -1303,7 +1321,8 @@ var OpenedImage = class _OpenedImage {
       const at = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
       const lo = at(1e-3);
       const hi = at(0.999);
-      return hi > lo ? [lo, hi] : [v[0], v[v.length - 1] > v[0] ? v[v.length - 1] : v[0] + 1];
+      const [first2, last] = [v[0], v[v.length - 1] > v[0] ? v[v.length - 1] : v[0] + 1];
+      return hi > lo ? [lo, hi, first2, last] : [first2, last, first2, last];
     });
   }
 };

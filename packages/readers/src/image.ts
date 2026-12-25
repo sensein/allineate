@@ -9,6 +9,7 @@ import {
   type Box3,
   type FileRef,
   type ReadOptions,
+  type ValueWindow,
   type VolumeInfo,
   type VolumeLevel,
 } from '@hwseg/core';
@@ -361,8 +362,8 @@ export class OpenedImage {
     return out!;
   }
 
-  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display */
-  async window(z: number): Promise<[number, number][]> {
+  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display, and all of them */
+  async window(z: number): Promise<ValueWindow[]> {
     const p = await this.plane(this.levels.length - 1, z);
     const n = p.width * p.height;
     return this.opened.info.channels.map((_, c) => {
@@ -373,7 +374,8 @@ export class OpenedImage {
       const at = (q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))]!;
       const lo = at(0.001);
       const hi = at(0.999);
-      return hi > lo ? [lo, hi] : [v[0]!, v[v.length - 1]! > v[0]! ? v[v.length - 1]! : v[0]! + 1];
+      const [first, last] = [v[0]!, v[v.length - 1]! > v[0]! ? v[v.length - 1]! : v[0]! + 1];
+      return hi > lo ? [lo, hi, first, last] : [first, last, first, last];
     });
   }
 }

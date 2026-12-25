@@ -2,6 +2,7 @@
 // the page needs no Zarr reader or codec of its own. Used for the brightness an image opens with, and to find out why it cannot be read.
 // It touches Neuroglancer's internals (types below: the parts used, at the pinned commit) and is tested against the real build
 // (demo/test/open_zarr_test.mjs); the arithmetic is tested in node.
+import type { ValueWindow } from './gray.js';
 import type { ManagedLayerLike } from './viewer.js';
 import type { ZarrAxis } from './zarrimage.js';
 
@@ -86,23 +87,27 @@ export function pickValues(
   });
 }
 /**
- * The values to show from black to white: most of those of the tissue. Zero often stands for "no data" around a sample; when it is common, it
- * does not count. Null when there is nothing to show.
+ * The values to show from black to white, from the part `low` of those of the tissue to the part `high`, and the lowest and the highest of
+ * all. Zero often stands for "no data" around a sample; when it is common, it does not count for the first two. Null when there is nothing
+ * to show.
  */
-export function valueWindow(values: readonly number[]): [number, number] | null {
-  let v = Float64Array.from(values.filter((x) => Number.isFinite(x))).sort();
+export function valueWindow(values: ArrayLike<number>, low = 0.002, high = 0.998): Required<ValueWindow> | null {
+  let v = Float64Array.from(values)
+    .filter((x) => Number.isFinite(x))
+    .sort();
   if (!v.length) return null;
+  const ends = [v[0]!, v[v.length - 1]!] as const;
   const some = v.filter((x) => x !== 0);
   if (some.length && v.length - some.length > 0.02 * v.length) v = some;
   const at = (q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))]!;
-  const [lo, hi] = [at(0.002), at(0.998)];
-  if (hi > lo) return [lo, hi];
+  const [lo, hi] = [at(low), at(high)];
+  if (hi > lo) return [lo, hi, ...ends];
   const [a, b] = [v[0]!, v[v.length - 1]!];
-  return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
+  return b > a ? [a, b, ...ends] : a > 0 ? [0, a, 0, a] : [a, a + 1, a, a + 1];
 }
 
-/** the levels of an image as chunks, finest first; `pixel`: how wide a pixel is */
-function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; pixel: number }[] {
+/** the levels of an image as chunks, finest first; `pixel`: how wide a pixel is; `plane`: how thick a plane is, 1 without planes */
+function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; pixel: number; plane: number }[] {
   const scales = m.getSources({
     displayRank: 3,
     multiscaleToViewTransform: new Float32Array(3 * m.rank),
@@ -121,8 +126,8 @@ function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: Chunk
       size: Array.from(source.spec.upperVoxelBound),
       chunk: Array.from(source.spec.chunkDataSize),
     };
-    const x = grid.axes.indexOf('x');
-    return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]!))) };
+    const side = (a: ZarrAxis) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i]!)));
+    return { source, grid, pixel: side('x'), plane: grid.axes.includes('z') ? side('z') : 1 };
   });
 }
 /** a level of an image as chunks: the coarsest one that still has something to see */
@@ -158,7 +163,7 @@ export async function valueWindows(
   axes: readonly (readonly ZarrAxis[])[],
   channels: number,
   o: { part?: number; chunks?: number; signal?: AbortSignal } = {},
-): Promise<([number, number] | null)[]> {
+): Promise<(ValueWindow | null)[]> {
   const all = images(l);
   const parts = o.part !== undefined ? [o.part] : spreadChunks({ axes: ['x'], size: [all.length], chunk: [1] }, 8).map((p) => p[0]!);
   const most = Math.max(1, Math.floor((o.chunks ?? 48) / parts.length));
@@ -195,7 +200,7 @@ export async function valueWindows(
     }),
   );
   if (!read && failed) throw failed as Error;
-  return values.map(valueWindow);
+  return values.map((v) => valueWindow(v));
 }
 
 /** the volumes of the image's sources, in their order */
@@ -205,28 +210,28 @@ export const partVolumes = (l: ManagedLayerLike | undefined): readonly unknown[]
 const VIEW_PIXELS = 512 * 512;
 const VIEW_CHUNKS = 48;
 /**
- * The pixels of a color image in a part of the plane (`x`, `y`: from and to, in pixels of its finest level; `z`: the plane, of a source that
- * has several), from the finest level at which that is not too much: channels one after the other in `data`, `n` pixels.
+ * The pixels of an image in a part of the plane (`x`, `y`: from and to, in pixels of its finest level; `z`: the plane, of a source that has
+ * several), from the finest level at which that is not too much: channels one after the other in `data`, `n` pixels. `only`: this channel alone.
  */
 export async function pixelsIn(
   l: ManagedLayerLike | undefined,
   axes: readonly (readonly ZarrAxis[])[],
   part: number,
   channels: number,
-  at: { x: readonly [number, number]; y: readonly [number, number]; z?: number },
+  at: { x: readonly [number, number]; y: readonly [number, number]; z?: number; only?: number },
 ): Promise<{ data: Float32Array; n: number }> {
   const m = images(l)[part];
   if (!m) throw new Error('the image is not open');
   const all = levelsOf(m, axes[part] ?? []);
   const none = { data: new Float32Array(0), n: 0 };
   let pick: { source: ChunkSourceLike; grid: Grid; from: number[]; to: number[] } | null = null;
-  for (const { source, grid: g, pixel } of all) {
+  for (const { source, grid: g, pixel, plane } of all) {
     const f = pixel / all[0]!.pixel;
     const range = g.axes.map((a, d): [number, number] => {
       if (a === 'x' || a === 'y')
         return [Math.max(0, Math.floor(Math.min(...at[a]) / f)), Math.min(g.size[d]!, Math.ceil(Math.max(...at[a]) / f))];
-      if (a === 'c') return [0, Math.min(channels, g.size[d]!)];
-      const p = a === 'z' ? Math.max(0, Math.min(g.size[d]! - 1, Math.floor(at.z ?? 0))) : 0;
+      if (a === 'c') return at.only === undefined ? [0, Math.min(channels, g.size[d]!)] : [at.only, at.only + 1];
+      const p = a === 'z' ? Math.max(0, Math.min(g.size[d]! - 1, Math.floor(((at.z ?? 0) * all[0]!.plane) / plane))) : 0;
       return [p, p + 1];
     });
     if (range.some(([a, b]) => b <= a)) continue;
@@ -246,7 +251,8 @@ export async function pixelsIn(
   });
   if (chunks.length > 4 * VIEW_CHUNKS) throw new Error('the image has no small version of itself');
   const [w, h] = [to[x]! - from[x]!, to[y]! - from[y]!];
-  const got = new Float32Array(w * h * channels).fill(NaN); // a chunk that is not stored says nothing
+  const several = at.only === undefined ? channels : 1;
+  const got = new Float32Array(w * h * several).fill(NaN); // a chunk that is not stored says nothing
   await Promise.all(
     chunks.map((p) =>
       source.fetchChunk(
@@ -265,7 +271,7 @@ export async function pixelsIn(
             for (let j = ys[0]; j < ys[1]; j++)
               for (let i = xs[0]; i < xs[1]; i++) {
                 const [gx, gy] = [p[x]! * g.chunk[x]! + i - from[x]!, p[y]! * g.chunk[y]! + j - from[y]!];
-                const ch = c < 0 ? 0 : p[c]! * g.chunk[c]! + k;
+                const ch = c < 0 ? 0 : p[c]! * g.chunk[c]! + k - from[c]!;
                 got[(ch * h + gy) * w + gx] = Number(q.data[i * stride[x]! + j * stride[y]! + (c < 0 ? 0 : k * stride[c]!) + rest]);
               }
         },
@@ -275,8 +281,8 @@ export async function pixelsIn(
   );
   const keep: number[] = [];
   for (let i = 0; i < w * h; i++) if (!Number.isNaN(got[i])) keep.push(i);
-  const data = new Float32Array(keep.length * channels);
-  for (let k = 0; k < channels; k++) keep.forEach((i, j) => (data[k * keep.length + j] = got[k * w * h + i]!));
+  const data = new Float32Array(keep.length * several);
+  for (let k = 0; k < several; k++) keep.forEach((i, j) => (data[k * keep.length + j] = got[k * w * h + i]!));
   return { data, n: keep.length };
 }
 

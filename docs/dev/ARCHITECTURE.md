@@ -325,7 +325,8 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an
   outline on its own plane in its color, #145, #149) with numeric controls; the channel shader of a multi-channel view
-  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox.
+  (#18), whose controls also hold its color (`#rrggbb`) and the fire checkbox; the shaders of opened images (`color.ts`, and
+  `gray.ts`, #374), whose controls also hold black and white point as numbers (`range`, `window`).
 - **Needs consent** (left out, or loaded with the default shader, until the person agrees): a source on any other
   host (loading from it sends that host the person's IP address); a DANDI zarr this site does not list; any custom
   shader (it can hide or change what a layer shows).
