@@ -146,9 +146,18 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function withPageToken(text, site, token) {
   return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+}
+function layersWithPageToken(layers, site, token) {
+  const own2 = new URL("virtual/", site).href;
+  const point = (url) => typeof url === "string" && /^(?:precomputed|zarr):\/\//.test(url) && url.slice(url.indexOf("://") + 3).startsWith(own2) ? withPageToken(url, site, token) : url;
+  const source = (s) => s && typeof s === "object" && "url" in s ? { ...s, url: point(s.url) } : point(s);
+  return layers.map((l) => {
+    const from = l.source;
+    return from === void 0 ? l : { ...l, source: Array.isArray(from) ? from.map(source) : source(from) };
+  });
 }
 function hashWithPageToken(hash, site, token) {
   if (!hash.startsWith("#!")) return hash;
@@ -2960,6 +2969,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -3095,6 +3117,16 @@ function runWeights(p, ctx) {
     ...from ? { from } : {},
     ...fp32 && typeof fp32.bytes === "number" ? { fallbackBytes: fp32.bytes } : {}
   };
+}
+
+// packages/core/src/url-safe.ts
+var PIECE = /'([^'\\]*(?:\\.[^'\\]*)*)'|"[^"\\]*(?:\\.[^"\\]*)*"|["'][^]*|[_&]/g;
+function urlSafeToJson(text) {
+  return text.replace(PIECE, (piece, inner) => {
+    if (piece === "_" || piece === "&") return ",";
+    if (inner === void 0) return piece;
+    return `"${inner.replace(/\\.|"/g, (c) => c === '"' ? '\\"' : c === "\\'" ? "'" : c)}"`;
+  });
 }
 
 // packages/core/src/sanitize.ts
@@ -3605,10 +3637,10 @@ function sanitizeState(state, ctx) {
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at4, l] of raw.slice(0, limits.layers).entries()) {
     const name2 = isObj(l) && typeof l.name === "string" ? short2(l.name, 80) : null;
     const refuse = (reason) => res.refused.push({ layer: name2, reason });
     if (!isObj(l)) {
@@ -3631,7 +3663,13 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const why = [];
-    const need = [];
+    const asks = [];
+    const ask = (item) => {
+      const own2 = { ...item, layer: l.name, key: JSON.stringify([at4, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own2);
+      return own2;
+    };
+    let waits = false;
     const runs = [];
     const sources2 = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -3649,8 +3687,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short2(c.url) + (c.note ? ` (${c.note})` : "") });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key } = ask({
+          what: "host",
+          host: c.host,
+          text: c.url,
+          ...c.note ? { note: c.note } : {},
+          detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
+        });
+        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3663,7 +3707,6 @@ function sanitizeState(state, ctx) {
       refuse(why.join("; "));
       continue;
     }
-    if (need.length) continue;
     const layer = { ...l };
     const allowed = LAYER_KEYS[type];
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -3679,6 +3722,7 @@ function sanitizeState(state, ctx) {
       res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
     }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources2 : sources2[0];
+    let points = 0;
     if ("annotations" in layer) {
       const a = layer.annotations;
       if (type !== "annotation") delete layer.annotations;
@@ -3696,7 +3740,7 @@ function sanitizeState(state, ctx) {
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -3727,8 +3771,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -3739,6 +3783,9 @@ function sanitizeState(state, ctx) {
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue;
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -3755,13 +3802,96 @@ function parseNgHash(hash) {
   const merge = s.startsWith("!+");
   let state;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: "refused", reason: "the state is not JSON" };
+    return { kind: "refused", reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
   return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
 }
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/hash-gate.ts
+var withoutHash = (href) => href.replace(/#.*$/s, "");
+var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
+function resolvedAddress(href) {
+  const u = new URL(href);
+  const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
+  if (path !== u.pathname) u.pathname = path;
+  return u.href;
+}
+function openedByShell(w) {
+  if (!new URLSearchParams(w.location.search).has("embedded") || w.parent === w) return false;
+  try {
+    const parent = w.parent;
+    return parent.location.origin === w.location.origin && !!parent.__shell;
+  } catch {
+    return false;
+  }
+}
+function checkedByShell(w) {
+  if (!openedByShell(w)) return false;
+  const { hash } = w.location;
+  const src = w.frameElement?.src;
+  return w.history.state?.hwChecked === hash || typeof src === "string" && hashIn(src) === hash;
+}
+function showHash(w, hash, state) {
+  w.history.replaceState(state, "", withoutHash(w.location.href) + hash);
+  if (w.location.hash !== hash) throw new Error("the link could not be taken out of the address bar");
+}
+function installHashGate(w, failed) {
+  const gate = { opened: null, passed: "", hash: null, onHash: null };
+  const orFail = (step2) => {
+    try {
+      step2();
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
+  };
+  orFail(() => {
+    w.__hwHashGate = gate;
+    w.addEventListener(
+      "hashchange",
+      (e) => {
+        e.stopImmediatePropagation();
+        const { newURL } = e;
+        gate.hash = newURL ? new URL(newURL).hash : w.location.hash;
+        gate.onHash?.(gate.hash);
+      },
+      true
+    );
+    Object.defineProperty(w, "viewer", {
+      configurable: true,
+      enumerable: true,
+      get: () => void 0,
+      set: (viewer) => {
+        orFail(() => {
+          const { hash: hash2 } = w.location;
+          if (hash2 === gate.passed) return;
+          showHash(w, gate.passed, w.history.state);
+          gate.hash = hash2;
+        });
+        Object.defineProperty(w, "viewer", { configurable: true, enumerable: true, writable: true, value: viewer });
+      }
+    });
+    const kept = w.history.state?.hwOpened;
+    const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === "string" ? kept : "";
+    if (!hash) return;
+    if (checkedByShell(w)) {
+      gate.passed = w.location.hash;
+      return;
+    }
+    gate.opened = hash;
+    w.__hwOpenedAt = withoutHash(w.location.href) + hash;
+    showHash(w, "", { hwOpened: hash });
+  });
+  return gate;
+}
 
 // packages/core/src/budget.ts
 var RUN_BUDGET = {
@@ -3944,6 +4074,7 @@ export {
   imageReady,
   imageSource,
   inViewerSpace,
+  installHashGate,
   inverse,
   isAsStored,
   isClaimRank,
@@ -3962,8 +4093,10 @@ export {
   layByHand,
   layTogether,
   layerSourceUrl,
+  layersWithPageToken,
   levelFactor,
   lookFrom,
+  mayConnect,
   metaPolicy,
   metaTags,
   namePadding,
@@ -3973,6 +4106,7 @@ export {
   ngStateVirtual,
   onnxTileRule,
   openParts,
+  openedByShell,
   ownFileShader,
   padRange,
   parseChunkPath,
@@ -4004,6 +4138,7 @@ export {
   replaceLayers,
   replyText,
   reshaped,
+  resolvedAddress,
   restampSegSources,
   runSource,
   runWaitText,
@@ -4028,6 +4163,7 @@ export {
   spreadChunks,
   textUpTo,
   upsertLayer,
+  urlSafeToJson,
   valueWindow,
   valueWindows,
   viewKey,
@@ -4048,6 +4184,7 @@ export {
   withPageToken,
   withSlabValues,
   withWholeSlabs,
+  withoutHash,
   workerHeaders,
   xPerPixel,
   zarrArray,

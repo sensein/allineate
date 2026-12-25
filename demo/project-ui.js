@@ -138,7 +138,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
       const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng }, `The project file ${file.name}`);   // checked like a link (state-guard.js); never re-run models on view changes from a file
       const g = window.__stateGuard && window.__stateGuard.last;
       if (g && g.refused.length) notes.push(`left out ${g.refused.length} refused part(s) of the view (see the log)`);
-      if (g && g.consented === false) notes.push('left out the layers from other sites or with custom shaders');
+      if (g && g.waiting.length) notes.push(`${g.waiting.length} layer(s) with data from other sites or custom shaders wait for your approval (banner above)`);
       h = await nextHook(before, opened);
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your review (banner above)`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');

@@ -27,4 +27,6 @@ export * from './ng-state.js';
 export * from './csp.js';
 export * from './runschema.js';
 export * from './sanitize.js';
+export * from './hash-gate.js';
+export * from './url-safe.js';
 export * from './budget.js';

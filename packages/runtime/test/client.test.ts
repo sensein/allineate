@@ -1,7 +1,7 @@
 // The worker client with a fake worker: replies, status lines, cancellation (the worker is told; a late result still
 // arrives for the cache), and the stuck-worker guard (a worker busy with a cancelled tile past the grace time is replaced
 // and the requests that were not cancelled move to the new one).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GRACE_MS, WorkerClient, type WorkerLike } from '../src/client.js';
 import { ByteLru, CancelledError, cancel, describeJob, isCancelled, runJob, type TileOutput } from '../src/index.js';
 import { replyProblem, requestProblem, type WorkerReply, type WorkerRequest } from '../src/protocol.js';
@@ -83,18 +83,26 @@ describe('WorkerClient', () => {
   });
 
   it('a cancel rejects the run at once; the tile in flight still reaches the cache when it finishes in time', async () => {
-    const c = new WorkerClient(() => new FakeWorker(60), 1000);
-    const cache = new ByteLru<TileOutput>(1e9);
-    const ctrl = new AbortController();
-    const p = runJob(job(), c.backend('webgpu-hier'), { signal: ctrl.signal, cache });
-    await sleep(80); // first tile done, second in flight
-    const t0 = Date.now();
-    cancel(ctrl, 'the view moved');
-    await expect(p).rejects.toBeInstanceOf(CancelledError);
-    expect(Date.now() - t0).toBeLessThan(20);
-    await sleep(80);
-    expect(cache.stats.entries).toBe(2);
-    expect(c.stats).toMatchObject({ cancelled: 1, terminated: 0 });
+    vi.useFakeTimers(); // on a busy machine the first tile could still be in flight after 80 ms of real time
+    try {
+      const w = new FakeWorker(60);
+      const c = new WorkerClient(() => w, 1000);
+      const cache = new ByteLru<TileOutput>(1e9);
+      const ctrl = new AbortController();
+      let failed: unknown;
+      runJob(job(), c.backend('webgpu-hier'), { signal: ctrl.signal, cache }).catch((e: unknown) => (failed = e));
+      await vi.advanceTimersByTimeAsync(80);
+      expect([w.seen.filter((m) => m.type === 'tile').length, cache.stats.entries]).toEqual([2, 1]); // first tile done, second in flight
+      cancel(ctrl, 'the view moved');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failed).toBeInstanceOf(CancelledError);
+      expect(cache.stats.entries).toBe(1);
+      await vi.advanceTimersByTimeAsync(80);
+      expect(cache.stats.entries).toBe(2);
+      expect(c.stats).toMatchObject({ cancelled: 1, terminated: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('replaces a worker kept busy by a cancelled tile; requests that were not cancelled move to the new worker', async () => {
