@@ -89,6 +89,9 @@ def test_a_full_pass_of_the_same_tree_vouches():
         {"jobs": _jobs(**{"End-to-end shard 3/5": "skipped"})},
         {"jobs": _jobs(**{"End-to-end shard 5/5": None})},   # a shard missing
         {"jobs": _jobs(**{"Something else": "cancelled"})},
+        # a pull request that skipped the browser tests (#414), whatever GitHub calls the job whose shards never started
+        {"jobs": _jobs(**{f"End-to-end shard {k}/5": "skipped" for k in range(1, 6)})},
+        {"jobs": _jobs(**{f"End-to-end shard {k}/5": None for k in range(1, 6)}, **{"End-to-end shard ${{ matrix.shard }}/5": "skipped"})},
         {"artifacts": []},
         {"artifacts": [{"name": cv.MARKER_PREFIX + "d" * 40, "workflow_run": {"id": 7}}]},   # another tree's marker
     ],

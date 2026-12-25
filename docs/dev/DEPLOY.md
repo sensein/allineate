@@ -58,7 +58,8 @@ on. The first script of the page (`packages/app/src/front/secure.ts`) does the s
 So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the one the
 `build` job of the same run built. The line `<sha256>  site artifact (site/artifact.tar)` is the same in the logs of `build`,
 of the shards when they run, and of `previews`. That job then checks that every file of the tested site is still in the site
-with the previews, unchanged (`tar -d`), and prints the SHA-256 of that one, which is again in the log of `deploy`. When the
+with the previews, unchanged, and that only the previews, the sandbox and their list are added. It prints the SHA-256 of that
+one, which is again in the log of `deploy`. When the
 `tree` job vouched for the tree (below), the shards do not run: the deployed site is a fresh build of the tested tree that no
 e2e run has tested itself.
 
@@ -113,7 +114,8 @@ Why this is safe: identical trees hold the same code, tests, lock files and `ci.
 exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
 ran was the pull request's own, the one now on `main`. `deploy` checks every result by name. `python` and `js` may be
 `skipped` only when `tree` vouched. A failed or cancelled job never deploys (`tests/test_ci_workflows.py` checks every
-combination).
+combination). A pull request run that skipped the browser tests (docs/dev/E2E.md, "When they are skipped") leaves no marker, and
+`ci_vouch.py` misses its shards: `main` then runs everything.
 
 **Rebase right before merging.** The tree on `main` matches the tested one only when the pull request was up to date with
 `main` when its CI ran. So, right before merging: rebase the branch onto `main` (or "Update branch"), push, wait for CI
@@ -171,7 +173,8 @@ whole. So a preview never uses parts of two versions, and nothing from a pull re
   `previews` of `ci.yml` collects them after the tests, right before `deploy`, and compares them with the `pr-previews.json` of the
   live site. When one is missing there, or older than the live one, it collects all again, up to three times in all, and then goes on
   with what it has and a warning. A preview that is gone on purpose is not missing: its pull request is closed, changes only
-  texts, or had no space.
+  texts, or had no space. When GitHub's list of open pull requests lacks one that is online, the job asks for that one alone.
+  When the live site's list cannot be read, nothing is compared, and a warning says so.
   - **The gap that stays.** A preview published after the comparison goes offline when `main` publishes. That takes about a
     minute (it was the length of `main`'s tests before), and the workflow brings the preview back a few minutes later.
   - **When it fails.** `main` is published without previews, its run stays green, and the workflow adds them. Collecting

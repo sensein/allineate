@@ -150,6 +150,7 @@ class FakeGitHub:
         self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
         self.published_at = ["2026-12-20T10:20:00Z"]   # when the others did, once for each attempt that published
         self.files = {}   # what a pull request changes; else a file of the page
+        self.unlisted = []   # open pull requests that the list of open ones lacks
         self.writes = []
 
     def json(self, path, *, paginate=False, method="GET", body=None):
@@ -165,6 +166,8 @@ class FakeGitHub:
             return {"status": "ahead" if self.on_main is None or sha in self.on_main else "diverged"}
         if base == f"repos/{REPO}/pulls":
             return self.closed if "state=closed" in path else self.prs
+        if base.startswith(f"repos/{REPO}/pulls/") and base.split("/")[-1].isdigit():
+            return {"state": "open" if int(base.split("/")[-1]) in self.unlisted + [p["number"] for p in self.prs] else "closed"}
         if base.endswith("/files"):
             return [{"filename": n} for n in self.files.get(int(base.split("/")[-2]), ["demo/shell.js"])]
         if base.endswith("/runs") and "/workflows/" in base:
@@ -387,7 +390,7 @@ def test_a_newer_copy_than_the_live_one_is_not_missing(before_main):
 
 
 @pytest.mark.parametrize("why", ["closed", "texts", "space", "no branch"])
-def test_what_is_gone_on_purpose_is_not_waited_for(before_main, monkeypatch, why):
+def test_what_is_gone_on_purpose_is_not_waited_for(before_main, monkeypatch, capsys, why):
     fake, live, run = before_main
     if why == "closed":
         fake.prs.pop()
@@ -402,6 +405,39 @@ def test_what_is_gone_on_purpose_is_not_waited_for(before_main, monkeypatch, why
     else:
         live["staging"] = {"run_id": 5}
     assert run() == (0, ["pr-1", "pr-2"] if why == "no branch" else ["pr-1"], [])
+    assert "::warning" not in capsys.readouterr().err, "the live site's list was read, and nothing in it is missing"
+
+
+@pytest.mark.parametrize("answer", ["open", "no answer"])
+def test_an_open_pull_request_that_githubs_list_lacks_is_missing(before_main, monkeypatch, capsys, answer):
+    fake, _, run = before_main
+    fake.prs.pop()
+    if answer == "open":
+        fake.unlisted = [2]
+
+    def ask(path, **k):
+        if path.endswith("/pulls/2") and answer != "open":
+            raise pp.PreviewError("gh api GET failed: HTTP 502")
+        return fake.json(path, **k)
+
+    monkeypatch.setattr(pp, "gh_json", ask)
+    assert run() == (0, ["pr-1"], [pp.WAIT_S] * (pp.TRIES - 1))
+    assert "::warning title=Previews missing::pr-2: on the live site" in capsys.readouterr().err
+
+
+def test_one_published_while_the_others_are_collected_is_missing(before_main, monkeypatch):
+    """The live site's list is asked after collecting: asked before, it would not have the new run yet."""
+    fake, live, run = before_main
+
+    def download(path, dest):
+        fake.download(path, dest)
+        if len(fake.runs) == 2:   # pull request 1 passes CI again and is published, after its older copy was taken
+            fake.runs.insert(0, _run(20, "a", 1, "2026-12-03T00:00:00Z"))
+            fake.artifacts[20] = [{"id": 120, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}]
+            live["previews"][0]["run_id"] = 20
+
+    monkeypatch.setattr(pp, "gh_download", download)
+    assert run() == (0, ["pr-1", "pr-2"], [pp.WAIT_S])
 
 
 def test_the_sandbox_counts_too(before_main):
@@ -471,7 +507,7 @@ def test_without_the_live_sites_list_nothing_is_compared(before_main, monkeypatc
 
     monkeypatch.setattr(pp.urllib.request, "urlopen", urlopen)
     assert run() == (0, ["pr-1"], [])
-    assert "nothing is compared" in capsys.readouterr().err
+    assert "::warning title=Previews not compared::the live site's list cannot be read, nothing is compared: " in capsys.readouterr().err
 
 
 UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplementedError", "damaged data": "error"}   # the last is zlib's

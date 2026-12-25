@@ -470,12 +470,45 @@ def test_main_adds_the_previews_as_data_with_a_token_that_only_reads():
     assert "environment" not in prev and not _steps_using(prev, "actions/deploy-pages"), "it publishes nothing"
     assert not THIRD_PARTY.search(_runs(prev)), "our script only: no npm, no build"
     assert [k for k, s in steps.items() if _mentions_a_token(s)] == ["collect"]
+    assert "env" not in prev and not _mentions_a_token({"env": _load(CI).get("env")}), "no step has the token without naming it"
+    assert "${{" not in _runs(prev), "what GitHub fills in reaches a script only through its environment, never as code"
+    assert steps["checkout"]["with"] == {"persist-credentials": False}, "main's own commit, not another ref"
     assert steps["tested"]["with"] == {"name": SITE_ARTIFACT, "path": "${{ runner.temp }}/tested"}
     assert '--site "$RUNNER_TEMP/site"' in steps["place"]["run"] and steps["upload"]["with"]["path"] == SITE
-    assert steps["same"]["run"] == 'tar -df "$RUNNER_TEMP/tested/artifact.tar" -C "$RUNNER_TEMP/site"', "what is published is what was tested"
     # compared with the live site's own list, at the address pr-preview.yml links to when Pages names none
     live = "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
     assert steps["collect"]["env"]["LIVE"] == live and '--live "$LIVE"' in steps["collect"]["run"]
+
+
+def test_main_publishes_what_was_tested_and_nothing_else_beside_the_previews(tmp_path):
+    """The step that compares, run on a tar like the one of the build job."""
+    import os
+    import shutil
+    import subprocess
+
+    site = tmp_path / "site"
+    for f in ("index.html", "ng/main.js", "vendor/it's a [name].js"):
+        (site / f).parent.mkdir(parents=True, exist_ok=True)
+        (site / f).write_text(f)
+    (tmp_path / "tested").mkdir()
+    subprocess.run(["tar", "--directory", site, "-cf", tmp_path / "tested/artifact.tar", "."], check=True)   # as upload-pages-artifact does
+    for f in ("pr-12/index.html", "staging/index.html", "pr-previews.json"):
+        (site / f).parent.mkdir(exist_ok=True)
+        (site / f).write_text("added")
+
+    def passes(change=None):
+        now = tmp_path / "now"
+        shutil.rmtree(now, ignore_errors=True)
+        shutil.copytree(tmp_path, now, ignore=shutil.ignore_patterns("now"))
+        if change:
+            change(now / "site")
+        return subprocess.run(["bash", "-e", "-c", _previews_steps()["same"]["run"]], env=os.environ | {"RUNNER_TEMP": str(now)}, capture_output=True).returncode == 0
+
+    assert passes()
+    for name in ("new.js", "ng/new.js", "pr-12.html", "pr-x", "ng/pr-12", "ng/pr-previews.json"):
+        assert not passes(lambda s: (s / name).write_text("added")), name
+    assert not passes(lambda s: (s / "index.html").write_text("index.htmL")), "changed"
+    assert not passes(lambda s: (s / "ng/main.js").unlink()), "missing"
 
 
 def test_previews_that_cannot_be_had_never_stop_main():
@@ -604,15 +637,15 @@ def _vouch_module():
     return mod
 
 
-def _expr(cond, results, tested, ref="refs/heads/main", event="push"):
+def _expr(cond, results, tested, ref="refs/heads/main", event="push", untouched="false"):
     """Evaluate a job condition of ci.yml for the given needs results (a small subset of the expression language: the
-    operators, !cancelled() on a run that was not cancelled, needs.<job>.result, needs.tree.outputs.tested, github.ref /
-    github.event_name)."""
+    operators, !cancelled() on a run that was not cancelled, needs.<job>.result, needs.tree.outputs.tested and .untouched,
+    github.ref / github.event_name)."""
     s = cond.strip()
     if s.startswith("${{"):
         s = s[3:-2]
     s = re.sub(r"needs\.(\w+)\.result", lambda m: repr(results[m[1]]), s)
-    s = s.replace("needs.tree.outputs.tested", repr(tested)).replace("!cancelled()", "True")
+    s = s.replace("needs.tree.outputs.tested", repr(tested)).replace("needs.tree.outputs.untouched", repr(untouched)).replace("!cancelled()", "True")
     s = s.replace("github.ref", repr(ref)).replace("github.event_name", repr(event))
     s = s.replace("&&", " and ").replace("||", " or ")
     assert re.fullmatch(r"[\s'a-zA-Z_/\-=!()]*", s.replace("==", "").replace("!=", "")), s   # nothing left untranslated
@@ -696,16 +729,17 @@ def test_the_aggregate_job_keeps_the_check_name_and_fails_unless_every_shard_pas
     assert agg["permissions"] == {} and not THIRD_PARTY.search(_runs(agg)) and len(agg["steps"]) == 1
     step = agg["steps"][0]
     assert step["env"]["SHARDS"] == "${{ needs.e2e_shards.result }}" and step["env"]["TESTED"] == "${{ needs.tree.outputs.tested }}"
-    assert step["env"]["BUILD"] == "${{ needs.build.result }}"
+    assert step["env"]["BUILD"] == "${{ needs.build.result }}" and step["env"]["UNTOUCHED"] == "${{ needs.tree.outputs.untouched }}"
     script = tmp_path / "agg.sh"
     script.write_text(step["run"])
     for build in RESULTS:
         for shards in RESULTS:
-            for tested in ("true", "false", ""):
-                env = {"BUILD": build, "SHARDS": shards, "TESTED": tested, "RUN_URL": "u", "GITHUB_STEP_SUMMARY": str(tmp_path / "s"), "PATH": "/usr/bin:/bin"}
+            for tested, untouched in (("true", "false"), ("false", "true"), ("false", "false"), ("", "")):
+                env = {"BUILD": build, "SHARDS": shards, "TESTED": tested, "UNTOUCHED": untouched, "RUN_URL": "u",
+                       "GITHUB_STEP_SUMMARY": str(tmp_path / "s"), "PATH": "/usr/bin:/bin"}
                 rc = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True).returncode
-                expected = build == "success" and (shards == "success" or (tested == "true" and shards == "skipped"))
-                assert (rc == 0) == expected, (build, shards, tested, rc)   # a failed build fails the check, vouched or not
+                expected = build == "success" and (shards == "success" or ("true" in (tested, untouched) and shards == "skipped"))
+                assert (rc == 0) == expected, (build, shards, tested, untouched, rc)   # a failed build fails the check, skipped shards or not
     names = {job.get("name") for job in jobs.values()}
     assert set(_vouch_module().REQUIRED_JOBS) <= names, "ci_vouch.py requires jobs by these names"
 
@@ -719,7 +753,7 @@ def test_the_tree_job_vouches_only_on_a_push_to_main_with_a_read_only_token():
     steps = {s.get("id") or s.get("name"): s for s in tree["steps"]}
     assert "git rev-parse 'HEAD^{tree}'" in steps["tree"]["run"]
     mark = _steps_using(tree, "actions/upload-artifact")
-    assert len(mark) == 1 and mark[0]["if"] == "github.event_name == 'pull_request'", mark
+    assert len(mark) == 1 and mark[0]["if"] == "github.event_name == 'pull_request' && steps.changes.outputs.untouched != 'true'", mark
     assert mark[0]["with"]["name"] == "tested-tree-${{ steps.tree.outputs.sha }}" == _vouch_module().MARKER_PREFIX + "${{ steps.tree.outputs.sha }}"
     vouch = steps["vouch"]
     assert vouch["if"] == "github.ref == 'refs/heads/main' && github.event_name == 'push'", "Run workflow always runs everything"
@@ -747,6 +781,33 @@ def test_only_the_suites_are_skipped_for_a_vouched_tree():
     # the build always runs: production is built afresh from main, never taken from a pull request's artifact
     assert "tree" not in str(jobs["build"].get("needs")) and "tested" not in str(jobs["build"].get("if"))
     assert "tested" not in yaml.safe_dump(jobs["build"]["steps"])
+
+
+def test_a_pull_request_that_the_browser_tests_have_nothing_to_do_with_skips_them_alone():
+    """Issue #414; which files those are is tested in test_ci_browser_tests.py. Only the shards are skipped: the site is built, and the
+    other suites run. Such a run marks no tree and never vouches for one, so main runs everything, and main never skips by it."""
+    jobs = _jobs()
+    said = "needs.tree.outputs.untouched"
+    assert [j for j, job in jobs.items() if said in yaml.safe_dump(job)] == ["e2e_shards", "e2e"]
+    assert not _expr(jobs["e2e_shards"]["if"], {"build": "success"}, "false", event="pull_request", untouched="true")
+    assert _expr(jobs["e2e_shards"]["if"], {"build": "success"}, "false", untouched="")   # the tree job failed: everything runs
+    tree = jobs["tree"]
+    step = next(s for s in tree["steps"] if s.get("id") == "changes")
+    assert step["if"] == "github.event_name == 'pull_request'" and step["continue-on-error"] is True
+    assert step["run"] == "python3 scripts/ci_browser_tests.py changed" and "env" not in step
+    assert _steps_using(tree, "actions/checkout")[0]["with"]["fetch-depth"] == 2, "the merge and its two parents"
+    only = "github.event_name == 'pull_request' && steps.changes.outcome == 'success' && steps.changes.outputs.untouched == 'true'"
+    assert tree["outputs"]["untouched"] == f"${{{{ {only} }}}}", "never on main or staging, whatever the step says"
+
+
+def test_the_site_is_built_and_tested_without_the_files_that_skip_the_tests():
+    """So the list in scripts/ci_browser_tests.py cannot hold a file that the site is made of or a browser test reads: the pull
+    request that would need one runs every test, and fails."""
+    for job_id, job in _jobs().items():
+        steps = [str(s.get("run", "")) for s in job["steps"]]
+        first = next((i for i, s in enumerate(job["steps"]) if _uses(s, "actions/checkout")), -1) + 1
+        assert ("python3 scripts/ci_browser_tests.py take-away" in steps) == (job_id in ("build", "e2e_shards")), job_id
+        assert job_id not in ("build", "e2e_shards") or steps.index("python3 scripts/ci_browser_tests.py take-away") == first, job_id
 
 
 def test_deploy_never_follows_a_failure_and_skips_only_for_a_vouched_tree():

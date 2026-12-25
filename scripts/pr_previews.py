@@ -66,6 +66,7 @@ MB = 1 << 20
 TOTAL_MB = int(os.environ.get("PR_PREVIEW_TOTAL_MB", "950"))  # the whole deployment; Pages publishes at most 1 GB
 RESERVE_MB = int(os.environ.get("PR_PREVIEW_RESERVE_MB", "200"))  # kept for the production site (62 MB in Dec 2026)
 MAX_ARTIFACT_MB = 400  # one site, zipped or as a tar
+LIST_BYTES = 1 << 20  # the live site's pr-previews.json
 MAX_FILES = 20000  # members of one site's tar
 CLOSED_DAYS = 14  # how far back "removed" comments are written
 MISSING = "no successful CI run with a site artifact"
@@ -441,20 +442,31 @@ def live_list(url: str) -> dict[str, int]:
     a token; seconds after a deployment GitHub already serves the new one. Empty if it cannot be read: then nothing is compared."""
     try:
         with urllib.request.urlopen(url + MANIFEST, timeout=20) as f:  # noqa: S310  an https address from the workflow
-            live = json.loads(f.read(MB))
+            live = json.loads(f.read(LIST_BYTES))
         runs = {f"pr-{int(p['pr'])}": int(p["run_id"]) for p in live["previews"]}
         return runs | ({SANDBOX: int(live[SANDBOX]["run_id"])} if SANDBOX in live else {})
     except Exception as e:  # noqa: BLE001  whatever the network or the text make it raise
-        print(f"the live site's list cannot be read, nothing is compared: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+        why = " ".join(f"{type(e).__name__}: {str(e)[:200]}".split())
+        print(f"::warning title=Previews not compared::the live site's list cannot be read, nothing is compared: {why}", file=sys.stderr)
         return {}
+
+
+def still_open(pr: int) -> bool:
+    """Asked for one pull request, because GitHub's list of the open ones can lack it. Without an answer it counts as open."""
+    try:
+        return gh_json(f"repos/{repo()}/pulls/{pr}")["state"] != "closed"
+    except Exception as e:  # noqa: BLE001  whatever the network or the answer make it raise
+        print(f"pr-{pr}: open or closed? {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+        return True
 
 
 def missing(live: dict[str, int], manifest: dict) -> list[str]:
     """What the live site holds and a deployment with `manifest` would take away or set back to an older run. Not what is gone
-    on purpose: a closed pull request is neither among the previews nor among the skipped, one without space or with texts
-    only is skipped for that reason, and without its branch there is no sandbox."""
+    on purpose: the pull request is closed, or skipped because it has no space or only texts, or the sandbox has no branch."""
     got = {f"pr-{p['pr']}": p["run_id"] for p in manifest["previews"]}
     got |= {f"pr-{s['pr']}": 0 for s in manifest["skipped"] if s["reason"] not in ("budget", NO_SITE)}
+    listed = {f"pr-{p['pr']}" for p in manifest["previews"] + manifest["skipped"]}
+    got |= {name: 0 for name in live if name != SANDBOX and name not in listed and still_open(int(name[3:]))}
     if SANDBOX in live and sandbox_exists():
         got[SANDBOX] = manifest.get(SANDBOX, {}).get("run_id", 0)
     return [name for name, run in live.items() if name in got and got[name] < run]
