@@ -58,7 +58,7 @@ function volumeInfoJson(v, levels) {
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -72,6 +72,25 @@ var zarrIdOf = (url) => /(^|\/)\.{1,2}(\/|$)/.test(url) ? null : ZARR_URL.exec(u
 function imageLevels(v) {
   if (v.zarr?.length !== 1) return planeLevels(v.size, v.voxel);
   return v.zarr[0].levels.map((L) => ({ ...L, sp: L.factor.map((f, a) => f * (v.voxel[a] ?? 1)) }));
+}
+
+// packages/core/src/answer.ts
+async function textUpTo(r, most) {
+  const from = r.body?.getReader();
+  if (!from) return "";
+  const words = new TextDecoder();
+  let [out, n] = ["", 0];
+  for (; ; ) {
+    const { done, value } = await from.read();
+    if (done) return out + words.decode();
+    n += value.length;
+    if (n > most) {
+      await from.cancel().catch(() => {
+      });
+      return null;
+    }
+    out += words.decode(value, { stream: true });
+  }
 }
 
 // packages/core/src/together.ts
@@ -110,6 +129,10 @@ var box = (m, size) => {
   return [0, 1].map((e) => [0, 1, 2].map((k) => Math[e ? "max" : "min"](...all.map((p) => p[k]))));
 };
 var says = (x) => !!x.own?.some((r, k) => Math.abs(r[3]) > Math.abs(r[k]) && !(x.flat && k === 0));
+function placedBy(all, places) {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i] }] }));
+}
+var SCENE = "\0scene";
 function groupsOf(all) {
   const left = new Set(all.keys());
   const out = [];
@@ -167,7 +190,7 @@ function layTogether(all, first) {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back2, place(all[i], space));
-      if (lead === a) laid[i] = { matrix: rel, how: "space", space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: "scene" } : { matrix: rel, how: "space", space };
       else center(i, all[lead], rel);
       done.add(i);
     }
@@ -191,14 +214,40 @@ function laidText(beside, first) {
   if (!beside?.length) return "";
   const of = (how) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of("space").map((b) => b.space))];
-  const [shared, own, center, hand] = ["space", "own", "center", "hand"].map((h) => of(h).length);
+  const [shared, own, center, hand, scene] = ["space", "own", "center", "hand", "scene"].map((h) => of(h).length);
   return [
-    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand === beside.length ? "" : "The files name no common space.",
+    shared ? `${shared === beside.length ? "The images are" : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their files name. Look whether they fit: the page does not check it.` : hand + scene === beside.length ? "" : "The files name no common space.",
+    scene ? `${scene === beside.length ? "The images are" : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: the page does not check it.` : "",
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : "",
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : "",
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : "",
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
+}
+function reshaped(b, first, to) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...!other ? [] : evenly ? [`${n(times[2])} times as large as the files say`] : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`],
+    ...mirrored ? ["mirrored: check left and right"] : []
+  ];
+  return {
+    um: other ? um : b.voxel,
+    tags: [...other ? [evenly ? `other size: ${n(times[2])} times` : "other shape"] : [], ...mirrored ? ["mirrored"] : []],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(", and ")}.` : ""
+  };
 }
 
 // packages/core/src/chunkvalues.ts
@@ -614,6 +663,200 @@ var opener = (format, head, headBytes, plane) => async (files) => {
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
 var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
 
+// packages/readers/src/view-cost.ts
+var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2700, bytes: 33e8 }, refuse: { parts: 27e3, bytes: 8e9 } };
+var ZYX = ["z", "y", "x"];
+var AXES = [0, 1, 2];
+var PLANES = [[0, 1], [0, 2], [1, 2]];
+var SCREEN = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
+function placed({ levels: all, axes, channels, dtype }, m, flat) {
+  const back = inverse(m);
+  if (!back) return null;
+  const dims = ZYX.map((a) => axes.indexOf(a));
+  const three = (of) => dims.map((d) => d < 0 ? 1 : of(d));
+  const top = all[0];
+  const long = AXES.map((k) => Math.hypot(...m.slice(flat ? 1 : 0).map((r) => r[k])));
+  const c = axes.indexOf("c");
+  const box2 = (size) => {
+    const middle = applied(
+      m,
+      size.map((n) => n / 2)
+    );
+    const half = m.map((r) => AXES.reduce((s, k) => s + Math.abs(r[k] * size[k]) / 2, 0));
+    return {
+      middle,
+      reach: Math.hypot(...half),
+      low: middle.map((v, k) => v - half[k]),
+      high: middle.map((v, k) => v + half[k])
+    };
+  };
+  const levels = [];
+  let until = Infinity;
+  for (const L of [...all].reverse()) {
+    const factor = three((d) => L.pixel[d] / top.pixel[d]);
+    const next = levels[0]?.factor;
+    const coarser = next ? AXES.filter((k) => next[k] > 1.01 * factor[k]) : [];
+    if (coarser.length) until = Math.min(until, Math.max(...coarser.map((k) => long[k] * (factor[k] + next[k]) / 2)));
+    const shape = three((d) => Math.ceil(L.shape[d] / L.chunk[d]) * L.chunk[d]);
+    levels.unshift({
+      ...box2(shape.map((n, k) => n * factor[k])),
+      shape,
+      chunk: three((d) => L.chunk[d]),
+      factor,
+      until,
+      times: c < 0 ? 1 : Math.ceil(channels / L.chunk[c]),
+      bytes: L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4)
+    });
+  }
+  const low = AXES.map((k) => Math.min(...levels.map((L) => L.low[k])));
+  const high = AXES.map((k) => Math.max(...levels.map((L) => L.high[k])));
+  return { levels, back, low, high, middle: levels[0].middle, reach: Math.max(...levels.map((L) => L.reach)) };
+}
+function cutOff(shape, k, at, side) {
+  if (shape.every((p) => side * (p[k] - at) >= 0)) return shape;
+  const out = [];
+  shape.forEach((p, i) => {
+    const q = shape[(i + 1) % shape.length];
+    const [a, b] = [side * (p[k] - at), side * (q[k] - at)];
+    if (a >= 0) out.push(p);
+    if (a >= 0 !== b >= 0) out.push(p.map((v, j) => j === k ? at : v + (q[j] - v) * a / (a - b)));
+  });
+  return out;
+}
+function requests({ back }, L, pixel, at) {
+  const { middle, reach } = L;
+  const from = applied(back, at);
+  const far = reach + Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]);
+  const [across, down] = [Math.min(VIEW_COST.screen[0] * pixel / 2, 2 * far), Math.min(VIEW_COST.screen[1] * pixel / 2, 2 * far)];
+  const corner = (u, v, k) => (from[k] + u * across * back[k][2] + v * down * back[k][1]) / L.factor[k];
+  let shape = SCREEN.map(([u, v]) => [corner(u, v, 0), corner(u, v, 1), corner(u, v, 2)]);
+  for (const k of AXES) shape = cutOff(cutOff(shape, k, 0, 1), k, L.shape[k], -1);
+  if (!shape.length) return 0;
+  let parts = 1;
+  const [wide, borders] = [
+    [0, 0, 0],
+    [0, 0, 0]
+  ];
+  for (const k of AXES) {
+    let [low, high] = [Infinity, -Infinity];
+    for (const p of shape) [low, high] = [Math.min(low, p[k]), Math.max(high, p[k])];
+    wide[k] = (high - low) / L.chunk[k];
+    borders[k] = Math.max(0, Math.ceil(wide[k] - 1e-6) - 1);
+    parts += borders[k];
+  }
+  for (const [i, j] of PLANES) {
+    if (!borders[i] || !borders[j]) continue;
+    let twice = 0;
+    const o = shape[0];
+    shape.forEach((p, n) => {
+      const q = shape[(n + 1) % shape.length];
+      twice += (p[i] - o[i]) * (q[j] - o[j]) - (q[i] - o[i]) * (p[j] - o[j]);
+    });
+    parts += Math.abs(twice) / 2 / L.chunk[i] / L.chunk[j] * borders[i] * borders[j] / wide[i] / wide[j];
+  }
+  return Math.round(parts) * L.times;
+}
+function needs(p, pixel, at) {
+  const all = { parts: 0, bytes: 0 };
+  for (const L of p.levels) {
+    if (L.until < pixel) continue;
+    const parts = requests(p, L, pixel, at ?? L.middle);
+    all.parts += parts;
+    all.bytes += parts * L.bytes;
+  }
+  return all;
+}
+function placedCost(q, m, flat = false) {
+  const p = placed(q, m, flat);
+  if (!p) return { parts: Infinity, bytes: Infinity };
+  const each = p.levels.map((L) => needs(p, L.until));
+  return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.bytes)) };
+}
+function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
+  const rows = [ZYX.find((a) => !plane.includes(a)), plane[1], plane[0]];
+  const um = (a) => axes.includes(a) ? levels[0].pixel[axes.indexOf(a)] : 1;
+  return placedCost(
+    { levels, axes, channels, dtype },
+    rows.map((a) => [...ZYX.map((b) => a === b ? um(a) : 0), 0]),
+    levels[0].shape[axes.indexOf("z")] === 1
+  );
+}
+var LOOKS = 2e5;
+var STEPS = 5e4;
+function costTogether(all, flat = false) {
+  const images = all.map((q) => placed(q.image, q.matrix, flat));
+  const sum = (l) => l.reduce((a, b) => a + b, 0);
+  const zooms = [...new Set(images.flatMap((p) => p?.levels.map((L) => L.until) ?? []))].map((pixel) => {
+    const each = images.map((p) => p ? needs(p, pixel).parts : Infinity);
+    return { pixel, each, parts: sum(each) };
+  }).sort((a, b) => b.parts - a.parts);
+  const most = zooms[0] ?? { parts: 0, each: [] };
+  if (!(most.parts > VIEW_COST.ask.parts) || !Number.isFinite(most.parts)) return most;
+  const there = images;
+  const spots = crowds(there);
+  let worst = { parts: 0, each: [] };
+  let [looks, steps] = [LOOKS, STEPS];
+  for (const z of zooms) {
+    if (z.parts <= worst.parts) break;
+    const half = [0, VIEW_COST.screen[1] * z.pixel / 2, VIEW_COST.screen[0] * z.pixel / 2];
+    const seen = (p, spot) => AXES.every((k) => p.low[k] <= spot[k] + half[k] && spot[k] - half[k] <= p.high[k]);
+    const levels = there.map((p) => p.levels.filter((L) => L.until >= z.pixel).length);
+    let best = { parts: 0, spot: spots[0] };
+    const look = (spot, exact) => {
+      const on = there.map((p) => seen(p, spot));
+      const each = there.map((p, i) => !on[i] ? 0 : exact ? needs(p, z.pixel, spot).parts : z.each[i]);
+      const parts = sum(each);
+      if (exact && parts > best.parts) best = { parts, spot };
+      if (parts > worst.parts) worst = { parts, each };
+      return sum(levels.filter((_, i) => on[i]));
+    };
+    const views = spots.map((spot) => ({ spot, atMost: there.reduce((n, p, i) => seen(p, spot) ? n + z.each[i] : n, 0) })).filter((v) => v.atMost > worst.parts).sort((a, b) => b.atMost - a.atMost);
+    for (const { spot, atMost } of views) {
+      if (atMost <= worst.parts) break;
+      looks -= look(spot, looks > 0);
+    }
+    let step2 = Math.max(...there.map((p) => p.reach)) / 2;
+    for (let n = 0; n < 40 && best.parts && steps > 0; n++) {
+      const { parts, spot } = best;
+      for (const k of AXES) for (const side of [-step2, step2]) steps -= look(spot.map((v, a) => a === k ? v + side : v), true);
+      if (best.parts <= parts) step2 /= 2;
+    }
+  }
+  return worst;
+}
+function crowds(images) {
+  const out = /* @__PURE__ */ new Map();
+  const add = (p) => void out.set(p.map((v) => v.toPrecision(6)).join(), p);
+  const middle = (a, b) => a.map((v, k) => (v + b[k]) / 2);
+  const shared = (l) => middle(
+    AXES.map((k) => Math.max(...l.map((p) => p.low[k]))),
+    AXES.map((k) => Math.min(...l.map((p) => p.high[k])))
+  );
+  images.forEach(
+    (p, i) => images.slice(i).forEach((q) => {
+      add(middle(p.middle, q.middle));
+      if (p !== q && p.low[0] <= q.high[0] && q.low[0] <= p.high[0]) add(shared([p, q]));
+    })
+  );
+  const lows = AXES.map((k) => [...new Set(images.map((p) => p.low[k]))]);
+  for (const z of lows[0])
+    for (const y of lows[1])
+      for (const x of lows[2]) {
+        const here = images.filter((p) => [z, y, x].every((v, k) => p.low[k] <= v && v < p.high[k]));
+        if (here.length > 1) add(shared(here));
+      }
+  return [...out.values()];
+}
+var gb = (n) => n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+var thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
+function costOfView({ parts, bytes: bytes2 }) {
+  const { ask } = VIEW_COST;
+  if (parts > ask.parts)
+    return `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
+  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has too few small versions of the image or is stored in large parts. It opens slowly.` : "";
+}
+
 // packages/readers/src/omezarr.ts
 var obj = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 var list = (x) => Array.isArray(x) ? x : [];
@@ -789,34 +1032,6 @@ function readArray(x, v, name) {
   if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad("the size of its parts is not clear");
   return { shape, chunk: parts, dtype };
 }
-var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 25e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
-var WIDTH = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
-function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
-  const [across, down, c] = [...plane, "c"].map((a) => axes.indexOf(a));
-  const space = axes.flatMap((a, d) => a === "x" || a === "y" || a === "z" && levels[0].shape[d] > 1 ? [d] : []);
-  const most = { parts: 0, bytes: 0 };
-  let until = Infinity;
-  for (let l = levels.length - 1; l >= 0; l--) {
-    const [L, next] = [levels[l], levels[l + 1]];
-    if (next) {
-      const coarser = space.filter((d) => next.pixel[d] > 1.01 * L.pixel[d]);
-      if (coarser.length) until = Math.min(until, Math.max(...coarser.map((d) => (L.pixel[d] + next.pixel[d]) / 2)));
-    }
-    const on = (d, screen) => Math.ceil(Math.min(L.shape[d], screen * until / L.pixel[d]) / L.chunk[d]);
-    const parts = on(across, VIEW_COST.screen[0]) * on(down, VIEW_COST.screen[1]) * (c < 0 ? 1 : Math.ceil(channels / L.chunk[c]));
-    most.parts = Math.max(most.parts, parts);
-    most.bytes = Math.max(most.bytes, parts * L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4));
-  }
-  return most;
-}
-var gb = (n) => n >= 1e9 ? `${+(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
-var thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
-function costOfView({ parts, bytes: bytes2 }) {
-  const { ask } = VIEW_COST;
-  if (parts > ask.parts)
-    return `This file is stored in very small parts, or has too few small versions of the image: one view can need ${thousands(parts)} requests. It opens slowly.`;
-  return bytes2 > ask.bytes ? `One view of this file can need ${gb(bytes2)} of memory, because it has too few small versions of the image or is stored in large parts. It opens slowly.` : "";
-}
 var ELSEWHERE = "The file also states where the image lies in another space. It is shown in its own pixels.";
 var TURNED = "The file also states how the image is turned in space. It is shown along its own rows and columns.";
 var COLOR2 = ["ff0000", "00ff00", "0000ff"];
@@ -868,10 +1083,12 @@ async function readOmeZarr(ref, get) {
   let axesJson = ms.axes;
   let ownJson = null;
   const spaces = [];
+  let further = [];
   if (systems.length) {
     const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
     const steps = list(then).map(obj).filter((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
     const next = steps[0];
+    further = steps.map((t) => nameOf(t.output));
     for (const t of [null, ...steps.slice(0, ZARR_LIMITS.systems)]) {
       const name2 = t ? nameOf(t.output) : own;
       const s = systems.find((q) => q.name === name2);
@@ -915,9 +1132,9 @@ async function readOmeZarr(ref, get) {
   const isStraight = (m) => nearest(m).every((i, j) => i === j && col(m, j).every((s, k) => k === j || Math.abs(s) <= 1e-9 * Math.abs(m[j][j])));
   const straight = isStraight(top.m);
   if (old && !straight) return bad("it turns its axes, which OME-Zarr 0.4 and 0.5 do not allow");
-  const placed = nearest(top.out);
-  if (!isStraight(top.out) || placed.some((i, j) => top.out[i][j] < 0))
-    notes.push(ownJson && (flat || measured && placed.every((i, j) => i === j && top.out[i][j] > 0)) ? ELSEWHERE : TURNED);
+  const placed2 = nearest(top.out);
+  if (!isStraight(top.out) || placed2.some((i, j) => top.out[i][j] < 0))
+    notes.push(ownJson && (flat || measured && placed2.every((i, j) => i === j && top.out[i][j] > 0)) ? ELSEWHERE : TURNED);
   const from = nearest(top.m);
   if (measured) {
     const there = nearest(top.out).map((i, j) => Math.hypot(...col(top.out, j)) * (stated[i].um ?? NaN));
@@ -969,7 +1186,8 @@ async function readOmeZarr(ref, get) {
     });
   };
   const places = [];
-  let ownPlace = spaces.length ? void 0 : placeIn(top.out, stated);
+  const inViewer = placeIn(top.out, stated);
+  let ownPlace = spaces.length ? void 0 : inViewer;
   for (const q of spaces) {
     try {
       const no = (why) => {
@@ -996,7 +1214,11 @@ async function readOmeZarr(ref, get) {
   const apart = nc > 1 && !(shown === nc && arrays.every((a) => a.chunk[c] === nc));
   if (nc > READ_LIMITS.channels) notes.push(`The first ${READ_LIMITS.channels} of its ${nc} channels are shown.`);
   const kinds = axes.map((a) => a.kind);
-  const costly = arrays.map((a, l) => ({ ...a, pixel: levels[l].factor.map((f, j) => f * size0[j] * (axes[j].um ?? 1e6)) }));
+  const costly = arrays.map((a, l) => ({
+    shape: a.shape,
+    chunk: a.chunk,
+    pixel: levels[l].factor.map((f, j) => f * size0[j] * (axes[j].um ?? 1e6))
+  }));
   const cost = viewCost(costly, kinds, shown, top.dtype);
   if (out[0].shape[0] > 1) {
     const cut = Math.max(...["x", "y"].map((a) => viewCost(costly, kinds, shown, top.dtype, [a, "z"]).parts));
@@ -1032,6 +1254,7 @@ async function readOmeZarr(ref, get) {
     rgb,
     apart,
     cost,
+    image: { levels: costly, axes: kinds, channels: shown, dtype: top.dtype },
     size: out[0].shape,
     voxel,
     notes,
@@ -1039,6 +1262,12 @@ async function readOmeZarr(ref, get) {
     flat: z < 0,
     places,
     ...ownPlace ? { own: ownPlace } : {},
+    viewer: {
+      axes: stated.map((a) => a.kind),
+      um: stated.map((a, j) => a.um === null ? null : a.um * Math.hypot(...col(top.out, j))),
+      ...inViewer ? { at: inViewer } : {},
+      further
+    },
     part: {
       zarr,
       url,
@@ -1050,38 +1279,88 @@ async function readOmeZarr(ref, get) {
     }
   };
 }
+var TOO_FEW = "the scene has fewer than two images that this page can show";
 var systemOf = (q) => {
   const own = q.places.find((p) => p.matrix === q.own);
   return own ? { system: own } : {};
 };
-async function openOmeZarrs(files, get, id = sha256, how) {
-  if (files.length > ZARR_LIMITS.slides)
-    throw new ReadError(`${files.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
-  const all = new Array(files.length);
+var XYZ = ["x", "y", "z"];
+function sceneMatrix(q, p, name) {
+  if (!p) throw new ReadError(`the scene does not say where ${name} lies`);
+  const { axes, shift } = q.part;
+  if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
+    throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
+  const { um, at, axes: kinds } = q.viewer;
+  if ([...um, ...q.voxel].some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
+  const ZYX2 = ["z", "y", "x"];
+  if (!p.matrix) {
+    if (!at) throw new ReadError(`${name}: neither the scene nor the file says where it lies along x, y and z`);
+    return p.names ? ZYX2.map((to) => at[ZYX2.indexOf(kinds[p.names.indexOf(to)])]) : at;
+  }
+  const { matrix } = p;
+  return ZYX2.map((to) => {
+    const row = matrix[XYZ.indexOf(to)];
+    const per = axes.map((_, j) => row[j] * um[j]);
+    return [...ZYX2.map((a) => per[axes.indexOf(a)]), row[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
+  });
+}
+function priceOf(all, at, voxel, on, first = all[0]) {
+  const flat = first.size[0] === 1;
+  const lain = all.map((q, i) => ({ image: q.image, matrix: at[i].map((r, k) => r.map((v) => v * (voxel[k] ?? 1e6))) }));
+  const alone = lain.map((q) => placedCost(q.image, q.matrix, flat));
+  const seen = [...all.keys()].filter(on);
+  const { parts, each } = costTogether(
+    seen.map((i) => lain[i]),
+    flat
+  );
+  return { parts, bytes: alone.reduce((n, c) => n + c.bytes, 0), alone, each: all.map((_, i) => each[seen.indexOf(i)] ?? 0) };
+}
+var TOO_MUCH = "That is too much for this page";
+var refusal = ({ parts, bytes: bytes2 }) => parts > VIEW_COST.refuse.parts ? `one view of it, as it lies here, would need ${thousands(parts)} requests. ${TOO_MUCH}` : bytes2 > VIEW_COST.refuse.bytes ? `one view of it, as it lies here, would need ${gb(bytes2)} of memory. ${TOO_MUCH}` : "";
+async function openOmeZarrs(given, get, id = sha256, how) {
+  if (given.length > ZARR_LIMITS.slides)
+    throw new ReadError(`${given.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
+  const scene = typeof how === "object" ? how : null;
+  const read = new Array(given.length).fill(null);
+  const why = [];
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, files.length) }, async () => {
-      while (next < files.length) {
+    Array.from({ length: Math.min(6, given.length) }, async () => {
+      while (next < given.length) {
         const i = next++;
-        all[i] = await readOmeZarr({ name: files[i].name, url: files[i].url ?? "" }, get);
+        const f = given[i];
+        try {
+          const q = await readOmeZarr({ name: f.name, url: f.url ?? "" }, get);
+          read[i] = scene ? { q, at: sceneMatrix(q, scene.scene.get(q.part.zarr), f.name) } : { q };
+        } catch (e) {
+          if (!scene?.leave) throw e;
+          why[i] = e.message.replace(`${f.name}: `, "");
+        }
       }
     })
   );
+  why.forEach((t, i) => scene?.leave?.(given[i], t));
+  const [files, all] = [given.filter((_, i) => read[i]), read.flatMap((r) => r ? [r.q] : [])];
+  if (scene && all.length < 2) throw new ReadError(TOO_FEW);
   if (all.length === 1) return stackOf(files, all, id);
   const a = all[0];
   const own = all.flatMap((q) => [...new Set(q.places.filter((p) => p.matrix === q.own).map((p) => p.space))]);
   const twice = new Set(own.filter((s, i) => own.indexOf(s) !== i));
-  const layable = all.map((q) => ({
+  const stated = all.map((q) => ({
     size: q.size,
     voxel: q.voxel,
     flat: q.flat,
     places: q.places.filter((p) => !twice.has(p.space)),
     ...q.own ? { own: q.own } : {}
   }));
+  const layable = scene ? placedBy(
+    stated,
+    read.flatMap((r) => r?.at ? [r.at] : [])
+  ) : stated;
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
-  if (how !== "together" && alike && (many || !common)) {
+  if (!how && alike && (many || !common)) {
     const z = await stackOf(files, all, id);
     const pair = commonSpace(layable);
     if (pair)
@@ -1092,10 +1371,35 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     throw new ReadError(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`
     );
-  const { first, laid } = layTogether(layable, how === "together" ? 0 : void 0);
+  const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
+  const places = laid.map((l) => l.matrix);
+  const { voxel } = all[first];
+  const gone = /* @__PURE__ */ new Set();
+  if (scene?.leave) {
+    const leave = (i, reason) => {
+      gone.add(i);
+      scene.leave(files[i], reason);
+    };
+    const on = (i) => !gone.has(i) && !scene.scene.get(all[i].part.zarr)?.off;
+    priceOf(all, places, voxel, () => false, all[first]).alone.forEach((c, i) => {
+      if (i !== first && refusal(c)) leave(i, refusal(c));
+    });
+    for (; ; ) {
+      const { parts, each } = priceOf(all, places, voxel, on, all[first]);
+      if (parts <= VIEW_COST.refuse.parts) break;
+      let over = parts;
+      for (const i of [...each.keys()].reverse().sort((a2, b) => each[b] - each[a2])) {
+        if (i === first || !each[i] || over <= VIEW_COST.refuse.parts) continue;
+        over -= each[i];
+        leave(i, `one view of all images would need ${thousands(parts)} requests, ${thousands(each[i])} of them for this one. ${TOO_MUCH}`);
+      }
+      if (over === parts) break;
+    }
+    if (all.length - gone.size < 2) throw new ReadError(TOO_FEW);
+  }
   const base = await stackOf([files[first]], [all[first]], id);
   const beside = all.flatMap(
-    (q, i) => i === first ? [] : [
+    (q, i) => i === first || gone.has(i) ? [] : [
       {
         ...laid[i],
         name: files[i].name,
@@ -1108,14 +1412,15 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
         ...q.apart ? { apart: true } : {},
         ...systemOf(q),
+        ...scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true } : {},
         file: files[i],
         zarr: q.part
       }
     ]
   );
   const info = { ...base.opened.info };
-  const bytes2 = all.reduce((n, q) => n + q.cost.bytes, 0);
   const order = [files[first], ...beside.map((b) => b.file)];
+  const kept = order.map((f) => all[files.indexOf(f)]);
   return {
     opened: {
       info: {
@@ -1124,7 +1429,9 @@ async function openOmeZarrs(files, get, id = sha256, how) {
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
-          ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
+          ...beside.flatMap(
+            (b) => [reshaped(b, { voxel, ...systemOf(all[first]) }, info.name).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`)
+          )
         ],
         beside,
         ...systemOf(all[first])
@@ -1132,12 +1439,29 @@ async function openOmeZarrs(files, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
-    // each is in memory at the same time
-    cost: [
-      all.map((q) => costOfView({ parts: q.cost.parts, bytes: 0 })).find(Boolean),
-      bytes2 > VIEW_COST.ask.bytes ? `One view of these ${all.length} images together can need ${gb(bytes2)} of memory. They open slowly.` : ""
-    ].filter(Boolean).join(" "),
-    heavy: bytes2 > VIEW_COST.ask.bytes
+    ...scene ? {
+      inScene: layable[first].places[0].matrix,
+      spaces: new Map(
+        kept.filter((q) => !scene.scene.get(q.part.zarr).matrix && q.viewer.further.length > 1).map((q) => [q.part.zarr, q.viewer.further])
+      )
+    } : {},
+    cost: (as = { voxel, beside }, on = (i) => !scene?.scene.get(kept[i].part.zarr)?.off) => {
+      const p = priceOf(kept, [SAME, ...(as.beside ?? []).map((b) => b.matrix)], as.voxel, on);
+      const { ask, refuse } = VIEW_COST;
+      const which = `these ${kept.length} images together`;
+      p.alone.forEach((c, i) => {
+        if (refusal(c)) throw new ReadError(`${order[i].name}: ${refusal(c)}`);
+      });
+      if (p.parts > refuse.parts)
+        throw new ReadError(`one view of ${which} would need ${thousands(p.parts)} requests. ${TOO_MUCH}: open fewer of them`);
+      const needs2 = [p.parts > ask.parts ? `${thousands(p.parts)} requests` : "", p.bytes > ask.bytes ? `${gb(p.bytes)} of memory` : ""];
+      const need = needs2.filter(Boolean).join(" and ");
+      const hidden = p.alone.flatMap((c, i) => !on(i) && c.parts > ask.parts ? [c.parts] : []);
+      return [
+        need && `One view of ${which} can need ${need}. They open slowly.`,
+        hidden.length && `${hidden.length === 1 ? "A hidden image" : `${hidden.length} hidden images`} can need ${hidden.length === 1 ? "" : "up to "}${thousands(Math.max(...hidden))} requests${hidden.length === 1 ? "" : " each"} when switched on.`
+      ].filter(Boolean).join(" ");
+    }
   };
 }
 async function stackOf(files, all, id) {
@@ -1182,30 +1506,24 @@ async function stackOf(files, all, id) {
     opened: { info, ...one ? {} : { shapeUnknown: true } },
     levels: imageLevels(info),
     windows: a.window,
-    cost: all.map((q) => costOfView(q.cost)).find(Boolean) ?? "",
-    heavy: all.some((q) => q.cost.bytes > VIEW_COST.ask.bytes)
+    // slides of a stack are seen one at a time
+    cost: (as = info) => {
+      const each = priceOf(
+        all,
+        all.map(() => SAME),
+        as.voxel,
+        () => false
+      ).alone;
+      each.forEach((c, i) => {
+        if (refusal(c)) throw new ReadError(`${files[i].name}: ${refusal(c)}`);
+      });
+      return each.map(costOfView).find(Boolean) ?? "";
+    }
   };
 }
 async function sha256(s) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return "f" + Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function textUpTo(r, most) {
-  const from = r.body?.getReader();
-  if (!from) return "";
-  const words = new TextDecoder();
-  let [out, n] = ["", 0];
-  for (; ; ) {
-    const { done, value } = await from.read();
-    if (done) return out + words.decode();
-    n += value.length;
-    if (n > most) {
-      await from.cancel().catch(() => {
-      });
-      return null;
-    }
-    out += words.decode(value, { stream: true });
-  }
 }
 var archiveJson = (ask = (...a) => fetch(...a), wait = [300, 1200]) => async (url) => {
   if (!zarrIdOf(url.slice(0, url.lastIndexOf("/") + 1))) throw new ReadError("only OME-Zarrs of the DANDI archive are read");

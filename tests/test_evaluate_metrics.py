@@ -6,6 +6,7 @@ statistic, invariance to relabeling instance ids, and the accuracy family, repor
 CPU only, synthetic data, no network."""
 import itertools
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from hwseg.evaluate import report as R
 from hwseg.evaluate import roc as RC
 from hwseg.evaluate import stats as ST
 from hwseg.evaluate import views as V
+from hwseg.train.metrics import average_precision
 
 
 def boxes(shape, *specs):
@@ -338,6 +340,81 @@ def test_roc_from_histograms_equals_exact_on_binned_scores():
         assert hi[k] == pytest.approx(ex[k])
 
 
+def exact(y, s):
+    """The reference estimators, on the scores themselves."""
+    r = RC.roc_summary(y, s)
+    return dict(roc_auc=r["roc_auc"], pauc_std=r["pauc_std"], pr_auc=average_precision(y, s))
+
+
+def random_scores(seed):
+    """Tissue scores and truth for 5 to 8 donors: many ties, scores squeezed into 0.999-1 (an overconfident model), or
+    neither; prevalence and separation differ by donor."""
+    rng = np.random.default_rng(seed)
+    prev, sep, kind, out = rng.uniform(0.02, 0.6), rng.uniform(0.0, 3.0), ("ties", "squeezed", "plain")[seed % 3], []
+    for _ in range(rng.integers(5, 9)):
+        y = rng.random((1, 12, 12)) < np.clip(prev * rng.uniform(0.5, 1.5), 0.02, 0.9)
+        s = 1 / (1 + np.exp(-rng.normal(sep * y * rng.uniform(0.6, 1.4), 1.0)))
+        s = np.round(s * 8) / 8 if kind == "ties" else 0.999 + 0.001 * s if kind == "squeezed" else s
+        out.append((y, s.astype(np.float32)))
+    return out
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_estimate_and_bootstrap_draw_match_the_reference_estimators(seed):
+    # #115: the same function gives the report's estimates and every draw; it has to agree with the exact estimators on
+    # the voxels that a draw holds, tied scores included
+    views = [(y.ravel(), s.ravel()) for y, s in random_scores(seed)]
+    h = A.score_histograms([(y.astype(int), np.stack([1 - s, s], 1)) for y, s in views])
+    rng = np.random.default_rng(seed)
+    for ix in [np.arange(len(views))] + [rng.integers(0, len(views), len(views)) for _ in range(5)]:
+        y, s = (np.concatenate([views[i][j] for i in ix]) for j in (0, 1))
+        got = A._score_metrics(A.pooled_histograms(h, ix))
+        for c, ref in ((1, exact(y, s)), (0, exact(~y, 1 - s))):
+            assert {m: got[c][m] for m in ref} == pytest.approx(ref, abs=1e-12), (c, ix)
+
+
+SOFT_TISSUE = M.EvalModel(lambda v, sp: np.stack([1 - v, v]), ["background", "tissue"], name="soft")
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_intervals_contain_their_estimate_on_random_scores(seed):
+    # With 512 fixed bins, 279 of 800 intervals of such cases missed the estimate (a squeezed model got 0.50-0.50 around
+    # an ROC-AUC of 0.79). This is a property of these inputs, not a promise: see the next test
+    items = []
+    for d, (y, s) in enumerate(random_scores(seed)):
+        v = V.View(id=f"v{d}", volume=s, voxel_um=(2.0, 2.0, 2.0), origin_um=(0.0, 0.0, 0.0), level=0,
+                   meta=dict(donor=f"d{d}", subject=f"d{d}", stain="YO", sample="0", acquisition=f"a{d}", tissue="cortex"))
+        items.append(A.TruthItem(v, np.where(y, L.class_id("tissue"), L.class_id("background")), "gold"))
+    g = A.accuracy(SOFT_TISSUE, items, n_boot=200, min_positives=1)["splits"]["gold"]
+    met = [(k, g["ci"]["metrics"][k], g["report"][k]) for k in ("macro_pr_auc", "macro_roc_auc")]
+    for c, r in g["roc"]["per_class"].items():
+        met += [(f"{c} {m}", r["ci"][m], r[m]) for m in ("roc_auc", "pr_auc", "pauc_std")]
+    assert len(met) == 8
+    for name, e, shown in met:
+        assert e["est"] == shown and e["lo"] <= e["est"] <= e["hi"], name
+
+
+def test_a_percentile_interval_is_not_moved_to_contain_its_estimate():
+    # a biased statistic: a draw holds fewer different clusters than the data. Moving the interval would hide that (#65)
+    r = ST.bootstrap_metric(np.arange(20), lambda ix: dict(m=float(np.unique(ix).size)), n_boot=200)["metrics"]["m"]
+    assert r["est"] == 20 and r["hi"] < 20
+
+
+def test_many_distinct_positive_scores_are_grouped_in_the_estimate_and_the_draws_alike():
+    rng = np.random.default_rng(4)
+    y = rng.random(60_000) < 0.3
+    s = 1 / (1 + np.exp(-rng.normal(1.2 * y, 1.0))).astype(np.float32)
+    s[rng.random(y.size) < 0.1] = 0.75                                     # a large tie among them
+    assert np.unique(s[y]).size > RC.MAX_POSITIVE_SCORES
+    assert RC.score_edges(y, s).size <= 2 * RC.MAX_POSITIVE_SCORES
+    h = A.score_histograms([(y.astype(int), np.stack([1 - s, s], 1))])
+    got, ref = A._score_metrics(A.pooled_histograms(h, [0]))[1], exact(y, s)
+    assert got["roc_auc"] == pytest.approx(ref["roc_auc"], abs=0.5 / (RC.MAX_POSITIVE_SCORES - 1))
+    assert got["pauc_std"] == pytest.approx(ref["pauc_std"], abs=2e-4) and got["pr_auc"] == pytest.approx(ref["pr_auc"], abs=2e-4)
+    few = RC.score_edges(y, s, max_scores=10)                              # the limit is what makes them differ
+    assert few.size <= 20 and np.isin(0.75, few)
+
+
 def test_roc_is_prevalence_aware():
     rng = np.random.default_rng(9)
     pos, neg = rng.normal(1.0, 1.0, 400), rng.normal(0.0, 1.0, 4000)
@@ -445,7 +522,7 @@ def test_accuracy_reports_roc_auc_next_to_pr_auc(cis_from_two_clusters):
     assert pc["roc_fpr_max"] == pytest.approx(min(1.0, pc["prevalence"] / (1 - pc["prevalence"])))
     r = s["roc"]["per_class"]["tissue"]
     assert r["roc_auc"] == pc["roc_auc"] and r["pr_auc"] == pytest.approx(pc["pr_auc"]) and r["pr_auc_floor"] == pc["prevalence"]
-    assert r["ci"]["roc_auc"]["est"] == pc["roc_auc"] and "binned_est" in r["ci"]["roc_auc"]
+    assert r["ci"]["roc_auc"]["est"] == pc["roc_auc"] and "binned_est" not in r["ci"]["roc_auc"]
     assert s["report"]["macro_roc_auc"] == pytest.approx(np.mean([s["report"]["per_class"][c]["roc_auc"]
                                                                   for c in ("background", "tissue")]))
     m = s["ci"]["metrics"]["macro_roc_auc"]
@@ -692,6 +769,33 @@ def test_positives_and_detection_count_the_same_truth_instances(conn, ids, n):
     assert s["summary"] == ("ok" if n >= 30 else "below minimum")
     (st,) = s["strata"].values()
     assert st["positives"]["nucleus_soma"]["n"] == st["detection"]["nucleus_soma"]["n_true"] == n
+
+
+def test_truth_without_instance_ids_gives_a_warning():
+    v0, v1 = cube_view("a", "d0", [(1, 1), (8, 1), (10, 3)]), cube_view("b", "d1", [(1, 1), (1, 6)])
+    items = cell_items([v0, v1])
+    items[0] = A.TruthItem(v0[0], items[0].truth, "gold")                     # ids in one of the two views only
+    with pytest.warns(UserWarning, match="split gold: nucleus_soma: the truth has no instance ids in 1 of 2 views"):
+        acc = A.accuracy(threshold_cells(), items, n_boot=10, min_positives=1)
+    s = acc["splits"]["gold"]
+    (w,) = s["warnings"]
+    assert "objects that touch count as one" in w and "faces, edges or corners" in w
+    assert s["detection"]["nucleus_soma"]["views_without_ids"] == 1
+    rep = R.build(threshold_cells(), R.data_summary([v0[0], v1[0]], "test"), {"accuracy": acc})
+    assert f"<div class='callout'>Warning. {w}</div>" in R.render_html(rep) and f"- **Warning**, gold: {w}" in R.render_card(rep)
+    with pytest.warns(UserWarning, match="voxels joined by faces\\)"):
+        A.accuracy(threshold_cells(), items, n_boot=10, min_positives=1, shape=A.ShapeOptions(connectivity="face"))
+
+
+def test_no_instance_warning_with_ids_or_without_instances():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cells = A.accuracy(threshold_cells(), cell_items([cube_view("a", "d0", [(1, 1), (8, 1)])]), n_boot=10, min_positives=1)
+        regions = A.accuracy(shifted_tissue(1), region_items(), n_boot=10)              # no instance class is evaluated
+        empty = A.accuracy(LIT_CELLS, nuclei_items([(0, 0)]), n_boot=10)                # no nucleus in the truth
+    for a in (cells, regions, empty):
+        assert "warnings" not in a["splits"]["gold"]
+    assert cells["splits"]["gold"]["detection"]["nucleus_soma"]["views_without_ids"] == 0
 
 
 def test_the_fixed_threshold_detection_score_is_named_ap_dsb():

@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 nib = pytest.importorskip("nibabel")
-pytest.importorskip("zarr.codecs", reason="needs zarr 3")
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "scripts", "nifti_to_omezarr.py")
 
 

@@ -3,13 +3,13 @@
 // the class's list label, one with a UBERON term found by searching (CURIE, IRI, ontology and its release recorded), one line
 // with free text. A repeated search is answered from the browser's cache; a picked label is offered again as a recent label;
 // with the service down the picker says so and keeps free text; a hostile answer (a javascript: IRI, markup in a label) is
-// dropped or shown as text; relabeling a shape is one undo step. The export (label schema 1.3.0) shows the CURIEs; a reload in a fresh page with the
+// dropped or shown as text; relabeling a shape is one undo step. The export (label schema 1.4.0) shows the CURIEs; a reload in a fresh page with the
 // ontology service unreachable (export + load, and a shared link) keeps every label intact and makes no ontology request.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inWorkbench, option, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8439), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -75,7 +75,7 @@ await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).so
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-fill', true);
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const Z = await frame.evaluate(() => { const v = window.viewer, idx = v.navigationState.pose.displayDimensions.value.displayDimensionIndices, names = Array.from(v.coordinateSpace.value.names);
   const p = [...v.display.panels].filter((q) => q.sliceView && q.element.getBoundingClientRect().width > 100).find((q) => { const n = Array.from(q.sliceView.projectionParameters.value.viewportNormalInGlobalCoordinates).map(Math.abs); return names[idx[n.indexOf(Math.max(...n))]] === 'z'; });
@@ -134,8 +134,8 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button[data-kind="text"]');
 await ctl(page, '#trace-cls', '6');
 await until(page, () => { const l = window.__shell.hook().trace.options().label || {}; return l.source === 'text' && l.class === 6; }, null, 5000);
-const r0 = (await T()).rev; await tool('line');
-await page.mouse.click(cx - 80, cy + 50); await page.mouse.click(cx + 60, cy + 70); await page.keyboard.press('Enter'); await waitRev(r0);
+const r0 = (await T()).rev; await tool('polygon'); await ctl(page, '#trace-fill', false);
+await page.mouse.click(cx - 80, cy + 50); await page.mouse.click(cx + 60, cy + 70); await page.keyboard.press('Enter'); await waitRev(r0); await ctl(page, '#trace-fill', true);
 st = await T();
 const TEXT = { source: 'text', text: 'odd <b>streak</b>', class: 6 };
 check('a line with a free-text label (kept as text, never markup)', st.shapes.length === 3 && JSON.stringify(canon(st.shapes[2].label)) === JSON.stringify(canon(TEXT))
@@ -147,8 +147,8 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button', 'UBERON:0001950');
 await tool('edit'); await page.mouse.click(cx - 80, cy - 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, st.shapes[0].id, 5000);
-await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[aria-current]'), null, 5000);   // Workbench does not show the list
-const before = st, r1 = st.rev; await press(page, '#regions-list li[aria-current] .region-relabel'); await waitRev(r1);
+await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);   // Workbench does not show the list
+const before = st, r1 = st.rev; await option(page, '#hw-shape-label', 'Neocortex'); await waitRev(r1);
 st = await T();
 check('relabel gives the selected shape the current label (its fill and class unchanged)', st.shapes[0].label.term === 'UBERON:0001950' && st.shapes[0].label.class === 5 && st.shapes[0].cls === 5
   && JSON.stringify(st.counts) === JSON.stringify(before.counts), JSON.stringify(st.shapes[0].label));
@@ -157,11 +157,11 @@ st = await T();
 check('undo restores the earlier label', same(st.shapes, before.shapes), JSON.stringify(st.shapes[0].label));
 const shapes = st.shapes;
 
-// ---------------------------------------------------------------- export: label schema 1.3.0, the CURIEs shown
+// ---------------------------------------------------------------- export: label schema 1.4.0, the CURIEs shown
 await ctl(page, '#trace-on', false);
 const text = await page.evaluate(() => window.__shell.hook().trace.exportJson()), doc = JSON.parse(text);
 const labs = doc.annotations.map((a) => a.label);
-check('the export (schema 1.3.0) carries one label of each source, with the CURIE and IRI of the term', doc.schema_version === '1.3.0' && labs.map((l) => l.source).sort().join() === 'list,ontology,text'
+check('the export (schema 1.4.0) carries one label of each source, with the CURIE and IRI of the term', doc.schema_version === '1.4.0' && labs.map((l) => l.source).sort().join() === 'list,ontology,text'
   && text.includes('"UBERON:0000956"') && text.includes('http://purl.obolibrary.org/obo/UBERON_0000956') && labs.some((l) => l.version === '2026-11-05'), JSON.stringify(labs));
 
 // ---------------------------------------------------------------- reload with the ontology service unreachable

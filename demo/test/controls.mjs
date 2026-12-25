@@ -31,11 +31,28 @@ export async function press(page, sel, text = '') {
     e.click();
   }, [sel, text]);
 }
+/** choose the option of a select that says `text` */
+export async function option(page, sel, text) {
+  await page.waitForFunction(([s, t]) => [...(document.querySelector(s)?.options ?? [])].some((o) => o.textContent === t), [sel, text], { timeout: 30000 });
+  await ctl(page, sel, await page.$eval(sel, (e, t) => [...e.options].find((o) => o.textContent === t).value, text));
+}
 /** choose Freehand in Annotate, which opens with Select; nothing when it is chosen */
 export const freehand = (page) => page.evaluate(() => {
   const b = window.__modes && window.__modes.mode === 'annotate' && document.querySelector('#hw-rail button[data-tool="freehand"]');
   if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
 });
+/** what a new outline becomes: filled, or the line alone (the page opens with the line alone) */
+export const filled = (page, on = true) => ctl(page, '#trace-fill', on);
+/** choose a label in Annotate: the labels open under their button, and close when one is chosen */
+export async function label(page, n) {
+  if (await page.isHidden('#hw-label-pop')) await page.click('#hw-label');
+  await page.click(`#hw-label-pop .hw-cls >> nth=${n}`);
+}
+/** the button "Open data": in Annotate it is under "More" */
+export async function openData(page) {
+  if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
+  await page.click('#open-data');
+}
 /** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
 export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
 /**
@@ -51,3 +68,7 @@ export async function key(page, sel, k) {
     for (const type of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(type, { key: kk, bubbles: true, cancelable: true }));
   }, [sel, k]);
 }
+/** the address `url` with the choices `ui`, as a link holds them: how a person still gets to a model that left the menu (a retired one, #177) */
+export const linkWith = (url, ui) => `${url}#s=${encodeURIComponent(JSON.stringify({ v: 1, ui }))}`;
+/** run a model by its name, as deep as the page is set to: for a test that needs a result, whatever the menu offers */
+export const runNamed = (page, id) => page.evaluate((m) => { const h = window.__shell.hook(); h.setDepth(document.getElementById('depth').value); h.runModel(m); }, id);

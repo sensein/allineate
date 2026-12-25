@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PROJECT_LIMITS,
   PROJECT_VERSION,
+  readAnnotateSettings,
   buildProject,
   checkLabelFile,
   checkLabelFileSize,
@@ -24,6 +25,10 @@ import {
   readZip,
   resolveView,
   sniffProject,
+  LABELS_OLDEST,
+  LABELS_VERSION,
+  parseVersion,
+  validateLabelDoc,
   validateManifest,
   writeProject,
   writeZip,
@@ -31,10 +36,13 @@ import {
   stringifyJsonText,
   canonicalJsonText,
   labelContentHash,
+  labelVersionHolds,
   member,
   setMember,
   sha256Hex,
+  toJsonNode,
   ANONYMIZED_MESSAGE,
+  REREAD_AUTHOR,
   SET_NAME_MAX,
   shownText,
   hasNames,
@@ -42,6 +50,7 @@ import {
   keptIdentifiers,
   summarizeLabels,
   withoutPageToken,
+  type JsonNode,
   type LabelDocJson,
   type ProjectInput,
   type ProjectLimits,
@@ -49,7 +58,7 @@ import {
 } from '../src/index.js';
 import { schemaErrors } from './jsonschema-lite.js';
 
-// Fixtures: tests/fixtures/project (scripts/make_project_fixtures.py writes all but ts-v1.allineate.zip and ts-anon-v1.allineate.zip,
+// Fixtures: tests/fixtures/project (scripts/make_project_fixtures.py writes all but the ts-*.allineate.zip files,
 // which this file writes with UPDATE_PROJECT_FIXTURES=1 and the Python tests read).
 const FIX = (f: string) => new URL(`../../../tests/fixtures/project/${f}`, import.meta.url);
 const readJson = <T>(f: string): T => JSON.parse(fs.readFileSync(FIX(f), 'utf8')) as T;
@@ -215,6 +224,23 @@ describe('project file: build', () => {
     expect(b.labels[0]!.doc.history).toEqual([]);
   });
 
+  it('says that names typed for single shapes are in the file, with names and without (#76)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const [first, second] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    first!.properties.name = 'Ann Smith did this';
+    second!.properties.name = 'Left edge';
+    const labels = [{ name: 'trace', text: JSON.stringify(d) }];
+    const on = await writeProject(input({ labels }));
+    expect(on.report.names).toBe(true);
+    expect(on.report.contains).toContain('names typed for 2 shapes');
+    const off = await writeProject(input({ labels, includeNames: false }));
+    expect(off.report.names).toBe(false);
+    expect(off.report.kept).toContain('"trace": names typed for 2 shapes');
+    expect(off.report.contains.filter((x) => /names typed for 2 shapes/.test(x))).toHaveLength(1);
+    expect(JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations)).toContain('Ann Smith did this'); // kept as written
+    expect((await writeProject(input())).report.contains.join()).not.toMatch(/typed for/);
+  });
+
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
     const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
     expect(
@@ -280,10 +306,32 @@ describe('project file: build', () => {
     await expect(buildProject(input({ labels: [{ name: 'trace', text: '{"schema": ' }] }))).rejects.toThrow(/invalid JSON/);
     await expect(buildProject(input({ labels: [{ name: 'trace', doc: bad }] }))).rejects.toThrow(/schema_version/);
   });
+  it('refuses labels of a newer minor version with both versions named, and knows the version that hwseg.labels writes', () => {
+    const [major, minor] = parseVersion(LABELS_VERSION)!;
+    const doc = { ...(JSON.parse(MERGED_TEXT) as LabelDocJson), schema_version: `${major}.${minor + 1}.0` };
+    expect(validateLabelDoc(doc, 'x', 'inline')).toEqual([
+      expect.stringMatching(/newer version of the label format \(1\.\d+\.0\); this page reads up to 1\.\d+\.0/),
+    ]);
+    expect(validateLabelDoc({ ...doc, schema_version: `${major}.${minor}.9` }, 'x', 'inline')).toEqual([]);
+    expect(fs.readFileSync(new URL('../../../src/hwseg/labels.py', import.meta.url), 'utf8')).toContain(
+      `\nSCHEMA_VERSION = "${LABELS_VERSION}"\n`,
+    );
+  });
+  it('counts the points of all rings of a polygon together', () => {
+    const ring = (n: number) => Array.from({ length: n }, (_, i) => [i, i]);
+    const doc = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    const geometry = { plane: { axis: 'z', position_um: 0 }, vertices_um: ring(4), rings_um: [ring(5000), ring(5000)] };
+    const said = validateLabelDoc(
+      { ...doc, annotations: [{ id: 'r', type: 'polygon', class: 'cortex', prov: 1, geometry }] },
+      'x',
+      'inline',
+    );
+    expect(said).toEqual([expect.stringContaining('10004 points in 3 rings (limit 10000)')]);
+  });
 });
 
 // tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json, #63,
-// in label schema 1.3.0; scripts/make_project_fixtures.py keeps its hashes those of the current label schema): two authors
+// in label schema 1.3.0; its versions hold as written, also under a later label schema, #261): two authors
 // whose records name a person, display names, a merger, a reviewer, two commits.
 const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
 const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
@@ -361,19 +409,13 @@ describe('project file: names left out of a merged document (#129)', () => {
     expect(rest(doc)).toEqual(rest(src));
   });
 
-  it('the merge conventions are label schema 1.3.0; a save without names reads them alike in older documents (#25)', async () => {
-    const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
-    expect(src.schema_version).toBe('1.3.0'); // hwseg.labels writes 1.3.0, the version from which the merge conventions apply
-    // hwseg.labels reads a document marked older without them (truth, coverage, set names). A save without names does not
-    // decide truth: it removes params.identity and lists <task>__<id> names as kept in any version, since removing a name is
-    // never wrong and a set name with __ in an older document may hold one too (docs/labels/SCHEMA.md, "Names").
-    for (const v of ['1.2.0', '1.3.0']) {
-      const d = { ...src, schema_version: v };
-      expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
-      const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
-      expect(report.names).toBe(false);
-      expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
-    }
+  it('a save without names of a merged document removes params.identity and lists the <task>__<id> names as kept (#25)', async () => {
+    const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    expect(d.schema_version).toBe(LABELS_VERSION); // the merge conventions of label schema 1.3.0 apply (docs/labels/SCHEMA.md, "Names")
+    expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
+    const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
+    expect(report.names).toBe(false);
+    expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
   });
 
   it('removes the original annotator that earlier merge drafts wrote to params.exported_annotator', async () => {
@@ -514,6 +556,99 @@ describe('project file: read and load', () => {
     const p = await readProject(newer);
     expect(p.manifest.future_section).toEqual({ a: 1 });
     expect(p.manifest.model_runs[0]!.future_field).toBe('x');
+  });
+});
+
+describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", () => {
+  const SETTINGS = UI.annotate as Record<string, unknown>;
+  it('the shared fixture holds every setting, and the TypeScript writer and reader keep them as they are', async () => {
+    expect(Object.keys(SETTINGS).sort()).toEqual(
+      ['blind', 'cls', 'edit_tol', 'fill', 'hidden', 'label', 'ontologies', 'simplify', 'smooth', 'stroke', 'task'].sort(),
+    );
+    expect(readAnnotateSettings(SETTINGS)).toEqual({ settings: SETTINGS, dropped: [] });
+    const { bytes, manifest } = await writeProject(input());
+    expect(manifest.schema_version).toBe('1.1.0');
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest.view.ui.annotate).toEqual(SETTINGS);
+    expect(describeProject(p).join('\n')).toContain('Annotate settings (label "pial surface"), 1 shape hidden in the list of annotations');
+  });
+
+  it('reads the settings the Python writer wrote, the same', async () => {
+    for (const f of ['python-v1.allineate.zip', 'deflated.allineate.zip']) {
+      const p = await readProject(readBytes(f));
+      expect(p.manifest.schema_version).toBe('1.1.0');
+      expect(p.manifest.view.ui.annotate).toEqual(SETTINGS);
+    }
+  });
+
+  it('checks each setting: a broken one is left out with a warning, the rest load', async () => {
+    const bad = {
+      ...SETTINGS,
+      fill: 'yes',
+      simplify: 3,
+      smooth: true,
+      cls: 256,
+      label: { source: 'list', list: 'regions', text: 'cortex', class: 5 },
+      hidden: ['s0freehand1', 'not an id!', 7, 's0freehand1'],
+      later: { kept: 1 },
+    };
+    const r = readAnnotateSettings(bad);
+    expect(r.settings).toEqual({
+      task: 'regions',
+      stroke: 'add',
+      blind: false,
+      edit_tol: 2,
+      ontologies: 'uberon',
+      hidden: ['s0freehand1'],
+    });
+    expect(r.dropped.map((d) => d.split(':')[0])).toEqual(
+      ['cls', 'fill', 'simplify', 'smooth', 'label', 'hidden'].map((k) => `view.ui.annotate.${k}`),
+    );
+    expect(
+      readAnnotateSettings({ label: { source: 'ontology', text: 'cortex', term: 'not a curie', iri: 'http://x', ontology: 'u' } }).dropped,
+    ).toHaveLength(1);
+    expect(readAnnotateSettings({ label: null, hidden: 'sA' })).toEqual({
+      settings: { label: null },
+      dropped: [`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`],
+    });
+    expect(readAnnotateSettings('regions').dropped).toEqual(['view.ui.annotate: an object required']);
+    expect(readAnnotateSettings({ hidden: ['s0freehand1\n', 's0freehand1'] })).toEqual({
+      settings: { hidden: ['s0freehand1'] },
+      dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
+    }); // as hwseg.project reads it (fullmatch)
+    const bytes = await rezip((await writeProject(input())).bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      m.view.ui.annotate = bad;
+      files.set('project.json', bytesOf(m));
+    });
+    const p = await readProject(bytes);
+    expect(p.manifest.view.ui.annotate).toEqual({ later: { kept: 1 }, ...r.settings }); // keys that are not settings stay as written
+    expect(p.warnings).toHaveLength(6);
+    expect(p.warnings[0]).toMatch(/^a setting was left out \(view\.ui\.annotate\.cls: /);
+  });
+
+  it('loads a 1.0.0 file (no tracing settings, no hidden shapes) as before', async () => {
+    const old = { task: 'layers', cls: 9, stroke: 'subtract', blind: true };
+    const bytes = await rezip((await writeProject(input())).bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      m.schema_version = '1.0.0';
+      m.view.ui.annotate = old;
+      files.set('project.json', bytesOf(m));
+    });
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest.view.ui.annotate).toEqual(old);
+    expect(readAnnotateSettings(p.manifest.view.ui.annotate).settings).toEqual(old);
+    expect(describeProject(p).join('\n')).not.toContain('Annotate settings');
+    const none = await rezip(bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      delete m.view.ui.annotate;
+      files.set('project.json', bytesOf(m));
+    });
+    const q = await readProject(none);
+    expect(q.warnings).toEqual([]);
+    expect(q.manifest.view.ui.annotate).toBeUndefined();
   });
 });
 
@@ -920,5 +1055,120 @@ describe('project file: sources and sniffing', () => {
     expect(sniffProject(readBytes('project-0.1.json'))).toBe('project-json');
     expect(sniffProject(readBytes('python-v1.allineate.zip'))).toBe('zip');
     expect(sniffProject(new TextEncoder().encode('  {"schema": "other"}'))).toBe('unknown');
+  });
+});
+
+// tests/fixtures/labels (scripts/make_legacy_label_fixtures.py): legacy-1.0, 1.1 and 1.2 were written by the hwseg.labels of
+// older commits, and legacy-1.3 is legacy-1.0 read and written back by hwseg.labels 1.3.0, with the version that reading
+// recorded. ts-anon-legacy-v1.allineate.zip is the page's save of the four without names (#351). Neither reader opens a label
+// file older than 1.4.0 (#357), so these are kept as files both refuse; tests/test_label_versions.py checks the same files.
+// Never regenerated.
+const LEGACY = ['1.0', '1.1', '1.2', '1.3'];
+const legacyText = (v: string) => fs.readFileSync(new URL(`../../../tests/fixtures/labels/legacy-${v}.json`, import.meta.url), 'utf8');
+type Obj = Extract<JsonNode, { t: 'obj' }>;
+const at = (n: JsonNode | undefined, ...keys: (string | number)[]): JsonNode =>
+  keys.reduce<JsonNode>((x, k) => (typeof k === 'number' ? (x as Extract<JsonNode, { t: 'arr' }>).e[k]! : member(x, k)!), n!);
+const str = (v: string): JsonNode => ({ t: 'str', v });
+const strValue = (n: JsonNode | undefined): string | undefined => (n?.t === 'str' ? n.v : undefined);
+/** Edits of a label document tree that hwseg.labels must refuse or fail on too (tests/test_label_versions.py, EDITS). */
+const EDITS: Record<string, (t: JsonNode) => Promise<void> | void> = {
+  'a label voxel': async (t) => {
+    const rec = (at(t, 'label_sets', 'regions', 'labels', 'data') as Obj).e.find(([, r]) =>
+      inflateSync(Buffer.from(strValue(member(r, 'data'))!, 'base64')).includes(5),
+    )![1];
+    const raw = inflateSync(Buffer.from(strValue(member(rec, 'data'))!, 'base64'));
+    raw[raw.indexOf(5)] = 6; // cortex -> white matter, same provenance
+    setMember(rec, 'data', str(deflateSync(raw).toString('base64')));
+    setMember(rec, 'sha256', str(await sha256Hex(new Uint8Array(raw))));
+  },
+  "an annotation's geometry": (t) => setMember(at(t, 'annotations', 0, 'geometry'), 'position_um', toJsonNode([12, 27.5, 27.5])),
+  "an annotation's class": (t) => {
+    const box = (at(t, 'annotations') as Extract<JsonNode, { t: 'arr' }>).e.find((a) => strValue(member(a, 'type')) === 'box')!;
+    setMember(box, 'class', str('ignore'));
+  },
+  'a provenance record': (t) => setMember(at(t, 'provenance', 0), 'annotator', str('annotator-z')),
+  "an instance's class": (t) => setMember(at(t, 'label_sets', 'cells__a1', 'instances', '1'), 'class', str('background')),
+  'the class table (an entry removed)': (t) => void ((at(t, 'classes') as Obj).e = (at(t, 'classes') as Obj).e.filter(([k]) => k !== '12')),
+  'the class table (a class renamed)': (t) => setMember(at(t, 'classes'), '5', str('grey_matter')),
+  'the schema version': (t) => setMember(t, 'schema_version', str(strValue(member(t, 'schema_version')) === '1.1.0' ? '1.2.0' : '1.1.0')),
+  'the recorded hash': (t) => setMember(at(t, 'version'), 'content_hash', str('0'.repeat(64))),
+  'the history': (t) => setMember(at(t, 'history', 0), 'content_hash', str('0'.repeat(64))),
+};
+
+describe('label versions across label schema versions (#261)', () => {
+  it('a document is checked against its version as written, with its own schema version, as hwseg.labels verify_stored does', async () => {
+    for (const v of LEGACY) {
+      const text = legacyText(v);
+      const d = JSON.parse(text) as LabelDocJson;
+      expect(d.schema_version).toBe(`${v}.0`);
+      expect(await labelContentHash(parseJsonText(text))).toBe(d.version!.content_hash);
+      expect(await labelVersionHolds(parseJsonText(text))).toBe(true);
+      expect(await versionHolds(text)).toBe(true);
+    }
+    expect(await labelVersionHolds(parseJsonText(LABELS_TEXT))).toBe(true);
+    expect(await labelVersionHolds(parseJsonText(MERGED_TEXT))).toBe(true);
+  });
+
+  it('a tampered copy fails, edit by edit, in every version', async () => {
+    for (const v of LEGACY)
+      for (const [what, edit] of Object.entries(EDITS)) {
+        const t = parseJsonText(legacyText(v));
+        await edit(t);
+        const text = stringifyJsonText(t);
+        expect(text, `${v}: ${what}`).not.toBe(legacyText(v));
+        expect(await labelVersionHolds(t), `${v}: ${what}`).toBe(false);
+        expect(await versionHolds(text), `${v}: ${what}`).toBe(false);
+      }
+  });
+
+  it('a version hwseg.labels recorded on reading (author hwseg.labels) holds, and is not a name or free text', async () => {
+    const text = legacyText('1.3');
+    const d = JSON.parse(text) as LabelDocJson;
+    expect(d.version).toMatchObject({
+      number: 3,
+      author: REREAD_AUTHOR,
+      parent: (JSON.parse(legacyText('1.0')) as LabelDocJson).version!.content_hash,
+    });
+    expect(REREAD_AUTHOR).toBe('hwseg.labels');
+    // no person left but the library: the save report must not claim names, nor count the library's message as free text
+    const t = parseJsonText(text);
+    for (const p of (at(t, 'provenance') as Extract<JsonNode, { t: 'arr' }>).e)
+      if (member(p, 'annotator')) setMember(p, 'annotator', str('anonymous'));
+    for (const a of (at(t, 'annotations') as Extract<JsonNode, { t: 'arr' }>).e)
+      if (member(a, 'author')) setMember(a, 'author', str('anonymous'));
+    for (const h of (at(t, 'history') as Extract<JsonNode, { t: 'arr' }>).e) setMember(h, 'author', str('anonymous'));
+    const nameless = JSON.parse(stringifyJsonText(t)) as LabelDocJson;
+    expect(hasNames(nameless)).toBe(false);
+    expect(keptIdentifiers(nameless)).toEqual(['version messages (2)', 'pseudonymous author ids (1 author, in label set names)']);
+    const typed = { ...nameless, version: { ...nameless.version, message: 'free text under the library name' } };
+    expect(keptIdentifiers(typed)).toContain('version messages (3)'); // only the library's own words are skipped
+  });
+
+  it('refuses a label file older than 1.4.0, and a project file holding one, with the reason, before anything is read (#357)', async () => {
+    expect(LABELS_OLDEST).toBe('1.4.0');
+    expect(fs.readFileSync(new URL('../../../src/hwseg/labels.py', import.meta.url), 'utf8')).toContain(
+      `\nOLDEST_VERSION = "${LABELS_OLDEST}"\n`,
+    );
+    const why = (v: string) =>
+      new RegExp(`earlier version of the label format \\(${v.replace(/\./g, '\\.')}\\).*The file is unchanged\\.$`);
+    for (const v of LEGACY) {
+      const d = JSON.parse(legacyText(v)) as LabelDocJson;
+      expect(validateLabelDoc(d, 'file', 'inline')).toEqual([expect.stringMatching(why(`${v}.0`))]);
+      expect(() => checkLabelFile(d)).toThrow(why(`${v}.0`)); // Load labels: refused before the page changes anything
+      await expect(writeProject(input({ labels: [{ name: 'old', text: legacyText(v) }] }))).rejects.toThrow(why(`${v}.0`));
+      const draft = { schema: 'hwseg.project', schema_version: '0.1.0', neuroglancer_state: NG, labels: d }; // a 0.x JSON project
+      await expect(readProject(new TextEncoder().encode(JSON.stringify(draft)))).rejects.toThrow(why(`${v}.0`));
+    }
+    expect(validateLabelDoc({ ...LABELS, schema_version: '1.3.9' }, 'x', 'inline')).toEqual([expect.stringMatching(why('1.3.9'))]);
+    expect(validateLabelDoc({ ...LABELS, schema_version: '1.4.0' }, 'x', 'inline')).toEqual([]);
+    // no version, another major version or not a version: the same words as hwseg.labels (tests/test_label_versions.py)
+    const none: Record<string, unknown> = { ...LABELS };
+    delete none.schema_version;
+    for (const d of [none, ...['2.0.0', '0.9.0', '1.4', '1.4.0\n', ' 1.4.0', 140].map((v) => ({ ...LABELS, schema_version: v }))])
+      expect(validateLabelDoc(d, 'x', 'inline')).toContain('labels[x].schema_version: 1.4.0 or later in 1.x required');
+    const zipped = readBytes('ts-anon-legacy-v1.allineate.zip'); // a project file: none of it opens, and the first names the reason
+    await expect(readProject(zipped)).rejects.toThrow(
+      /^labels\[legacy_1_0\]: made with an earlier version of the label format \(1\.0\.0\)/,
+    );
   });
 });

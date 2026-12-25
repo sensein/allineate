@@ -15,6 +15,7 @@ import {
   otherIdentifiers,
   pythonLines,
   runOf,
+  typedNames,
   shownName,
 } from '../src/index.js';
 
@@ -80,6 +81,22 @@ describe('linkContents / describeLink', () => {
     expect(lines).toContain('Python annotation layer "py: centroids": 3 points');
     expect(lines.some((l) => /2 traced outlines/.test(l))).toBe(true);
   });
+  it('says the names that somebody typed for shapes, and takes a damaged description for none', () => {
+    const outline = (d: unknown) => ({ description: typeof d === 'string' ? d : JSON.stringify(d) });
+    const of = (...ds: unknown[]) =>
+      linkContents({ layers: [{ name: 'trace outlines', type: 'annotation', annotations: ds.map(outline) } as LayerSpec] });
+    const c = of(
+      { sid: 'a', name: 'Ann Smith did this' },
+      { sid: 'b' },
+      { sid: 'c', name: 'Left edge' },
+      { sid: 'd', name: 7 },
+      'not json',
+      null,
+    );
+    expect([c.outlines, c.names]).toEqual([6, ['Ann Smith did this', 'Left edge']]);
+    expect(describeLink(c)).toContain('names typed for 2 shapes: free text, as written');
+    expect(describeLink(of({ sid: 'b' })).join()).not.toMatch(/typed/);
+  });
   it('says only the view for an empty view', () => {
     expect(describeLink(linkContents({}))).toHaveLength(1);
     expect(hasPython(linkContents({}))).toBe(false);
@@ -135,6 +152,20 @@ describe('describeLabelExport', () => {
     expect(lines.some((l) => /annotator "e2e person".*export time 2026-12-17T10:00:03Z/.test(l))).toBe(true);
     expect(lines.some((l) => /loaded from a file keep their provenance: "earlier person" \(2026-12-01T09:00:00Z\)/.test(l))).toBe(true);
     expect(lines.some((l) => /version history authors: e2e person/.test(l))).toBe(true);
+  });
+  it('says how many shapes are lines or outlines without an area', () => {
+    const drawn = (fill: boolean) => ({ properties: { tool: 'trace', fill } });
+    const lines = (l: object[]) => describeLabelExport({ ...doc, annotations: l } as never, since, until);
+    expect(lines([drawn(false), drawn(true), drawn(false)])).toContain('2 shapes are not filled: outlines only, no area');
+    expect(lines([drawn(false)])).toContain('1 shape is not filled: outlines only, no area');
+    expect(lines([drawn(true), {}]).join()).not.toMatch(/not filled/);
+  });
+  it('says how many shapes have a name that somebody typed, also in what stays without the current name', () => {
+    const named = { ...doc, annotations: [{ properties: { name: 'Ann Smith did this' } }, { properties: {} }, {}] };
+    expect(typedNames(named)).toEqual(['Ann Smith did this']);
+    expect(describeLabelExport(named, since, until)).toContain('names typed for 1 shape: free text, as written');
+    expect(describeLabelExport(doc, since, until).join()).not.toMatch(/typed/);
+    expect(describeKeptNames(named, 'Bob').lines.join()).toContain('names typed for shapes (1)');
   });
   it("takes a loaded record dated in the future for a loaded one, not for the person's own", () => {
     const future = {

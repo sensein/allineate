@@ -485,7 +485,7 @@
   {
    "id": "zarr-python",
    "name": "zarr-python",
-   "version": "2.18.6",
+   "version": "3.1.6 / 3.4.2 (by Python version)",
    "licence": "MIT",
    "url": "https://zarr.dev",
    "pinned_in": "uv.lock",
@@ -496,7 +496,7 @@
   {
    "id": "numcodecs-py",
    "name": "numcodecs (Python)",
-   "version": "0.15.2",
+   "version": "0.16.6 / 0.17.1 (by Python version)",
    "licence": "MIT",
    "url": "https://github.com/zarr-developers/numcodecs",
    "pinned_in": "uv.lock",
@@ -647,7 +647,7 @@
  ],
  "models": [
   {
-   "name": "Hierarchical transformers (hand-programmed)",
+   "name": "Hierarchical transformers (hand-programmed, retired)",
    "ids": [
     "hier_cells",
     "hier_vessels",
@@ -666,7 +666,7 @@
    "used_for": "Cells, vessels, and tissue / depth bands / white matter on the current view"
   },
   {
-   "name": "Flat programs, hand-written by agents",
+   "name": "Flat programs, hand-written by agents (retired)",
    "ids": [
     "fable_blobs_v2",
     "fable_vessels_v2",
@@ -688,7 +688,7 @@
     "https://github.com/sensein/allineate/blob/main/docs/models/cards/exposure.md",
     "https://github.com/sensein/allineate/blob/main/docs/models/cards/regions.md"
    ],
-   "used_for": "Nuclei / somata, vessels, the display window, and (retired) tissue and region contours"
+   "used_for": "Nuclei / somata, vessels, the display window, and tissue and region contours"
   },
   {
    "name": "3-D U-Net baseline (trained here; draft)",
@@ -1053,18 +1053,18 @@
    },
    {
     "area": "Model weights",
-    "text": "The weights of the models in the app were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
+    "text": "The weights of the models in the menu were trained in this repository. The weights of the retired programs were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
    },
    {
     "area": "Training and evaluation code",
-    "text": "The training pipeline (train/), the evaluation harness, the acceptance gates and the snapshot-bank tools were written mostly by agents. The 3-D U-Net baseline trained with them is not in the app."
+    "text": "The training pipeline (train/), the evaluation harness, the acceptance gates and the snapshot-bank tools were written mostly by agents. The app offers the 3-D U-Net baseline trained with them as an experimental model."
    }
   ],
   "not_used_for": [
    "The app sends no data to an AI service, and no generative model runs in the page.",
    "No AI-generated image or label is used as ground truth: there are no labels yet, and outputs of models and programs are recorded as pseudo-labels (docs/labels/DECISION-pseudo-labels.md)."
   ],
-  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. The hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
+  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the retired reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
   "checking": [
    {
     "how": "Maintainer review",

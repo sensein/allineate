@@ -476,6 +476,8 @@ class trace:
             props["params"] = st["params"]
         if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
             props["color"] = st["color"].lower()                        # the outline color (regions list, #149)
+        if isinstance(st.get("name"), str) and st["name"].strip():
+            props["name"] = st["name"].strip()[:256]                    # a name that a person typed for this shape
         if closed:
             geom = {"plane": {"axis": st["axis"], "position_um": pos},
                     "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
@@ -499,7 +501,7 @@ class trace:
     # what no shape covers and its filled shapes, refilled from their outlines with the default fill: when painting those in
     # order over the rest gives the set back exactly, each shape's own voxels are known and can be replaced.
     SPLIT_BYTES = 64 << 20          # a label set larger than this (labels and provenance) is not split: its loaded shapes stay fixed
-    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "edited_by", "edited")
+    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
 
     @staticmethod
     def _is_shape(a):
@@ -510,9 +512,20 @@ class trace:
 
     @staticmethod
     def _filled(a):
-        """Whether a shape paints voxels: polygons, unless a traced one says fill is off."""
-        fill = a.properties.get("fill", True) if a.properties.get("tool") == "trace" else True
+        """Whether a shape paints voxels: polygons, unless fill is off (label schema 1.4.0: any polygon with fill false
+        marks nothing)."""
+        fill = a.properties.get("fill", True)
         return a.type == "polygon" and (fill if isinstance(fill, bool) else True)
+
+    @staticmethod
+    def _on_grid(doc, a):
+        """A shape's plane axis, plane index and vertices on the document's grid, as load() gives them to the page."""
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
+        v = (np.asarray(raw, float) - org[others]) / vs[others]
+        return ("zyx"[ax], int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
+                [[round(float(x), 4), round(float(y), 4)] for x, y in v])
 
     @staticmethod
     def _shapes(doc, name):
@@ -522,16 +535,25 @@ class trace:
 
     @staticmethod
     def _mask(doc, a):
-        """A filled shape's voxels as the page fills its outline: (region, mask) on the document's grid, or None."""
+        """A filled shape's voxels as the page fills its outline: (region, mask) on the document's grid, or None. A polygon
+        with holes or pieces (`rings_um`, label schema 1.4.0) covers what an odd number of its rings go around."""
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
         idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
         if not 0 <= idx < shp[ax]:
             return None
-        v = np.round((np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others], 4)   # as load() gives them
-        r0, c0, m = util.fill_polygon(trace.outline(v), (shp[others[0]], shp[others[1]]))
-        if m.ndim != 2 or not m.any():
+        plane = (shp[others[0]], shp[others[1]])
+        parts = [util.fill_polygon(trace.outline(np.round((np.asarray(r, float) - org[others]) / vs[others], 4)), plane)   # as load() gives them
+                 for r in [a.geometry["vertices_um"], *a.geometry.get("rings_um", [])]]
+        parts = [(r, c, q) for r, c, q in parts if q.ndim == 2 and q.size]
+        if not parts:
+            return None
+        r0, c0 = min(r for r, _, _ in parts), min(c for _, c, _ in parts)
+        m = np.zeros((max(r + q.shape[0] for r, _, q in parts) - r0, max(c + q.shape[1] for _, c, q in parts) - c0), bool)
+        for r, c, q in parts:                                            # an odd number of rings: inside
+            m[r - r0:r - r0 + q.shape[0], c - c0:c - c0 + q.shape[1]] ^= q.astype(bool)
+        if not m.any():
             return None
         region = [slice(idx, idx + 1)] * 3
         region[others[0]], region[others[1]] = slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])
@@ -552,7 +574,7 @@ class trace:
         and provenance for provenance; else {"why": the reason its loaded shapes cannot be edited}."""
         ls = doc.label_sets.get(name)
         if ls is None or ls.kind != "semantic":
-            return {"why": "they are in no semantic label set of the file"}
+            return {"why": "it is in no semantic label set of the file"}
         shapes = [a for a in trace._shapes(doc, name) if trace._filled(a)]
         masks = {a.id: got for a in shapes if (got := trace._mask(doc, a)) is not None}
         if not masks:
@@ -612,6 +634,10 @@ class trace:
             if not got:
                 raise L.SchemaError(f"shape {sid}: too few vertices")
             typ, geom, props = got
+            if typ == a.type and trace._on_grid(doc, a) == (st["axis"], int(st["index"]), [[round(float(x), 4), round(float(y), 4)] for x, y in st["vertices"]]):
+                geom = a.geometry                                        # the outline did not change: written as it was, holes and pieces too
+            elif a.geometry.get("rings_um"):
+                raise L.SchemaError(f"shape {sid} has holes or more than one piece: its outline cannot be changed here")
             props = {**{k: v for k, v in a.properties.items() if k not in trace._SHAPE_PROPS}, **props,
                      "edited_by": str(st.get("edited_by") or annotator or "anonymous")[:200], "edited": str(st.get("edited") or L._now())[:40]}
             doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
@@ -640,14 +666,15 @@ class trace:
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}, in the order they were painted. Older documents (1.0) have no kind, label, author or
-        created: a polygon is then a filled freehand region labelled with its class from its label set's list. Re-export
+        vertices, prov, params}, in the order they were painted. A polygon without kind, label, author or created (one of
+        another tool) is a filled freehand region labelled with its class from its label set's list. A document older than
+        label schema 1.4.0 is refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
         starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
 
         Editable shapes (issue #254): when a label set splits into its shapes (`_split`), its blocks hold only the voxels no
         shape covers, and each filled shape has its own voxels in `mask` ({box, data}); painting the outlines' masks in order
         over the blocks gives the set back. Otherwise the blocks hold the whole set, and each of its shapes has `fixed`, why
-        its voxels cannot change (a filled one cannot be edited, an unfilled one cannot be filled)."""
+        its voxels cannot change (a filled one keeps its voxels, an unfilled one cannot be filled)."""
         from hwseg import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
         # Python runs in WebAssembly, and a few MB of highly compressed chunks could ask it for gigabytes (#77)
@@ -679,27 +706,30 @@ class trace:
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             traced = a.properties.get("tool") == "trace"
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-            raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
-            v = (np.asarray(raw, float) - org[others]) / vs[others]
+            axis, index, vertices = trace._on_grid(doc, a)
             kind = a.properties.get("kind") if traced else None
             if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
                 kind = "freehand" if a.type == "polygon" else "line"
-            fill = a.properties.get("fill", True) if traced else True
+            fill = a.properties.get("fill", True)                       # false: an outline alone, as hwseg.labels reads it
             label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
                  "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
                  "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
-                 "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
-                 "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+                 "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
+            if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
+                o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
+                              for r in a.geometry["rings_um"]]
             if a.properties.get("params"):
                 o["params"] = a.properties["params"]
             c = a.properties.get("color")
             if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
                 o["color"] = c.lower()
+            if traced and isinstance(a.properties.get("name"), str):
+                o["name"] = a.properties["name"]
             for k in ("edited_by", "edited"):
                 if traced and isinstance(a.properties.get(k), str) and a.properties[k]:
                     o[k] = a.properties[k]
-            sp = splits.get(a.label_set) or {"why": "they are in no semantic label set of the file"}
+            sp = splits.get(a.label_set) or {"why": "it is in no semantic label set of the file"}
             if "why" in sp:
                 o["fixed"] = sp["why"]
             elif a.id in sp["masks"]:

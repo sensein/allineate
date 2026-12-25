@@ -13,9 +13,8 @@ paged and bounded, no credentials or referrer, checked before use, kept for the 
 answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
 demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
-once per browser session. Today's full panel is in Workbench ("Show all controls"). **Compare (#151)** opens with one line on what it is for,
-presets that fill both sides in one click (model output vs your labels, two stains of the same slab, two models; two
-annotators waits for #25), and, with nothing to compare, "Run a model or draw an annotation to compare". The rest of
+once per browser session. Today's full panel is in Workbench. **Compare is no longer a mode (#306)**: its
+uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`), so what is said about it below is history. The rest of
 this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
@@ -123,8 +122,19 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ![Annotate mockup](img/mode-annotate.jpg)
 
-The layout has changed since: all tools stand in one bar over the image, sorted by draw, edit, look and align, and the labels and
-the list of annotations are always on screen. See section 4 of docs/user/GUIDE.md.
+The layout has changed since. The tools stand in one bar, each an icon with a word: Select, Freehand and Polygon. Beside them are the
+label, the options of the tool in use, undo and redo, and the planes with a mark for each plane that has annotations. On the image are what the tool does, the
+stains, brightness, views, place, scale bar and zoom. What is needed less often is under •••. **Close and fill** is one setting for both
+drawing tools and is off at the start, so a stroke stays a line until someone fills it. There is no Line tool: Freehand and Polygon without a
+fill draw lines. Lines drawn before still load. See section 4 of docs/user/GUIDE.md.
+
+The right panel has only the annotations (`packages/app/src/modes/annotate-panel.ts`): the list grouped by label, and a box for the
+selected shape. A label is chosen by its heading or its number key, in the label's menu in the bar, or added with ＋. One shape has one
+label, and one label has one color. A class that is chosen takes the place of a typed label. **Undo** brings the typed label back as it
+was; shapes drawn after the class was chosen are undone first. A name of its own is stored only when a person types it (`properties.name` in docs/labels/SCHEMA.md).
+The others are named after their label, with a number in the order of drawing (the time stored with each shape), so a shape keeps its number
+when a file is opened. Typed names are free text: the page says so before they go into a project file, a link or a label file.
+Settings for new outlines, the results of software and the seldom used buttons for the selected shape are under •••.
 
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review

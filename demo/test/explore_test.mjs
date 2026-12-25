@@ -2,7 +2,7 @@
 // key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
-// panel is in Workbench ("Show all controls").
+// panel is in Workbench.
 // Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
 // card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
@@ -132,7 +132,7 @@ check('a card shows subject, sample, stains and key metadata (strips, voxel size
 const intro = () => page.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e.dataset.source, text: e.textContent }; });
 let it0 = await intro();
 check('the list is the live DANDI API listing (paged), and says so; a listed slab the page cannot open is counted', it0.source === 'live' && /Listed live from the DANDI API/.test(it0.text) && /1 more slabs/.test(it0.text) && api.hits >= 2 + 2 * Math.floor(LIST['*.ome.zarr'].length / 1000), `${api.hits} requests | ${it0.text.slice(-160)}`);
-check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')) && await visible('#hw-ex-all'));
+check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')));
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
 // one short row per sample; the choices are behind one button (#306)
@@ -152,7 +152,7 @@ check('the stain filter narrows the list to samples with that stain', cs.length 
 await pick('#hw-ex-sub', 'mEhm');
 cs = await cards();
 check('the subject filter narrows it further', cs.length === expect((s) => s.stains.includes('ABETA') && s.sub === 'mEhm') && cs.length > 0 && cs.every((c) => c.sub === 'mEhm'), `${cs.length}`);
-check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA', await page.textContent('#hw-ex-active'));
+check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA · along the brain', await page.textContent('#hw-ex-active'));
 await page.click('#hw-ex-clear');
 await pick('#hw-ex-region', '(not stated)');
 cs = await cards();
@@ -270,8 +270,22 @@ await page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"] .hw-ex-o
 // 5. back to the list; the old panel in Workbench
 await page.click('#hw-ex-back');
 check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
-await page.click('#hw-ex-all');
-check('"Show all controls" opens Workbench with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
+// another acquisition, one strip, and a pasted link of Neuroglancer: what the older pickers did (#306)
+{ const of = (x) => assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '97' && a.stain === 'YO' && (!x || a.session === x)), sessions = [...new Set(of().map((a) => a.session))].sort(), card97 = '#hw-ex-list li[data-sub="MITU01"][data-sample="97"]';
+  const at = () => page.evaluate(() => window.__shell.current && window.__shell.current.at), opens = (want) => until((w) => { const c = window.__shell.current; return !!c && Object.entries(w).every(([k, v]) => c.at[k] === v); }, want, 60000);
+  await page.click(`${card97} .hw-ex-details`); const acqs = await page.$$eval(`${card97} .hw-ex-acq`, (l) => l.map((e) => [e.dataset.session, e.textContent])), size = (s) => new Set(of(s).map((a) => a.chunk)).size;
+  check('the details list the acquisitions with date and strips, the whole ones first', sessions.length > 1 && acqs.length === sessions.length && acqs.every(([s, t], i) => t.includes(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`) && t.includes(`${size(s)} strip`) && (!i || size(acqs[i - 1][0]) >= size(s))), JSON.stringify(acqs)); await shot('acquisitions');
+  const other = sessions[sessions.length - 1]; await page.click(`${card97} .hw-ex-acq[data-session="${other}"]`); check('a click opens that acquisition', await opens({ sample: '97', session: other, mode: 'slab' }), JSON.stringify(await at()));
+  await page.click('#hw-ex-back'); if (!(await visible(`${card97} .hw-ex-parts`))) await page.click(`${card97} .hw-ex-details`); await page.click(`${card97} .hw-ex-parts summary`); await page.click(`${card97} .hw-ex-strip >> nth=1`);
+  check('a number under Strips opens that strip alone', await opens({ sample: '97', mode: 'strip' }) && (await page.evaluate(() => window.__shell.current.ids.length)) === 1, JSON.stringify(await at()));
+  const zarr = (a) => ({ source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${a.zarr}/` }), link = (layers) => `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers }))}`, paste = async (t) => { await page.click('#open-data'); await page.fill('#od-input', t); await page.click('#od-form button[type=submit]'); };
+  const nn = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'); await paste(link([...nn.map(zarr), { source: 'precomputed://gs://x/y' }]));
+  check('a pasted link of Neuroglancer opens its slab, and the page says what it does not show', await opens({ sample: '90', stain: 'NN', mode: 'slab' }) && await until(() => /The link has 1 image more/.test(document.getElementById('imagenote').textContent), null, 10000), await page.textContent('#imagenote'));
+  { const q = await ctx.newPage(); await q.route(/amazonaws\.com\/zarr\/.*\/\.zattrs$/, (r) => setTimeout(() => r.fallback(), 1500)); await q.goto(`http://localhost:${PORT}/index.html?data=${encodeURIComponent(link(nn.map(zarr)))}`); const got = await q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && c.at.sample; }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => q.evaluate(() => document.body.dataset.hwNone || 'nothing'));
+    check('a page that starts with such a link (?data=) opens its slab too, also when that takes some seconds', got === '90', got); await q.close(); }
+  await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
+await page.evaluate(() => window.__modes.setMode('workbench'));
+check('Workbench has the old panel, with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
   && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
 
 // 6. the listing is kept for the session: a reload asks the API nothing

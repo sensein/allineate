@@ -1,0 +1,60 @@
+// A pasted link of a dashboard or of Neuroglancer: which images of the archive it names. Only their ids are used. Nothing else of the
+// link gets into the page: not its layers, shaders, colors or position (a view that is shared goes through the state guard instead).
+
+/** the most text that is looked at, and the most images of one link */
+const MOST = { text: 2_000_000, sources: 2000 };
+const IN_ARCHIVE = /dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f-])/g;
+
+export interface PastedLink {
+  /** ids of the Zarrs in the archive, each once, in the order of the link */
+  zarrs: string[];
+  /** how many other sources its layers have */
+  others: number;
+  /** the view is not in the link itself, but on a server */
+  elsewhere?: boolean;
+}
+
+const decoded = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+const idsIn = (s: string): string[] => [...s.matchAll(IN_ARCHIVE)].map((m) => m[1]!);
+
+/** the addresses of a layer's `source`: a text, an object with `url`, or a list of these */
+function addresses(source: unknown): string[] {
+  if (typeof source === 'string') return [source];
+  if (Array.isArray(source)) return source.slice(0, MOST.sources).flatMap((x) => (Array.isArray(x) ? [] : addresses(x)));
+  return source && typeof source === 'object' ? addresses((source as { url?: unknown }).url) : [];
+}
+
+/** Null when the text is not a link with a view of Neuroglancer in it. */
+export function readLink(text: string): PastedLink | null {
+  const t = text.trim();
+  if (t.length > MOST.text || !/^[a-z0-9+|]+:\/\//i.test(t)) return null;
+  const at = t.search(/#!|#%21/i);
+  const view = at < 0 ? '' : decoded(t.slice(at).replace(/^#(!|%21)/i, ''));
+  if (view && !view.startsWith('{') && /^[a-z0-9+]+:\/\//i.test(view)) return { zarrs: [], others: 0, elsewhere: true };
+  let layers: unknown;
+  try {
+    layers = (JSON.parse(view) as { layers?: unknown } | null)?.layers;
+  } catch {
+    /* another way of writing it: the addresses are looked for in the text */
+  }
+  if (!Array.isArray(layers)) {
+    const zarrs = [...new Set(idsIn(decoded(t)))].slice(0, MOST.sources);
+    return zarrs.length ? { zarrs, others: 0 } : null;
+  }
+  const all = [...new Set(layers.slice(0, MOST.sources).flatMap((l) => addresses((l as { source?: unknown } | null)?.source)))];
+  const zarrs = [...new Set(all.flatMap(idsIn))].slice(0, MOST.sources);
+  // a layer drawn on the page (local://annotations) is no image
+  return { zarrs, others: all.filter((u) => !idsIn(u).length && !u.startsWith('local://')).length };
+}
+
+const images = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
+/** what of the link is not on screen, as a sentence; empty when all its images are */
+export const leftText = (n: number): string => (n ? `The link has ${images(n)} more, which ${n === 1 ? 'is' : 'are'} not shown here.` : '');
+/** said with every link that opens */
+export const ONLY_IMAGES = 'Only the images of the link are used, not its colors or its position.';

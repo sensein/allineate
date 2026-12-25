@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { readProject } from '../project.js';
-import { freehand } from './controls.mjs';
+import { freehand, filled } from './controls.mjs';
 const PORT = +(process.env.PORT || 8465), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -19,8 +19,8 @@ await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`); await p.waitFo
 const py = (code) => p.evaluate((c) => window.__shell.hook().runPython(c), code), slow = () => p.evaluate((s) => { window.__slow = window.__shell.hook().runPython(`import asyncio\nawait asyncio.sleep(${s})`); }, HOLD);
 const o = await (await p.$('#ng')).boundingBox(), at = (dx, dy) => [o.x + o.width / 2 + dx, o.y + o.height / 2 + dy], edits = () => p.evaluate(() => window.__shell.hook().trace.info().edits);
 async function draw(dx, dy, r = 60) { await freehand(p); await p.mouse.move(...at(dx + r, dy)); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(...at(dx + r * Math.cos(k * 0.52), dy + r * Math.sin(k * 0.52)), { steps: 2 }); await p.mouse.up(); }
-const seen = () => p.evaluate(() => { const l = document.getElementById('ng').contentDocument.querySelector('[data-trace-draft]'); return { rows: document.querySelectorAll('#regions-list li').length, filling: document.querySelectorAll('#regions-list li[data-filling]').length, outline: !!l && l.style.display !== 'none', edits: window.__shell.hook().trace.info().edits }; });
-check('Python runs', (await py('print(1)')).ok);
+const seen = () => p.evaluate(() => { const l = document.getElementById('ng').contentDocument.querySelector('[data-trace-draft]'); return { rows: document.querySelectorAll('#regions-list li[data-id]').length, filling: document.querySelectorAll('#regions-list li[data-filling]').length, outline: !!l && l.style.display !== 'none', edits: window.__shell.hook().trace.info().edits }; });
+await filled(p); check('Python runs', (await py('print(1)')).ok);
 
 // ---- a project saved right after the stroke
 await slow(); await draw(-150, -80); await sleep(900); let s = await seen(); check('at once: a row in the list and the outline on the image, before the filling', s.edits === 0 && s.rows === 1 && s.filling === 1 && s.outline, JSON.stringify(s)); await p.screenshot({ path: path.join(SHOTS, 'fill_wait.png') });

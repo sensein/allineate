@@ -194,6 +194,10 @@ describe('shape operations', () => {
     const line = mk({ kind: 'line', closed: false, fill: false });
     expect(applyShapeOp(line, { op: 'close', fill: true })).toEqual({ kind: 'polygon', closed: true, fill: true, vertices: s.vertices });
     expect(applyShapeOp(line, { op: 'open' })).toHaveProperty('error');
+    expect(applyShapeOp(line, { op: 'fill', fill: true })).toHaveProperty('error');
+    const outline = applyShapeOp(s, { op: 'fill', fill: false }) as typeof s;
+    expect(outline).toEqual({ kind: s.kind, closed: true, fill: false, vertices: s.vertices });
+    expect(applyShapeOp(outline, { op: 'fill', fill: true })).toHaveProperty('fill', true);
   });
 });
 
@@ -255,6 +259,13 @@ describe('regions list helpers (issue #149)', () => {
   it('shapeColor keeps #rrggbb only, lower case', () => {
     expect(shapeColor('#FFaa00')).toBe('#ffaa00');
     expect([shapeColor('red'), shapeColor('#fff'), shapeColor(3), shapeColor('#ffaa00;x')]).toEqual([null, null, null, null]);
+  });
+  it('a name travels in a link description, as one line of text', () => {
+    const s = mk({ name: 'My shape' });
+    expect(shapeFromMeta(shapeMeta(s), () => '').name).toBe('My shape');
+    expect(shapeFromMeta({ ...shapeMeta(s), name: ' a\n\u0007b ' }, () => '').name).toBe('a b');
+    for (const name of [7, '', ' \n ', null]) expect(shapeFromMeta({ ...shapeMeta(s), name }, () => '')).not.toHaveProperty('name');
+    expect(shapeMeta(mk())).not.toHaveProperty('name');
   });
   it('a color travels in a link description', () => {
     const s = mk({ color: '#12ab34' });

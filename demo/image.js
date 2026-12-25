@@ -19,7 +19,7 @@ function planeLevels(size, voxel, target = 1024) {
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
 var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
-var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"'\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
 function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
@@ -209,9 +209,14 @@ var APART_SHADER = `#uicontrol invlerp value
 void main() {
   emitRGB(color * value());
 }`;
+var HOLLOW_SHADER = `#uicontrol invlerp value
+void main() {
+  if (float(toRaw(getDataValue())) == 0.0) discard;
+  emitGrayscale(value());
+}`;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
-function imageLayers(v, at, windows, name2, opacity = 1, stack = false) {
+function imageLayers(v, at, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
   const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
@@ -245,7 +250,7 @@ function imageLayers(v, at, windows, name2, opacity = 1, stack = false) {
       // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
       ...at.place ? { ...at.place(0), opacity } : {},
       tab: "rendering",
-      shader: fileShader(n, v.rgb, stack),
+      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
       ...Object.keys(controls).length ? { shaderControls: controls } : {}
     }
   ];
@@ -287,7 +292,9 @@ function fileNgState(v, url, panel, windows = null) {
           { source: besideSource(b, v), place: (c) => zarrPlace({ zarr: [b.zarr], ...b.apart ? { apart: true } : {} }, c) },
           null,
           (c) => besideName(i, c),
-          covers(b, v) ? 0.5 : 1
+          covers(b, v) ? 0.5 : 1,
+          false,
+          b.hollow
         )
       )
     ]
@@ -891,6 +898,7 @@ function specOf(v) {
     ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : { files: v.files.map(assetIn) },
     ...v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {},
     ...v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {},
+    ...v.scene && v.beside?.length ? { scene: { ...assetIn(v.scene.file), digest: v.scene.file.digest } } : {},
     ...v.content ? { content: v.content } : {},
     options: v.options,
     voxel: v.voxel,

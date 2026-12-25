@@ -1,0 +1,124 @@
+// Reading a shared view (issue #356): the text of a link (`#s=`) or a saved view of a project file, before anything looks into it.
+// Anybody can write a link, so its parts may be anything. What is not of the right form is left out, and `problems` says what it was,
+// in words for the person; the rest of the page then works with a view of the form it expects. What the view may load is checked after
+// this (sanitize.ts). Pure.
+
+type Obj = Record<string, unknown>;
+const isRecord = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** Levels of lists and objects inside each other that a view may have. Views of the page have about ten. */
+export const VIEW_DEPTH = 100;
+
+/** Is this value nested deeper than `max` levels? Level by level, not by recursion, which is what a very deep value would break. */
+export function deeperThan(value: unknown, max: number): boolean {
+  let level: unknown[] = [value];
+  for (let depth = 0; ; depth++) {
+    const next: unknown[] = [];
+    for (const v of level) if (v && typeof v === 'object') for (const x of Object.values(v)) next.push(x);
+    if (!level.some((v) => v && typeof v === 'object')) return false;
+    if (depth >= max) return true;
+    level = next;
+  }
+}
+
+const isSingle = (x: unknown) => typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean';
+const hasViews = (x: unknown) => isRecord(x) && Array.isArray(x.views);
+const hasChannels = (x: unknown) => isRecord(x) && Array.isArray(x.channels);
+/**
+ * The choices of a view (`ui`), in words for the person, and the form of each: one value, or what its reader starts from. The
+ * readers of the last five check every value inside: readViewSet and readArrangement (`views`), parseChannelState (`ch`) and
+ * decodeModes. Not here: `image`, because an image that is none is refused by its reader (image-spec.ts) with a message, and no
+ * other image opens in its place.
+ */
+const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown) => boolean])[] = [
+  ['sub', 'subject', isSingle],
+  ['stain', 'stain', isSingle],
+  ['sample', 'sample', isSingle],
+  ['session', 'acquisition', isSingle],
+  ['mode', 'slab or strip', isSingle],
+  ['strip', 'strip', isSingle],
+  ['imageId', 'image', isSingle],
+  ['name', 'name of the image', isSingle],
+  ['local', 'image of this computer', isSingle],
+  ['app', 'mode of the page', isSingle],
+  ['model', 'model', isSingle],
+  ['exp', 'experimental models', isSingle],
+  ['depth', 'depth', isSingle],
+  ['diam', 'object diameter', isSingle],
+  ['auto', 'run the model again', isSingle],
+  ['alpha', 'opacity', isSingle],
+  ['even', 'even illumination', isSingle],
+  ['seams', 'seams', isSingle],
+  ['places', 'places of the strips', isSingle],
+  ['views', 'views side by side', hasViews],
+  ['ch', 'channels', hasChannels],
+  ['annotate', 'Annotate', isRecord],
+  ['review', 'Review', isRecord],
+  ['explore', 'list of Explore', isRecord],
+];
+
+/** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */
+function readableChoices(ui: Obj): { ui: Obj; lost: string[] } {
+  const out = { ...ui };
+  const lost: string[] = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === undefined || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+
+/** A view as a link or project file holds it: the choices of the page, and Neuroglancer's state when there is one. */
+export interface SharedView {
+  ui: Obj;
+  ng?: Obj;
+  [key: string]: unknown;
+}
+
+/** The parts of a view that have the right form, and what is wrong with the others. */
+export function readableView(saved: unknown): { view: SharedView | null; problems: string[] } {
+  if (!isRecord(saved)) return { view: null, problems: ['it does not hold a view'] };
+  const problems: string[] = [];
+  const part = (key: 'ui' | 'ng', what: string): Obj | undefined => {
+    const v = saved[key];
+    if (v === undefined || v === null) return undefined;
+    if (!isRecord(v)) problems.push(`${what} cannot be read`);
+    else if (deeperThan(v, VIEW_DEPTH))
+      problems.push(`${what} ${key === 'ui' ? 'are' : 'is'} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+    else return v;
+    return undefined;
+  };
+  const { ui, lost } = readableChoices(part('ui', 'the choices of its view') ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(', ')}`);
+  let ng = part('ng', 'the state of its viewer');
+  if (ng && ng.layers !== undefined && ng.layers !== null) {
+    const list = Array.isArray(ng.layers) ? (ng.layers as unknown[]) : null;
+    const layers = (list ?? []).filter(isRecord);
+    if (!list) problems.push('its list of layers cannot be read');
+    else if (layers.length < list.length) {
+      const n = list.length - layers.length;
+      problems.push(`${n} ${n === 1 ? 'entry of its list of layers is not a layer' : 'entries of its list of layers are not layers'}`);
+    }
+    if (!list || layers.length < list.length) ng = { ...ng, layers };
+  }
+  const view: SharedView = { ...saved, ui, ng };
+  if (!ng) delete view.ng;
+  return { view, problems };
+}
+
+/** `readableView` of the text of a link. */
+export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    return { view: null, problems: ['it is not complete, or not a link of this page'] };
+  }
+  return readableView(saved);
+}
+
+/** One sentence about a view that could not be read, or not in full, or '' for one that could. `what`: "link", "project file". */
+export function problemsText({ view, problems }: { view: unknown; problems: readonly string[] }, what: string): string {
+  return problems.length ? `The ${what} could not be read${view ? ' in full' : ''}: ${problems.join('; ')}.` : '';
+}
