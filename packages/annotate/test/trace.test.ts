@@ -139,6 +139,19 @@ describe('panel geometry', () => {
 const square = (n: number) => new Uint8Array(n * n).fill(1);
 
 describe('TraceStore', () => {
+  it('says how many steps undo can take back; the shapes of a file are none', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.addBase(edit('file'));
+    expect(s.depth).toBe(0);
+    s.add(edit('a'));
+    s.add(edit('b'));
+    expect(s.depth).toBe(2);
+    s.undo();
+    expect(s.depth).toBe(1);
+    s.redo();
+    expect(s.depth).toBe(2);
+  });
   it('keeps the edits of a loaded file through undo and redo', () => {
     const s = new TraceStore();
     const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
@@ -149,6 +162,16 @@ describe('TraceStore', () => {
     expect(s.edits.map((e) => e.task)).toEqual(['file', 'file']);
     expect(s.redo()).toBe(true);
     expect(s.edits.map((e) => e.task)).toEqual(['mine', 'file', 'file']);
+  });
+  it('changes several edits in one undo step, and none when nothing changes', () => {
+    const s = new TraceStore();
+    const edit = (task: string) => ({ id: s.newId(), task, box: [0, 0, 0, 0, 0, 0] as never, data: new Uint8Array(0), fill: 5 });
+    s.add(edit('a'), edit('b'), edit('a'));
+    expect(s.replaceEach((e) => e)).toBe(false);
+    expect(s.replaceEach((e) => (e.task === 'a' ? { ...e, fill: 6 } : e))).toBe(true);
+    expect(s.edits.map((e) => e.fill)).toEqual([6, 5, 6]);
+    s.undo();
+    expect(s.edits.map((e) => e.fill)).toEqual([5, 5, 5]);
   });
   it('places a plane mask on each orientation', () => {
     const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns

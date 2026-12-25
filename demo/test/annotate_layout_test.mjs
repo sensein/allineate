@@ -29,11 +29,11 @@ for (const [size, width, height, touch] of SIZES) {
   check(`${size}: the image keeps most of the window`, o.width * o.height > 0.4 * width * height, `${o.width}x${o.height}`);
   await p.click('#hw-rail button[data-tool="freehand"]'); if (await p.isVisible('#hw-coarse-ok')) await p.click('#hw-coarse-ok');
   for (const [i, dx] of [[1, -110], [2, 0], [3, 110]]) { await p.mouse.move(cx + dx + 30, cy); await p.mouse.down(); for (let k = 1; k <= 12; k++) await p.mouse.move(cx + dx + 30 * Math.cos(k * 0.52), cy + 30 * Math.sin(k * 0.52)); await p.mouse.up(); await wait((n) => window.__shell.hook().trace.shapes().length === n, i, 90000); }
-  const rows = () => p.$$eval('#regions-list li', (l) => l.map((e) => { const r = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { on: e.getAttribute('aria-current') === 'true', seen: r.top >= b.top - 1 && r.bottom <= b.bottom + 1 }; }));
-  await wait(() => document.querySelectorAll('#regions-list li').length === 3 && document.querySelector('#regions-list li:last-child').getAttribute('aria-current') === 'true');
+  const rows = () => p.$$eval('#regions-list li[data-id]', (l) => l.map((e) => { const r = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { on: e.getAttribute('aria-current') === 'true', seen: r.top >= b.top - 1 && r.bottom <= b.bottom + 1 }; }));
+  await wait(() => document.querySelectorAll('#regions-list li[data-id]').length === 3 && document.querySelector('#regions-list li[data-id]:nth-last-child(1 of [data-id])').getAttribute('aria-current') === 'true');
   { const r = await rows(); check(`${size}: the shape that was just drawn is marked in the list, on screen`, r.length === 3 && r[2].on && r[2].seen && r.filter((x) => x.on).length === 1, JSON.stringify(r)); }
   const high = () => p.$eval('#ng', (e) => e.getBoundingClientRect().height), drawn = await high();
-  await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li:first-child .region-go'); await wait(() => document.querySelector('#regions-list li').getAttribute('aria-current') === 'true'); await sleep(300);
+  await p.click('#hw-rail button[data-tool="edit"]'); await p.click('#regions-list li[data-id]:nth-child(1 of [data-id]) .region-go'); await wait(() => document.querySelector('#regions-list li[data-id]').getAttribute('aria-current') === 'true'); await sleep(300);
   { const r = await rows(), bad = await problems(p); check(`${size}: Edit shows its buttons, and the shape stays in view in the list`, r[0].on && r[0].seen && await p.isVisible('#trace-del-shape') && !(await p.isVisible('#hw-add')) && !bad.length, JSON.stringify([r, bad])); }
   await p.click('#hw-rail button[data-tool="freehand"]'); await p.click('#hw-fill'); await sleep(200); check(`${size}: and with "Close and fill" on`, await high() === drawn && await p.isVisible('#hw-sub'), `${drawn} ${await high()}`); { const bad = await problems(p); check(`${size}: every button of a drawing tool is in reach`, !bad.length, bad.join('; ')); } await p.click('#hw-fill'); await p.click('#hw-rail button[data-tool="edit"]');
   check(`${size}: the image keeps its height in Edit`, await high() === drawn, `${drawn} ${await high()}`);
@@ -76,7 +76,7 @@ for (const [size, width, height, touch] of SIZES) {
   if (size === '1440x790') {
     const author = () => p.evaluate(() => [...new Set(window.__shell.hook().trace.shapes().map((s) => s.author))].join()), files = []; p.on('download', (d) => files.push(d));
     await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.press('Escape'); await sleep(500); check('no file when the question is canceled', !files.length && await author() === 'anonymous');
-    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.type('AB'); await p.keyboard.press('Enter'); await wait(() => /^saved /.test(document.getElementById('proj-status').textContent)); await sleep(300);
+    await p.click('#hw-save-project'); await p.waitForSelector('#who[open]'); await p.keyboard.type('AB'); await p.keyboard.press('Enter'); await wait(() => /^saved /.test(document.getElementById('proj-status').textContent)); await wait(() => document.getElementById('hw-unsaved').hidden);
     check('the first save asks for a name and keeps it with the shapes', files.length === 1 && await author() === 'AB' && await p.isHidden('#hw-unsaved'), await author());
     await p.keyboard.press('Control+z'); await p.keyboard.press('Control+Shift+z'); await sleep(300); check('undo does not take the name away', await author() === 'AB');
     await p.click('#hw-save-project'); await sleep(2500); check('the next save does not ask', files.length === 2 && !(await p.isVisible('#who')), files.length);

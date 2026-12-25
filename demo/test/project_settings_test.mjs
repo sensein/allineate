@@ -109,8 +109,8 @@ let st = await T(A.page);
 check('A: two polygons drawn in Annotate', st.shapes.length === 2, st.shapes.map((s) => `${s.kind} ${s.axis}${s.index}`).join(', '));
 const [S1, S2] = st.shapes;
 if (!S2) await finish();
-await until(A.page, () => document.querySelectorAll('#regions-list li').length === 2, null, 10000);
-await ctl(A.page, `#regions-list li[data-id="${S2.id}"] .region-shown`, false);
+await until(A.page, () => document.querySelectorAll('#regions-list li[data-id]').length === 2, null, 10000);
+await press(A.page, `#regions-list li[data-id="${S2.id}"] .region-shown`);
 await until(A.page, (id) => window.__shell.hook().trace.regions().find((r) => r.id === id).hidden, S2.id, 5000);
 // the settings, as a person changes them: palette, Add / Subtract, the controls; a free-text label from the picker
 await ctl(A.page, '#trace-task', 'layers');
@@ -153,7 +153,7 @@ check('B: the modes UI follows: Annotate\'s state, the rail, the palette, blind'
   && isDeepStrictEqual(sB.rail, ['edit']) && isDeepStrictEqual(sB.palette, [9]) && /zq test region seven/.test(sB.labelLine), JSON.stringify({ ...sB.modes, rail: sB.rail, palette: sB.palette, label: sB.labelLine }));
 st = await T(B.page);
 await until(B.page, (id) => document.querySelector(`#regions-list li[data-id="${id}"]`)?.dataset.hidden === '1', S2.id, 10000);
-const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => [l.dataset.id, l.dataset.hidden, l.querySelector('.region-shown').checked]));
+const rowsB = await B.page.$$eval('#regions-list li[data-id]', (ls) => ls.map((l) => [l.dataset.id, l.dataset.hidden, l.querySelector('.region-shown').getAttribute('aria-pressed') === 'true']));
 check('B: the shape hidden in A is hidden again (list of annotations and tracing module), the other one shown',
   isDeepStrictEqual(st.regions.map((r) => [r.id, r.hidden]).sort(), [[S1.id, false], [S2.id, true]].sort())
   && isDeepStrictEqual(rowsB.sort(), [[S1.id, '0', true], [S2.id, '1', false]].sort()), JSON.stringify(rowsB));

@@ -5,7 +5,6 @@ import { setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike }
 import {
   MODES,
   blindHides,
-  classForKey,
   decodeAnnotate,
   decodeModes,
   encodeModes,
@@ -160,9 +159,6 @@ describe('Annotate', () => {
   it('gives classes number keys 1-9 in the label set order', () => {
     expect(paletteKeys(regions).map((p) => p.key)).toEqual(['1', '2', '3', '4', '5']);
     expect(paletteKeys([7, 8, 9, 10, 11, 12, 6, 1, 254, 255]).at(-1)).toEqual({ cls: 255, key: null });
-    expect(classForKey('2', regions)).toBe(6);
-    expect(classForKey('7', regions)).toBeNull();
-    expect(classForKey('a', regions)).toBeNull();
   });
   it("blind mode hides visible model, Python and other layers, never the image or this page's tracing", () => {
     expect(blindHides(LAYERS)).toEqual(['allineate hier_regions', 'python blobs']);
