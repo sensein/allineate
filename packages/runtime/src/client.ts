@@ -67,8 +67,8 @@ export interface WorkerClientStats {
   /** of those terminated, workers terminated while GPU work was running (only after gpuCeilingMs: a hung device) */
   terminatedDuringGpu: number;
   /**
-   * GPU work the worker reported (each start counts once), and the longest stretch of it (ms). Work submitted in steps (hier
-   * programs, issue #163) reports the device idle between steps, where a cancelled request stops: a cancel then waits for
+   * GPU work the worker reported (each start counts once), and the longest stretch of it (ms). Work submitted in steps
+   * (programs, issue #163) reports the device idle between steps, where a cancelled request stops: a cancel then waits for
    * at most about the longest step, not the whole tile.
    */
   gpuSteps: number;
