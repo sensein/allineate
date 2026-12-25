@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { failedRequests } from './failed_requests.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8433), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -110,5 +110,5 @@ for (const want of [null, 2]) {
   check(`${tag}: the trace outline carries its plane and half-thickness as annotation properties`, props.length === 1 && Array.isArray(props[0]) && props[0][1] === zOff + (k + 0.5) * f && props[0][2] === f / 2, JSON.stringify(props));
 }
 const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
-check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', real.length === 0, listProblems(real));
 await done();
