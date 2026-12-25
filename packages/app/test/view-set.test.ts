@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { readArrangement } from '../src/compare/arrangement.js';
-import { bestGrid, defaultSets, fitTo, nextImage, readViewSet, stainsIn, viewText, type ViewSet } from '../src/compare/view-set.js';
+import {
+  bestGrid,
+  defaultSets,
+  fitTo,
+  nextImage,
+  readViewSet,
+  resultsAgain,
+  stainsIn,
+  viewText,
+  type ViewSet,
+} from '../src/compare/view-set.js';
 
 const three = { stains: ['YO', 'NN', 'LEC'] };
 const shows = (s: ViewSet | undefined | null) => s?.views.map((v) => v.show.join('+'));
@@ -70,6 +80,47 @@ describe('the chosen set on the next slab', () => {
   });
 });
 
+describe('two samples side by side', () => {
+  const near = { ...three, near: ['next', 'before'] };
+  it('is this one and the next, and stays so on the next', () => {
+    const s = defaultSets(near, 'NN').find((q) => q.set === 'samples')!;
+    expect(shows(s)).toEqual(['stain:NN', 'next']);
+    expect(fitTo(s, near, 'NN')).toEqual({ set: s, note: '' });
+    expect(viewText(['slab:MITU01/91/YO'])).toBe('MITU01 91 YO');
+  });
+  it('at the end of the list shows the one before, and says why', () => {
+    const s = defaultSets(near, 'NN').find((q) => q.set === 'samples')!;
+    const r = fitTo(s, { ...three, near: ['before'], missing: { next: 'This is the last sample in the list.' } }, 'NN');
+    expect([shows(r.set), r.note]).toEqual([['stain:NN', 'before'], 'This is the last sample in the list.']);
+  });
+  it('keeps a sample that was named, also where there is one stain', () => {
+    const s = made('samples', ['stain:YO', 'slab:MITU01/91/YO'], { changed: true });
+    expect(fitTo(s, { stains: ['YO'], near: ['next', 'slab:MITU01/91/YO'] })).toEqual({ set: s, note: '' });
+    expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readViewSet(made('samples', ['slab:../x/YO']))).toBeNull();
+  });
+});
+
+describe('results over the same image', () => {
+  const over = (s: ViewSet | null | undefined) => s?.views.map((v) => v.over?.join('+'));
+  it('stand beside the labels, or beside the image alone when there is one and no label', () => {
+    const of = (has: { labels?: boolean; results: string[] }) =>
+      over(defaultSets({ stains: ['YO'], ...has }).find((s) => s.set === 'results'));
+    expect(of({ results: ['a'] })).toEqual(['', 'result:a']);
+    expect(of({ labels: true, results: ['a', 'b'] })).toEqual(['labels', 'result:a', 'result:b']);
+    expect(of({ results: ['a', 'b'] })).toEqual(['result:a', 'result:b']);
+    expect(of({ labels: true, results: ['a', 'b', 'c', 'd'] })).toHaveLength(4);
+    expect(of({ labels: true, results: [] })).toBeUndefined();
+  });
+  it('come back from a link, and wait where there is none', () => {
+    const s = defaultSets({ stains: ['YO'], results: ['cells (model)'] }).find((q) => q.set === 'results')!;
+    expect(readViewSet(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readViewSet({ ...s, views: [{ show: ['stain:YO'], over: ['x', 3, 'labels'] }] })?.views[0]!.over).toEqual(['labels']);
+    const r = fitTo(s, { stains: ['YO', 'NN'] });
+    expect([r.set, r.note]).toEqual([null, 'There is no model result on this image. Results comes back with the next slab that has one.']);
+  });
+});
+
 describe('the layout', () => {
   it('is the grid that draws the images largest', () => {
     expect(bestGrid(4, 1400, 900, 2)).toMatchObject({ columns: 2, rows: 2, width: 700 });
@@ -95,5 +146,33 @@ describe('a set from a link or a file', () => {
       expect(readViewSet(x)).toBeNull();
     const r = readViewSet({ set: 'stains', views: Array(9).fill({ show: ['stains', 7, 'stains'], own: { x: 'a' } }), active: 8 });
     expect(r).toEqual(made('stains', ['stains', 'stains', 'stains', 'stains']));
+  });
+});
+
+describe('Results, when something comes later', () => {
+  const has = (labels: boolean, results: string[]) => ({ stains: ['YO', 'NN'], labels, results });
+  const now = (h: ReturnType<typeof has>) => defaultSets(h, 'YO').find((s) => s.set === 'results')!;
+  const over = (s: { views: { over?: string[] }[] } | null) => s?.views.map((v) => v.over?.join('+')).join(' | ');
+  it('gives the labels and each result a view, and stays on the view one works in', () => {
+    const one = { ...now(has(false, ['A'])), active: 1, layout: 'row' as const };
+    const drawn = resultsAgain(one, has(true, ['A']), 'YO')!;
+    expect(over(drawn)).toBe('labels | result:A');
+    expect(drawn).toMatchObject({ active: 1, layout: 'row' });
+    expect(over(resultsAgain(drawn, has(true, ['A', 'B']), 'YO'))).toBe('labels | result:A | result:B');
+    expect(resultsAgain(drawn, has(true, ['A']), 'YO')).toBeNull();
+  });
+  it('leaves views that a person changed, and other sets', () => {
+    expect(resultsAgain({ ...now(has(false, ['A'])), changed: true }, has(true, ['A']), 'YO')).toBeNull();
+    expect(resultsAgain(defaultSets(has(false, []), 'YO')[0]!, has(true, ['A']), 'YO')).toBeNull();
+  });
+  it('says why a sample that was chosen is not there', () => {
+    const chosen = {
+      set: 'samples' as const,
+      views: [{ show: ['stain:YO'] }, { show: ['slab:M/9/YO'] }],
+      active: 0,
+      changed: true as const,
+    };
+    const missing = { 'slab:M/9/YO': 'M 9 is not in the list.' };
+    expect(fitTo(chosen, { ...has(false, []), near: [], missing }, 'YO')).toEqual({ set: null, note: 'M 9 is not in the list.' });
   });
 });

@@ -378,7 +378,7 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
-      - name: UI modes, the page's layout (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issues #19, #176)
+      - name: UI modes, the page's layout (four modes, view and labels kept across switches, Review keys, mode in links; issues #19, #176)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
@@ -394,10 +394,10 @@ jobs:
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/explore_test.mjs
-      - name: Compare explained (one line on what it is for, presets that fill both sides in one click, the empty state; issue #151)
+      - name: Samples and results side by side (another slab turned to the same place, its values against that slab alone; labels and results each in a view; issue #306)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/compare_test.mjs
+        run: node demo/test/view_beside_test.mjs
       - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

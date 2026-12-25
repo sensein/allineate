@@ -283,4 +283,18 @@ describe('one opening plane for the stains of an acquisition', () => {
     expect(Math.abs(nn! - yo!)).toBeGreaterThan(10000);
     vi.unstubAllGlobals();
   });
+  it('is found also where only the finest and the coarsest level of the strips were read, as for a slab in a view beside another', async () => {
+    const assets = read('../../../demo/assets.json') as { zarr: string; sub: string; session: string; sample: string; stain: string }[];
+    vi.stubGlobal('fetch', async (u: URL) => Response.json(read('../../../demo/illumination/' + String(u).split('/illumination/')[1])));
+    const { strips } = doc('MITU01_20210721h22m29s00_128_YO.json').layers[0]!;
+    const level = (q: (typeof strips)[number], l: number) => ({ sp: q.voxel_um.map((v) => v * 2 ** l), tr: q.origin_um, shape: [1, 1, 1] });
+    const depth = (levels: readonly (number | null)[]) =>
+      new EvenFields('http://h/', async () => assets).openingDepth(
+        strips.map((q) => ({ id: q.zarr, levels: levels.map((l) => (l === null ? null : level(q, l))) })),
+      );
+    const all = await depth([0, 1, 2]);
+    expect(all).toBeGreaterThan(0);
+    expect(await depth([0, null, 2])).toBe(all);
+    vi.unstubAllGlobals();
+  });
 });

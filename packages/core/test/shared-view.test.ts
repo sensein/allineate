@@ -107,12 +107,11 @@ describe('reading a shared view', () => {
       views: { views: [{ plane: 2 }], active: 0 },
       ch: { v: 1, channels: [] },
       annotate: { task: 'layers' },
-      compare: { a: ['x'], b: [], link: [] },
       review: { seed: 1, i: 0 },
       explore: { group: [], order: 'date' },
     };
     expect(read({ ui: good })).toEqual({ view: { ui: good }, problems: [] });
-    const words = { views: 'views side by side', ch: 'channels', annotate: 'Annotate', compare: 'Compare', review: 'Review' };
+    const words = { views: 'views side by side', ch: 'channels', annotate: 'Annotate', review: 'Review' };
     for (const [key, word] of Object.entries({ ...words, explore: 'list of Explore' })) {
       for (const v of [7, 'x', true, [], [good], ...(key === 'views' || key === 'ch' ? [{}, { [key]: 7 }] : [])])
         expect(read({ ui: { ...good, [key]: v } })).toEqual({
