@@ -2,7 +2,8 @@
 // Neuroglancer page opens it again in its worker and serves it as an OME-Zarr. Checked: colors less than a pixel from the edges of
 // blocks, at the finest and at a coarser level; with a pixel size and without one (no unit, the axes count pixels); a stack whose
 // coarser levels leave the planes alone; a shape traced on it (label grid, factor per axis, fill on screen); another page's image
-// is refused; models and Python say that they cannot read it. Env: SITE, SHOT_DIR, PORT
+// is refused; models and Python say that they cannot read it; a photo that one only looks at, unpacked by the browser, lies as the camera
+// noted it, for each of the eight ways, and has the values of the page's own decoder. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -66,6 +67,14 @@ for (const [name, voxel] of [['with a pixel size', [20, 0.5, 0.5]], ['without on
   check(`${name}: the fill shows there and on no other plane`, !near(inside, color(750, 550, 1)) && near(outside, color(560, 550, 1)) && near(other, color(750, 550, 2)), JSON.stringify([inside, outside, other]) + t.src.slice(0, 7));
   await p.evaluate(() => window.__shell.hook().trace.clear());
 }
+{ const w = 640, h = 520, data = Buffer.alloc(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set([20 + x / 3, 20 + y / 3, 230 - (x + y) / 6, 255], (y * w + x) * 4);
+  const j = jpeg.encode({ width: w, height: h, data }, 95).data, photos = [1, 2, 3, 4, 5, 6, 7, 8].map((o) => Buffer.concat([j.subarray(0, 2), Buffer.from(`ffe1002245786966000049492a0008000000010012010300010000000${o}000000` + '00000000', 'hex'), j.subarray(2)]).toString('base64'));
+  const e = await (await browser.newContext({ serviceWorkers: 'block' })).newPage(); await e.route('**/empty.html', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>empty</title>' })); await e.goto(`http://127.0.0.1:${PORT}/empty.html`);
+  await e.route('**/reader-counted.js', (r) => r.fulfill({ contentType: 'text/javascript', body: "import './reader-worker.js'; const make = self.createImageBitmap, say = new BroadcastChannel('unpacked'); self.createImageBitmap = (...a) => { say.postMessage(1); return make(...a); };" }));
+  const got = await e.evaluate(async (photos) => { const { Reader } = await import('./readers.js'), reader = new Reader(() => new Worker('reader-counted.js', { type: 'module' })), out = []; let n = 0; new BroadcastChannel('unpacked').onmessage = () => n++;
+    for (const b64 of photos) { const f = new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'photo.jpg'), v = []; for (const quick of [true, false]) { const im = await reader.open([f], { quick }), [, H, W] = im.info.size; v.push(await im.read(0, [0, W, 0, H, 0, 1])); if (quick) out.push([W, H]); }
+      let most = 0; v[0].forEach((q, i) => { most = Math.max(most, Math.abs(q - v[1][i])); }); out.at(-1).push(v[0].length === v[1].length ? most : null); } await new Promise((r) => setTimeout(r, 200)); reader.stop(); return { out, n }; }, photos);
+  check('a photo to look at is unpacked by the browser, and lies as the camera noted it', got.n === 8 && got.out.every(([x, y, most], i) => `${x},${y}` === (i < 4 ? '640,520' : '520,640') && most !== null && most <= 6), JSON.stringify(got)); await e.context().close(); }
 const no = await p.evaluate(async () => { const h = window.__shell.hook(), f = document.getElementById('ng').contentWindow, u = h.volumes.imageUrl({ id: 'f' + '0'.repeat(64), voxel: [1, 1, 1] }).replace('zarr://', ''); const r = await f.fetch(u + '.zattrs'); const py = await h.runPython('v = await ng.read()'); return { status: r.status, py: py.out.slice(-160) }; });
 check('an image this page has not opened is not served', no.status === 404, String(no.status)); check('Python says that it cannot read the image', /cannot read images opened from files/.test(no.py), no.py);
 check('no Content Security Policy violations', csp.ok(), csp.summary());

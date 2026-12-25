@@ -41,7 +41,7 @@ export interface OpenedFiles {
   /** plane `z` (in file order), all channels */
   plane(z: number): Promise<Plane>;
 }
-export type OpenFiles = (files: readonly Readable[], options: ReadOptions) => Promise<OpenedFiles>;
+export type OpenFiles = (files: readonly Readable[], options: ReadOptions, quick?: boolean) => Promise<OpenedFiles>;
 
 /** A plane turned as its file states (EXIF orientation 1 to 8), so that there is one orientation to show, annotate and export. */
 export function turned(p: Plane, o: Orientation, channels: number): Plane {

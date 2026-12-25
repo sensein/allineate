@@ -276,7 +276,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets();
+    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
     updateInfo(); legend(); return current;
@@ -428,13 +428,26 @@ function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-se
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
 const placesFile = (key, name, what) => fetch(name, { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => { delete placesFailed[key]; return d; }, (e) => { placesAsked = null; placesFailed[key] = `The page could not read where the ${what} lies. Reload it to try again.`; banner.log(`the place of the ${what} is not available: ${e.message}`, 'error'); return null; });
 const readPlaces = () => (placesAsked ||= Promise.all([places || placesFile('mri', 'slab-places.json', 'MRI'), photoPlaces || placesFile('photo', 'photo-places.json', 'photo')]).then(([m, p]) => { places = m; photoPlaces = p; }));
-const photos = new Map(), photosWait = new Map(), PHOTO_LATE = 15000;   // by asset: what opens it; those that have not come, with the time (ms) and what stops them
-/** gives up the photos that have not come for this long: with the slab, and the late ones when a person chooses the views again, which asks again */
+const photos = new Map(), photosWait = new Map(), PHOTO_LATE = 15000, PHOTOS = 3;   // by asset: what opens it; those that have not come: when something of them came last (ms), how much is there, and what stops them. So many are kept
+/** gives up the photos of which nothing has come for this long: with the slab, and the late ones when a person chooses the views again, which asks again */
 const forgetPhotos = (ms = 0) => { for (const [asset, w] of photosWait) if (Date.now() - w.at >= ms) { photos.delete(asset); photosWait.delete(asset); w.stop.abort(); } };
-/** the photo of a section, opened once */
-function openPhoto(asset) {
-  if (!photos.has(asset)) { const w = { at: Date.now(), stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); }, p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, w.stop.signal)).then(({ info, files }) => { window.__openImages.set(info.id, { info, files: files.map(({ name, size, url }) => ({ name, size, url })) }); return info; }); photos.set(asset, p); photosWait.set(asset, w); p.then(over, () => { over(); if (photos.get(asset) === p) photos.delete(asset); }); }
-  return photos.get(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+/** the photo of a section, read once and whole: the viewer gets the file from here */
+function photoFile(asset) {
+  let p = photos.get(asset);
+  if (!p) {
+    const w = { at: Date.now(), part: 0, stop: new AbortController() }, over = () => { if (photosWait.get(asset) === w) photosWait.delete(asset); };
+    p = dataPanel().then((d) => d.readAsset({ asset, dandiset: '000108', version: 'draft' }, { stop: w.stop.signal, part: (part) => { w.at = Date.now(); w.part = part; } })).then(({ info, file }) => { window.__openImages.set(info.id, { info, files: [file], quick: true }); return info; });   // quick: one only looks at it
+    photosWait.set(asset, w); p.then(over, () => { over(); if (photos.get(asset) === p) photos.delete(asset); });
+  }
+  photos.delete(asset); photos.set(asset, p);                                    // the one used last stands last
+  for (const [k, old] of [...photos].slice(0, -PHOTOS)) if (!photosWait.has(k)) { photos.delete(k); old.then(({ id }) => { if (window.__openImages.get(id)?.quick) window.__openImages.delete(id); }); }
+  return p;
+}
+const openPhoto = (asset) => photoFile(asset).then((info) => ({ url: hook().volumes.imageUrl(info), size: info.size, rgb: !!info.rgb }));
+/** asks for the photo that the views of a slab will show, before the many parts of the slab take all connections (#411) */
+function photoAhead(c) {
+  const mode = modeNow(); if (!isSlab(c) || c.at.sub !== 'MITU01' || !viewSet || (mode && !SET_MODES.includes(mode)) || !(viewSet.set === 'mri' && !viewSet.changed || viewSet.views.some((v) => v.show.includes('photo')))) return;
+  readPlaces().then(() => { const b = current === c && besideOf(c).list.find((x) => x.asset); if (b && !b.ask) photoFile(b.asset).catch(() => {}); });   // the view says what is wrong with it
 }
 /** the pictures that can stand beside the stains of a slab: { list, has } (has: for the view sets) */
 function besideOf(c) {
@@ -443,6 +456,7 @@ function besideOf(c) {
   const all = {
     mri: placesFailed.mri ? { no: placesFailed.mri } : places && (mriFor(places, at) || { no: 'The place of this slab in the MRI is not known.' }),
     photo: placesFailed.photo ? { no: placesFailed.photo } : photoPlaces && photoFor(photoPlaces, at, c.shape[0], openPhoto, places) };
+  if (all.photo && all.photo.asset) all.photo.part = () => photosWait.get(all.photo.asset)?.part;
   const list = Object.values(all).filter((b) => b && b.role);
   return { list, has: { others: list.map((b) => b.role), missing: Object.fromEntries(Object.entries(all).filter(([, b]) => b && b.no).map(([k, b]) => [k, b.no])) } };
 }
@@ -479,7 +493,7 @@ async function syncSets(mode = modeNow()) {
   if (!h || !h.ready || !h.sets || !mode || !hasSets(c)) return;
   if (!viewSet || !SET_MODES.includes(mode)) { if (h.sets.on) h.sets.stop(); return refreshSets(); }
   h.sets.chrome(mode !== 'annotate'); if (h.sets.on) return;
-  if (c.setting) return; c.setting = true;
+  if (c.setting) return; c.setting = true; photoAhead(c);
   try {
     if (c.at.sub === 'MITU01' && (viewSet.set === 'mri' || viewSet.views.some((v) => v.show.some((r) => r === 'mri' || r === 'photo')))) await readPlaces();   // the stains do not wait for them
     const found = () => h.core.layers().filter((l) => l.type === 'image').slice(0, isSlab(c) ? 16 : 1).map((l) => ({ stain: isSlab(c) ? channels.stainOf(l) : IMAGE, layer: l.name })), have = new Set(found().map((s) => s.stain));

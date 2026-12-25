@@ -2,14 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Box3, FileRef, VolumeInfo } from '../../core/src/index.js';
 import { zlibSync } from 'fflate';
 import { inflateUpTo } from '../src/blocks.js';
 import { FileVolumes, Reader, type WorkerLike } from '../src/index.js';
 import { halve, inOrder, OpenedImage, type OpenOptions } from '../src/image.js';
 import { omeSeries } from '../src/ome.js';
-import { RemoteFile, withSize } from '../src/remote.js';
+import { jpegHead, plainJpeg } from '../src/planes.js';
+import { RemoteFile, wholeFile, withSize } from '../src/remote.js';
 import { hintFromUm, READ_LIMITS, turned } from '../src/types.js';
 import { startTags } from '../src/xml.js';
 
@@ -168,6 +169,55 @@ describe('PNG and JPEG', () => {
       const d = await im.read(0, whole(im));
       expect(Math.max(...Array.from(d, (v, i) => Math.abs(v - t[i]!)))).toBeLessThanOrEqual(3);
       expect(im.opened.info.planes?.[0]?.orientation).toBe(o === 6 ? 6 : undefined);
+    }
+  });
+  it('JPEG to look at: the browser unpacks it, without its color profile and its note about turning', async () => {
+    const given = Uint8Array.from(fs.readFileSync(path.join(DIR, 'turned.jpg')));
+    const app = (n: number) => Uint8Array.of(0xff, 0xe0 + n, 0, 4, 1, 2);
+    const plain = Buffer.from(plainJpeg(given));
+    expect([given.length > plain.length, jpegHead(given, 'x').orientation, jpegHead(plain, 'x').orientation]).toEqual([true, 6, 1]);
+    const more = Buffer.concat([plain.subarray(0, 2), app(2), app(1), app(14), plain.subarray(2)]);
+    expect(Buffer.from(plainJpeg(more))).toEqual(Buffer.concat([plain.subarray(0, 2), app(14), plain.subarray(2)]));
+
+    // a browser of its own kind: the value of a pixel says where it lies
+    const { width: w, height: h } = jpegHead(plain, 'x');
+    const asked: [string, unknown, number][] = [];
+    let size = [w, h];
+    vi.stubGlobal('createImageBitmap', async (b: Blob, o: unknown) => {
+      asked.push([b.type, o, b.size]);
+      return { width: size[0], height: size[1], close: () => {} };
+    });
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        getContext = () => {
+          let from = 0;
+          const getImageData = (_x: number, _y: number, W: number, H: number) => ({
+            data: Uint8ClampedArray.from({ length: 4 * W * H }, (_, i) => (((i >> 2) + from * W) * 4 + (i & 3)) % 251),
+          });
+          return { drawImage: (_: unknown, _x: number, y: number) => void (from = -y), getImageData };
+        };
+      },
+    );
+    try {
+      const photo = () => new File([given], 'turned.jpg');
+      const values = async (quick: boolean) => {
+        const im = await OpenedImage.open([photo()], quick ? { quick } : {});
+        return [...(await im.read(0, whole(im)))];
+      };
+      const stored = Uint8Array.from({ length: 3 * w * h }, (_, i) => ((i % (w * h)) * 4 + Math.floor(i / (w * h))) % 251);
+      expect(await values(true)).toEqual([...turned({ width: w, height: h, data: stored }, 6, 3).data]);
+      expect(asked).toEqual([['image/jpeg', { colorSpaceConversion: 'none' }, plain.length]]);
+      const exact = await values(false);
+      expect(asked).toHaveLength(1); // only a picture to look at
+      size = [h, w + 1]; // a browser that turned it all the same, or read another image: the page's own decoder
+      expect(await values(true)).toEqual(exact);
+      vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('no')));
+      expect(await values(true)).toEqual(exact);
+      vi.stubGlobal('createImageBitmap', undefined);
+      expect(await values(true)).toEqual(exact);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
   it('turns by each EXIF orientation', () => {
@@ -354,6 +404,46 @@ describe('files of the archive', () => {
     });
     expect(() => new RemoteFile({ name: 'x', size: 5, url: 'https://example.org/blobs/a' })).toThrow(/DANDI/);
     expect(() => new RemoteFile({ name: 'x', size: 5, url: url + '?x' })).toThrow(/DANDI/);
+  });
+});
+
+describe('a file of the archive that is read whole', () => {
+  const url = 'https://dandiarchive.s3.amazonaws.com/blobs/19f/870/19f870dd-0cf3-4ff7-b7b4-b74a32a74278';
+  it('is asked for once, and says how much of it has come', async () => {
+    const asked: unknown[] = [];
+    const come: number[] = [];
+    const get = (async (_u: string, o: RequestInit) => {
+      asked.push(new Headers(o.headers).get('Range'));
+      let n = 0;
+      const body = new ReadableStream<Uint8Array>({ pull: (q) => (q.enqueue(Uint8Array.of(n, n)), void (++n === 4 && q.close())) });
+      return new Response(body, { status: 206 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', get);
+    try {
+      const f = await wholeFile({ name: 'x.jpg', size: 8, url }, { part: (p) => come.push(p) });
+      expect([f.name, ...new Uint8Array(await f.arrayBuffer())]).toEqual(['x.jpg', 0, 0, 1, 1, 2, 2, 3, 3]);
+      expect(come).toEqual([0.25, 0.5, 0.75, 1]);
+      expect(asked).toEqual(['bytes=0-7']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('is not asked for again when it is given up', async () => {
+    const stop = new AbortController();
+    let asked = 0;
+    const get = (async (_u: string, o: RequestInit) => {
+      asked++;
+      return new Promise((_, no) => o.signal!.addEventListener('abort', () => no(new Error('stopped'))));
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', get);
+    try {
+      const f = wholeFile({ name: 'x.jpg', size: 8, url }, { stop: stop.signal });
+      setTimeout(() => stop.abort(), 10);
+      await expect(f).rejects.toThrow();
+      expect(asked).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
