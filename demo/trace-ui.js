@@ -325,7 +325,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
   // Neuroglancer's buttons on a panel (its corner changes the layout) keep their own clicks while no shape is being placed (#285)
   const onButton = (ev) => !drawing && !!(ev.target && ev.target.closest && ev.target.closest('button, input, select, label'));
-  /** how far a press may miss: a finger covers more than the mouse points at. fingers(): one finger works the tools here (Annotate) */
+  /** how far a press may miss: a finger covers more than the mouse points at. fingers(): a finger works here as in Annotate (Review: it moves the image) */
   let reach = 1, fingers = () => false, penSaid = false;
   let pressed = false;                                                          // the last press went to the drawing: so does its click
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };

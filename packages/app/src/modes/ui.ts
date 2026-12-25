@@ -215,7 +215,7 @@ export interface ModesApi {
   /** the dataset whose list Explore shows, when that is not the built-in one: nothing of another dataset opens beside it then */
   readonly listOf: { dataset: string; /** no other filter is set */ all: boolean } | null;
   /** its first image opens beside the list; false when there is none, or it did not open */
-  openFirst(): Promise<boolean>;
+  openFirst(say?: string): Promise<boolean>;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
