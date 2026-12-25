@@ -116,6 +116,24 @@ var COLOR_DEFAULT = {
 };
 var KEYS = Object.keys(COLOR_DEFAULT);
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -3310,7 +3328,7 @@ function blocksAround(views, layer, box) {
 var SET_SCHEMA = "allineate.review-set";
 var ANSWERS_SCHEMA = "allineate.review-answers";
 var VERSION2 = "1.0.0";
-var LIMITS = {
+var LIMITS2 = {
   bytes: 25e6,
   structures: 2e3,
   places: 2e3,
@@ -3336,7 +3354,7 @@ function readReviewSet(text3) {
     return void 0;
   };
   const end = () => ({ set: null, problems });
-  if (text3.length > LIMITS.bytes) return bad("file", `larger than ${LIMITS.bytes / 1e6} MB`), end();
+  if (text3.length > LIMITS2.bytes) return bad("file", `larger than ${LIMITS2.bytes / 1e6} MB`), end();
   let j;
   try {
     j = JSON.parse(text3);
@@ -3395,7 +3413,7 @@ function readReviewSet(text3) {
     };
   }
   const images = {};
-  for (const [id2, v] of map(j, "images", LIMITS.images)) {
+  for (const [id2, v] of map(j, "images", LIMITS2.images)) {
     const w = `images.${id2}`;
     const o = isObj3(v) ? v : (bad(w, "not an object"), {});
     const size3 = (x) => x === null || isNum(x) && x >= 1e-6 && x <= 1e6;
@@ -3459,7 +3477,7 @@ function readReviewSet(text3) {
   }
   const places = [];
   const seenPlace = /* @__PURE__ */ new Map();
-  for (const [i, v] of list2(j, "places", "", LIMITS.places).entries()) {
+  for (const [i, v] of list2(j, "places", "", LIMITS2.places).entries()) {
     const o = isObj3(v) ? v : (bad(`places[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `places[${i}]`, 100, true) ?? "";
     const w = `places[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -3505,7 +3523,7 @@ function readReviewSet(text3) {
   const structures = [];
   const seen = /* @__PURE__ */ new Set();
   let all = 0;
-  for (const [i, v] of list2(j, "structures", "", LIMITS.structures).entries()) {
+  for (const [i, v] of list2(j, "structures", "", LIMITS2.structures).entries()) {
     const o = isObj3(v) ? v : (bad(`structures[${i}]`, "not an object"), {});
     const id2 = str2(o, "id", `structures[${i}]`, 100, true) ?? "";
     const w = `structures[${i}]${id2 ? ` "${id2}"` : ""}`;
@@ -3522,11 +3540,11 @@ function readReviewSet(text3) {
     const color = str2(o, "color", w, 7);
     if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) bad(`${w}.color`, "a color such as #ff6a4d");
     let points = 0;
-    const versions = list2(o, "versions", `${w}.`, LIMITS.versions).map((q, k) => {
+    const versions = list2(o, "versions", `${w}.`, LIMITS2.versions).map((q, k) => {
       const vw = `${w}.versions[${k}]`;
       const vo = isObj3(q) ? q : (bad(vw, "not an object"), {});
       if (!Number.isInteger(vo.version) || vo.version < 0) bad(`${vw}.version`, "a whole number");
-      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS.shapes).map((s, n) => {
+      const shapes = list2(vo, "shapes", `${vw}.`, LIMITS2.shapes).map((s, n) => {
         const sw = `${vw}.shapes[${n}]`;
         const so = isObj3(s) ? s : (bad(sw, "not an object"), {});
         const closed = so.closed !== false;
@@ -3546,7 +3564,7 @@ function readReviewSet(text3) {
     });
     if (versions.some((q, k) => k > 0 && q.version <= versions[k - 1].version)) bad(`${w}.versions`, "the numbers must go up");
     all += points;
-    if (points > LIMITS.points) bad(w, `more than ${LIMITS.points} points`);
+    if (points > LIMITS2.points) bad(w, `more than ${LIMITS2.points} points`);
     structures.push({
       id: id2,
       place,
@@ -3559,10 +3577,10 @@ function readReviewSet(text3) {
       versions
     });
   }
-  if (all > LIMITS.allPoints) bad("structures", `more than ${LIMITS.allPoints} points in all`);
+  if (all > LIMITS2.allPoints) bad("structures", `more than ${LIMITS2.allPoints} points in all`);
   const hidden = {};
   if (j.hidden !== void 0) {
-    for (const [id2, v] of map(j, "hidden", LIMITS.structures)) {
+    for (const [id2, v] of map(j, "hidden", LIMITS2.structures)) {
       const w = `hidden.${id2}`;
       if (!seen.has(id2)) bad(w, "no structure with this id");
       const o = isObj3(v) ? v : (bad(w, "not an object"), {});
@@ -3931,7 +3949,7 @@ var through = async (bytes, t, max) => {
   return all;
 };
 async function packSet(text3) {
-  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS.bytes);
+  const b = await through(new TextEncoder().encode(text3), new CompressionStream("deflate-raw"), LIMITS2.bytes);
   if (b.length > LINK_MAX * 3 / 4) return null;
   let s = "";
   for (const q of b) s += String.fromCharCode(q);
@@ -3942,7 +3960,7 @@ async function unpackSet(word) {
   try {
     const raw = atob(word.replace(/-/g, "+").replace(/_/g, "/"));
     const b = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS.bytes));
+    return new TextDecoder("utf-8", { fatal: true }).decode(await through(b, new DecompressionStream("deflate-raw"), LIMITS2.bytes));
   } catch {
     throw new Error("the link is cut or changed");
   }

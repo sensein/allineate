@@ -222,10 +222,10 @@ function volumeIdOf(url) {
   return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
-  const key = volumeKey(which, id);
+  const key2 = volumeKey(which, id);
   return urls.some((u) => {
     const v = volumeIdOf(u);
-    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key);
+    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key2);
   });
 }
 function bytesToBinary(b) {
@@ -759,12 +759,12 @@ function joinOf(slab, table, assets) {
   const asset = (id) => assets.find((a) => a.zarr === id);
   const first = asset(slab.ids[0]);
   if (!first || slab.ids.some((id) => !asset(id))) return null;
-  const key = [first.sub, first.session, first.sample].join("/");
-  const entry = table.slabs[key];
+  const key2 = [first.sub, first.session, first.sample].join("/");
+  const entry = table.slabs[key2];
   const stain = entry?.stains?.[first.stain];
   if (!entry || !stain) return null;
   const fault = faultOf(entry.knots, stain);
-  if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
+  if (fault) throw new Error(`joins.json: ${key2} ${first.stain}: ${fault}`);
   const strip = (id, m) => {
     const L = m.levels[0];
     return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr], shape: [...L.shape] };
@@ -1270,8 +1270,8 @@ var Behind = class {
   off = null;
   due = false;
   /** runs `read`; its signal fires when the read is wanted now */
-  async read(key, read) {
-    const r = { key, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+  async read(key2, read) {
+    const r = { key: key2, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
     this.reads.add(r);
     try {
       return await read(r.now.signal);
@@ -1281,9 +1281,9 @@ var Behind = class {
     }
   }
   /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
-  asked(key, id) {
+  asked(key2, id) {
     for (const r of this.reads) {
-      if (r.key !== key) continue;
+      if (r.key !== key2) continue;
       if (id === void 0) r.now.abort();
       else r.ids.add(id);
     }
@@ -1808,16 +1808,17 @@ function pickValues(data, dims, at4, g, channels, most = 4096) {
     return out;
   });
 }
-function valueWindow(values) {
-  let v = Float64Array.from(values.filter((x) => Number.isFinite(x))).sort();
+function valueWindow(values, low = 2e-3, high = 0.998) {
+  let v = Float64Array.from(values).filter((x) => Number.isFinite(x)).sort();
   if (!v.length) return null;
+  const ends = [v[0], v[v.length - 1]];
   const some = v.filter((x) => x !== 0);
   if (some.length && v.length - some.length > 0.02 * v.length) v = some;
   const at4 = (q) => v[Math.min(v.length - 1, Math.floor(q * v.length))];
-  const [lo, hi] = [at4(2e-3), at4(0.998)];
-  if (hi > lo) return [lo, hi];
+  const [lo, hi] = [at4(low), at4(high)];
+  if (hi > lo) return [lo, hi, ...ends];
   const [a, b] = [v[0], v[v.length - 1]];
-  return b > a ? [a, b] : a > 0 ? [0, a] : [a, a + 1];
+  return b > a ? [a, b, ...ends] : a > 0 ? [0, a, 0, a] : [a, a + 1, a, a + 1];
 }
 function levelsOf(m, axes) {
   const scales = m.getSources({
@@ -1836,8 +1837,8 @@ function levelsOf(m, axes) {
       size: Array.from(source.spec.upperVoxelBound),
       chunk: Array.from(source.spec.chunkDataSize)
     };
-    const x = grid.axes.indexOf("x");
-    return { source, grid, pixel: Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[x * (r + 1) + i]))) };
+    const side = (a) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i])));
+    return { source, grid, pixel: side("x"), plane: grid.axes.includes("z") ? side("z") : 1 };
   });
 }
 function coarse(m, axes) {
@@ -1894,7 +1895,7 @@ async function valueWindows(l, axes, channels, o = {}) {
     })
   );
   if (!read && failed) throw failed;
-  return values.map(valueWindow);
+  return values.map((v) => valueWindow(v));
 }
 var partVolumes = (l) => images(l);
 var VIEW_PIXELS = 512 * 512;
@@ -1905,13 +1906,13 @@ async function pixelsIn(l, axes, part, channels, at4) {
   const all = levelsOf(m, axes[part] ?? []);
   const none = { data: new Float32Array(0), n: 0 };
   let pick = null;
-  for (const { source: source2, grid: g2, pixel } of all) {
+  for (const { source: source2, grid: g2, pixel, plane } of all) {
     const f = pixel / all[0].pixel;
     const range = g2.axes.map((a, d) => {
       if (a === "x" || a === "y")
         return [Math.max(0, Math.floor(Math.min(...at4[a]) / f)), Math.min(g2.size[d], Math.ceil(Math.max(...at4[a]) / f))];
-      if (a === "c") return [0, Math.min(channels, g2.size[d])];
-      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor(at4.z ?? 0))) : 0;
+      if (a === "c") return at4.only === void 0 ? [0, Math.min(channels, g2.size[d])] : [at4.only, at4.only + 1];
+      const p = a === "z" ? Math.max(0, Math.min(g2.size[d] - 1, Math.floor((at4.z ?? 0) * all[0].plane / plane))) : 0;
       return [p, p + 1];
     });
     if (range.some(([a, b]) => b <= a)) continue;
@@ -1931,7 +1932,8 @@ async function pixelsIn(l, axes, part, channels, at4) {
   });
   if (chunks.length > 4 * VIEW_CHUNKS) throw new Error("the image has no small version of itself");
   const [w, h] = [to[x] - from[x], to[y] - from[y]];
-  const got = new Float32Array(w * h * channels).fill(NaN);
+  const several = at4.only === void 0 ? channels : 1;
+  const got = new Float32Array(w * h * several).fill(NaN);
   await Promise.all(
     chunks.map(
       (p) => source.fetchChunk(
@@ -1950,7 +1952,7 @@ async function pixelsIn(l, axes, part, channels, at4) {
             for (let j = ys[0]; j < ys[1]; j++)
               for (let i = xs[0]; i < xs[1]; i++) {
                 const [gx, gy] = [p[x] * g.chunk[x] + i - from[x], p[y] * g.chunk[y] + j - from[y]];
-                const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k;
+                const ch = c < 0 ? 0 : p[c] * g.chunk[c] + k - from[c];
                 got[(ch * h + gy) * w + gx] = Number(q.data[i * stride[x] + j * stride[y] + (c < 0 ? 0 : k * stride[c]) + rest]);
               }
         },
@@ -1960,8 +1962,8 @@ async function pixelsIn(l, axes, part, channels, at4) {
   );
   const keep = [];
   for (let i = 0; i < w * h; i++) if (!Number.isNaN(got[i])) keep.push(i);
-  const data = new Float32Array(keep.length * channels);
-  for (let k = 0; k < channels; k++) keep.forEach((i, j) => data[k * keep.length + j] = got[k * w * h + i]);
+  const data = new Float32Array(keep.length * several);
+  for (let k = 0; k < several; k++) keep.forEach((i, j) => data[k * keep.length + j] = got[k * w * h + i]);
   return { data, n: keep.length };
 }
 function partLoading(l, part) {
@@ -2179,6 +2181,131 @@ function contrastPerPart(l, volumes, setOf) {
   }
 }
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var FILE_CHANNELS_MAX = 8;
+var windowControl = ([black, white, lowest, highest]) => ({
+  range: [black, white],
+  ...lowest === void 0 || highest === void 0 ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }
+});
+var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
+  return [
+    TAG2,
+    ...ends.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step2, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step2}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
+    "void main() {",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
+    "}"
+  ].join("\n");
+}
+var isGrayShader = (shader) => typeof shader === "string" && shader.startsWith(TAG2);
+var key = (k, at4) => at4.channels > 1 ? `${k}${at4.channel}` : k;
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+var pair = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) ? v : null;
+var between = (v, [lo, hi, , normal]) => typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : normal;
+function grayDisplay(controls, at4, dtype) {
+  const get = (k) => controls?.[key(k, at4)];
+  const [black, white] = pair(get("value")?.range) ?? LIMITS[dtype];
+  const color = get("color");
+  return {
+    show: get("show") !== false,
+    color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "#ffffff",
+    fire: get("fire") === true,
+    black,
+    white,
+    brightness: between(get("brightness"), GRAY_RANGE.brightness),
+    contrast: between(get("contrast"), GRAY_RANGE.contrast),
+    gamma: between(get("gamma"), GRAY_RANGE.gamma)
+  };
+}
+function withGrayOpened(controls, opened, at4) {
+  const out = { ...controls };
+  for (const k of ["value", "color", "fire", "show", ...TONES].map((q) => key(q, at4)))
+    if (opened[k] === void 0) delete out[k];
+    else out[k] = opened[k];
+  return out;
+}
+function grayTrack(controls, at4, dtype) {
+  const value = controls?.[key("value", at4)];
+  const range = pair(value?.range);
+  if (!range) return [...LIMITS[dtype]];
+  const [lo, hi] = [Math.min(...range), Math.max(...range)];
+  const window = pair(value?.window);
+  if (window && window[1] > window[0]) return [Math.min(lo, window[0]), Math.max(hi, window[1])];
+  const most = hi + (hi - lo || 1) / 4;
+  return dtype === "float32" ? [Math.min(0, lo), most] : [Math.min(0, lo), Math.min(LIMITS[dtype][1], Math.ceil(most))];
+}
+function withGrayDisplay(controls, change, at4, dtype) {
+  const now = { ...grayDisplay(controls, at4, dtype), ...change };
+  const out = { ...controls };
+  const put = (k, v, normal) => {
+    if (v === normal) delete out[key(k, at4)];
+    else out[key(k, at4)] = v;
+  };
+  if (change.black !== void 0 || change.white !== void 0) {
+    const [lowest, highest] = grayTrack(controls, at4, dtype);
+    const stored = (v) => dtype === "float32" ? Number(v.toPrecision(6)) : Math.round(v);
+    const black = stored(now.black);
+    const white = stored(now.white);
+    out[key("value", at4)] = windowControl([
+      black,
+      white === black ? black + (dtype === "float32" ? (highest - lowest) / 1e3 : 1) : white,
+      lowest,
+      highest
+    ]);
+  }
+  if (at4.channels > 1) put("show", now.show, true);
+  put("color", now.color, "#ffffff");
+  put("fire", now.fire, false);
+  for (const k of TONES) put(k, Math.round(between(now[k], GRAY_RANGE[k]) * 1e3) / 1e3, GRAY_RANGE[k][3]);
+  return out;
+}
+
 // packages/core/src/shared-view.ts
 var isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var VIEW_DEPTH = 100;
@@ -2224,22 +2351,22 @@ var CHOICES = [
 function readableChoices(ui) {
   const out = { ...ui };
   const lost = [];
-  for (const [key, words2, form] of CHOICES) {
-    if (out[key] === void 0 || form(out[key])) continue;
-    if (out[key] !== null) lost.push(words2);
-    delete out[key];
+  for (const [key2, words2, form] of CHOICES) {
+    if (out[key2] === void 0 || form(out[key2])) continue;
+    if (out[key2] !== null) lost.push(words2);
+    delete out[key2];
   }
   return { ui: out, lost };
 }
 function readableView(saved) {
   if (!isRecord(saved)) return { view: null, problems: ["it does not hold a view"] };
   const problems = [];
-  const part = (key, what) => {
-    const v = saved[key];
+  const part = (key2, what) => {
+    const v = saved[key2];
     if (v === void 0 || v === null) return void 0;
     if (!isRecord(v)) problems.push(`${what} cannot be read`);
     else if (deeperThan(v, VIEW_DEPTH))
-      problems.push(`${what} ${key === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
+      problems.push(`${what} ${key2 === "ui" ? "are" : "is"} nested too deeply (more than ${VIEW_DEPTH} levels)`);
     else return v;
     return void 0;
   };
@@ -2260,9 +2387,9 @@ function readableView(saved) {
   if (!ng) delete view.ng;
   return { view, problems };
 }
-function hashValue(hash, key) {
-  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
-  return part === void 0 ? null : new URLSearchParams(part).get(key);
+function hashValue(hash, key2) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key2 || x.startsWith(`${key2}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key2);
 }
 function readLinkedView(text) {
   let saved;
@@ -3014,82 +3141,38 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
-var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb, stack = false) {
-  if (rgb) return colorShader(stack);
-  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
-  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
-  return [
-    ...k.map(
-      (i) => `#uicontrol invlerp value${i}(channel=${i})
-#uicontrol vec3 color${i} color(default="#ffffff")
-#uicontrol bool show${i} checkbox(default=true)`
-    ),
-    "void main() {",
-    "  vec3 v = vec3(0.0);",
-    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
-    "  emitRGB(min(v, vec3(1.0)));",
-    "}"
-  ].join("\n");
-}
-var APART_SHADER = `#uicontrol invlerp value
-#uicontrol vec3 color color(default="#ffffff")
-void main() {
-  emitRGB(color * value());
-}`;
-var HOLLOW_SHADER = `#uicontrol invlerp value
-void main() {
-  if (float(toRaw(getDataValue())) == 0.0) discard;
-  emitGrayscale(value());
-}`;
+var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
-  APART_SHADER,
-  HOLLOW_SHADER,
+  grayShader(1, true),
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function openedControls(v, windows) {
+  const all = v.channels.slice(0, FILE_CHANNELS_MAX);
+  const colors = channelColors(v);
+  const value = (key2, w) => w ? { [key2]: windowControl(w) } : {};
+  if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
+  if (v.rgb) return [{}];
+  if (all.length === 1) return [value("value", windows?.[0])];
+  return [Object.assign({}, ...all.map((_, i) => ({ ...value(`value${i}`, windows?.[i]), [`color${i}`]: colors[i] })))];
+}
 function imageLayers(v, at4, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (v.apart)
-    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: name2(i),
-      source: at4.source,
-      ...at4.place?.(i),
-      tab: "rendering",
-      opacity,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    }));
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
-  return [
-    {
-      type: "image",
-      name: name2(0),
-      source: at4.source,
-      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...at4.place ? { ...at4.place(0), opacity } : {},
-      tab: "rendering",
-      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
-      ...Object.keys(controls).length ? { shaderControls: controls } : {}
-    }
-  ];
+  return openedControls(v, windows).map((controls, i) => ({
+    type: "image",
+    name: name2(i),
+    source: at4.source,
+    // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+    ...at4.place ? { ...at4.place(i), opacity } : {},
+    tab: "rendering",
+    ...i ? { blend: "additive" } : {},
+    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    ...Object.keys(controls).length ? { shaderControls: controls } : {}
+  }));
 }
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
@@ -3140,6 +3223,12 @@ var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
+function channelColors(v) {
+  const n = v.channels.length;
+  if (n === 1 && !v.apart) return ["#ffffff"];
+  const colors = v.rgb || n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  return v.channels.map((c, i) => !v.rgb && c.color || colors[i % colors.length]);
+}
 
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
@@ -3894,14 +3983,14 @@ function sanitizeState(state, ctx) {
       else if (!SOURCES_OF[type].includes(c.kind))
         why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
       else if (c.kind === "host") {
-        const { key } = ask({
+        const { key: key2 } = ask({
           what: "host",
           host: c.host,
           text: c.url,
           ...c.note ? { note: c.note } : {},
           detail: short2(c.url) + (c.note ? ` (${c.note})` : "")
         });
-        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
+        if (!items?.has(key2) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
       if (c.kind === "seg" || c.kind === "slab" || c.kind === "file") {
         const before = obj ? obj.url : s;
@@ -3978,8 +4067,8 @@ function sanitizeState(state, ctx) {
         continue;
       }
       custom = true;
-      const { key } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!items?.has(key) && !allShaders) dropShader = true;
+      const { key: key2 } = ask({ what: "shader", where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key2) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
@@ -4159,7 +4248,6 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
   return `a link starts at most ${limits.autoRuns} layers without asking`;
 }
 export {
-  APART_SHADER,
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
@@ -4177,9 +4265,9 @@ export {
   FILE_CHANNELS_MAX,
   FILE_VOLUME_ID,
   FINGERPRINT,
+  GRAY_RANGE,
   HAND_POINTS,
   HEADER_ONLY,
-  HOLLOW_SHADER,
   HW_PREFIX,
   Joins,
   KINDS,
@@ -4277,6 +4365,9 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  grayDisplay,
+  grayShader,
+  grayTrack,
   guardStateRestore,
   hashValue,
   hashWithPageToken,
@@ -4294,6 +4385,7 @@ export {
   isClaimReply,
   isColorShader,
   isColorStack,
+  isGrayShader,
   isHwLayer,
   isImageLayer,
   isLocalNetworkHost,
@@ -4321,6 +4413,7 @@ export {
   onnxTileRule,
   openParts,
   openedByShell,
+  openedControls,
   ownFileShader,
   padRange,
   parseChunkPath,
@@ -4396,8 +4489,11 @@ export {
   waitForViewer,
   weightsUrl,
   wholeChunk,
+  windowControl,
   withColorDisplay,
   withExposure,
+  withGrayDisplay,
+  withGrayOpened,
   withHeaders,
   withPageToken,
   withSlabValues,

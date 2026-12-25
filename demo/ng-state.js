@@ -59,6 +59,70 @@ function colorShader(stack) {
 }
 var isColorStack = (v) => v.shape === "sections" && v.size[0] > 1;
 
+// packages/core/src/gray.ts
+var GRAY_RANGE = {
+  brightness: [-0.5, 0.5, 0.01, 0],
+  contrast: [0.2, 4, 0.05, 1],
+  gamma: [0.2, 3, 0.05, 1]
+};
+var TONES = Object.keys(GRAY_RANGE);
+var FILE_CHANNELS_MAX = 8;
+var windowControl = ([black, white, lowest, highest]) => ({
+  range: [black, white],
+  ...lowest === void 0 || highest === void 0 ? {} : { window: [Math.min(black, white, lowest), Math.max(black, white, highest)] }
+});
+var TAG2 = "// allineate gray image v1";
+function grayShader(channels, hollow = false) {
+  const n = Math.min(channels, FILE_CHANNELS_MAX);
+  const ends = n > 1 ? Array.from({ length: n }, (_, i) => String(i)) : [""];
+  const toned = (s) => `tone(value${s}(), ${TONES.map((k) => k + s).join(", ")})`;
+  return [
+    TAG2,
+    ...ends.flatMap((s) => [
+      `#uicontrol invlerp value${s}${n > 1 ? `(channel=${s})` : ""}`,
+      `#uicontrol vec3 color${s} color(default="#ffffff")`,
+      `#uicontrol bool fire${s} checkbox(default=false)`,
+      ...n > 1 ? [`#uicontrol bool show${s} checkbox(default=true)`] : [],
+      ...TONES.map((k) => {
+        const [lo, hi, step, normal] = GRAY_RANGE[k];
+        return `#uicontrol float ${k}${s} slider(min=${lo}, max=${hi}, step=${step}, default=${normal})`;
+      })
+    ]),
+    // no name of a control here: Neuroglancer puts `false` or `true` in place of the name of a check box
+    "float tone(float u, float light, float steep, float power) {",
+    "  // what is at its default is left out: every step counts where the page is drawn without a graphics card",
+    "  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);",
+    "  return power != 1.0 ? pow(u, power) : u;",
+    "}",
+    "vec3 tint(float u, vec3 rgb, bool lut) {",
+    "  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;",
+    "}",
+    "void main() {",
+    ...hollow && n === 1 ? ["  if (float(toRaw(getDataValue())) == 0.0) discard;"] : [],
+    ...n > 1 ? [
+      "  vec3 v = vec3(0.0);",
+      ...ends.map((s) => `  if (show${s}) v += tint(${toned(s)}, color${s}, fire${s});`),
+      "  emitRGB(min(v, vec3(1.0)));"
+    ] : [
+      `  float u = ${toned("")};`,
+      "  // in 3-D, gray lets the dark parts through and a color does not",
+      "  if (!fire && color == vec3(1.0)) emitGrayscale(u);",
+      "  else emitRGB(tint(u, color, fire));"
+    ],
+    "}"
+  ].join("\n");
+}
+var LIMITS = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+  uint64: [0, 2 ** 64],
+  float32: [0, 1]
+};
+
 // packages/core/src/source.ts
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
@@ -222,82 +286,38 @@ function ngStateVirtual(ids, L0, view, values = false, base) {
     ]
   };
 }
-var FILE_CHANNELS_MAX = 8;
-function fileShader(channels, rgb, stack = false) {
-  if (rgb) return colorShader(stack);
-  if (channels === 1) return "#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}";
-  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
-  return [
-    ...k.map(
-      (i) => `#uicontrol invlerp value${i}(channel=${i})
-#uicontrol vec3 color${i} color(default="#ffffff")
-#uicontrol bool show${i} checkbox(default=true)`
-    ),
-    "void main() {",
-    "  vec3 v = vec3(0.0);",
-    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
-    "  emitRGB(min(v, vec3(1.0)));",
-    "}"
-  ].join("\n");
-}
-var APART_SHADER = `#uicontrol invlerp value
-#uicontrol vec3 color color(default="#ffffff")
-void main() {
-  emitRGB(color * value());
-}`;
-var HOLLOW_SHADER = `#uicontrol invlerp value
-void main() {
-  if (float(toRaw(getDataValue())) == 0.0) discard;
-  emitGrayscale(value());
-}`;
+var fileShader = (channels, rgb, stack = false) => rgb ? colorShader(stack) : grayShader(channels);
 var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var ownFileShader = (s) => [
   colorShader(false),
   colorShader(true),
-  APART_SHADER,
-  HOLLOW_SHADER,
+  grayShader(1, true),
   ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))
 ].find((p) => squashed(p) === squashed(s)) ?? null;
 var fromPage = (url, dims, channels) => channels > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url;
 var covers = (b, v) => [1, 2].every((k) => [0, 1, 2].reduce((s, c) => s + Math.abs(b.matrix[k][c]) * b.size[c], 0) > 0.4 * v.size[k]);
+function openedControls(v, windows) {
+  const all = v.channels.slice(0, FILE_CHANNELS_MAX);
+  const colors = channelColors(v);
+  const value = (key, w) => w ? { [key]: windowControl(w) } : {};
+  if (v.apart) return all.map((_, i) => ({ ...value("value", v.rgb ? [0, 255, 0, 255] : windows?.[i]), color: colors[i] }));
+  if (v.rgb) return [{}];
+  if (all.length === 1) return [value("value", windows?.[0])];
+  return [Object.assign({}, ...all.map((_, i) => ({ ...value(`value${i}`, windows?.[i]), [`color${i}`]: colors[i] })))];
+}
 function imageLayers(v, at2, windows, name2, opacity = 1, stack = false, hollow = false) {
   const n = v.channels.length;
-  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
-  const colors = n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
-  if (v.apart)
-    return v.channels.slice(0, FILE_CHANNELS_MAX).map((c, i) => ({
-      type: "image",
-      name: name2(i),
-      source: at2.source,
-      ...at2.place?.(i),
-      tab: "rendering",
-      opacity,
-      ...i ? { blend: "additive" } : {},
-      shader: APART_SHADER,
-      shaderControls: {
-        ...v.rgb ? { value: { range: [0, 255] } } : windows ? { value: range(i) } : {},
-        color: v.rgb ? RGB_COLORS[i] : c.color ?? colors[i % colors.length]
-      }
-    }));
-  const controls = {};
-  if (!v.rgb && n === 1 && windows) controls.value = range(0);
-  if (!v.rgb && n > 1)
-    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
-      if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? colors[i % colors.length];
-    });
-  return [
-    {
-      type: "image",
-      name: name2(0),
-      source: at2.source,
-      // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
-      ...at2.place ? { ...at2.place(0), opacity } : {},
-      tab: "rendering",
-      shader: hollow && n === 1 && !v.rgb ? HOLLOW_SHADER : fileShader(n, v.rgb, stack),
-      ...Object.keys(controls).length ? { shaderControls: controls } : {}
-    }
-  ];
+  return openedControls(v, windows).map((controls, i) => ({
+    type: "image",
+    name: name2(i),
+    source: at2.source,
+    // each slide is drawn over the one before: at the usual opacity of 0.5 all but the first would be dark
+    ...at2.place ? { ...at2.place(i), opacity } : {},
+    tab: "rendering",
+    ...i ? { blend: "additive" } : {},
+    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    ...Object.keys(controls).length ? { shaderControls: controls } : {}
+  }));
 }
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um2(u), "m"];
@@ -348,10 +368,13 @@ var apartName = (i) => i ? `image, channel ${i + 1}` : "image";
 var besideName = (i, c = 0) => `image ${i + 2}${c ? `, channel ${c + 1}` : ""}`;
 var RGB_COLORS = ["#ff0000", "#00ff00", "#0000ff"];
 var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
+function channelColors(v) {
+  const n = v.channels.length;
+  if (n === 1 && !v.apart) return ["#ffffff"];
+  const colors = v.rgb || n === 3 && v.channels.every((c) => !c.color) ? RGB_COLORS : CHANNEL_COLORS;
+  return v.channels.map((c, i) => !v.rgb && c.color || colors[i % colors.length]);
+}
 export {
-  APART_SHADER,
-  FILE_CHANNELS_MAX,
-  HOLLOW_SHADER,
   NG_SHADER,
   ZARR_URL,
   apartName,
@@ -360,6 +383,7 @@ export {
   fileShader,
   ngState,
   ngStateVirtual,
+  openedControls,
   ownFileShader,
   virtualUrl
 };

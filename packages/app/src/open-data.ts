@@ -12,6 +12,7 @@ import {
   type FileRef,
   type Affine,
   type PlaneInfo,
+  type ValueWindow,
   type VolumeInfo,
 } from '@hwseg/core';
 import {
@@ -71,7 +72,7 @@ export { alignFile } from './align-file.js';
 export interface ShownImage {
   info: VolumeInfo;
   files: FileRef[];
-  windows: [number, number][];
+  windows: ValueWindow[];
   /** the files themselves, when they are on the computer */
   local?: readonly File[];
   /** the view that a scene file shows, put into the page's own first state of the image */
