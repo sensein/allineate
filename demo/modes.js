@@ -345,8 +345,9 @@ function sizeText(r) {
   const um = p ? v * 1e6 : v * 1e3;
   return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
 }
-var kindText = (r) => r.mode === "subtract" ? "cuts out" : !r.closed ? "open line" : r.fill ? "filled" : "closed outline";
-var iconOf = (r) => !r.closed ? "open" : r.fill ? "full" : "shut";
+var fills = (r) => !!(r.fill || r.filling);
+var kindText = (r) => fills(r) ? r.mode === "subtract" ? "cuts out" : "filled" : r.closed ? "closed outline" : "open line";
+var iconOf = (r) => fills(r) ? "full" : r.closed ? "shut" : "open";
 function planeText(r) {
   const [a2, b] = r.planes;
   const thick = b - a2 > 6 || !r.drawnHere && b > a2;

@@ -3,6 +3,7 @@ import {
   factLines,
   groupShapes,
   iconOf,
+  kindText,
   nameShapes,
   planeText,
   sizeText,
@@ -95,6 +96,15 @@ describe('what the box says', () => {
     expect(factLines(r, 'YO')).toEqual(['filled · plane 1181 · YO · 13.4 mm²', 'by you']);
     expect(factLines({ ...r, drawnHere: false, author: 'ab', loaded: true }, '')[1]).toBe('by ab · from a file');
     expect(factLines({ ...r, drawnHere: false, author: 'anonymous' }, '')[1]).toBe('no name given');
+  });
+  it('says that a shape cuts out only while it has its fill (#338)', () => {
+    const cut = (o: Partial<PanelRegion>) => kindText(shape('a', cortex, { mode: 'subtract', ...o }));
+    expect([cut({ fill: true }), cut({ filling: true }), cut({}), cut({ closed: false })]).toEqual([
+      'cuts out',
+      'cuts out',
+      'closed outline',
+      'open line',
+    ]);
   });
   it('names the axis of a cut, and the planes of a thick shape', () => {
     expect(planeText(shape('a', cortex, { axis: 'y', plane: 340 }))).toBe('plane y 340');
