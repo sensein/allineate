@@ -516,7 +516,8 @@ works, press **Try the example**: four structures in the hippocampus, two of the
    tell both, and goes on. For a group, such as the cells of a small area, `M` and `H` say "some of them".
 4. **Something else?** Type the right name. The page offers terms of HOMBA and UBERON, and also takes your own words. A name that you typed and did not pick from the list counts as you typed it.
    A comment is
-   always possible; `Esc` leaves it, and the keys count again.
+   always possible, and the line above it names the structure it is about. If you click it just after the page went on, the page goes back
+   to the structure that you answered. `Esc` leaves the comment, and the keys count again.
 5. `Enter` goes to the next structure without an answer. The list on the left goes to any of them.
 6. At the end press **Save my answers**, and send the file to the person who asked you. The page sends nothing.
 
