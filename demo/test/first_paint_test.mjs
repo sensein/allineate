@@ -53,7 +53,8 @@ const look = async (name, p, { mode, still = true, view = null }) => {
   check(`${name}: ${remote ? 'the modes code is there' : 'the viewer gets ready'}`, ok);
   check(`${name}: every frame shows ${mode}, none the sidebar (${f.length} frames, the top bar from frame ${f.findIndex((x) => x.bar) + 1})`, f.length > 1 && !wrong.length,
     wrong.slice(0, 3).map((x) => `${x.t} ms: ${x.modes ? x.mode : 'no modes'}${x.sidebar ? ', the sidebar' : ''}${x.pressed ? ', pressed ' + x.pressed : ''}`).join('; '));
-  // the viewer keeps its place (to a pixel: fonts); in Compare and Annotate their bars above it come with the modes code, and only push it down
+  // the viewer keeps its place (to a pixel: fonts); in Compare and Annotate their bars come with the modes code and move it up or down
+  // (in Annotate, a narrow window moves it up by about 48 px): its left edge and its width stay
   const at = f[0]?.main, moved = f.filter((x) => x.main.some((v, i) => (still || i !== 1) && Math.abs(v - at[i]) > 1));
   check(`${name}: the viewer ${still ? 'does not move' : 'keeps its left edge and its width'} from the first frame on (${at})`, f.length > 1 && !moved.length,
     moved.slice(0, 3).map((x) => `${x.t} ms: ${x.main}`).join('; '));
@@ -112,6 +113,24 @@ for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
   const loads = await ready(p), f = await p.evaluate(() => window.__painted);
   check('the first layout fails: the app still loads', loads);
   check('the first layout fails: it is drawn in plain Explore, without the sidebar', f.length > 1 && f.every((x) => x.modes && x.mode === 'explore' && !x.sidebar), JSON.stringify(f[0]));
+  await ctx.close();
+}
+// a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
+// and usable about as soon as with a short one
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const time = async (hash) => {
+    await p.goto('about:blank'); await p.goto(BASE + 'index.html#' + hash);
+    const up = await p.waitForFunction(() => !!window.__modes, null, { timeout: 120000, polling: 50 }).then(() => true, () => false);
+    return { up, ...(await p.evaluate(() => ({ painted: Math.round(window.__painted[0] ? window.__painted[0].t : -1), usable: Math.round(performance.now()), mode: window.__modes && window.__modes.mode }))) };
+  };
+  const ann = 's=' + encodeURIComponent(JSON.stringify({ ...slab, ui: { ...slab.ui, app: 'annotate' } }));
+  const short = await time(ann), long = await time('x&'.repeat(950000) + ann);
+  check('a very long link: drawn and usable about as soon as a short one, in its mode', short.up && long.up && long.mode === 'annotate'
+    && long.painted >= 0 && long.painted - short.painted < 3000 && long.usable - short.usable < 5000, JSON.stringify({ short, long }));
   await ctx.close();
 }
 check('no page errors', !errs.length, errs.slice(0, 4).join(' ; '));

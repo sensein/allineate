@@ -116,6 +116,13 @@ describe('the first layout', () => {
     for (let i = 0; i <= VIEW_DEPTH; i++) deep = [deep];
     expect(at('', view({ ui: { app: 'compare', ...filtered, deep } }))).toMatchObject({ mode: 'explore', explore: 'view', list: 'list' });
   });
+  it('finds the view at the end of a very long link, and a bare "#s" is no view (#369)', () => {
+    expect(at('', '#' + 'x&'.repeat(950_000) + view({ ui: { app: 'annotate' } }).slice(1))).toMatchObject({
+      mode: 'annotate',
+      explore: 'view',
+    });
+    expect(at('', '#s')).toEqual(at(''));
+  });
   it('falls back to plain Explore when the layout cannot be worked out (#369)', () => {
     expect(safeLayout('?app=compare', '').mode).toBe('compare');
     const get = vi.spyOn(URLSearchParams.prototype, 'get').mockImplementation(() => {
