@@ -28,6 +28,7 @@ import {
   upTurn,
   type SeenView,
 } from '../src/structures/set.js';
+import { mayGo } from '../src/structures/store.js';
 import { readTerms, searchTerms, typos } from '../src/structures/terms.js';
 import { direction, isMirrored, readFrames, sidesOf, whereText } from '../src/structures/where.js';
 
@@ -389,7 +390,228 @@ describe('answers', () => {
     }
     expect(mergeAnswers(said('from A, and more', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
     expect(mergeAnswers(said('fr', 't3', 'a', one), one).by.granule!.earlier).toBeUndefined();
-    expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier).toBeUndefined();
+    // another window that adds to it may still take it out later, so it is kept
+    expect(mergeAnswers(said('from A, and B', 't3', 'b', one), one).by.granule!.earlier!.map((q) => q.comment)).toEqual(['from A']);
+  });
+  it('two windows that type at the same moment leave no half comments', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing: boolean) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    let [a, b] = [newAnswers('t0'), newAnswers('t0')];
+    const texts = ['from this window', 'second window'];
+    let t = 1000;
+    for (let n = 1; n <= texts[0]!.length; n++) {
+      a = mergeAnswers(type(a, texts[0]!.slice(0, n), `t${t++}`, 'a', true), b);
+      b = mergeAnswers(type(b, texts[1]!.slice(0, n), `t${t++}`, 'b', true), a);
+    }
+    expect([a.by.granule!.earlier, b.by.granule!.earlier]).toEqual([undefined, undefined]);
+    a = type(a, texts[0]!, `t${t++}`, 'a', false);
+    b = type(mergeAnswers(b, a), texts[1]!, `t${t++}`, 'b', false);
+    for (const m of [mergeAnswers(a, b), mergeAnswers(b, a), mergeAnswers(mergeAnswers(a, b), a)]) {
+      expect([m.by.granule!.comment, m.by.granule!.comment_open]).toEqual([texts[1], undefined]);
+      expect(m.by.granule!.earlier!.map((q) => q.comment)).toEqual([texts[0]]);
+    }
+    // the same window goes on after a pause: its text up to the pause is not one of its own
+    const more = mergeAnswers(b, type(mergeAnswers(a, b), 'from this window, and more', `t${t}`, 'a', false));
+    expect([more.by.granule!.comment, more.by.granule!.earlier!.map((q) => q.comment)]).toEqual(['from this window, and more', [texts[1]]]);
+  });
+  it('a finished comment stays, whoever writes over it, unless its own window changed it', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing = false) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    const kept = (m: ReturnType<typeof newAnswers>) => (m.by.granule!.earlier ?? []).map((q) => q.comment);
+    // A finishes one, B replaces it, A adds to the text of B
+    const a1 = type(newAnswers('t0'), 'the border is too wide', 't10', 'a');
+    const b1 = type(mergeAnswers(newAnswers('t0'), a1), 'looks good', 't20', 'b');
+    expect(kept(b1)).toEqual(['the border is too wide']);
+    const a2 = type(mergeAnswers(a1, b1), 'looks good, but thin', 't30', 'a');
+    for (const m of [a2, mergeAnswers(a2, b1), mergeAnswers(b1, a2), mergeAnswers(a1, a2), mergeAnswers(mergeAnswers(a1, b1), a2)]) {
+      expect(m.by.granule!.comment).toBe('looks good, but thin');
+      expect(kept(m)).toEqual(['the border is too wide', 'looks good']);
+    }
+    // B clears it
+    expect(kept(type(mergeAnswers(newAnswers('t0'), a1), '', 't21', 'b'))).toEqual(['the border is too wide']);
+    // A corrects its own: no trace, also where the other window had the first text
+    const own = type(a1, 'the border is wide', 't11', 'a');
+    for (const m of [own, mergeAnswers(own, a1), mergeAnswers(a1, own)])
+      expect([m.by.granule!.comment, kept(m)]).toEqual(['the border is wide', []]);
+  });
+  it('a half comment of a window that was closed is kept once it has stood for two minutes', () => {
+    const type = (base: ReturnType<typeof newAnswers>, comment: string, now: string, window: string, typing: boolean) =>
+      answer(base, s0, { comment }, { ...at(now), window, typing });
+    const a = type(newAnswers('t0'), 'the border is', '2026-01-01T10:00:00.000Z', 'a', true);
+    for (const [now, kept] of [
+      ['2026-01-01T10:00:30.000Z', undefined],
+      ['2026-01-01T10:02:30.000Z', ['the border is']],
+    ] as const) {
+      const over = type(a, 'mine', now, 'b', false);
+      const apart = mergeAnswers(a, type(newAnswers('t0'), 'mine', now, 'b', false));
+      for (const m of [over, apart]) expect(m.by.granule!.earlier?.map((q) => q.comment)).toEqual(kept);
+    }
+  });
+  it('three windows, at random: no finished comment is lost', () => {
+    let seed = 5;
+    const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+    for (let round = 0; round < 200; round++) {
+      const w = ['a', 'b', 'c'].map((id) => ({ id, m: newAnswers('t0') }));
+      const said = new Map<string, string>(); // finished text -> its window
+      for (let t = 100; t < 125; t++) {
+        const one = w[dice(3)]!;
+        if (dice(3)) {
+          const was = one.m.by.granule;
+          if (was?.comment && was.comment_in === one.id) said.delete(was.comment); // its own: the person changed it
+          const text = `note ${round} ${t}`;
+          one.m = answer(one.m, s0, { comment: text }, { ...at(`t${t}`), window: one.id });
+          said.set(text, one.id);
+        } else one.m = mergeAnswers(one.m, w[dice(3)]!.m);
+      }
+      const all = mergeAnswers(mergeAnswers(w[dice(3)]!.m, w[0]!.m), mergeAnswers(w[1]!.m, w[2]!.m)).by.granule!;
+      const there = [all.comment, ...(all.earlier ?? []).map((q) => q.comment)];
+      expect([...said.keys()].filter((q) => !there.includes(q))).toEqual([]);
+    }
+  });
+  it('no finished comment is lost when judgments change beside it, in three windows at random', () => {
+    let seed = 5;
+    const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+    const patches = [{ name: 'right' }, { name: 'wrong' }, { outline: 'right' }, { outline: 'off' }] as const;
+    for (let round = 0; round < 2000; round++) {
+      const w = ['a', 'b', 'c'].map((id) => ({ id, m: newAnswers('t0') }));
+      const said = new Set<string>();
+      for (let t = 100; t < 112; t++) {
+        const one = w[dice(3)]!;
+        const now = { ...at(`t${t}`), window: one.id };
+        const what = dice(5);
+        if (what === 0) {
+          const was = one.m.by.granule;
+          if (was?.comment && was.comment_in === one.id) said.delete(was.comment); // its own: the person changed it
+          one.m = answer(one.m, s0, { comment: `note ${t}` }, now);
+          said.add(`note ${t}`);
+        } else one.m = what < 3 ? answer(one.m, s0, patches[dice(4)]!, now) : mergeAnswers(one.m, w[dice(3)]!.m);
+      }
+      const all = mergeAnswers(mergeAnswers(w[0]!.m, w[1]!.m), w[2]!.m);
+      for (const m of [all, mergeAnswers(all, all)]) {
+        const there = [m.by.granule, ...(m.by.granule?.earlier ?? [])].map((q) => q?.comment);
+        expect([round, [...said].filter((q) => !there.includes(q))]).toEqual([round, []]);
+      }
+    }
+  });
+  it('a comment that was cleared leaves the one of another window in the file', async () => {
+    const sha = await sha256Of(EXAMPLE);
+    const say = (base: ReturnType<typeof newAnswers>, comment: string, day: number, window: string) =>
+      answer(base, s0, { comment }, { ...at(`2026-01-0${day}T00:00:00.000Z`), window });
+    const m = say(say(say(newAnswers('2026-01-01T00:00:00.000Z'), 'the border is too wide', 2, 'a'), 'looks good', 3, 'b'), '', 4, 'b');
+    const again = readAnswers(exportAnswers(set, sha, m, '2026-01-05T00:00:00.000Z'), set, sha).by.granule;
+    expect([again?.comment, again?.earlier?.map((q) => q.comment)]).toEqual(['', ['the border is too wide']]);
+    expect(JSON.parse(exportAnswers(set, sha, m, '')).open).toContain('granule');
+  });
+  it('comments never push a judgment out of `earlier`, however many there are', () => {
+    let m = answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t0001'));
+    m = answer(m, s0, { outline: 'off' }, at('t0002'));
+    for (let i = 0; i < 120; i++) {
+      const one = answer(newAnswers('t0'), s0, { comment: `comment ${i}` }, { ...at(`t1${String(i).padStart(3, '0')}`), window: `w${i}` });
+      m = mergeAnswers(m, one);
+    }
+    const kept = m.by.granule!.earlier!;
+    expect(kept.filter((q) => q.name).map((q) => q.outline)).toEqual(['right']);
+    expect(kept.filter((q) => !q.name).length).toBe(50);
+    expect(kept.at(-1)!.comment).toBe('comment 118');
+  });
+  describe('letters that are typed and taken back', () => {
+    type All = ReturnType<typeof newAnswers>;
+    const type = (m: All, comment: string, now: string, window: string, more: { typing?: boolean; before?: All } = {}) =>
+      answer(m, s0, { comment }, { ...at(now), window, typing: !!more.typing, before: more.before?.by.granule });
+    const texts = (m: All) => [m.by.granule!, ...(m.by.granule!.earlier ?? [])].map((q) => [q.comment, q.comment_in, q.comment_from]);
+    const a = type(newAnswers('t0', 'Ann'), 'the border is too wide', 't10', 'a');
+    it('leave the comment to the window that wrote it, and it stays when it is written over then', () => {
+      const [half, one] = [
+        type(a, 'the border is too wide.', 't20', 'b', { typing: true, before: a }),
+        ['the border is too wide', 'a', undefined],
+      ];
+      for (const store of [a, mergeAnswers(a, half)]) {
+        const back = type(mergeAnswers(half, store), 'the border is too wide', 't21', 'b', { typing: true, before: a });
+        for (const m of [back, mergeAnswers(back, store), mergeAnswers(store, back)]) {
+          expect([texts(m), m.by.granule!.comment_open]).toEqual([[one], undefined]);
+          const over = type(m, 'fine', 't30', 'b');
+          for (const q of [over, mergeAnswers(over, store), mergeAnswers(store, over)])
+            expect(texts(q)).toEqual([['fine', 'b', undefined], one]);
+        }
+      }
+    });
+    it('after a pause the words are those of both windows, and stay when one of them goes on', () => {
+      const dot = type(a, 'the border is too wide.', 't20', 'b', { before: a });
+      const both = type(mergeAnswers(dot, a), 'the border is too wide', 't25', 'b', { before: dot });
+      const over = type(mergeAnswers(both, a), 'fine', 't30', 'b', { before: both });
+      for (const m of [over, mergeAnswers(over, a), mergeAnswers(a, over)])
+        expect(texts(m)).toEqual([
+          ['fine', 'b', undefined],
+          ['the border is too wide', 'a', undefined],
+        ]);
+    });
+    it('leave the comment of another person to that person, also when both used the same window', () => {
+      for (const window of ['b', 'a']) {
+        const bob = mergeAnswers(newAnswers('t0', 'Ann'), { ...a, reviewer: 'Bob' });
+        const [his, x] = [['the border is too wide', 'a', 'Bob'], 'the border is too widex'];
+        const half = type(bob, x, 't20', window, { typing: true, before: bob });
+        expect(texts(half)).toEqual([[x, window, undefined], his]);
+        const back = type(mergeAnswers(half, bob), 'the border is too wide', 't21', window, { typing: true, before: bob });
+        for (const m of [back, mergeAnswers(back, half), mergeAnswers(half, back)]) expect(texts(m)).toEqual([his]);
+        // after a pause it is what Ann says too, and the one of Bob stays beside it
+        const paused = type(type(bob, x, 't20', window, { before: bob }), 'the border is too wide', 't25', window);
+        for (const m of [paused, mergeAnswers(paused, bob), mergeAnswers(bob, paused)])
+          expect(texts(m)).toEqual([['the border is too wide', window, undefined], his]);
+      }
+    });
+    it('keep a finished comment that the letters held for a moment', () => {
+      const ann = type(newAnswers('t0', 'Ann'), 'too wide', 't10', 'a');
+      const both = mergeAnswers(ann, type(newAnswers('t0', 'Bob'), 'fine', 't20', 'b'));
+      const more = type(both, 'fine, but too wide', 't30', 'a', { typing: true, before: both });
+      const m = type(mergeAnswers(more, both), 'fine', 't40', 'a', { before: both });
+      const [his, hers] = [
+        ['fine', 'b', 'Bob'],
+        ['too wide', 'a', undefined],
+      ];
+      for (const q of [m, mergeAnswers(m, more), mergeAnswers(both, m)]) expect(texts(q)).toEqual([his, hers]);
+    });
+    it('leave a comment as its writer corrected it in the meantime', () => {
+      const old = type(newAnswers('t0', 'Bob'), 'not CA3', 't10', 'b');
+      const his = type(old, 'not CA2', 't30', 'b');
+      const bob = mergeAnswers(newAnswers('t0', 'Ann'), old);
+      const x = mergeAnswers(type(bob, 'not CA3x', 't20', 'a', { typing: true, before: bob }), his);
+      expect(x.by.granule!.comment).toBe('not CA2');
+      const y = type(x, 'not CA3xy', 't40', 'a', { typing: true, before: bob });
+      for (const half of [x, y]) {
+        const back = type(half, 'not CA3', 't50', 'a', { before: bob });
+        for (const q of [back, mergeAnswers(back, half), mergeAnswers(back, bob)]) expect(texts(q)[0]).toEqual(['not CA2', 'b', 'Bob']);
+      }
+    });
+    it('lose no finished comment, in three windows at random', () => {
+      let seed = 11;
+      const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+      for (let round = 0; round < 2000; round++) {
+        const w = ['a', 'b', 'c'].map((id) => ({ id, m: newAnswers('t0') }));
+        const said = new Map<string, Set<string>>(); // finished words -> the windows that said them
+        for (let t = 100; t < 160; t += 5) {
+          const one = w[dice(3)]!;
+          const was = one.m.by.granule;
+          const mine = was?.comment && was.comment_in === one.id;
+          const what = dice(4);
+          if (what === 0) {
+            if (mine) said.get(was.comment)?.delete(one.id); // the person changed the own words
+            one.m = type(one.m, `note ${t}`, `t${t}`, one.id);
+            said.set(`note ${t}`, new Set([one.id]));
+          } else if (what === 1 && was?.comment) {
+            const [before, pause] = [one.m, dice(2) === 0];
+            one.m = type(one.m, `${was.comment}.`, `t${t}`, one.id, { typing: !pause, before });
+            if (dice(2)) one.m = mergeAnswers(one.m, w[dice(3)]!.m);
+            const other = one.m.by.granule!;
+            if (other.comment !== `${was.comment}.`) continue; // another window was later: the field shows its words
+            one.m = type(one.m, was.comment, `t${t + 1}`, one.id, { before: pause ? one.m : before });
+            if (pause) said.get(was.comment)?.add(one.id);
+          } else one.m = mergeAnswers(one.m, w[dice(3)]!.m);
+        }
+        const all = mergeAnswers(mergeAnswers(w[dice(3)]!.m, w[0]!.m), mergeAnswers(w[1]!.m, w[2]!.m));
+        const there = all.by.granule ? texts(all).map(([q]) => q) : [];
+        expect([round, [...said].filter(([q, who]) => who.size && !there.includes(q)).map(([q]) => q)]).toEqual([round, []]);
+      }
+    });
   });
   it('answers of two people say who gave which', async () => {
     const sha = await sha256Of(EXAMPLE);
@@ -422,6 +644,23 @@ describe('answers', () => {
   it('does not put the notes of the maker into the answers', async () => {
     const text = exportAnswers(set, 'x', answer(newAnswers('t0'), s0, { name: 'right', outline: 'right' }, at('t1')), 't2');
     for (const h of Object.values(set.hidden)) expect(text).not.toContain(h.evidence!);
+  });
+});
+
+describe('what this browser keeps', () => {
+  it('only a review that is in a file, or that holds nothing, may go when there are many', () => {
+    const set = readReviewSet(EXAMPLE).set!;
+    const s0 = set.structures[0]!;
+    const kept = (a: ReturnType<typeof newAnswers>, saved = false, done = 0) => ({
+      saved,
+      done,
+      answers: exportAnswers(set, 'x', a, 't9'),
+    });
+    const none = newAnswers('t0');
+    const half = answer(none, s0, { name: 'right' }, at('t1'));
+    const comment = answer(none, s0, { comment: 'the border is too wide' }, at('t1'));
+    expect([kept(none), kept(half, true), kept(half, true, 1)].map(mayGo)).toEqual([true, true, true]);
+    expect([kept(half), kept(comment), kept(half, false, 1)].map(mayGo)).toEqual([false, false, false]);
   });
 });
 
