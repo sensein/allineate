@@ -144,7 +144,7 @@ fill on.
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
 A polygon with `fill: false` is an outline alone. It marks no voxels, and a merge does not count it as an object with an area
-or as a coverage region.
+or as a coverage region. On a box, `fill` means nothing.
 
 `properties.params.image` says which image was on screen when the shape was drawn (issue #273): `even` (even illumination),
 `stored`, `seams` (the former seam correction of older links) or `mixed` (visible channels differ). `properties.params.places` says
@@ -217,7 +217,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.3.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.4.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -323,7 +323,9 @@ says it was made by ...", and nothing verifies it.
     (`{}` when it had none; this also marks the status as set on reading, not given by a reviewer in a merge);
   - the set names with `__` are listed in the document's `extra.legacy_1_2.set_names`, and stay plain sets;
   - a `complete` that would make a coverage region is moved, unchanged, to the annotation's `legacy_1_2.properties`.
-- 1.4.0 (issue #152) adds `rings_um`. Every older document stays valid and means the same.
+- 1.4.0 (issue #152) adds `rings_um`. Older documents stay valid and mean the same, with two exceptions: a polygon with
+  `properties.fill = false` marks no voxels and is no merge object or coverage region in `hwseg` either (the page never
+  filled it), and `rings_um` in a document marked older than 1.4.0 is an error.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
@@ -336,7 +338,7 @@ and 8.2), not yet adopted by the annotation lead (the design's question 5 asks w
 or prefer a dedicated annotation type later). These conventions add no field and change no validation (the set-name
 length limit above applies to every document), so every 1.x reader reads a 1.3.0 document. They apply to documents
 marked 1.3.0 or later; older documents keep their meaning (see Compatibility). `hwseg.labels` writes `schema_version`
-1.3.0, and `hwseg.merge` reads and writes the conventions.
+1.3.0 or later, and `hwseg.merge` reads and writes the conventions.
 
 ### Coverage regions
 
