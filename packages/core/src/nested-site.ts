@@ -7,17 +7,26 @@
 /** The path of a nested site, relative to the site around it. */
 export const NESTED_SITE = /^(?:pr-\d+|staging)\//;
 
-/** The nested site that a page belongs to, `staging` or `pr-<n>`, or null: the live site, or a site served by itself. */
+/** The path under which a server looks for a file: it reads encoded characters first, and then what "//", "." and ".." mean. */
+export function servedPath(href: string): string {
+  const u = new URL(href);
+  // but "%" and the backslash stay as they are: a URL would read more into them than a server does
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, '/');
+  return u.pathname;
+}
+
+/**
+ * The nested site that a page belongs to, `staging` or `pr-<n>`, or null: the live site, or a site served by itself. The browser
+ * looks for the scripts of a page next to the address as it is written, so an oddly encoded address can give the page of one site
+ * with the scripts of another. It is the live site only if both are.
+ */
 export function nestedSite(href: string): string | null {
-  let path = new URL(href).pathname;
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    /* not an address of ours */
+  for (const address of [href, new URL('.', href).href]) {
+    const root = servedPath(address).replace(/(?:\/ng)?\/[^/]*$/, ''); // without the file name; ng/ is the viewer's page
+    const name = root.slice(root.lastIndexOf('/') + 1);
+    if (NESTED_SITE.test(`${name}/`)) return name;
   }
-  const root = path.replace(/\/{2,}/g, '/').replace(/(?:\/ng)?\/[^/]*$/, ''); // without the file name; ng/ is the viewer's page
-  const name = root.slice(root.lastIndexOf('/') + 1);
-  return NESTED_SITE.test(`${name}/`) ? name : null;
+  return null;
 }
 
 /** The entries of `store` whose names start with `prefix`, as a Storage of their own in which they have no prefix. */

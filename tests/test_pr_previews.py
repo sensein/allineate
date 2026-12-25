@@ -117,6 +117,7 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
     live = pp.comment_body("live", url, {"pr": 7, "sha": "a" * 40, "run_id": 99})
     assert live.startswith(pp.MARKER + "\n") and "https://sensein.github.io/allineate/pr-7/" in live
     assert f"https://github.com/{REPO}/actions/runs/99" in live and "aaaaaaaaaaaa" in live and "#68" in live
+    assert "separate from the live site's" in live and "shares" not in live, "since #389"
     # a hash that is not a hash is left out
     assert "<img" not in pp.comment_body("live", url, {"pr": 7, "sha": "<img src=x>", "run_id": 99})
     for s in ("budget", "missing", "refused", "removed", "texts"):

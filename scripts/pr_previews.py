@@ -496,8 +496,8 @@ def comment_body(status: str, url: str, entry: dict | None = None) -> str:
             f"{MARKER}\n**Preview:** {link}\n\n"
             f"Built {made}by [CI run {run}]({repo_url}/actions/runs/{run}) (this pull request merged into its base). It is "
             "updated after each push that passes CI and removed when the pull request is closed.\n\n"
-            "The preview shares the live site's origin, so it shares its browser storage and Python approvals "
-            "(docs/dev/DEPLOY.md, PR previews; a separate origin is #68)."
+            "Drafts and settings in the preview are separate from the live site's. Its code could still read what the live site keeps "
+            "in the browser, because both have the same address (docs/dev/DEPLOY.md, PR previews; #68)."
         )
     if status == "budget":
         return (
