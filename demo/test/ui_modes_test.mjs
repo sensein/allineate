@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { failedRequests } from './failed_requests.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), DSF = +(process.env.DSF || 1), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const served = [];
@@ -24,7 +24,7 @@ watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `ui-modes-${name}.png`) }).catch(() => {});
 const done = async () => {
-  check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
+  check('no page errors or failed requests', !problems.length, listProblems(problems));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`ui_modes: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);

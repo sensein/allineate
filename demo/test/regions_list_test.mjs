@@ -9,7 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { failedRequests } from './failed_requests.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, inWorkbench, option, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8440), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -259,5 +259,5 @@ if (await hookReady(F.p)) {
 await F.ctx.close();
 
 const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
-check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', real.length === 0, listProblems(real));
 await done();

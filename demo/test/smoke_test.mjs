@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { failedRequests } from './failed_requests.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
 import { ctl, linkWith, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
@@ -116,7 +116,7 @@ if (HW) check('hardware WebGPU adapter (WEBGPU=hw)', adapter && !adapter.fallbac
   JSON.stringify(adapter));
 await page.screenshot({ path: path.join(OUT, 'smoke.png') });
 check('no Content Security Policy violations', csp.ok(), csp.summary());
-check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
+check('no page errors or failed requests', problems.length === 0, listProblems(problems));
 await browser.close(); if (srv) srv.close();
 const bad = checks.filter((c) => !c.ok).length, total = Math.round((Date.now() - t0) / 1000);
 console.log(`smoke: ${checks.length - bad}/${checks.length} passed in ${total} s`);
