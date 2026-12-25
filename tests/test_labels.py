@@ -155,7 +155,7 @@ def test_valid_document_has_no_errors():
 
 @pytest.mark.parametrize("mutate,msg", [
     (lambda d: d.update(schema="other"), "schema"),
-    (lambda d: d.update(schema_version="2.0.0"), "major version"),
+    (lambda d: d.update(schema_version="2.0.0"), "1.4.0 or later in 1.x"),
     (lambda d: d["volume"].update(shape=[1, 2]), "volume.shape"),
     (lambda d: d["volume"].update(content="0123456789"), "volume.content"),
     (lambda d: d["volume"].update(content="0123g5......"), "volume.content"),

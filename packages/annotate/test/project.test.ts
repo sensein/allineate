@@ -1143,6 +1143,11 @@ describe('label versions across label schema versions (#261)', () => {
     }
     expect(validateLabelDoc({ ...LABELS, schema_version: '1.3.9' }, 'x', 'inline')).toEqual([expect.stringMatching(why('1.3.9'))]);
     expect(validateLabelDoc({ ...LABELS, schema_version: '1.4.0' }, 'x', 'inline')).toEqual([]);
+    // no version, another major version or not a version: the same words as hwseg.labels (tests/test_label_versions.py)
+    const none: Record<string, unknown> = { ...LABELS };
+    delete none.schema_version;
+    for (const d of [none, ...['2.0.0', '0.9.0', '1.4', '1.4.0\n', ' 1.4.0', 140].map((v) => ({ ...LABELS, schema_version: v }))])
+      expect(validateLabelDoc(d, 'x', 'inline')).toContain('labels[x].schema_version: 1.4.0 or later in 1.x required');
     const zipped = readBytes('ts-anon-legacy-v1.allineate.zip'); // a project file: none of it opens, and the first names the reason
     await expect(readProject(zipped)).rejects.toThrow(
       /^labels\[legacy_1_0\]: made with an earlier version of the label format \(1\.0\.0\)/,

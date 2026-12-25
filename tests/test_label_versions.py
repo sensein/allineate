@@ -14,6 +14,7 @@ both readers refuse, with the reason; never regenerate them.
 import copy
 import json
 import pathlib
+import re
 
 import numpy as np
 import pytest
@@ -89,6 +90,22 @@ def test_a_project_file_with_older_labels_is_refused_with_the_reason_for_each():
         P.read(data)
     assert e.value.errors == [f"labels[legacy_1_0].schema_version: {L.older_error('1.0.0')}"]
     assert LEGACY_ZIP.read_bytes() == data
+
+
+@pytest.mark.parametrize("v", [None, "2.0.0", "0.9.0", "1.4", "1.4.0\n", " 1.4.0", "v1.4.0", 140, [1, 4, 0]])
+def test_a_label_file_without_a_1_x_version_is_refused_in_the_words_of_the_page(v):
+    """No version, another major version or not a version, also "1.4.0" with a line break, which the page refuses too
+    (#357): the same words as the page (packages/annotate/src/project.ts, validateLabelDoc)."""
+    d = current()
+    if v is None:
+        del d["schema_version"]
+    else:
+        d["schema_version"] = v
+    want = f"schema_version: {L.OLDEST_VERSION} or later in {MAJOR}.x required"
+    assert want == "schema_version: 1.4.0 or later in 1.x required" and want in L.validate(d)
+    with pytest.raises(L.SchemaError, match=re.escape(want)):
+        L.LabelDocument.from_dict(d)
+    assert f"labels[x].{want}" in P._label_doc_errors(d, "x", "inline")
 
 
 def test_the_current_document_verifies_and_written_back_reads_without_a_new_version():

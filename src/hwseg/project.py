@@ -57,7 +57,7 @@ LIMITS = {
 shape, provenance records, points per outline), checked before any chunk is decompressed."""
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
 
-_SEMVER = re.compile(r"^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$")
+_SEMVER = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})")         # fullmatch: "$" would accept "1.4.0\n"
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -83,7 +83,7 @@ class ProjectError(ValueError):
 
 
 def _version(v) -> tuple[int, int, int] | None:
-    m = _SEMVER.match(v) if isinstance(v, str) else None
+    m = _SEMVER.fullmatch(v) if isinstance(v, str) else None
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -321,7 +321,7 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
         e.append(f"{where}.schema: {L.SCHEMA!r} required")
     v = _version(d.get("schema_version"))
     if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
-        e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
+        e.append(f"{where}.schema_version: {L.OLDEST_VERSION} or later in {L.SCHEMA_VERSION.split('.')[0]}.x required")
     elif v[:2] > _version(L.SCHEMA_VERSION)[:2]:  # it may hold what this reader would drop, such as the holes of 1.4.0
         return [(f"{where}.schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads "
                  f"up to {L.SCHEMA_VERSION}: update hwseg")]

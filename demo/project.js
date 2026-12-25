@@ -813,7 +813,7 @@ function validateLabelDoc(d, docName, form, limits = {}) {
   const v = parseVersion(d.schema_version);
   const known = parseVersion(LABELS_VERSION);
   const oldest = parseVersion(LABELS_OLDEST);
-  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: a ${known[0]}.x version required`);
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
   else if (v[1] > known[1])
     return [
       `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ${LABELS_VERSION}: load the page again to get the newest one`
