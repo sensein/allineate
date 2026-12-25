@@ -191,17 +191,28 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
 
   $('proj-save').onclick = guarded(save, NOT_SAVED);
   $('proj-load').onchange = guarded(async () => { const f = $('proj-load').files[0]; $('proj-load').value = ''; if (f) await load(f); }, NOT_OPENED);
-  // a file dropped anywhere on the page outside the viewer (the Neuroglancer frame is its own document) loads it; a drop on a
-  // file input (Load labels, a review queue) stays that input's
+  // a file dropped anywhere on the page loads it, on the image too (#402); a drop on a file input (Load labels, a review queue)
+  // stays that input's
   const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
   const ours = (e) => hasFiles(e) && !(e.target && e.target.tagName === 'INPUT' && e.target.type === 'file');
-  const body = document.body;
-  document.addEventListener('dragover', (e) => { if (!ours(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; body.classList.add('proj-drop'); });
-  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) body.classList.remove('proj-drop'); });
+  // while a file is over the page, the page says "Drop to open" and the image lets the drag through (index.html). The end of a drag
+  // is not always told: after a second without news it is over, or the mouse could not reach the image again
+  let quiet = 0;
+  const over = (on) => { clearTimeout(quiet); document.body.classList.toggle('proj-drop', on); if (on) quiet = setTimeout(over, 1000, false); };
+  document.addEventListener('dragover', (e) => { if (!ours(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; over(true); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) over(false); });
   document.addEventListener('drop', (e) => {
-    body.classList.remove('proj-drop'); if (!ours(e)) return; e.preventDefault();
+    over(false); if (!ours(e)) return; e.preventDefault();
     const f = e.dataTransfer.files[0]; if (f) guarded(load, NOT_OPENED)(f);
   });
+  // the image is a page of its own, in a new frame for each view: a file that comes in over it is handed to this page as if it were
+  // over the page, so it goes the same way, with the same checks. Neuroglancer keeps its own drags (layers)
+  const hand = (e) => {
+    if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation();
+    $('ng').dispatchEvent(new DragEvent(e.type, { bubbles: true, cancelable: true, dataTransfer: e.dataTransfer }));
+  };
+  const reach = () => { for (const t of ['dragover', 'drop']) $('ng').contentWindow.addEventListener(t, hand, true); };
+  reach(); document.addEventListener('load', (e) => { if (e.target === $('ng')) reach(); }, true);
   window.__project = { save: guarded(save, NOT_SAVED), load: guarded(load, NOT_OPENED), loadLabels: guarded(loadLabels, NOT_OPENED), takes, get busy() { return state.busy; }, get last() { return state.last; } };   // also for tests
   return window.__project;
 }
