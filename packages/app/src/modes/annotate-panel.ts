@@ -119,9 +119,11 @@ export function sizeText(r: Pick<PanelRegion, 'area' | 'length' | 'unit'>): stri
   const um = p ? v * 1e6 : v * 1e3;
   return (p ? v < 0.01 : v < 1) ? `${um >= 10 ? Math.round(um) : nice(um)} µm${p}` : `${nice(v)} mm${p}`;
 }
+/** a shape that is still being filled says no `fill` yet; a cut-out without its fill cuts nothing */
+const fills = (r: PanelRegion): boolean => !!(r.fill || r.filling);
 export const kindText = (r: PanelRegion): string =>
-  r.mode === 'subtract' ? 'cuts out' : !r.closed ? 'open line' : r.fill ? 'filled' : 'closed outline';
-export const iconOf = (r: PanelRegion): string => (!r.closed ? 'open' : r.fill ? 'full' : 'shut');
+  fills(r) ? (r.mode === 'subtract' ? 'cuts out' : 'filled') : r.closed ? 'closed outline' : 'open line';
+export const iconOf = (r: PanelRegion): string => (fills(r) ? 'full' : r.closed ? 'shut' : 'open');
 /** plane 1181, or plane x 340 of a cut; with the planes that it fills when it is thick */
 export function planeText(r: PanelRegion): string {
   const [a, b] = r.planes;
