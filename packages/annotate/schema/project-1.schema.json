@@ -47,7 +47,13 @@
       "properties": {
         "ui": {
           "description": "The sidebar's state, the same object shared links carry as `ui` (stain, subject, sample, session, mode, strip, model, ..., and `ch`, the channel manager's state).",
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "annotate": {
+              "description": "Annotate's settings (1.1.0; docs/project/SCHEMA.md, \"Annotate's settings\"): task, cls, stroke and blind, as links carry them, and in a project file also fill, simplify, smooth, edit_tol, ontologies, label and hidden (the shape ids the list of annotations hid). Readers check each one and leave out, with a warning, one that does not fit.",
+              "type": "object"
+            }
+          }
         },
         "neuroglancer": {
           "description": "The Neuroglancer state without the tracing module's layers. A model-run layer's source (or source.url) is run:<n>, an index into model_runs.",

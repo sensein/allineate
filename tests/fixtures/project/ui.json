@@ -17,6 +17,18 @@
   "task": "regions",
   "cls": 5,
   "stroke": "add",
-  "blind": false
+  "blind": false,
+  "fill": true,
+  "simplify": 1,
+  "smooth": 0,
+  "edit_tol": 2,
+  "ontologies": "uberon",
+  "label": {
+   "source": "text",
+   "text": "pial surface"
+  },
+  "hidden": [
+   "s0freehand1"
+  ]
  }
 }
