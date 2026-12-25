@@ -55,6 +55,18 @@ export function besideLayers(v: Shown): LayerItem[] {
     ),
   ];
 }
+/** which of the images that are open together a view of the page shows, the first one is 0: all but those whose layers it switches off */
+export function seenIn(view: unknown, v: Pick<VolumeInfo, 'channels' | 'apart' | 'beside'>): (i: number) => boolean {
+  const layers = (view as { layers?: unknown } | null | undefined)?.layers;
+  const off = (name: string) => {
+    const l: (LayerSpec | null)[] = Array.isArray(layers) ? layers.filter((q: LayerSpec | null) => q?.name === name) : [];
+    return l.length > 0 && l.every((q) => q!.visible === false);
+  };
+  return (i) => {
+    const x = i ? v.beside![i - 1]! : v;
+    return (x.apart ? x.channels : x.channels.slice(0, 1)).some((_, c) => !off(i ? besideName(i - 1, c) : apartName(c)));
+  };
+}
 /** the part of each name that differs: names of one dataset begin and end alike */
 export function shortNames(names: readonly string[]): string[] {
   const words = names.map((n) => n.replace(/\.ome\.zarr\b/, '').split('_'));

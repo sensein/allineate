@@ -2,7 +2,8 @@
 // Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
-import { archiveJson, costOfView, openOmeZarrs, readOmeZarr, viewCost, type GetJson } from '../src/omezarr.js';
+import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson } from '../src/omezarr.js';
+import { costOfView, viewCost } from '../src/view-cost.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const URL_ = (c: string) => `https://dandiarchive.s3.amazonaws.com/zarr/${ID(c)}/`;
@@ -454,9 +455,9 @@ describe('slides', () => {
       arr3([4, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 10000, 10000] } } }),
     ]);
     const get = from({ a: big, b: big });
-    expect(await openOmeZarrs([file('a')], get)).toMatchObject({ cost: '', heavy: false });
+    expect((await openOmeZarrs([file('a')], get)).cost()).toBe('');
     const two = await openOmeZarrs([file('a'), file('b')], get);
-    expect([two.heavy, two.cost]).toEqual([true, 'One view of these 2 images together can need 3.2 GB of memory. They open slowly.']);
+    expect(two.cost()).toBe('One view of these 2 images together can need 3.2 GB of memory. They open slowly.');
   });
   it('volumes and slides without a common space are open together, not aligned', async () => {
     const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
@@ -519,7 +520,7 @@ describe('what a view costs', () => {
     const r = await read(plane(12000, 256));
     expect(r.cost.parts).toBe(47 * 47);
     expect(costOfView(r.cost)).toMatch(/can need 2,209 requests/);
-    expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost).toMatch(/2,209/);
+    expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost()).toMatch(/2,209/);
     expect(costOfView({ parts: 10, bytes: 2.6e9 })).toMatch(/2\.6 GB of memory/);
   });
   it('what no page can load is refused', async () => {
