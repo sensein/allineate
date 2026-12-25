@@ -67,20 +67,22 @@ function openMenu(at, title, rows, foot = "") {
       "aria-label": tick.label,
       onchange: (e) => tick.set(e.target.checked)
     });
-    return h("div", { className: "r" }, box, b);
+    const line = h("div", { className: "r" }, box, b);
+    return r.head ? [h("h3", {}, r.head), line] : [line];
   };
   const pop = h(
     "div",
     { className: "vs-pop", role: "group", "aria-label": title },
     h("h3", {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h("p", {}, foot)
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute("aria-expanded", "true");
   const outside = (e) => {
     if (!pop.contains(e.target) && !at.contains(e.target)) close?.(false);
@@ -108,32 +110,46 @@ function openMenu(at, title, rows, foot = "") {
 }
 
 // packages/app/src/compare/view-set.ts
-var SET_NAMES = { flip: "Flip", stains: "Stains" };
+var OTHERS = ["mri"];
+var SET_NAMES = { flip: "Flip", stains: "Stains", mri: "MRI" };
 var ALL = "stains";
 var stainRole = (stain) => `stain:${stain}`;
 var stainIn = (role) => role.startsWith("stain:") ? role.slice(6) : null;
+var stainsIn = (show, has) => show.includes(ALL) ? [...has.stains] : has.stains.filter((s) => show.includes(stainRole(s)));
+var nameOf = (r) => stainIn(r) ?? (r === "mri" ? "MRI" : r);
 function viewText(show) {
-  return show.map((r) => r === ALL ? "All stains combined" : stainIn(r) ?? r).join(" + ");
+  return show.map((r) => r === ALL ? "All stains combined" : nameOf(r)).join(" + ");
 }
 var set = (id, shows) => ({ set: id, views: shows.map((show) => ({ show })), active: 0 });
 function defaultSets(has, first) {
-  if (has.stains.length < 2) return [];
+  const n = has.stains.length;
+  const others = has.others ?? [];
+  if (!n || n + others.length < 2) return [];
   const one = first && has.stains.includes(first) ? first : has.stains[0];
   return [
     set("flip", [[stainRole(one)]]),
-    set("stains", [...has.stains.slice(0, MAX_VIEWS - 1).map((s) => [stainRole(s)]), [ALL]])
+    ...n > 1 ? [set("stains", [...has.stains.slice(0, MAX_VIEWS - 1).map((s) => [stainRole(s)]), [ALL]])] : [],
     // the combined view is always there
+    ...others.length ? [set("mri", [...others.map((k) => [k]), [n > 1 ? ALL : stainRole(one)]])] : []
   ];
+}
+function nextImage(has, show, by) {
+  const all = [...has.stains.map(stainRole), ...has.others ?? []];
+  const i = show.length === 1 ? all.indexOf(show[0]) : -1;
+  return all.length ? [all[i < 0 ? 0 : (i + by + all.length) % all.length]] : [...show];
 }
 var list = (words, last) => words.length > 1 ? `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}` : words.join();
 function fitTo(chosen, has, first) {
   const offered = defaultSets(has, first);
   const own = offered.find((s) => s.set === chosen.set);
-  if (!own)
+  const others = OTHERS.filter((k) => chosen.views.some((v) => v.show.includes(k)));
+  if (!own) {
+    const why2 = chosen.set === "mri" ? has.missing?.mri ?? "The place of this slab in the MRI is not known." : "This slab has one stain here, so one view is shown.";
     return {
       set: null,
-      note: `This slab has one stain here, so one view is shown. ${SET_NAMES[chosen.set]} comes back with the next slab that has more.`
+      note: `${why2} ${SET_NAMES[chosen.set]} comes back with the next slab that has ${chosen.set === "mri" ? "it" : "more"}.`
     };
+  }
   const layout = chosen.layout ? { layout: chosen.layout } : {};
   const roles = (s) => s.views.map((v) => v.show.join("+")).join();
   if (!chosen.changed && chosen.set === "stains") {
@@ -141,10 +157,12 @@ function fitTo(chosen, has, first) {
     const note = out.length ? `${list(out, "and")}: only in the combined view, four views at most.` : "";
     return { set: roles(own) === roles(chosen) ? chosen : { ...own, ...layout }, note };
   }
-  const there = (r) => r === ALL || has.stains.includes(stainIn(r) ?? "");
-  const missing = [...new Set(chosen.views.flatMap((v) => v.show))].filter((r) => !there(r)).map((r) => stainIn(r) ?? r);
+  if (!chosen.changed && chosen.set === "mri") return { set: roles(own) === roles(chosen) ? chosen : { ...own, ...layout }, note: "" };
+  const there = (r) => r === ALL || has.stains.includes(stainIn(r) ?? "") || !!has.others?.includes(r);
+  const missing = [...new Set(chosen.views.flatMap((v) => v.show))].filter((r) => !there(r)).map(nameOf);
   if (!missing.length) return { set: chosen, note: "" };
-  const no = `This slab has no ${list(missing, "or")}.`;
+  const why = others.map((k) => has.missing?.[k]).find(Boolean);
+  const no = missing.length === 1 && why ? why : `This slab has no ${list(missing, "or")}.`;
   const views = chosen.views.map((v) => ({ ...v, show: v.show.filter(there) })).filter((v) => v.show.length);
   if (!views.length) return { set: { ...own, ...layout }, note: `${no} ${viewText(own.views[0].show)} is shown.` };
   return {
@@ -155,14 +173,15 @@ function fitTo(chosen, has, first) {
 var obj2 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
 function readViewSet(x) {
   const o = obj2(x);
-  const id = ["flip", "stains"].find((k) => k === o.set);
+  const id = ["flip", "stains", "mri"].find((k) => k === o.set);
   const views = (Array.isArray(o.views) ? o.views : []).slice(0, MAX_VIEWS).flatMap((v) => {
     const { show, own } = obj2(v);
     const roles = (Array.isArray(show) ? show : []).filter(
-      (r) => typeof r === "string" && /^(stain:[\w-]{1,24}|stains)$/.test(r)
+      (r) => typeof r === "string" && /^(stain:[\w-]{1,24}|stains|mri)$/.test(r)
     );
+    const other = OTHERS.find((k) => roles.includes(k));
     const p = readPlace(own);
-    return roles.length ? [{ show: [...new Set(roles)].slice(0, 8), ...p ? { own: p } : {} }] : [];
+    return roles.length ? [{ show: other ? [other] : [...new Set(roles)].slice(0, 8), ...p ? { own: p } : {} }] : [];
   });
   if (!id || !views.length) return null;
   const active = Number.isInteger(o.active) && o.active >= 0 && o.active < views.length ? o.active : 0;
@@ -176,12 +195,96 @@ function readViewSet(x) {
   };
 }
 
+// packages/app/src/compare/slab-mri.ts
+function sourceTransform(slabFromFile, axes, origin, grid) {
+  const [sp, off] = [[...grid.sp].reverse(), [...grid.off].reverse()];
+  const others = [...axes].filter((a) => !"xyz".includes(a));
+  const o = [origin.x, origin.y, origin.z];
+  const matrix = slabFromFile.map((r, i) => {
+    const start = r[0] * o[0] + r[1] * o[1] + r[2] * o[2] + r[3] - off[i];
+    return [...[...axes].map((a) => "xyz".includes(a) ? r["xyz".indexOf(a)] : 0), start / sp[i] + 0.5];
+  });
+  for (const a of others) matrix.push([...[...axes].map((b) => Number(a === b)), 0]);
+  const um = (i) => [sp[i] * 1e-6, "m"];
+  return {
+    outputDimensions: { x: um(0), y: um(1), z: um(2), ...Object.fromEntries(others.map((a) => [`${a}^`, [1, a === "t" ? "s" : ""]])) },
+    matrix
+  };
+}
+var names = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : String(l[0] ?? "");
+var list2 = (n) => n.length > 1 ? `Strips ${names(n)} lie` : `Strip ${n[0]} lies`;
+function misplacedBy(moved) {
+  const mm = moved.map((q) => q[1]);
+  const [least, most] = [Math.min(...mm), Math.max(...mm)];
+  const size = least === most ? `${most}` : `${least} to ${most}`;
+  const [where, they] = moved.length > 1 ? ["at wrong places", "they stand at their corrected places"] : ["at a wrong place", "it stands at its corrected place"];
+  return `The files put strip${moved.length > 1 ? "s" : ""} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
+}
+var trust = (stain, off) => "The MRI was placed automatically. " + (off ? `For ${stain} of this slab the error is about ${off} mm. That number counts here. ` : `For ${stain} of this slab the error is not known. `) + "In four slabs checked at the corrected places, half of the outline lies within 0.7 to 1.9 mm of the MRI, and some places are off by more than 4 mm.";
+function mriFor(p, at) {
+  const slab = p.slabs[`${at.sample} ${at.session}`];
+  if (!slab) return null;
+  const { stains, page, warn, doubt } = slab;
+  const own = stains[at.stain];
+  const fixed = at.corrected ? page : void 0;
+  const misplaced = Object.keys(stains).filter((s) => /wrong places/.test(stains[s].no ?? ""));
+  if (own?.no && !fixed && misplaced.includes(at.stain))
+    return {
+      no: `The MRI cannot be shown for this image: ${own.no}.` + (page && !at.corrected ? " With even illumination on, they stand at their corrected places and fit the MRI much better." : "")
+    };
+  if (at.corrected && !page)
+    return {
+      no: warn ? `${warn} Its place in the MRI is not known.` : "The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files."
+    };
+  const by = fixed?.by ?? (own?.slab_from_mri_um ? at.stain : Object.keys(stains).find((s) => stains[s].slab_from_mri_um));
+  if (!by) {
+    const why = own?.no ?? Object.values(stains)[0]?.no ?? "its place is not known";
+    return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
+  }
+  const { slab_from_mri_um: m, strips_elsewhere: out, voxel_height_um: high } = stains[by];
+  if (!at.corrected && high && Math.abs(at.sp[1] / high - 1) > 0.05)
+    return {
+      no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1].toFixed(3)} µm high, and the fit has ${high} µm.`
+    };
+  const [off, of] = own?.off_mm ? [own.off_mm, at.stain] : [stains[by].off_mm, by];
+  const error = off ? `about ${off} mm off${of === by ? "" : ` in ${of}`}` : "error not known";
+  const down = fixed?.down_um ?? 0;
+  const moved = !fixed && own?.moved_mm || [];
+  const away = fixed ? [] : (out ?? []).filter((n) => !moved.some((q) => q[0] === n));
+  const affine = m.map((r, i) => i === 1 ? [r[0], r[1], r[2], r[3] + down] : r);
+  const beside = fixed ? [] : misplaced.filter((s) => s !== at.stain);
+  const text = [
+    "MRI, cut in this plane.",
+    `Approximate: fitted by software${by === at.stain ? "" : ` for ${by}`}, ${error}, not checked.`,
+    ...warn ? [`${warn} The lab has not confirmed this.`] : [],
+    ...doubt ? [`This slab ${doubt}.`] : [],
+    ...away.length ? [`${list2(away)} elsewhere.`] : [],
+    ...moved.length ? [misplacedBy(moved)] : [],
+    ...beside.length ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? "they do" : "it does"} not fit the MRI.`] : []
+  ].join(" ");
+  return {
+    role: "mri",
+    layer: {
+      type: "image",
+      source: { url: p.mri.url, transform: sourceTransform(affine, p.mri.axes, p.mri.origin_um, at) },
+      shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(", ")}])
+void main() { emitGrayscale(normalized()); }`,
+      opacity: 1,
+      blend: "default"
+    },
+    text,
+    trust: trust(of, off),
+    ...warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}
+  };
+}
+
 // packages/app/src/compare/set-bar.ts
 var CHANNELS = "Channels";
 var TIPS = {
   "": "One view, with the channels as they are set",
   flip: "One view: step through the stains with F",
-  stains: "Each stain in a view, and all of them combined"
+  stains: "Each stain in a view, and all of them combined",
+  mri: "The MRI of the same brain, cut in the plane of the slab, beside the stains"
 };
 var ROOM = 760;
 function installSetBar(o) {
@@ -198,26 +301,43 @@ function installSetBar(o) {
     o.pick(has && defaultSets(has, has.first).find((s) => s.set === id) || null);
   };
   const button = (label, id, title, onclick) => h("button", { type: "button", id, title, onclick }, label);
-  function layoutMenu(at) {
+  const lacks = (b) => {
+    b.className = "vs-no";
+    b.setAttribute("aria-disabled", "true");
+    return b;
+  };
+  function layoutRows() {
     const v = api();
-    if (!v) return;
+    if (!v) return [];
     const now = v.info().set?.layout ?? "auto";
     const row = (id, name, note = "") => ({ text: name, note, on: now === id, onclick: () => v.setLayout(id) });
     const { linked } = v.info();
-    openMenu(at, "Layout", [
+    return [
       row("auto", "Automatic", "largest images"),
       row("row", "Side by side"),
       row("column", "One above the other"),
       row("single", "One at a time", "F steps"),
       // in Annotate they always do: tools, models and the plane bar work at one place
       ...o.wide() ? [{ text: "Views move together", on: linked, note: linked ? "on" : "off", onclick: () => v.setLinked(!linked) }] : []
-    ]);
+    ];
   }
-  function addMenu(at, has) {
-    openMenu(at, "New view with", [
-      ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
-      { text: "All stains combined", onclick: () => api()?.add([ALL]) }
-    ]);
+  const addRows = (has) => [
+    ...has.stains.map((s) => ({ text: s, onclick: () => api()?.add([stainRole(s)]) })),
+    ...has.stains.length > 1 ? [{ text: "All stains combined", onclick: () => api()?.add([ALL]) }] : [],
+    ...(has.others ?? []).map((k) => ({ text: viewText([k]), onclick: () => api()?.add([k]) }))
+  ];
+  const headed = (head, rows) => rows.map((r, i) => i ? r : { ...r, head });
+  function stains() {
+    const has = o.has();
+    const set2 = api()?.info().set;
+    if (!has || set2 && set2.views.length > 1) return null;
+    return { all: [...has.stains], on: set2 ? stainsIn(set2.views[0].show, has) : o.shown().filter((s) => has.stains.includes(s)) };
+  }
+  function showStain(stain) {
+    const v = api();
+    const has = o.has();
+    if (v) void v.show(v.info().set.active, [stainRole(stain)]);
+    else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === "flip") ?? null);
   }
   function refresh() {
     const has = o.has();
@@ -225,12 +345,23 @@ function installSetBar(o) {
     const i = api()?.info();
     const set2 = i?.set ?? null;
     const now = set2?.set ?? "";
-    o.bar.hidden = !offered.length && !text;
+    const no = offered.some((s) => s.set === "mri") ? "" : has?.missing?.mri;
+    o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
-    const key = JSON.stringify([offered.map((s) => s.set), now, !!set2?.changed, set2?.views.length, text, wide, has?.stains]);
+    const key = JSON.stringify([
+      offered.map((s) => s.set),
+      now,
+      !!set2?.changed,
+      set2?.views.length,
+      text,
+      wide,
+      has?.stains,
+      has?.others,
+      has?.missing?.mri
+    ]);
     if (key === drawn) return;
     drawn = key;
-    const ids = offered.length ? ["", ...offered.map((s) => s.set)] : [];
+    const ids = offered.length || no ? ["", ...offered.map((s) => s.set)] : [];
     const name = (id) => id ? SET_NAMES[id] : CHANNELS;
     const sets = wide ? h(
       "span",
@@ -239,24 +370,32 @@ function installSetBar(o) {
         const b = button(name(id), `set-${id || "channels"}`, TIPS[id], () => choose(id));
         b.setAttribute("aria-pressed", String(id === now));
         return b;
-      })
+      }),
+      ...no ? [lacks(button(SET_NAMES.mri, "set-no-mri", no, () => say(no)))] : []
     ) : button(
-      `Views: ${name(now)} ▾`,
+      `Views: ${name(now)}${set2?.changed ? " *" : ""} ▾`,
       "set-menu",
       "",
-      (e) => openMenu(
-        e.currentTarget,
-        "Views",
-        ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) }))
-      )
+      (e) => openMenu(e.currentTarget, "Views", [
+        ...ids.map((id) => ({ text: name(id), on: id === now, onclick: () => choose(id) })),
+        ...no ? [{ text: SET_NAMES.mri, note: "not for this slab: why", onclick: () => say(no) }] : [],
+        ...set2 && has && set2.views.length < MAX_VIEWS ? headed("Add a view", addRows(has)) : [],
+        ...set2 && set2.views.length > 1 ? headed("Layout", layoutRows()) : [],
+        ...set2?.changed ? headed("Changed", [{ text: `Back to ${name(now)}`, onclick: () => choose(now) }]) : []
+      ])
     );
-    const add = button("+ View", "set-add", "One more view", (e) => has && addMenu(e.currentTarget, has));
+    const add = button(
+      "+ View",
+      "set-add",
+      "One more view",
+      (e) => has && openMenu(e.currentTarget, "New view with", addRows(has))
+    );
     add.disabled = (set2?.views.length ?? 0) >= MAX_VIEWS;
     if (add.disabled) add.title = "Four views at most";
     o.bar.replaceChildren(
       ...ids.length ? [sets] : [],
-      ...set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name(now)}`, "set-back", "", () => choose(now))] : [],
-      ...set2 ? [button("Layout ▾", "set-layout", "", (e) => layoutMenu(e.currentTarget)), add] : [],
+      ...wide && set2?.changed ? [h("span", { className: "vs-changed" }, "changed"), button(`Back to ${name(now)}`, "set-back", "", () => choose(now))] : [],
+      ...wide && set2 ? [button("Layout ▾", "set-layout", "", (e) => openMenu(e.currentTarget, "Layout", layoutRows())), add] : [],
       h("span", { id: "set-note", role: "status" }, text),
       ...text ? [button("OK", "set-ok", "Hide this note", () => say(""))] : []
     );
@@ -264,8 +403,17 @@ function installSetBar(o) {
   function onKey(e) {
     const v = api();
     const t = e.target;
-    if (!v || e.ctrlKey || e.metaKey || e.altKey || doc.querySelector("dialog[open]")) return;
+    if (!v && o.wide() || e.ctrlKey || e.metaKey || e.altKey || doc.querySelector("dialog[open]")) return;
     if (isTyping(t) && !/^(checkbox|radio|range)$/.test(t.type)) return;
+    if (!v) {
+      const s = stains();
+      if (!s || s.all.length < 2 || e.key.toLowerCase() !== "f") return;
+      const next = nextImage({ stains: s.all }, s.on.length === 1 ? [stainRole(s.on[0])] : [], e.shiftKey ? -1 : 1)[0];
+      if (!e.repeat) showStain(s.all.find((x) => stainRole(x) === next));
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     const { single, seen } = v.info();
     if (e.key.toLowerCase() === "f") {
       if (!e.repeat) void v.flip(e.shiftKey ? -1 : 1);
@@ -283,10 +431,11 @@ function installSetBar(o) {
   doc.addEventListener("keydown", onKey, true);
   doc.defaultView.addEventListener("resize", refresh);
   refresh();
-  return { refresh, onKey, say };
+  return { refresh, onKey, say, stains, showStain };
 }
 export {
   fitTo,
   installSetBar,
+  mriFor,
   readViewSet
 };

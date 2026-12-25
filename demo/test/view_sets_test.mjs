@@ -38,6 +38,9 @@ const on = (page, n = null) => page.waitForFunction((k) => { const i = window.__
 const ng = (page) => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 /** what stands on the page: for every name, the images drawn in the panel right below it, and the bar in it */
 const views = async (page) => {
+  for (let i = 0; ; i++) { const l = await look(page); if (l) return l; if (i > 20) throw new Error('a view has no bar'); }   // the layout moved again just before it was read: once more
+};
+const look = async (page) => {
   await page.waitForFunction(() => { const h = window.__shell.hook(), d = document.getElementById('ng').contentDocument; return h.sets.on && d.querySelectorAll('.hwv-head').length === h.sets.info().seen.length; }, null, { timeout: 30000 });
   await page.waitForTimeout(500);
   // after the page's layout has moved, names and bars follow within half a second; a slow machine needs longer
@@ -49,17 +52,19 @@ const views = async (page) => {
   return ng(page).evaluate(() => {
     const v = window.__hwNg.core.viewer, panels = [...v.display.panels].filter((p) => p.sliceView).map((p) => ({ p, r: p.element.getBoundingClientRect() }));
     const cs = v.coordinateSpace.value, um = Math.min(...['x', 'y', 'z'].map((k) => cs.scales[cs.names.indexOf(k)])) * 1e6;
-    return [...document.querySelectorAll('.hwv-head')].map((h) => {
+    const l = [...document.querySelectorAll('.hwv-head')].map((h) => {
       const r = h.getBoundingClientRect(), at = panels.find((q) => Math.abs(q.r.left - r.left) < 3 && Math.abs(q.r.top - r.bottom) < 3);
       const bar = [...document.querySelectorAll('.hwv')].find((b) => at && Math.abs(b.getBoundingClientRect().left - at.r.left) < 1 && Math.abs(b.getBoundingClientRect().top - at.r.top) < 1)?.querySelector('.hwv-scale');
+      if (!bar) return null;
       const [, n, u] = bar.textContent.match(/([\d.]+) (\S+)/), said = +n * { mm: 1000, 'µm': 1, nm: 0.001 }[u], long = bar.querySelector('i').getBoundingClientRect().width * at.p.sliceView.navigationState.zoomFactor.value * um;
       const nav = at.p.sliceView.navigationState;
       return { name: [...h.querySelectorAll('.hwv-pick b')].map((b) => b.textContent).join(), drawn: at.p.sliceView.layerManager.managedLayers.filter((l) => l.visible && l.name.startsWith('view: ')).map((l) => l.name.slice(6)),
         others: at.p.sliceView.layerManager.managedLayers.filter((l) => l.visible && !l.name.startsWith('view: ')).map((l) => l.name), bar: said / long, place: [...nav.position.value].map((q) => +q.toFixed(1)), zoom: nav.zoomFactor.value };
     });
+    return l.every(Boolean) ? l : null;
   });
 };
-const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(of.length > 1 ? of.map((s) => s + ' in color') : of); });
+const right = (l) => l.every((v) => { const of = v.name.split(','); return JSON.stringify(v.drawn) === JSON.stringify(v.name === 'MRI' ? ['mri, no stain'] : of.length > 1 ? of.map((s) => s + ' in color') : of); });
 const names = (l) => l.map((v) => v.name).join(' | ');
 const own = (page) => page.evaluate(() => window.__shell.hook().core.layers().map((l) => [l.name, l.visible !== false]));
 const info = (page) => page.evaluate(() => window.__shell.hook().sets.info());
@@ -129,7 +134,7 @@ try {
   { const hash = url.slice(url.indexOf('#')), j = JSON.parse(decodeURIComponent(hash.slice(3))); check('the link has views that look elsewhere', j.ui.views.views.some((q) => q.own)); j.ui.app = 'annotate';
     const o = await start(BASE + '#s=' + encodeURIComponent(JSON.stringify(j))); await on(o, 4); let w = await views(o); const one = (l) => new Set(l.map((x) => JSON.stringify([x.place, +x.zoom.toPrecision(6)]))).size === 1;
     check('in Annotate they move together, also from such a link', one(w) && (await info(o)).linked, JSON.stringify(w.map((x) => [x.place, x.zoom])));
-    check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-layout'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
+    check('no other plane can be picked there', await o.isDisabled('#hw-plane')); await o.click('#set-menu'); check('and no menu lets them go', !/move together/.test(await o.locator('.vs-pop').textContent())); await o.keyboard.press('Escape');
     await o.evaluate(() => { const e = document.getElementById('hw-plane-slider'); e.value = String(+e.value + 25); e.dispatchEvent(new Event('input')); window.__hwT = +e.value; const c = window.__shell.hook().core; c.viewer.navigationState.zoomFactor.value /= 6; const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); }); await o.waitForTimeout(1500);
     w = await views(o); const bar = +(await o.textContent('#hw-plane-z')).match(/z (\d+)/)[1]; check('the plane bar moves all of them', one(w) && w.every((x) => Math.floor(x.place[2]) === bar) && bar === await o.evaluate(() => window.__hwT), `${bar} ${JSON.stringify(w.map((x) => x.place))}`);
     const b = await o.frameLocator('#ng').locator('.hwv').nth(1).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2], shapes = () => o.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return (l && l.annotations) || []; });
@@ -167,11 +172,17 @@ try {
   await mode(page, 'compare'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);
   check('Compare has its two sides', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
   await mode(page, 'explore'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
+  // a set that begins in one mode and ends in the other: the scale bar and the lines over the image are those of the mode on screen
+  { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };
+    const bars = async () => { await o.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await quiet(); return o.evaluate(() => { const v = window.__shell.hook().core.viewer; return [v.showScaleBar.value, v.showAxisLines.value, !!document.getElementById('hw-scale').getClientRects().length].join(); }); };
+    await o.click('#set-stains'); await on(o, 4); await mode(o, 'annotate'); await on(o, 4); await quiet(); await pick('Channels'); let b = await bars(); check('begun in Explore, ended in Annotate: one scale bar, no lines', b === 'false,false,true', b);
+    await mode(o, 'explore'); await quiet(); await mode(o, 'annotate'); await quiet(); await pick('Stains'); await on(o, 4); await mode(o, 'explore'); await on(o, 4); await quiet(); await o.click('#set-channels'); b = await bars(); check('begun in Annotate, ended in Explore: the bar and the lines of the viewer', b === 'true,true,false', b);
+    await o.context().close(); }
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 3; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
-  check('F steps through the stains and round', new Set(seen).size === 3 && seen[0] === seen[3], seen.join(' > ')); await page.context().close();
+  for (let i = 0; i < 4; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
+  check('F steps through the stains and the MRI and round', new Set(seen).size === 4 && seen[0] === seen[4], seen.join(' > ')); await page.context().close();
 
   const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
