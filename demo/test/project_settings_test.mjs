@@ -115,14 +115,15 @@ await until(A.page, (id) => window.__shell.hook().trace.regions().find((r) => r.
 // the settings, as a person changes them: palette, Add / Subtract, the controls; a free-text label from the picker
 await ctl(A.page, '#trace-task', 'layers');
 await press(A.page, '#hw-palette .hw-cls[data-cls="9"]'); await press(A.page, '#hw-sub');
-await ctl(A.page, '#trace-fill', false); await ctl(A.page, '#trace-simplify', '1'); await ctl(A.page, '#trace-smooth', '2'); await ctl(A.page, '#trace-edit-tol', '4');
+const FILL = !(await shown(A.page)).controls.fill;                               // not what the page starts with, so that it shows whether it was kept
+await ctl(A.page, '#trace-fill', FILL); await ctl(A.page, '#trace-simplify', '1'); await ctl(A.page, '#trace-smooth', '2'); await ctl(A.page, '#trace-edit-tol', '4');
 await ctl(A.page, '#trace-label-ont', '');                                       // offline: the free text needs no ontology service
 await press(A.page, '#trace-label-q'); await ctl(A.page, '#trace-label-q', 'zq test region seven');
 await press(A.page, '#trace-label-results button[data-kind="text"]');   // the picker may be folded away: press waits for the button, not for it to show
 await ctl(A.page, '#trace-label-ont', 'cl');
 await ctl(A.page, '#hw-blind', true);
 await until(A.page, () => window.__shell.hook().trace.options().cls === 9, null, 5000);
-const want = { task: 'layers', cls: 9, stroke: 'subtract', blind: true, fill: false, simplify: 1, smooth: 2, edit_tol: 4,
+const want = { task: 'layers', cls: 9, stroke: 'subtract', blind: true, fill: FILL, simplify: 1, smooth: 2, edit_tol: 4,
   label: { source: 'text', text: 'zq test region seven' }, ontologies: 'cl', hidden: [S2.id] };
 const shownA = await shown(A.page);
 console.log('INFO  A shows ' + JSON.stringify(shownA));
@@ -144,10 +145,10 @@ const refreshes = (p) => p.evaluate(() => window.__shell.hook().trace.refreshes)
 check('B: "Load project" loads the file', lb.ok, lb.msg);
 await until(B.page, () => window.__shell.hook().trace.options().task === 'layers' && window.__shell.hook().trace.regions().length === 2, null, 30000);
 const sB = await shown(B.page);
-check('B: the controls hold the saved settings, with Select on (a file does not turn a drawing tool on)', isDeepStrictEqual(sB.controls, { task: 'layers', cls: '9', stroke: 'subtract', tool: 'edit', fill: false, simplify: '1',
+check('B: the controls hold the saved settings, with Select on (a file does not turn a drawing tool on)', isDeepStrictEqual(sB.controls, { task: 'layers', cls: '9', stroke: 'subtract', tool: 'edit', fill: FILL, simplify: '1',
   smooth: '2', edit_tol: '4', ontologies: 'cl', blind: true }), JSON.stringify(sB.controls));
 check('B: the tracing module draws with them (label set, class, stroke, fill, outline, label)', isDeepStrictEqual(sB.trace, { task: 'layers', cls: 9, mode: 'subtract',
-  tool: 'edit', fill: false, simplify: 1, smooth: 2, label: { source: 'text', text: 'zq test region seven', class: 9 } }), JSON.stringify(sB.trace));
+  tool: 'edit', fill: FILL, simplify: 1, smooth: 2, label: { source: 'text', text: 'zq test region seven', class: 9 } }), JSON.stringify(sB.trace));
 check('B: the modes UI follows: Annotate\'s state, the rail, the palette, blind', isDeepStrictEqual(sB.modes, { task: 'layers', cls: 9, stroke: 'subtract', blind: true })
   && isDeepStrictEqual(sB.rail, ['edit']) && isDeepStrictEqual(sB.palette, [9]) && /zq test region seven/.test(sB.labelLine), JSON.stringify({ ...sB.modes, rail: sB.rail, palette: sB.palette, label: sB.labelLine }));
 st = await T(B.page);
@@ -194,7 +195,7 @@ check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
 await C.ctx.close();
 
 // ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four
-const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'polygon', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
+const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'polygon', fill: FILL, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
   label: { source: 'text', text: 'zq crafted label' }, hidden: [S1.id] };
 const D = await fresh('D', '#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...P0.manifest.view.ui, app: 'annotate', annotate: crafted } })));
 if (!(await hookReady(D.page))) { check('D: the viewer starts from the link', false); await finish(); }
@@ -212,8 +213,9 @@ await D.ctx.close();
 // (issue #253: one rebuild per hidden shape grew with the square of their number). 40 copies of A's first shape, all hidden, and an
 // id that no shape has; the rebuilds are counted in the loaded viewer and compared with B's load, which hid one shape
 const K = 40, doc0 = JSON.parse(P0.labels.find((l) => l.name === 'trace').text), tmpl = doc0.annotations.find((a) => a.id === S1.id);
-const many = Array.from({ length: K }, (_, i) => ({ ...tmpl, id: `zqmany${i}`,
-  geometry: { ...tmpl.geometry, vertices_um: tmpl.geometry.vertices_um.map(([y, x]) => [y + 20 * i, x]) } }));
+// a filled shape keeps its corners as vertices_um [y, x], an outline without fill as points_um [z, y, x]
+const lower = (g, d) => (g.vertices_um ? { ...g, vertices_um: g.vertices_um.map(([y, x]) => [y + d, x]) } : { ...g, points_um: g.points_um.map(([z, y, x]) => [z, y + d, x]) });
+const many = Array.from({ length: K }, (_, i) => ({ ...tmpl, id: `zqmany${i}`, geometry: lower(tmpl.geometry, 20 * i) }));
 const MANY = path.join(OUT, 'settings-many-hidden.allineate.zip');
 fs.writeFileSync(MANY, (await writeProject({ ng: resolveView(P0, `http://127.0.0.1:${PORT}/`, 'e').ng, created: P0.manifest.created,
   ui: { ...P0.manifest.view.ui, annotate: { ...P0.manifest.view.ui.annotate, hidden: [...many.map((a) => a.id), 'zqgone'] } },
