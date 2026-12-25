@@ -205,7 +205,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
   const isSaved = (e) => saved.edits.has(e);
   /** how many shapes were drawn, changed or deleted since the last save: the labels as they are, against those of the save (so undo and redo end at 0) */
-  const changes = () => { const now = new Set(store.edits); return new Set([...store.edits.filter((e) => !isSaved(e)), ...[...saved.edits].filter((e) => !now.has(e))].map((e) => (e.shape ? e.shape.id : e.id))).size; };
+  const changes = () => { const now = new Set(store.edits); return new Set([...store.edits.filter((e) => !isSaved(e)), ...[...saved.edits].filter((e) => !now.has(e))].map((e) => (e.shape ? e.shape.id : e.removed || e.id))).size; };   // a deleted loaded shape: its mark has its id
   /** null when nothing would be lost; count: shapes that differ from the last save; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
     const n = changes(), changed = n > 0 || !!saved.stale;
@@ -213,6 +213,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       loaded: changed && hasLoaded(), drawing: !!drawing } : null;
   }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
+  /** drawn here, or a loaded shape edited here, under no name */
+  const unnamed = (e) => !!e.shape && (e.loaded ? !!e.edited && e.shape.edited_by === 'anonymous' : drawnOn.has(e.shape.id) && e.shape.author === 'anonymous');
   let refreshes = 0;                                                             // how often the layers were rebuilt (a test counts them, #253)
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
     refreshes++;
@@ -576,22 +578,29 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const OP_WORDS = { move: 'moved a vertex', insert: 'inserted a vertex', delete: 'deleted a vertex', translate: 'moved the shape', simplify: 'simplified', close: 'closed', open: 'opened', fill: 'changed the fill', remove: 'deleted the shape', label: 'relabeled', color: 'recolored' };
   // A shape loaded from a file (#254) is edited like a drawn one. The edit stays marked loaded with what the shape was loaded with
   // (its id, author and created time are its own fields) and records who edited it and when; export rewrites that shape in the
-  // file and keeps every other one as it was. What a loaded shape must keep says `held`.
-  function asLoaded(e, edit) {
+  // file and keeps every other one as it was. What a loaded shape must keep says `held`. `touched`: it only takes the new color of
+  // its label, which another shape was given: nobody edited it, so it records no editor
+  function asLoaded(e, edit, touched = false) {
     if (!e.loaded) return edit;
-    return { ...edit, loaded: e.loaded, edited: true, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}),
-      shape: { ...edit.shape, edited_by: opt.annotator || 'anonymous', edited: new Date().toISOString() } };
+    const keep = { loaded: e.loaded, ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}), ...(e.made ? { made: e.made } : {}) };
+    if (touched) return { ...edit, ...keep, ...(e.edited ? { edited: true } : { touched: true }) };
+    return { ...edit, ...keep, edited: true, shape: { ...edit.shape, edited_by: opt.annotator || 'anonymous', edited: new Date().toISOString() } };
   }
   /** what of a loaded shape cannot change, and why: { why, keeps: ['outline' | 'fill' | 'class' | 'delete'] }, or null. Its name and
-   *  color can always change. `fixed`: its label set did not split into its shapes (trace.load), so its voxels stay; `rings`: it has
-   *  holes or more than one piece, which an edit of its outline would lose (label schema 1.4.0) */
+   *  color can always change. `fixed`: its label set did not split into its shapes (trace.load), so its voxels stay; `made`: it is
+   *  not a person's (a model's, a program's, a consensus), and an edit here must not make its voxels truth; `rings`: it has holes or
+   *  more than one piece, which an edit of its outline would lose (label schema 1.4.0) */
   function held(e) {
     if (!e || !e.loaded || !e.shape) return null;
-    const filled = !!(e.shape.closed && e.shape.fill), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-    if (e.fixed && filled) return { why: `${cap(e.fixed)}, so its outline, fill and class stay as loaded.`, keeps: ['outline', 'fill', 'class', 'delete'] };
-    if (e.rings) return { why: `It has holes or more than one piece, so its outline and fill stay as loaded${e.fixed ? `. ${cap(e.fixed)}` : ''}.`, keeps: ['outline', 'fill'] };
-    if (e.fixed) return { why: `${cap(e.fixed)}, so it cannot be filled.`, keeps: ['fill'] };
-    return null;
+    const filled = !!(e.shape.closed && e.shape.fill), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1), why = [], keeps = new Set();
+    const add = (text, ks) => { why.push(text); for (const k of ks) keeps.add(k); };
+    if (e.fixed) add(e.fixed, filled ? ['outline', 'fill', 'class', 'delete'] : ['fill']);
+    if (e.made) add(e.made, ['outline', 'fill', 'class']);
+    if (e.rings) add('it has holes or more than one piece', ['outline', 'fill']);
+    if (!why.length) return null;
+    const ks = ['outline', 'fill', 'class', 'delete'].filter((k) => keeps.has(k)), parts = ks.filter((k) => k !== 'delete');
+    const stays = parts.length === 1 ? 'it cannot be filled' : `its ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} stay as loaded`;
+    return { why: `${cap(why.join(', and '))}, so ${stays}${keeps.has('delete') ? ', and it cannot be deleted' : ''}.`, keeps: ks };
   }
   // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
   // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
@@ -614,7 +623,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     }
     if (op.op === 'color') {                                                     // the color of the shape's label: every shape with that label gets it (null: the class color)
       const color = op.color === null ? null : shapeColor(op.color), k = labelKey(s.label); if (op.color !== null && !color) throw new Error('a color is #rrggbb');
-      store.replaceEach((x) => (!x.shape || labelKey(x.shape.label) !== k || (x.shape.color || null) === color ? x : asLoaded(x, { ...x, id: store.newId(), shape: colored(x.shape, color) }))); refreshLayers();
+      store.replaceEach((x) => (!x.shape || labelKey(x.shape.label) !== k || (x.shape.color || null) === color ? x : asLoaded(x, { ...x, id: store.newId(), shape: colored(x.shape, color) }, x.shape.id !== id))); refreshLayers();
       last = { op: 'color', sid: id, color }; note(`trace: recolored the label ${named(s.label)}`, `${sentence(named(s.label)).slice(0, -1)} has a new color.`); return last;
     }
     if (op.op === 'name') {                                                      // a name of its own; null: named after its label again
@@ -753,13 +762,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
     // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
     // only the edits made since are added on top, and the loaded shapes edited or removed here replace theirs (#254)
-    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded || e.edited || e.removed), who = opt.annotator || 'anonymous';
+    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded || e.edited || e.touched || e.removed), who = opt.annotator || 'anonymous';
     const shapeOf = (sh) => (anonymous ? { ...sh, ...(sh.author === who ? { author: 'anonymous' } : {}), ...(sh.edited_by === who ? { edited_by: 'anonymous' } : {}) } : sh);
     let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: shapeOf(e.shape) } : {}), ...(e.prov ? { prov: e.prov } : {}),
-      ...(e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}) } : {}) }; off += e.data.length; return m; });
+      ...(e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}), ...(e.edited ? { edited: true } : {}) } : {}) }; off += e.data.length; return m; });
     const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
-      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
+      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, anonymous ? 'anonymous' : who, doc, baseId ? bases.get(baseId) : null, anonymous ? who : null); } finally { fn.destroy(); } });
   }
   // a label file is untrusted input (security review F12, #77): its size is checked before it is read, its structure and caps
   // (label sets, chunks, chunk shape, provenance records, annotations, points per outline, decoded bytes) before Python sees it,
@@ -815,7 +824,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (o.mask) edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid });
         continue;
       }
-      edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length } : {}),
+      edits.push({ id: store.newId(), task: o.task, ...vox, loaded: bid, ...(o.fixed ? { fixed: plain(o.fixed) } : {}), ...(o.made ? { made: plain(o.made) } : {}), ...(Array.isArray(o.rings) && o.rings.length ? { rings: o.rings.length } : {}),
         shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
           vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}),
           ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}) } });
@@ -902,9 +911,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       for (const [k, text] of bases) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
       if (store.edits.length) saved = { ...saved, stale: true }; pinned.clear(); refreshLayers();
     },
-    /** shapes drawn here before a name was given get it (never those of a file or link); how many stand under no name: unsigned() */
-    unsigned: () => store.shapes.filter((s) => drawnOn.has(s.id) && s.author === 'anonymous').length,
-    sign(name) { store.rewrite((e) => (e.shape && !e.loaded && drawnOn.has(e.shape.id) && e.shape.author === 'anonymous' ? { ...e, shape: { ...e.shape, author: name } } : e)); refreshLayers(); },
+    /** shapes drawn here, and loaded shapes edited here, before a name was given get it as their author or editor (never the shapes
+     *  of a file or link otherwise); how many stand under no name: unsigned() */
+    unsigned: () => store.edits.filter((e) => unnamed(e)).length,
+    sign(name) { store.rewrite((e) => (!unnamed(e) ? e : { ...e, shape: { ...e.shape, ...(e.loaded ? { edited_by: name } : { author: name }) } })); refreshLayers(); },
     fillPolylines: () => track(fillPolylines()), exportJson,
     /** shapes are still being filled; settled(): until they are not */
     get busy() { return work.size > 0; }, settled, loadJson, loadFile,

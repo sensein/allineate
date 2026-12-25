@@ -172,16 +172,26 @@ label set's list.
 | `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous`, and so does an export with "Omit my current name" when it is the current name |
 | `properties.edited` | when, ISO 8601 date-time |
 
-Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change), and its voxels are
-painted with that record. Annotations nobody edited are written unchanged. The two properties are optional and need no
-schema version of their own: like `properties.color` they sit in the free-form `properties`, which every 1.x reader keeps
-and writes back, so a document of any 1.x version may carry them.
+Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change) only when its outline,
+class or voxels change, and those voxels are painted with that record. A new name or color, or a new label of the same
+class, keeps its `prov` and its voxels. When the annotation has no `author`, the annotator of its old record (a `human`
+one) is written as its `author`, so it stays theirs. A shape whose record is not a person's (`pseudo`, `program` or
+`consensus`) keeps its outline and class, because an edit must not turn such voxels into a person's (see "Merging"); it can
+be renamed, recolored and deleted. A color is the color of a label: the viewer gives it to every shape with that label, and
+a shape that only took its label's new color records no editor. Annotations nobody edited are written unchanged, in the
+order of the file. The two properties are optional and need no schema version of their own: like `properties.color` they
+sit in the free-form `properties`, which every 1.x reader keeps and writes back, so a document of any 1.x version may carry
+them.
 
 To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
 filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
-nothing), and paints them in the order they were drawn (`created`) over the voxels no shape covers. Only when that gives
-the set back exactly, labels and provenance, are a shape's own voxels known; otherwise the set's filled shapes keep their
-outline, class and voxels (voxels painted over them by another tool, or a custom fill), and the viewer says why.
+nothing), and paints them in the order they were drawn (`created`; shapes without it in the order of the file) over the
+voxels no shape covers. Only when that gives the set back exactly, labels and provenance, are a shape's own voxels known;
+otherwise the set's filled shapes keep their outline, class and voxels (voxels painted over them by another tool, a custom
+fill, or another fill than the viewer's, such as the label library's), and the viewer says why. A coverage region that no
+tool painted is left out of the split and stays as it is. So that a file opens quickly, a set with more than 1000 filled
+shapes, or whose shapes' outlines span more than 16 million voxels or cross more than 2 million rows, is not split; that is
+checked from the vertices, before anything is filled. `ng.trace.document` refuses what the viewer refuses.
 
 A polygon with `rings_um` keeps them. An edit that leaves its outline as it was (a new name, color or label) writes its
 geometry back unchanged; the viewer does not change such an outline, and the library refuses an edit that would drop
