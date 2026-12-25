@@ -196,6 +196,21 @@ check('Review: "Fix in Annotate" opens Annotate at the item, "Back to Review" re
   && (await page.click('#hw-back-review'), await page.waitForTimeout(600), (await mode()) === 'review' && (await page.evaluate(() => window.__modes.review.i)) === 2));
 await frame.evaluate(([p, s]) => { window.viewer.position.restoreState(p); window.viewer.crossSectionScale.restoreState(s); }, [vBase.position, vBase.scale]);
 
+// a text box keeps the keyboard while the mouse moves over the image (#363): what is typed then is text, no answer and no key for a shape
+const overImage = async () => { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.move(5, 5); await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await page.waitForTimeout(300); };
+const inImage = () => page.evaluate(() => document.activeElement?.id === 'ng');
+const typeOver = async (sel) => { await page.click(sel); await page.keyboard.type('a r'); await overImage(); await page.keyboard.type(' duk'); await page.keyboard.press('Backspace'); await page.waitForTimeout(300); return page.inputValue(sel); };
+const answers = () => page.evaluate(() => { const r = window.__modes.review; return JSON.stringify([r.i, r.items.map((it) => r.records[it.id]?.decision)]); }), wasAnswers = await answers(), note = await typeOver('#hw-note');
+check('Review: a note keeps the keyboard while the mouse moves over the image, and its letters are no answers', note === 'a r du' && (await answers()) === wasAnswers, JSON.stringify([note, wasAnswers, await answers()]));
+await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(700, 500, { steps: 4 }); await page.waitForTimeout(300);
+check('once nobody types, the mouse on the image gives it the keyboard', await inImage());
+await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(800); await page.click('#hw-rail button[data-tool="edit"]'); await overImage(); check('and so it does after a click on a button', await inImage());
+// with the bars of #338 the labels open under their button, also while a shape is selected, which Backspace would delete
+if (await page.$('#hw-label')) { await page.evaluate(() => { const t = window.__shell.hook().trace; t.select(t.shapes()[0].id); }); await page.click('#hw-label'); }
+const shapesNow = () => page.evaluate(() => { const t = window.__shell.hook().trace; return JSON.stringify([t.options().tool, t.shapes()]); }), wasShapes = await shapesNow();
+const labelText = await typeOver('#trace-label-q'); check('Annotate: the search for a label keeps the keyboard too, and Backspace changes no shape', labelText === 'a r du' && (await shapesNow()) === wasShapes, JSON.stringify([labelText, JSON.parse(await shapesNow()).map((x) => (Array.isArray(x) ? x.length : x))]));
+await page.fill('#trace-label-q', ''); { const b = await page.$('#ng').then((e) => e.boundingBox()); await page.mouse.click(b.x + 40, b.y + b.height * 0.8); } await page.waitForTimeout(300); check('a press on the image takes the keyboard from the text box', await inImage());
+
 // Workbench
 await page.click('#hw-modeswitch button[data-mode="workbench"]'); await page.waitForTimeout(800);
 v = await view(frame);
