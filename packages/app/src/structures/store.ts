@@ -46,6 +46,13 @@ const open = (): Promise<IDBDatabase> =>
   });
 const PATIENCE = 20;
 let patience = PATIENCE;
+export const storeIsSlow = (): boolean => patience < PATIENCE;
+/** the store did not answer in time. `done`: it did it after all */
+export class StoreSlow extends Error {
+  constructor(readonly done: Promise<unknown>) {
+    super('the store does not answer');
+  }
+}
 /**
  * Some browsers leave a request without any answer. That is a store that keeps nothing: nobody waits for it for good, and not long again.
  * Counted in steps of a quarter second, so that a page that was busy for a while does not take its own pause for that of the store.
@@ -58,7 +65,7 @@ function run<T>(mode: IDBTransactionMode, stores: string[], f: (t: IDBTransactio
     const wait = () => {
       if (left--) return void (timer = window.setTimeout(wait, 250));
       patience = 2;
-      rej(new Error('the store does not answer'));
+      rej(new StoreSlow(work));
     };
     wait();
     work.then(res, rej).finally(() => clearTimeout(timer));

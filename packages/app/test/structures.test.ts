@@ -559,6 +559,29 @@ describe('answers', () => {
           expect(texts(m)).toEqual([['the border is too wide', window, undefined], his]);
       }
     });
+    it('keep a finished comment that the letters held for a moment', () => {
+      const ann = type(newAnswers('t0', 'Ann'), 'too wide', 't10', 'a');
+      const both = mergeAnswers(ann, type(newAnswers('t0', 'Bob'), 'fine', 't20', 'b'));
+      const more = type(both, 'fine, but too wide', 't30', 'a', { typing: true, before: both });
+      const m = type(mergeAnswers(more, both), 'fine', 't40', 'a', { before: both });
+      const [his, hers] = [
+        ['fine', 'b', 'Bob'],
+        ['too wide', 'a', undefined],
+      ];
+      for (const q of [m, mergeAnswers(m, more), mergeAnswers(both, m)]) expect(texts(q)).toEqual([his, hers]);
+    });
+    it('leave a comment as its writer corrected it in the meantime', () => {
+      const old = type(newAnswers('t0', 'Bob'), 'not CA3', 't10', 'b');
+      const his = type(old, 'not CA2', 't30', 'b');
+      const bob = mergeAnswers(newAnswers('t0', 'Ann'), old);
+      const x = mergeAnswers(type(bob, 'not CA3x', 't20', 'a', { typing: true, before: bob }), his);
+      expect(x.by.granule!.comment).toBe('not CA2');
+      const y = type(x, 'not CA3xy', 't40', 'a', { typing: true, before: bob });
+      for (const half of [x, y]) {
+        const back = type(half, 'not CA3', 't50', 'a', { before: bob });
+        for (const q of [back, mergeAnswers(back, half), mergeAnswers(back, bob)]) expect(texts(q)[0]).toEqual(['not CA2', 'b', 'Bob']);
+      }
+    });
     it('lose no finished comment, in three windows at random', () => {
       let seed = 11;
       const dice = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
