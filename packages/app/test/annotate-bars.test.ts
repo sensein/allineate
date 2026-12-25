@@ -36,6 +36,11 @@ describe('chipText', () => {
   it('names the selected shape', () => {
     expect(chipText({ ...base, tool: 'edit', selected: shape({}) }).title).toBe('White matter selected');
   });
+  it('cuts a long name or label, which would lie over the whole image', () => {
+    const long = 'n'.repeat(256);
+    expect(chipText({ ...base, tool: 'edit', selected: shape({}), name: long }).title).toBe(`${'n'.repeat(40)}... selected`);
+    expect(chipText({ ...base, label: long, fill: true, cut: true }).title).toBe(`Freehand: ${'n'.repeat(40)}..., cut out`);
+  });
   it('speaks of fingers where there is no keyboard', () => {
     const t = chipText({ ...base, tool: 'polygon', touch: true }).text;
     expect(t).toMatch(/^Tap the corners\./);
