@@ -2,14 +2,17 @@
 // data archive now and then answers a block with a server error (5xx), or the line to it breaks, and the page reads the block again. When all of it
 // has come then, the test prints that and goes on. This holds for
 //   - a server error of the archive itself (our own reader reads again after any 5xx, Neuroglancer only after 503 and 504), and
-//   - the 503 of our own service worker with the reason that our reader could not read a block of the archive, also after its tries.
+//   - the 503 of our own service worker with the reason that our reader could not read a block of the archive, also after its tries: a server
+//     error or a broken line, and not a block that came and could not be used.
 // A server error that stays, any other error of our own site, and any 4xx fail the test. A read after the page or a frame was loaded again does not
 // count: the person saw the image without that block until then.
 //   const problems = []; failedRequests(page, problems);  ...  check('no page errors or failed requests', !problems.length, listProblems(problems));
 // `target` is a page or a context. `tag` goes in front of each line; `skip(response)` is for answers that a test expects. The reason that our own
 // service worker gives for an error (x-reason) is part of the line.
 export const ARCHIVE = 'https://dandiarchive.s3.amazonaws.com/';
-const UNREAD = /^(zarr: could not read chunk |could not read \d+ chunks? \()/;   // zarr.js, when the tries for a block are used up
+// what zarr.js says when the tries for a block are used up. "Failed to fetch" and "network error" are Chromium's words for a broken line, and
+// these tests run in Chromium only; Firefox and Safari have others
+const UNREAD = /^(could not read \d+ chunks? \()?zarr: could not read chunk \S+ of \S+ \((HTTP 5\d\d|Failed to fetch|network error)\)/;
 
 export function failedRequests(target, problems, { tag = '', skip = () => false } = {}) {
   const errors = new Map();                                   // request -> its lines in `problems`, until it is read again
