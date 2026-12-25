@@ -2830,7 +2830,7 @@ function installSetViews(o) {
   );
   for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
   addEventListener("pointermove", (e) => e.buttons || pressed.delete(e.pointerId), true);
-  const inUse = () => o.drawing() || pressed.size > 0;
+  const inUse = () => o.drawing(true) || pressed.size > 0;
   addEventListener(
     "mousemove",
     (e) => {
