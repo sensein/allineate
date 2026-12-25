@@ -118,7 +118,8 @@ and every live preview under `pr-<n>/`. Nothing stores the previews. Each deploy
 `github-pages` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
 API; a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
 each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
-merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
+merged into its base. When a `main` run is run again, its new artifact is used only once that attempt has published it, so
+no build goes online before its tests end. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
 
 - **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
@@ -145,9 +146,10 @@ that is both a file and a directory. A malformed or failed artifact skips only i
 - **Never back to an older live site.** A preview run can assemble before a `main` deployment and get its turn after it.
   So both `deploy` jobs look right before they publish: if a newer CI run on `main` has published, they publish nothing,
   stay green, and say in the log and the run's summary what was held back. The preview run that follows `main`'s CI then
-  publishes the newest site with every preview. The same check holds back an older `main` run that is run again. To go
-  back to an earlier version, revert the change on `main`. If GitHub does not answer the check, a preview deployment
-  fails and publishes nothing, while `main` publishes as before.
+  publishes the newest site with every preview. The same check holds back an older `main` run that is run again (not
+  one from before 25 December 2026, which runs again with the workflow of its time). To go back to an earlier version,
+  revert the change on `main`. If GitHub does not answer the check, a preview deployment fails and publishes nothing,
+  while `main` publishes as before.
 - **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
   recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
   "not deployed" comment and come back as space frees up.

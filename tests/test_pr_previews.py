@@ -129,6 +129,7 @@ class FakeGitHub:
         self.comments = comments or {}
         self.closed = list(closed)
         self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
+        self.published_at = ["2026-12-20T10:20:00Z"]   # when the others did, once for each attempt that published
         self.writes = []
 
     def json(self, path, *, paginate=False, method="GET", body=None):
@@ -146,9 +147,11 @@ class FakeGitHub:
             return {"workflow_runs": [r for r in self.runs if r["head_branch"] == branch and ("event=pull_request" not in path or r["event"] == "pull_request")]}
         if base.endswith("/jobs"):
             assert "filter=all" in path, "every attempt counts"
+            assert paginate, "a run that is run again often has more than one page of them"
             done = "skipped" if int(base.split("/")[-2]) in self.unpublished else "success"
-            return {"jobs": [{"name": "Python tests", "conclusion": "success", "steps": [{"name": pp.DEPLOY_STEP, "conclusion": "success"}]},
-                             {"name": pp.DEPLOY_JOB, "conclusion": "success", "steps": [{"name": pp.DEPLOY_STEP, "conclusion": done}]}]}
+            step = lambda c, at: {"name": pp.DEPLOY_STEP, "conclusion": c, "completed_at": at}   # noqa: E731
+            return [{"name": "Python tests", "conclusion": "success", "steps": [step("success", "2026-12-31T00:00:00Z")]},
+                    *({"name": pp.DEPLOY_JOB, "conclusion": "success", "steps": [step(done, at)]} for at in self.published_at)]
         if base.endswith("/artifacts"):
             run_id = int(base.split("/")[-2])
             return {"artifacts": self.artifacts.get(run_id, [])}
@@ -295,7 +298,7 @@ def test_production_is_the_newest_main_run_that_published_without_its_previews(t
         {"id": 30, "head_branch": "main", "event": "push", "head_sha": "d" * 40, "head_repository": {"full_name": "someone/allineate"}},
         {"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}},
     ]
-    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": "github-pages", "expired": False, "size_in_bytes": 1}]})
+    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": "github-pages", "expired": False, "size_in_bytes": 1, "created_at": "2026-12-20T10:00:00Z"}]})
     monkeypatch.setattr(pp, "gh_json", fake.json)
     monkeypatch.setattr(pp, "gh_download", lambda path, dest: _zip(dest, _tar(SITE + [("./which.txt", path.split("/")[-2].encode()),
                                                                                     ("./pr-4", None), ("./pr-4/index.html", b"old")])))
@@ -304,6 +307,28 @@ def test_production_is_the_newest_main_run_that_published_without_its_previews(t
     assert (tmp_path / "output").read_text() == "main_run=29\n"
     fake.artifacts = {}
     assert pp.main(["production", "--out", str(tmp_path / "again")]) == 1   # expired: fails and says so
+
+
+def test_a_main_run_that_is_run_again_gives_its_new_copy_only_once_it_has_published_it(tmp_path, monkeypatch, capsys):
+    """"Re-run all jobs" on the newest run: it counts as published from its first attempt, but the copy it uploads now has not
+    passed its tests yet, and may never pass them."""
+    monkeypatch.setenv("GH_REPO", REPO)
+    art = lambda aid, when, expired=False: {"id": aid, "name": "github-pages", "expired": expired, "created_at": when}   # noqa: E731
+    first, again = art(1, "2026-12-20T10:00:00Z"), art(2, "2026-12-21T09:00:00Z")
+    runs = [{"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}}]
+    fake = FakeGitHub(tmp_path, [], runs, {})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    monkeypatch.setattr(pp, "gh_download", fake.download)
+
+    def production(name, *arts):
+        fake.artifacts = {29: list(arts)}
+        return (tmp_path / name / "which.txt").read_text() if pp.main(["production", "--out", str(tmp_path / name)]) == 0 else None
+
+    assert production("a", again, first) == "1"          # the published copy is still there
+    assert production("b", again) is None                # it is gone: nothing is published, rather than an untested build
+    assert "no github-pages artifact left that it published" in capsys.readouterr().err
+    fake.published_at.append("2026-12-21T09:30:00Z")     # the second attempt has passed its tests and published
+    assert production("c", first, again) == "2"
 
 
 def test_production_asks_what_published_not_what_ended_green(tmp_path, monkeypatch):

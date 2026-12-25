@@ -82,7 +82,7 @@ def gh_json(path: str, *, paginate: bool = False, method: str = "GET", body: dic
     if paginate:  # --slurp: one list per page
         items = []
         for page in data:
-            items += page if isinstance(page, list) else page.get("workflow_runs", page.get("artifacts", []))
+            items += page if isinstance(page, list) else page.get("jobs", [])
         return items
     return data
 
@@ -94,11 +94,11 @@ def gh_download(path: str, dest: Path) -> None:
         raise PreviewError(f"download {path} failed: {out.stderr.decode(errors='replace').strip()[:300]}")
 
 
-def site_artifact(run_id: int) -> dict | None:
-    """The run's github-pages artifact, if it has one that has not expired."""
+def site_artifact(run_id: int, until: str | None = None) -> dict | None:
+    """The run's github-pages artifact, if it has one that has not expired; with `until`, only one that was there by then."""
     arts = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/artifacts?name={ARTIFACT}&per_page=10")["artifacts"]
-    arts = [a for a in arts if a.get("name") == ARTIFACT and not a.get("expired")]
-    return arts[0] if arts else None
+    arts = [a for a in arts if a.get("name") == ARTIFACT and not a.get("expired") and (until is None or a["created_at"] <= until)]
+    return max(arts, key=lambda a: a.get("created_at") or "", default=None)
 
 
 def same_repo(run_or_pr_repo: dict | None) -> bool:
@@ -211,11 +211,11 @@ def on_main(sha: str) -> bool:
     return gh_json(f"repos/{repo()}/compare/{sha}...main").get("status") in ("identical", "ahead")
 
 
-def published(run_id: int) -> bool:
-    """The run put its site online, in any of its attempts (a run that is run again is not `success` until it ends)."""
-    jobs = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/jobs?filter=all&per_page=100")["jobs"]
+def published(run_id: int) -> str | None:
+    """When the run last put its site online, in any of its attempts (a run that is run again is not `success` until it ends)."""
+    jobs = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/jobs?filter=all&per_page=100", paginate=True)
     steps = [s for j in jobs if j.get("name") == DEPLOY_JOB for s in j.get("steps") or []]
-    return any(s.get("name") == DEPLOY_STEP and s.get("conclusion") == "success" for s in steps)
+    return max((s["completed_at"] for s in steps if s.get("name") == DEPLOY_STEP and s.get("conclusion") == "success"), default=None)
 
 
 def latest_main_run() -> dict:
@@ -224,19 +224,21 @@ def latest_main_run() -> dict:
     runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
     runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == "main" and same_repo(r.get("head_repository"))]
     for r in sorted(runs, key=lambda r: int(r["id"]), reverse=True):  # newest first
-        if not published(r["id"]):
+        when = published(r["id"])
+        if not when:
             continue
         if on_main(r.get("head_sha", "")):
-            return r
+            return {**r, "published_at": when}
         print(f"CI run {r.get('id')}: its commit is not on main, skipped", file=sys.stderr)
     raise PreviewError("no CI run on main has published: run CI on main first (Actions > CI > Run workflow)")
 
 
 def cmd_production(a) -> int:
     run = latest_main_run()
-    art = site_artifact(run["id"])
+    # a run that is run again uploads a new copy long before its tests end: only a copy that was published counts
+    art = site_artifact(run["id"], run["published_at"])
     if not art:
-        raise PreviewError(f"CI run {run['id']} on main has no {ARTIFACT} artifact left (expired?): run CI on main again")
+        raise PreviewError(f"CI run {run['id']} on main has no {ARTIFACT} artifact left that it published: run CI on main again, or let it end")
     out = Path(a.out)
     with tempfile.TemporaryDirectory() as tmp:
         z = Path(tmp) / "site.zip"
