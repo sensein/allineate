@@ -799,7 +799,7 @@ When the pin has the codec (google/neuroglancer pull request 1082), keep only wh
 npm ci --ignore-scripts      # tools pinned in package-lock.json: TypeScript, esbuild, ESLint, Prettier, Vitest (+ Playwright)
 npm run build                # packages/* -> demo/*.js (commit the result)
 npm run typecheck            # tsc --noEmit over packages, tests and legacy declarations
-npm run lint                 # ESLint (max line 160) + Prettier check; `npm run format` rewrites
+npm run lint                 # syntax of the scripts in demo/, ESLint (max line 160), Prettier check; `npm run format` rewrites
 npm test                     # Vitest unit tests (packages/*/test)
 node demo/test/registry_test.mjs                              # pilot node tests still run on the generated modules
 bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed (downloads the pinned runtimes once)

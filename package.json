@@ -14,7 +14,7 @@
     "build": "node scripts/build.mjs",
     "build:check": "node scripts/build.mjs --check",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint . && prettier --check .",
+    "lint": "node scripts/check_syntax.mjs && eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run"
   },
