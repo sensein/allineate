@@ -271,7 +271,7 @@ The MRI was placed automatically. The number that each view gives for its own sl
 some places are off by more than 4 mm. The menu of the MRI view says so too.
 
 Shapes are drawn and changed in the views of stains only. In the MRI and the photo, dragging with **Select** moves the image, also on a
-point of a shape.
+point of a shape. With the other tools, hold Space and drag there, or drag with the middle button.
 
 For some slabs the files put strips at wrong places. With **Even illumination** on, the strips stand at corrected places, and the MRI and
 the photo follow them. With it off, the page names each strip that is more than 0.24 mm off (two voxels of the MRI), and says how far.
