@@ -11,7 +11,7 @@
 #   2. hier_gputest.log  demo/test/hier_gputest.mjs hw: the hierarchical programs on the GPU against the Python golden (pass/fail)
 #      and the milliseconds of each program on its golden crop.
 #   3. e2e/smoke.json  demo/test/smoke_test.mjs with WEBGPU=hw on the assembled site: the whole page as a visitor uses it; wall
-#      seconds of the blob demo (Pyodide) and of the stable hier_regions model on the default view (streaming from DANDI
+#      seconds of the blob demo (Pyodide) and of the hier_regions model on the default view (streaming from DANDI
 #      included), and the adapter the page got (a check fails if it is not a hardware adapter).
 #SBATCH -J allineate-gpu-bench
 #SBATCH -p mit_preemptable

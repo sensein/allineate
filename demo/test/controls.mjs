@@ -51,3 +51,7 @@ export async function key(page, sel, k) {
     for (const type of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(type, { key: kk, bubbles: true, cancelable: true }));
   }, [sel, k]);
 }
+/** the address `url` with the choices `ui`, as a link holds them: how a person still gets to a model that left the menu (a retired one, #177) */
+export const linkWith = (url, ui) => `${url}#s=${encodeURIComponent(JSON.stringify({ v: 1, ui }))}`;
+/** run a model by its name, as deep as the page is set to: for a test that needs a result, whatever the menu offers */
+export const runNamed = (page, id) => page.evaluate((m) => { const h = window.__shell.hook(); h.setDepth(document.getElementById('depth').value); h.runModel(m); }, id);
