@@ -75,7 +75,7 @@ await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).so
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-fill', true);
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const Z = await frame.evaluate(() => { const v = window.viewer, idx = v.navigationState.pose.displayDimensions.value.displayDimensionIndices, names = Array.from(v.coordinateSpace.value.names);
   const p = [...v.display.panels].filter((q) => q.sliceView && q.element.getBoundingClientRect().width > 100).find((q) => { const n = Array.from(q.sliceView.projectionParameters.value.viewportNormalInGlobalCoordinates).map(Math.abs); return names[idx[n.indexOf(Math.max(...n))]] === 'z'; });
@@ -134,8 +134,8 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button[data-kind="text"]');
 await ctl(page, '#trace-cls', '6');
 await until(page, () => { const l = window.__shell.hook().trace.options().label || {}; return l.source === 'text' && l.class === 6; }, null, 5000);
-const r0 = (await T()).rev; await tool('line');
-await page.mouse.click(cx - 80, cy + 50); await page.mouse.click(cx + 60, cy + 70); await page.keyboard.press('Enter'); await waitRev(r0);
+const r0 = (await T()).rev; await tool('polygon'); await ctl(page, '#trace-fill', false);
+await page.mouse.click(cx - 80, cy + 50); await page.mouse.click(cx + 60, cy + 70); await page.keyboard.press('Enter'); await waitRev(r0); await ctl(page, '#trace-fill', true);
 st = await T();
 const TEXT = { source: 'text', text: 'odd <b>streak</b>', class: 6 };
 check('a line with a free-text label (kept as text, never markup)', st.shapes.length === 3 && JSON.stringify(canon(st.shapes[2].label)) === JSON.stringify(canon(TEXT))
