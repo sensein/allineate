@@ -83,8 +83,18 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', onAbort, { once: true });
 });
 // One memory budget for the chunk caches of every open zarr, strips and the strips of stitched slabs alike (security review #26,
-// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them.
-export const CHUNK_CACHE = { max: 1e9, bytes: 0, lru: new Map() };
+// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them. `max`: each page sets its own
+// (packages/core/src/memory.ts, issue #406). `onshort`: called when the device has no more memory; `max` never goes below `least` then.
+export const CHUNK_CACHE = { max: 200e6, least: 32e6, bytes: 0, lru: new Map(), onshort: () => {}, freed: -Infinity };
+/** whether a read failed because the device has no more memory: as Safari and Firefox say it, and as Chrome does */
+export const outOfMemory = (e) => /out of memory|allocation failed/i.test(String(e && e.message));
+/** Memory is short: the cache is emptied and holds half as much from now on. Many reads fail together, which counts once. `tell`: false when the page knows it already */
+export function freeChunks(tell = true) {
+  const C = CHUNK_CACHE, now = performance.now(), again = now - C.freed < 5000;
+  for (const e of C.lru.values()) if (e.z.cache.delete(e.key)) e.z.bytes -= e.n;
+  C.lru.clear(); C.bytes = 0; if (again) return;
+  C.freed = now; C.max = Math.max(C.least, C.max / 2); if (tell) C.onshort();
+}
 let zarrSerial = 0;
 function cacheTouch(z, key, n) {                                                 // n: bytes of a chunk just added (0: a hit, only moved to the end)
   const C = CHUNK_CACHE, k = z.uid + '/' + key, e = C.lru.get(k);
@@ -189,7 +199,7 @@ export class Zarr {
           return buf;
         }, signal);
         if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
-      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
+      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (outOfMemory(e)) freeChunks(); }
     }
     if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
     const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
