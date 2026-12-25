@@ -215,7 +215,8 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
 1. **Images.** `entries` names a list of images in `demo/collections/`. `scripts/build_entries.py` and
    `scripts/build_stack_entries.py` write such lists with small pictures, from the archive. `packages/app/src/entries.ts` says what
    a list holds.
-2. **The file.** Copy one of the others and change it.
+2. **The file.** Copy one of the others and change it. Give it `"front": { "hidden": "No card yet" }` for now: Explore lists the
+   dataset then, and the front page does not.
    [`datasets/dataset.schema.json`](../../datasets/dataset.schema.json) says what each field is for. The fields:
 
    | Field | What it says |
@@ -229,8 +230,23 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Th
    | `front` | its card on the front page, with where each fact was looked up; or `hidden`, which says why it has none |
 
 3. **The order.** Add the number to `order` in `datasets/index.json`.
-4. **Build and check.** Run `npm run format`, `npm run build` and `npx vitest run packages/app/test/datasets.test.ts`. A field that
-   the schema does not know is an error, and so is a file that is not there, or an image that cannot be read.
+4. **Build and check.** Run `npm run format`, `npm run build` and `npm test`. A field that the schema does not know is an error, and
+   so is a file that is not there, or an image that cannot be read.
+5. **A card on the front page**, if it should have one: put the fields of a card into `front`, in place of `hidden`. The page has room
+   for four cards. With a fifth, no height is left for its picture, and the browser test `front` fails: hide another card with
+   `hidden`, or change the layout (`demo/front.css`) first.
+   - **Picture.** Made from the data, a WebP of 720 x 450 pixels, saved as `demo/featured/<name>.webp`. `picture` says
+     `"src": "featured/<name>.webp"`, what is seen, how it was made, and how many micrometers it is wide. One picture may have
+     80,000 bytes, and all pictures of the page together 400,000. About 10,000 are left, plus those of a card that you hide.
+   - **View.** [Run the page](#run-the-page-locally), open `?explore={"filter":{"dataset":"<number>"}}` and choose the image. When it
+     is there, set it up as the card should open it, and press **Share**. `view` is the part of the copied link after `#s=`, decoded:
+
+     ```bash
+     node -p 'JSON.stringify(JSON.parse(decodeURIComponent(process.argv[1].split("#s=")[1])), null, 2)' '<the link>'
+     ```
+
+   - **Check.** Do step 4 again, then run `scripts/e2e.sh --only front`. This test does not ask the archive: add what the archive says
+     of the image to `INFO` in `demo/test/front_test.mjs`.
 
 An address in a dataset file is a file of the site or a place in a dandiset, never a URL. Two exceptions, both in `front`: the links
 that a person clicks (`license_url`, `archive`), and `view`, which the page checks like any shared link.

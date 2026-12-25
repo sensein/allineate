@@ -14,7 +14,13 @@ interface DatasetFile {
   contrasts?: { id: string; meaning?: string; also?: string[] }[];
   first?: { path?: string; subject?: string; sample?: string; contrast?: string };
   features?: Record<string, { file?: string }>;
-  front?: { picture?: { src: string }; hidden?: string };
+  front?: { picture?: { src: string }; hidden?: string; view?: { ui: View } };
+}
+interface View {
+  sub?: string;
+  sample?: string;
+  stain?: string;
+  image?: { files: { dandiset: string; path: string }[] };
 }
 const root = new URL('../../../', import.meta.url);
 const text = (f: string): string => readFileSync(new URL(f, root), 'utf8');
@@ -56,8 +62,30 @@ describe('the form of a dataset file', () => {
       bad({ features: { tiles: { file: f } } });
       bad({ listing: { ...(slabs.listing as object), snapshot: f } });
     }
-    for (const p of ['../a', 'a/../b', 'a/..', './a', 'a//b', '/a', ''])
+    const paths = [
+      '../a',
+      'a/../b',
+      'a/..',
+      './a',
+      'a//b',
+      '/a',
+      '',
+      'a\\b',
+      '%2e%2e/a',
+      'a?b',
+      'a#b',
+      'a\nb',
+      'a\n',
+      'javascript:alert(1)',
+    ];
+    for (const p of paths) {
       bad({ features: { tiles: { dandiset: '000108', version: 'draft', path: p } } });
+      bad({ first: { path: p } });
+    }
+    for (const g of ['..', '../*.ome.zarr', 'a/../*', '/etc/*', '//evil.test/*', 'https://example.org/*', '']) {
+      bad({ listing: { ...(slabs.listing as object), files: g } });
+      bad({ listing: { ...(slabs.listing as object), sides: g } });
+    }
     for (const d of ['108', '000108/x', 'https://example.org']) bad({ listing: { ...(slabs.listing as object), dandiset: d } });
     for (const v of ['latest', '1.2', '0.1.2/x']) bad({ listing: { ...(slabs.listing as object), version: v } });
     for (const u of ['http://example.org', 'javascript:alert(1)', 'data:text/html,x', 'https://a b'])
@@ -65,6 +93,7 @@ describe('the form of a dataset file', () => {
     for (const src of ['https://example.org/a.webp', '../a.webp', 'featured/a.svg'])
       bad({ front: { ...(slabs.front as object), picture: { ...(slabs.front as { picture: object }).picture, src } } });
     expect(errors({ features: { tiles: { dandiset: '000108', version: 'draft', path: 'derivatives/a+b/x.json' } } })).toEqual([]);
+    expect(errors({ listing: { ...(slabs.listing as object), files: 'rawdata/sub-*/micr/*_a..b.ome.zarr' } })).toEqual([]);
   });
   it('a color is a color', () => {
     for (const color of ['red', '#fff', '#ff5be0;}', 'url(x)']) expect(errors({ contrasts: [{ id: 'YO', color }] }).length, color).toBe(1);
@@ -89,6 +118,23 @@ describe('what the dataset files name', () => {
         ? images.filter((e) => e.path === path)
         : live.filter((s) => s.sub === subject && s.sample === sample && s.stain === contrast);
       expect([id, found.length]).toEqual([id, 1]);
+    }
+  });
+  it('the view of a card opens an image of its own dataset', () => {
+    const views = all.filter(([, d]) => d.front?.view);
+    expect(views.length).toBeGreaterThan(0);
+    for (const [id, d] of views) {
+      const { sub, sample, stain, image } = d.front!.view!.ui;
+      if (image) {
+        const own = d.entries ? parseEntries(json(`demo/collections/${d.entries}`), id).entries : [];
+        const files = own.flatMap((e) => ('assets' in e.open ? e.open.assets : []).map((a) => `${a.dandiset}/${a.path}`));
+        expect(image.files.length).toBeGreaterThan(0);
+        for (const f of image.files) expect([id, f.path, files.includes(`${f.dandiset}/${f.path}`)]).toEqual([id, f.path, true]);
+      } else {
+        const live = d.listing?.snapshot ? parseCatalog(json(`demo/${d.listing.snapshot}`)).slabs : [];
+        const found = live.filter((s) => s.sub === sub && s.sample === sample && s.stain === stain);
+        expect([id, sub, sample, stain, found.length]).toEqual([id, sub, sample, stain, 1]);
+      }
     }
   });
   it('values that stand first are in the list, and contrasts stand once', () => {
@@ -116,6 +162,13 @@ describe('demo/collections/index.json', () => {
     expect(list.datasets.map((d) => d.id)).toEqual(files.index.order);
     expect(parseIndex(list).map((d) => d.id)).toEqual(files.index.order);
     for (const { ...row } of list.datasets) expect({ v: 1, ...row }).toEqual(files.datasets[row.id as string]);
+  });
+  it('is not made from an index with a field too few or too many: the message names it and the file', () => {
+    const join = (o: Record<string, unknown>) => () =>
+      joinDatasets({ ...files, index: JSON.parse(JSON.stringify({ ...files.index, ...o })) as typeof files.index });
+    for (const k of ['v', 'checked', 'order', 'front']) expect(join({ [k]: undefined })).toThrow(`datasets/index.json: "${k}" is missing`);
+    expect(join({ order: '000108' })).toThrow('datasets/index.json: "order" must be a list');
+    expect(join({ zoom: {} })).toThrow('datasets/index.json: "zoom" is not a field of it');
   });
   it('is not made when the files and the order do not agree', () => {
     const join =
