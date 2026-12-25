@@ -42,7 +42,7 @@ const hashIn = (href: string): string => /#.+$/s.exec(href)?.[0] ?? '';
  * The plain form of an address: without empty path parts and encoded slashes. A server may give the page at such an address too,
  * but the scripts one directory up (the hook, which checks the link) are then looked for in a place where there is nothing.
  */
-export function plainAddress(href: string): string {
+export function resolvedAddress(href: string): string {
   const u = new URL(href);
   const path = u.pathname.replace(/%2f/gi, '/').replace(/\/{2,}/g, '/');
   if (path !== u.pathname) u.pathname = path; // resolves the "." and ".." that an encoded slash had hidden
