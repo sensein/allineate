@@ -2376,9 +2376,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
-  let tick = 0;
-  setInterval(() => {
-    const c = core();
+  /** the line in the top bar that names the data on screen: from the start too, as what it says decides the rows of the bar in a small window (#367) */
+  function renderDataLine() {
     const cur = shell.current;
     const strip = byId<HTMLSelectElement>('strip');
     const modeSel = byId<HTMLSelectElement>('mode');
@@ -2394,6 +2393,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       session.mode === 'annotate' && !image && !none
         ? `${at.sub} · ${at.sample}${at.mode === 'strip' ? ` · ${where}` : ''}${cur ? '' : ' …'}`
         : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
+  }
+  let tick = 0;
+  setInterval(() => {
+    const c = core();
+    renderDataLine();
     syncReview();
     renderSave();
     if (!c) return;
@@ -2459,6 +2463,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   applyListWidth();
   explore.show(first.explore);
   render();
+  renderDataLine();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
     get mode() {

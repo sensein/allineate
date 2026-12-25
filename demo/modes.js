@@ -7810,9 +7810,7 @@ async function installModes(o) {
   }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
-  let tick = 0;
-  setInterval(() => {
-    const c = core();
+  function renderDataLine() {
     const cur = shell.current;
     const strip = byId("strip");
     const modeSel = byId("mode");
@@ -7824,6 +7822,11 @@ async function installModes(o) {
     const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
     dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
     dataLine.textContent = session.mode === "annotate" && !image && !none ? `${at.sub} · ${at.sample}${at.mode === "strip" ? ` · ${where}` : ""}${cur ? "" : " …"}` : image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+  }
+  let tick = 0;
+  setInterval(() => {
+    const c = core();
+    renderDataLine();
     syncReview();
     renderSave();
     if (!c) return;
@@ -7881,6 +7884,7 @@ async function installModes(o) {
   applyListWidth();
   explore.show(first.explore);
   render2();
+  renderDataLine();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
     get mode() {
