@@ -553,8 +553,9 @@ and your shapes. Whoever opens it gets the same view in the same mode.
   [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
 - Result layers are computed again in their browser from the parameters stored in the link. The page asks before it computes
   more than three of them or downloads model weights.
-- The link is checked before it loads. Parts that are not allowed are left out, and data from another site or a custom shader
-  loads only if you agree.
+- The link is checked before it loads. Parts that are not allowed are left out. Layers with data from another site or a custom
+  shader wait: a banner names them, and **Review** lists them so that you can allow the ones you want
+  ([SHARING.md](SHARING.md#when-you-open-a-link)).
 - **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
   in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
   [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.

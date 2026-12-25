@@ -35,6 +35,19 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
+function mayConnect(policy, url, self) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (policy["connect-src"] ?? policy["default-src"] ?? []).some((s) => {
+    if (s === "'self'") return u.origin === new URL(self).origin;
+    const m = /^(https?:)\/\/(\*\.)?([^/*]+)$/.exec(s);
+    return !!m && u.protocol === m[1] && (m[2] ? u.host.endsWith("." + m[3]) : u.host === m[3]);
+  });
+}
 var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 var REFERRER_POLICY = "strict-origin-when-cross-origin";
 function serialize(policy) {
@@ -105,6 +118,7 @@ export {
   documentHeaders,
   headerPolicy,
   headersFor,
+  mayConnect,
   metaPolicy,
   metaTags,
   serialize,
