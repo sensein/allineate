@@ -287,6 +287,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/preview_path_test.mjs
+      - name: The sandbox and a preview under the live site (storage of their own, the label, links and project files; #377)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/sandbox_test.mjs
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
@@ -432,6 +436,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align3d_test.mjs
+      - name: The scene file of a dataset (three made-up scans, each at its place in the scene; a link; nothing of another site; under two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/scene_test.mjs
       - name: OME-Zarr from Open data (made-up Zarrs v2 and v3 - volumes, slides, JPEG XL; values at every level, drawing, link, project, refusals; about five minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

@@ -1044,6 +1044,7 @@ function hasNames(doc) {
   const byPerson = (v) => named(v) && v !== REREAD_AUTHOR;
   return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || byPerson(doc.version?.author) || (doc.history ?? []).some((h) => byPerson(h?.author));
 }
+var shapeNames = (doc) => annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === "string").length;
 function keptIdentifiers(doc) {
   const prov = doc.provenance ?? [];
   const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
@@ -1060,6 +1061,7 @@ function keptIdentifiers(doc) {
   if (notes) out.push(`free-text notes (${s(notes, "provenance record")})`);
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, "annotation")})`);
+  if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), "shape")}`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
@@ -1164,6 +1166,7 @@ async function buildProject(input) {
   const summaries = [];
   const kept = [];
   let namedDocs = false;
+  let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = "text" in item ? item.text : JSON.stringify(item.doc);
@@ -1191,6 +1194,7 @@ async function buildProject(input) {
     const saved = JSON.parse(out);
     summaries.push(summarizeLabels(name, saved));
     namedDocs = namedDocs || hasNames(saved);
+    namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, "editor") : null;
@@ -1223,6 +1227,7 @@ async function buildProject(input) {
     ] : [],
     ...names ? ["names (file author, annotators, display names)"] : summaries.length ? ["no names (file author, annotators, display names)"] : [],
     ...!names && kept.length ? [`kept as written: ${kept.join(", ")}`] : [],
+    ...names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? "" : "s"}`] : [],
     ...own ? [`names of ${own} image file${own === 1 ? "" : "s"} on this computer and of their folder (not the images)`] : [],
     "times"
   ];

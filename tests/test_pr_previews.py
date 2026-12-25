@@ -201,7 +201,7 @@ def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tm
     site.mkdir()
     monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes: room for two
     monkeypatch.setattr(pp, "RESERVE_MB", 0)
-    monkeypatch.setattr(pp, "TOTAL_MB", 2 * pp.tar_bytes(collected / "pr-2") + 1)
+    monkeypatch.setattr(pp, "TOTAL_MB", pp.tar_bytes(site) + 2 * pp.tar_bytes(collected / "pr-2") + 1)
     assert pp.main(["place", "--previews", str(collected), "--site", str(site), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
     assert [p["pr"] for p in m["previews"]] == [2, 5], m
@@ -254,6 +254,17 @@ def _broken(kind):
             _zip(dest, b"\x01" * 2048)
         elif kind == "clash":
             _zip(dest, _tar(SITE + [("./a", b"x"), ("./a/b", b"y")]))
+        elif kind in ("encrypted", "unknown compression", "damaged data"):
+            z = bytearray(_zip(dest, _tar(SITE)).read_bytes())
+            entry, content = z.rfind(b"PK\x01\x02"), 30 + len("artifact.tar")   # the list at the end of a zip; the first file's data
+            if kind == "encrypted":
+                z[6] |= 1                       # the flag, in the file's header and in the list
+                z[entry + 8] |= 1
+            elif kind == "unknown compression":
+                z[8] = z[entry + 10] = 77       # the method, likewise
+            else:
+                z[content] = 0xFF               # not the start of deflated data
+            dest.write_bytes(z)
         elif kind == "download fails":
             raise pp.PreviewError("download failed: HTTP 500")
         elif kind == "os error":
@@ -261,8 +272,11 @@ def _broken(kind):
     return write
 
 
-@pytest.mark.parametrize("kind", ["not a zip", "corrupt tar", "clash", "download fails", "os error"])
-def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, kind):
+UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplementedError", "damaged data": "error"}   # the last is zlib's
+
+
+@pytest.mark.parametrize("kind", ["not a zip", "corrupt tar", "clash", "download fails", "os error", *UNREADABLE])
+def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, capsys, kind):
     prs = [_pr(1, "a"), _pr(2, "b")]
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
     arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
@@ -273,6 +287,7 @@ def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, kin
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
     assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
+    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in capsys.readouterr().err
     assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
 
 
@@ -412,10 +427,51 @@ def test_a_failure_leaves_the_live_site_without_previews_and_unchanged(tmp_path,
 def test_previews_hold_each_common_file_once_until_they_are_placed(tmp_path):
     a, b = _tree(tmp_path / "a", {"x": b"1" * 50, "y": b"2"}), _tree(tmp_path / "b", {"x": b"1" * 50, "y": b"3"})
     c = _tree(tmp_path / "c", {"x": b"1" * 50, "z": b"4" * 30})
-    seen = {}
-    assert pp.link_same(a, seen, 100) == 51 and pp.link_same(b, seen, 49) == 1
-    assert pp.link_same(c, seen, 29) is None and (c / "x").stat().st_nlink == 1   # does not fit: left as it was
+    seen, block = {}, 512   # each folder and file has a header of one block, and what is new its content
+    assert pp.link_same(a, seen, 5 * block) == 5 * block and pp.link_same(b, seen, 4 * block) == 4 * block
+    assert pp.link_same(c, seen, 4 * block - 1) is None and (c / "x").stat().st_nlink == 1   # does not fit: left as it was
     assert (a / "x").samefile(b / "x") and _files(b) == {"x": b"1" * 50, "y": b"3"} and _files(a) == {"x": b"1" * 50, "y": b"2"}
+
+
+GNU_TAR = shutil.which("tar") and "GNU tar" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout
+
+
+def _real_tar(folder):
+    """The size of the tar the workflows make of a folder, without the empty blocks at its end."""
+    return len(subprocess.run(["tar", "-b1", "-cf", "-", "-C", folder, "."], check=True, capture_output=True).stdout) - 2 * 512
+
+
+LONG = "n" * 60 + "/"
+SIZES = {
+    "files": {"index.html": b"x", "empty": b"", "one block": b"x" * 512, "a byte more": b"x" * 513, "a/b/c.js": b"x" * 5000},
+    "folders": {f"a/{i}/": None for i in range(200)},
+    "long names": {LONG * 9 + "f": b"x", LONG * 5 + "g/": None, "é" * 80: b"x", **{"m" * n: b"x" for n in range(80, 110)},
+                   **{LONG * 7 + "m" * n: b"" for n in range(60, 90)}},   # around 100 bytes, and around one block
+    "equal files": {**{f"{i}.js": b"same" * 500 for i in range(20)}, **{f"{LONG * 3}{i}.js": b"same" * 500 for i in range(20)}},
+}
+
+
+@pytest.mark.skipif(not GNU_TAR, reason="needs GNU tar, which the workflows use")
+@pytest.mark.parametrize("kind", SIZES)
+def test_the_size_that_is_counted_is_that_of_the_real_tar(tmp_path, kind):
+    """In the tar ci.yml passes on, where equal files are links, and in the deployment."""
+    previews, seen, counted = tmp_path / "previews", {}, 512   # the header of the folder they are in
+    for n in (1, 2, 3):
+        folder = previews / f"pr-{n}"
+        for name, data in (SIZES[kind] | {"own.js": b"%d" % n}).items():
+            f = folder / name
+            (f if data is None else f.parent).mkdir(parents=True, exist_ok=True)
+            if data is not None:
+                f.write_bytes(data)
+        assert pp.tar_bytes(folder) == _real_tar(folder)
+        counted += pp.link_same(folder, seen, 1 << 30)
+    assert counted == _real_tar(previews)
+    (previews / pp.MANIFEST).write_text(json.dumps({"previews": [{"pr": n} for n in (1, 2, 3)], "skipped": []}))
+    site = _tree(tmp_path / "site", {"index.html": b"live"})
+    assert pp.main(["place", "--previews", str(previews), "--site", str(site), "--manifest", str(tmp_path / "m.json")]) == 0
+    m = json.loads((site / pp.MANIFEST).read_text())
+    (site / pp.MANIFEST).unlink()
+    assert 512 * 3 + sum(p["bytes"] for p in m["previews"]) == _real_tar(site)   # and the site's folder and its page
 
 
 def test_comment_refuses_an_odd_page_url(tmp_path, monkeypatch):
@@ -476,6 +532,20 @@ def test_a_main_run_that_is_run_again_gives_its_new_copy_only_once_it_has_publis
     assert "no github-pages artifact left that it published" in capsys.readouterr().err
     fake.published_at.append("2026-12-21T09:30:00Z")     # the second attempt has passed its tests and published
     assert production("c", first, again) == "2"
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+def test_a_live_site_that_cannot_be_read_stops_the_run(tmp_path, monkeypatch, kind):
+    """Only a preview is left out."""
+    monkeypatch.setenv("GH_REPO", REPO)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    runs = [{"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}}]
+    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": "github-pages", "expired": False, "created_at": "2026-12-20T10:00:00Z"}]})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    monkeypatch.setattr(pp, "gh_download", _broken(kind))
+    with pytest.raises(Exception) as e:
+        pp.main(["production", "--out", str(tmp_path / "site")])
+    assert e.type.__name__ == UNREADABLE[kind] and not (tmp_path / "output").exists() and not (tmp_path / "site").exists()
 
 
 def test_production_asks_what_published_not_what_ended_green(tmp_path, monkeypatch):

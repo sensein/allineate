@@ -260,6 +260,13 @@ describe('regions list helpers (issue #149)', () => {
     expect(shapeColor('#FFaa00')).toBe('#ffaa00');
     expect([shapeColor('red'), shapeColor('#fff'), shapeColor(3), shapeColor('#ffaa00;x')]).toEqual([null, null, null, null]);
   });
+  it('a name travels in a link description, as one line of text', () => {
+    const s = mk({ name: 'My shape' });
+    expect(shapeFromMeta(shapeMeta(s), () => '').name).toBe('My shape');
+    expect(shapeFromMeta({ ...shapeMeta(s), name: ' a\n\u0007b ' }, () => '').name).toBe('a b');
+    for (const name of [7, '', ' \n ', null]) expect(shapeFromMeta({ ...shapeMeta(s), name }, () => '')).not.toHaveProperty('name');
+    expect(shapeMeta(mk())).not.toHaveProperty('name');
+  });
   it('a color travels in a link description', () => {
     const s = mk({ color: '#12ab34' });
     expect(shapeMeta(s).color).toBe('#12ab34');

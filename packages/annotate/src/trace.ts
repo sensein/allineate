@@ -276,10 +276,20 @@ export interface Shape {
   params?: Record<string, unknown>;
   /** the outline's color, #rrggbb (regions list, #149); absent: the default */
   color?: string;
+  /** a name that a person typed for this one shape; absent: the page names it after its label (Cortex 1) */
+  name?: string;
 }
 
 /** An outline color as shapes store it: #rrggbb, lower case; null for anything else. */
 export const shapeColor = (c: unknown): string | null => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null);
+
+/** A shape's own name as shapes store it: one line without control characters; null when nothing is left. */
+export function shapeName(n: unknown): string | null {
+  if (typeof n !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+  return t.slice(0, LABEL_MAX).trim() || null;
+}
 
 /** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
 export function shapeId(rand: () => number = Math.random): string {
@@ -373,6 +383,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     created: s.created,
     ...(s.params ? { params: s.params } : {}),
     ...(s.color ? { color: s.color } : {}),
+    ...(s.name ? { name: s.name } : {}),
   };
 }
 
@@ -408,6 +419,7 @@ export function shapeFromMeta(
       ? { params: { ...(m.params as Record<string, unknown>) } }
       : {}),
     ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
+    ...(shapeName(m.name) ? { name: shapeName(m.name)! } : {}),
   };
 }
 
@@ -885,6 +897,13 @@ export class TraceStore {
     this.commit(list);
     return true;
   }
+  /** Change several edits in place, as one undo step. `f` returns an edit that stays as it is unchanged. False if none changed. */
+  replaceEach(f: (e: Edit) => Edit): boolean {
+    const list = this.edits.map(f);
+    if (list.every((e, i) => e === this.edits[i])) return false;
+    this.commit(list);
+    return true;
+  }
   /** Remove edit `id`: one undo step. False if there is no such edit. */
   remove(id: number): boolean {
     if (!this.edits.some((e) => e.id === id)) return false;
@@ -908,6 +927,10 @@ export class TraceStore {
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);
     if (keep.length !== this.edits.length) this.commit(keep);
+  }
+  /** how many steps undo can take back */
+  get depth(): number {
+    return this.at;
   }
   get canUndo(): boolean {
     return this.at > 0;
