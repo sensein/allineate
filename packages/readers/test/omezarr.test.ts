@@ -2,7 +2,7 @@
 // Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@hwseg/core';
-import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson } from '../src/omezarr.js';
+import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type ScenePlace } from '../src/omezarr.js';
 import { costOfView, viewCost } from '../src/view-cost.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -661,5 +661,84 @@ describe('more of what a file can say', () => {
     const q = zarrLayerSource(opened.info) as unknown as { transform: { matrix: number[][]; inputDimensions: object } }[];
     expect(q.map((p) => p.transform.matrix[0]![3])).toEqual([0.5, 1.5]);
     expect(Object.keys(q[0]!.transform.inputDimensions)).toEqual(['z', 'y', 'x']);
+  });
+});
+
+// Where the viewer puts these files in a scene was measured with an untouched Neuroglancer: the numbers here follow the same rules
+describe('a file of 0.6 in a scene', () => {
+  const sys = (name: string, unit?: string) => ({ name, axes: ['z', 'y', 'x'].map((a) => space(a, unit)) });
+  const way = (input: string, output: string, affine: number[][]) => ({
+    type: 'affine',
+    input: { name: input },
+    output: { name: output },
+    affine,
+  });
+  /** voxels of 6 x 5 x 4 um, the first one with its middle at 13, 17, 19 in the file's own space */
+  const six = (systems: Json[], ways: Json[] = []) =>
+    v3(
+      {
+        coordinateSystems: systems,
+        datasets: sets([
+          { type: 'sequence', transformations: [scale(6, 5, 4), move(13, 17, 19)], input: { path: '0' }, output: { name: 'physical' } },
+        ]),
+        ...(ways.length ? { coordinateTransformations: ways } : {}),
+      },
+      [arr3([40, 40, 40])],
+      '0.6',
+    );
+  const physical = sys('physical', 'micrometer');
+  const [a, b] = [sys('a', 'micrometer'), sys('b', 'micrometer')];
+  // turned about x, `k` times as large, and moved
+  const turn = (k: number, z: number, y: number, x: number) => [[0.8 * k, 0.6 * k, 0, z], [-0.6 * k, 0.8 * k, 0, y], [0, 0, k, x]]; // prettier-ignore
+  /** opens it on an image of voxels of 1 um: the place of the middle of the voxel 10, 20, 30 there in um, and the spaces to choose from */
+  const lies = async (store: Json, place: ScenePlace = { matrix: null }) => {
+    const base = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([900, 900, 900])]);
+    const scene = new Map<string, ScenePlace>([[ID('a'), { matrix: null }], [ID('b'), place]]); // prettier-ignore
+    const { opened, spaces } = await openOmeZarrs([file('a'), file('b')], from({ a: base, b: store }), undefined, { scene, first: 0 });
+    const at = opened.info.beside![0]!.matrix.map((r) => r[0]! * 10.5 + r[1]! * 20.5 + r[2]! * 30.5 + r[3]! - 0.5);
+    return { at: at.map((v) => +v.toFixed(6)), spaces: [...spaces!] };
+  };
+  // the middle of that voxel in the file's own space
+  const [z, y, x] = [73, 117, 139];
+  const through = ([p, q, r]: number[][]) => [p, q, r].map((m) => +(m![0]! * z + m![1]! * y + m![2]! * x + m![3]!).toFixed(6));
+
+  it('lies in the further space that it names, also when that has another size, or its own space has no unit', async () => {
+    const turned = turn(1, 150, 300, 250);
+    expect(through(turned)).toEqual([278.6, 349.8, 389]);
+    expect((await lies(six([physical, a], [way('physical', 'a', turned)]))).at).toEqual([278.6, 349.8, 389]);
+    const large = turn(1.3, 120, 300, 250);
+    expect((await lies(six([physical, a], [way('physical', 'a', large)]))).at).toEqual(through(large));
+    expect((await lies(six([sys('physical'), a], [way('physical', 'a', large)]))).at).toEqual(through(large));
+  });
+  it('lies in its own space when it names no other one, or only says how another one gets there', async () => {
+    expect(await lies(six([physical]))).toEqual({ at: [z, y, x], spaces: [] });
+    expect((await lies(six([physical, a], [way('a', 'physical', turn(1, 1, 2, 3))]))).at).toEqual([z, y, x]);
+  });
+  it('goes one step, not along a chain', async () => {
+    const chain = await lies(six([physical, a, b], [way('a', 'b', turn(1, 9, 9, 9)), way('physical', 'a', turn(1, 150, 300, 250))]));
+    expect(chain).toEqual({ at: [278.6, 349.8, 389], spaces: [] });
+  });
+  it('lies in the first of several further spaces, and the page gets their names', async () => {
+    const [one, two] = [way('physical', 'a', turn(1, 150, 300, 250)), way('physical', 'b', turn(1, 420, 120, 300))];
+    const r = await lies(six([physical, b, a], [one, two]));
+    expect(r).toEqual({ at: [278.6, 349.8, 389], spaces: [[ID('b'), ['a', 'b']]] });
+    expect((await lies(six([physical, a, b], [two, one]))).at).toEqual(through(turn(1, 420, 120, 300)));
+  });
+  it('is not put into a second space when the first one cannot be used', async () => {
+    const [one, two] = [way('physical', 'a', turn(1, 150, 300, 250)), way('physical', 'b', turn(1, 420, 120, 300))];
+    await expect(lies(six([physical, sys('a'), b], [one, two]))).rejects.toThrow(/b\.ome\.zarr: it does not give the size of its voxels/);
+  });
+  it('with a matrix of the scene, its voxels have the size of the further space', async () => {
+    const store = six([physical, a], [way('physical', 'a', turn(0.7, 150, 300, 250))]);
+    // rows x, y, z; columns the dimensions of the file: z, y, x
+    const r = await lies(store, { matrix: [[0, 0, 1, 100], [0, 1, 0, 200], [1, 0, 0, 300]] }); // prettier-ignore
+    expect(r.at).toEqual([300 + 10 * 4.2, 200 + 20 * 3.5, 100 + 30 * 2.8]);
+    const plain = await lies(six([physical]), { matrix: [[0, 0, 1, 100], [0, 1, 0, 200], [1, 0, 0, 300]] }); // prettier-ignore
+    expect(plain.at).toEqual([360, 300, 220]);
+  });
+  it('turns with the names that a scene gives to the axes of the file, without a matrix', async () => {
+    expect((await lies(six([physical]), { matrix: null, names: ['z', 'y', 'x'] })).at).toEqual([z, y, x]);
+    expect((await lies(six([physical]), { matrix: null, names: ['x', 'y', 'z'] })).at).toEqual([x, y, z]);
+    expect((await lies(six([physical]), { matrix: null, names: ['x', 'z', 'y'] })).at).toEqual([y, x, z]);
   });
 });

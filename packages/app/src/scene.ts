@@ -62,14 +62,15 @@ const placeIn = (s: { names: string[]; um: number[] }, p: unknown): Three | null
   const at = XYZ.map((a) => q[s.names.indexOf(a)]! * s.um[s.names.indexOf(a)]!) as Three;
   return at.every((v) => Math.abs(v) < 1e9) ? at : null;
 };
-/** where a source lies: null when the file does not say it, undefined when the page cannot follow it */
-function matrixOf(transform: unknown): Affine | null | undefined {
-  if (transform === undefined) return null;
+/** where a source lies: without a matrix when the scene does not say it, undefined when the page cannot follow it */
+function whereOf(transform: unknown): Pick<ScenePlace, 'matrix' | 'names'> | undefined {
+  if (transform === undefined) return { matrix: null };
   const { matrix, outputDimensions, inputDimensions } = obj(transform);
   const out = spaceOf(outputDimensions);
   // other steps on the axes of the file itself: no scene of a dataset was seen that has them
   if (!out || inputDimensions !== undefined) return undefined;
-  if (matrix === undefined) return null;
+  // the viewer takes the place from the file then, and the names of its axes from here
+  if (matrix === undefined) return { matrix: null, names: out.names as ('x' | 'y' | 'z')[] };
   const rows = list(matrix).map(list);
   if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return undefined;
   const m = XYZ.map((a) => {
@@ -79,7 +80,7 @@ function matrixOf(transform: unknown): Affine | null | undefined {
   });
   // a scan is not stretched or pressed together a thousand times, in any direction, and lies within a kilometer
   const mild = (a: Affine | null) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
-  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]!) < 1e9) ? m : undefined;
+  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]!) < 1e9) ? { matrix: m } : undefined;
 }
 /** the values from black to white; undefined when the file gives none, null when they cannot be read */
 const rangeOf = (controls: unknown): [number, number] | undefined | null => {
@@ -115,6 +116,11 @@ export const leftText = (left: readonly string[], most = 5): string =>
     ? `Not shown from the scene: ${left.slice(0, most).join('; ')}${left.length > most ? `; and ${left.length - most} more` : ''}. ${SETTINGS}`
     : '';
 
+/** of an image whose file names several further spaces, when the scene does not say which one is meant: the viewer takes the first one */
+export const spacesText = (names: readonly string[]): string =>
+  `Its file puts it into ${names.length} spaces, and the scene does not say which one is meant. ` +
+  `It lies in the first one, "${text(names[0], 40)}", as in the viewer.`;
+
 /** Reads a scene file. Throws, with the reason, when nothing in it can be shown. */
 export function readScene(x: unknown): Scene {
   const s = obj(x);
@@ -146,13 +152,13 @@ export function readScene(x: unknown): Scene {
     }
     // a layer without a type is an image, for the viewer too
     const from = l.type === 'image' || l.type === undefined ? zarrOf(source) : 'it is not an image';
-    const matrix = matrixOf(obj(source).transform);
+    const where = whereOf(obj(source).transform);
     if (typeof from === 'string') {
       no(from);
       continue;
     }
     const { zarr } = from;
-    if (matrix === undefined) no('its place is written in a way that this page does not read');
+    if (!where) no('its place is written in a way that this page does not read');
     else if (out.images.some((i) => i.zarr === zarr)) no('its image is there already');
     else if (out.images.length >= SCENE.images) no(`a scene can have ${SCENE.images} images here`);
     else {
@@ -164,7 +170,7 @@ export function readScene(x: unknown): Scene {
       out.images.push({
         zarr,
         name,
-        place: { matrix, ...(hollow ? { hollow } : {}) },
+        place: { ...where, ...(hollow ? { hollow } : {}) },
         ...(range ? { range } : {}),
         // what cannot be seen is off: switched on, it is seen
         opacity: opacity || 1,

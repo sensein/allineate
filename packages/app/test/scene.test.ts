@@ -5,7 +5,19 @@ import { openOmeZarrs, type GetJson } from '@hwseg/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
 import { besideLayers, pixelsAt, seenIn } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';
-import { ADDED, brightnessOf, dressed, leftText, PLACES, placesAgain, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
+import {
+  ADDED,
+  brightnessOf,
+  dressed,
+  leftText,
+  PLACES,
+  placesAgain,
+  placesOf,
+  readScene,
+  SCENE,
+  sceneOf,
+  spacesText,
+} from '../src/scene.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const BASE = 'https://dandiarchive.s3.amazonaws.com/zarr/';
@@ -86,6 +98,16 @@ describe('what is read of a scene file', () => {
     expect(leftText(['a', 'b'])).toBe('Not shown from the scene: a; b. Colors and other settings of the scene file are not used.');
     expect(leftText([...'abcdefg'])).toMatch(/: a; b; c; d; e; and 2 more\. Colors/);
     expect(leftText([...'abcdefg'], Infinity)).toMatch(/: a; b; c; d; e; f; g\. Colors/);
+  });
+  it('says which space an image lies in when its file names several', () => {
+    expect(spacesText(['a\u202e\n b', 'c'])).toBe(
+      'Its file puts it into 2 spaces, and the scene does not say which one is meant. It lies in the first one, "a b", as in the viewer.',
+    );
+  });
+  it('without a matrix, the names that the scene gives to the axes of the file, in their order', () => {
+    const { x, y, z } = dims(1e-6);
+    const s = readScene(made({}, [layer('c', {}, { outputDimensions: { x, z, y } }), layer('d')]));
+    expect(s.images.slice(-2).map((i) => i.place)).toEqual([{ matrix: null, names: ['x', 'z', 'y'] }, { matrix: null }]);
   });
   it('axes are taken by their names', () => {
     const o = { z: [20e-6, 'm'], y: [20e-6, 'm'], x: [20e-6, 'm'] };

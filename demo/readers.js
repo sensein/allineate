@@ -1083,10 +1083,12 @@ async function readOmeZarr(ref, get) {
   let axesJson = ms.axes;
   let ownJson = null;
   const spaces = [];
+  let further = [];
   if (systems.length) {
     const own = nameOf(obj(list(sets[0].coordinateTransformations)[0]).output);
     const steps = list(then).map(obj).filter((t) => nameOf(t.input) === own && nameOf(t.output) && !text(obj(t.output).path).includes("labels"));
     const next = steps[0];
+    further = steps.map((t) => nameOf(t.output));
     for (const t of [null, ...steps.slice(0, ZARR_LIMITS.systems)]) {
       const name2 = t ? nameOf(t.output) : own;
       const s = systems.find((q) => q.name === name2);
@@ -1184,7 +1186,8 @@ async function readOmeZarr(ref, get) {
     });
   };
   const places = [];
-  let ownPlace = spaces.length ? void 0 : placeIn(top.out, stated);
+  const inViewer = placeIn(top.out, stated);
+  let ownPlace = spaces.length ? void 0 : inViewer;
   for (const q of spaces) {
     try {
       const no = (why) => {
@@ -1259,6 +1262,12 @@ async function readOmeZarr(ref, get) {
     flat: z < 0,
     places,
     ...ownPlace ? { own: ownPlace } : {},
+    viewer: {
+      axes: stated.map((a) => a.kind),
+      um: stated.map((a, j) => a.um === null ? null : a.um * Math.hypot(...col(top.out, j))),
+      ...inViewer ? { at: inViewer } : {},
+      further
+    },
     part: {
       zarr,
       url,
@@ -1281,13 +1290,18 @@ function sceneMatrix(q, p, name) {
   const { axes, shift } = q.part;
   if (axes.length !== 3 || !XYZ.every((a) => axes.includes(a)))
     throw new ReadError(`${name}: it is not a volume with the axes x, y and z alone`);
-  if (q.voxel.some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
-  const um = (a) => q.voxel[2 - XYZ.indexOf(a)];
-  if (!p.matrix && q.own) return q.own;
-  return ["z", "y", "x"].map((to) => {
-    const row = p.matrix?.[XYZ.indexOf(to)] ?? [...axes.map((a) => +(a === to)), 0];
-    const per = axes.map((a, j) => row[j] * um(a));
-    return [...["z", "y", "x"].map((a) => per[axes.indexOf(a)]), row[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
+  const { um, at, axes: kinds } = q.viewer;
+  if ([...um, ...q.voxel].some((u) => u === null)) throw new ReadError(`${name}: it does not give the size of its voxels`);
+  const ZYX2 = ["z", "y", "x"];
+  if (!p.matrix) {
+    if (!at) throw new ReadError(`${name}: neither the scene nor the file says where it lies along x, y and z`);
+    return p.names ? ZYX2.map((to) => at[ZYX2.indexOf(kinds[p.names.indexOf(to)])]) : at;
+  }
+  const { matrix } = p;
+  return ZYX2.map((to) => {
+    const row = matrix[XYZ.indexOf(to)];
+    const per = axes.map((_, j) => row[j] * um[j]);
+    return [...ZYX2.map((a) => per[axes.indexOf(a)]), row[3] - per.reduce((s, v, j) => s + v * shift[j], 0)];
   });
 }
 function priceOf(all, at, voxel, on, first = all[0]) {
@@ -1425,7 +1439,12 @@ async function openOmeZarrs(given, get, id = sha256, how) {
     },
     levels: base.levels,
     windows: base.windows,
-    ...scene ? { inScene: layable[first].places[0].matrix } : {},
+    ...scene ? {
+      inScene: layable[first].places[0].matrix,
+      spaces: new Map(
+        kept.filter((q) => !scene.scene.get(q.part.zarr).matrix && q.viewer.further.length > 1).map((q) => [q.part.zarr, q.viewer.further])
+      )
+    } : {},
     cost: (as = { voxel, beside }, on = (i) => !scene?.scene.get(kept[i].part.zarr)?.off) => {
       const p = priceOf(kept, [SAME, ...(as.beside ?? []).map((b) => b.matrix)], as.voxel, on);
       const { ask, refuse } = VIEW_COST;
