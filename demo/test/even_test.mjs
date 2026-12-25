@@ -88,7 +88,8 @@ await p3.close();
 const pv = await open(`${BASE}index.html?app=explore`); await note(pv, 'models and Python');
 check('a new visit: on', await pv.isChecked('#even') && (await urls(pv)).every((u) => u.endsWith('~j')) && (await pv.textContent('#evenstate')) === 'even', (await urls(pv)).join(' ').slice(-60));
 await pv.close();
-const pa = await open(`${BASE}index.html?sub=${SLAB.sub}&stain=${SLAB.stain}&sample=${SLAB.sample}`); check('an address that names a slab and no setting: stored', !(await pa.isChecked('#even')) && (await urls(pa)).every((u) => !u.endsWith('~j'))); await pa.close();
+for (const [add, on, says] of [['', true, 'an address that names a slab: on, as a new visit'], ['&even=0', false, 'the same with even=0: stored']]) {
+  const pa = await open(`${BASE}index.html?sub=${SLAB.sub}&stain=${SLAB.stain}&sample=${SLAB.sample}${add}`); check(says, (await pa.isChecked('#even')) === on && (await urls(pa)).every((u) => u.endsWith('~j') === on), (await urls(pa)).join(' ').slice(-60)); await pa.close(); }
 const pe = await open(link({ sub: 'MITU01', stain: 'NN', sample: '23', mode: 'slab', even: true })); t = await note(pe, 'models and Python');
 check('a slab with a strip that holds no image data is corrected', (await pe.textContent('#evenstate')) === 'even', t); await pe.close();
 
@@ -103,7 +104,7 @@ const p5 = await open(link({ ...SLAB, mode: 'slab', seams: true })); t = await n
 check('a link that only asks for the former option: stored values, and the note says so', /no longer offers: the stored values are shown/.test(t) && !(await urls(p5))[0].includes('~'), t);
 await p5.close();
 
-const pc = await open(`${BASE}index.html?channels=NN`); check('an address that only names channels: stored', !(await pc.isChecked('#even'))); await pc.close();
+const pc = await open(`${BASE}index.html?channels=NN`); check('an address that only names channels: on, too', await pc.isChecked('#even')); await pc.close();
 // the correction never answers: the page says that it reads, and a stroke is there at once, without a word on the image
 { const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), p7 = await ctx.newPage();
   await ctx.route(/illumination\/MITU01h3.*\.json/, () => {});

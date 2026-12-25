@@ -30,7 +30,7 @@ const W = 1500, H = 1100, color = (x, y, z) => [Math.floor(x / 100) * 16, Math.f
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), p = await browser.newPage({ viewport: { width: 1300, height: 850 } }); p.on('pageerror', (e) => check('page error', false, e.message));
 p.on('dialog', (d) => d.accept());
-await p.goto(`http://127.0.0.1:${PORT}/index.html?sub=MITU01h3&stain=LEC&sample=4`);
+await p.goto(`http://127.0.0.1:${PORT}/index.html?sub=MITU01h3&stain=LEC&sample=4&even=0`);
 await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 /** open the stack in the page with a voxel size (z, y, x) and show it */
 const show = (voxel) => p.evaluate(async ([b64, vox]) => {
