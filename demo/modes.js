@@ -2045,7 +2045,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, leavesList = true) {
+  async function openNow(s, primary, choice = true, leavesList = true, say = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -2073,7 +2073,7 @@ function buildExplore(d) {
     try {
       if (e && "assets" in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
-        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
+        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
         return;
@@ -2099,13 +2099,13 @@ function buildExplore(d) {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
-  async function openFirst() {
+  async function openFirst(say = "") {
     load();
     await others_;
     if (openings) return true;
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, false);
+    await openNow(first.s, first.primary, false, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
