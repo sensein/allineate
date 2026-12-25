@@ -1,10 +1,10 @@
 """Pull request previews on GitHub Pages (.github/workflows/pr-preview.yml, ci.yml; docs/dev/DEPLOY.md, "PR previews").
 
 Pages serves one artifact per deployment, so every deployment holds the production site at the root, the sandbox (the branch
-``staging``, if there is one; #377) under ``staging/`` and every live preview under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``site`` artifacts that
-CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository. The runtimes
-(Pyodide, ONNX Runtime) are most of a preview. Where the live site of the same deployment has the same files, the preview
-loads them from there and holds no copy (#378).
+``staging``, if there is one; #377) under ``staging/`` and every live preview under ``pr-<n>/``. Nothing stores the previews:
+each deployment collects them again from the ``site`` artifacts that CI uploaded, so a closed pull request drops out at the
+next deployment and no workflow writes to the repository. The runtimes (Pyodide, ONNX Runtime) are most of a preview. Where
+the live site of the same deployment has the same files, the preview loads them from there and holds no copy (#378).
 
     pr_previews.py production --out SITE
         The newest CI run on main (push or Run workflow) that published: its `site` artifact, extracted into SITE
@@ -65,6 +65,7 @@ MAX_ARTIFACT_MB = 400  # one site, zipped or as a tar
 MAX_FILES = 20000  # members of one site's tar
 CLOSED_DAYS = 14  # how far back "removed" comments are written
 MISSING = "no successful CI run with a site artifact"
+REFUSED, UNFETCHED = "artifact refused", "could not be fetched"  # by the checks here; from GitHub
 NO_SITE = "changes only texts that are not on the site"
 TEXTS = re.compile(r"^(docs/.+|[^/]+\.md)$")
 
@@ -343,19 +344,21 @@ def link_same(folder: Path, seen: dict, room: int) -> int | None:
     return added
 
 
-def fetch_copy(art: dict, dest: Path, seen: dict, room: int) -> tuple[int, int | None] | None:
-    """A stored copy of a site into `dest`. Returns its bytes and what it adds (link_same), or None if it cannot be used: one
-    bad copy (refused, malformed, a failed download) is left out, and never stops the others."""
+def fetch_copy(art: dict, dest: Path, seen: dict, room: int) -> tuple[int, int | None] | str:
+    """A stored copy of a site into `dest`. Returns its bytes and what it adds (link_same), or why it cannot be used: one bad
+    copy (refused, malformed, a failed download) is left out, and never stops the others."""
+    why = UNFETCHED
     with tempfile.TemporaryDirectory() as tmp:
         try:
             gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", Path(tmp) / "site.zip")
+            why = REFUSED
             return extract_site(Path(tmp) / "site.zip", dest, skip_previews=False), link_same(dest, seen, room)
         except Exception as e:  # noqa: BLE001  whatever an artifact makes zipfile, zlib or tarfile raise
             shutil.rmtree(dest, ignore_errors=True)
-            print(f"{dest.name}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
-            if not isinstance(e, PreviewError):  # none of the checks here: a damaged copy, or a fault of this script
-                print(f"::warning title=Preview left out::{dest.name}: {type(e).__name__}, see the log", file=sys.stderr)
-            return None
+            print(f"{dest.name}: {why}: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+            if why == UNFETCHED or not isinstance(e, PreviewError):  # no check of this script: a damaged copy, or a fault here
+                print(f"::warning title=Preview left out::{dest.name}: {why}, {type(e).__name__}, see the log", file=sys.stderr)
+            return why
 
 
 def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
@@ -369,8 +372,9 @@ def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
         if not on_branch(run.get("head_sha", ""), SANDBOX):
             continue
         found, art = True, site_artifact(run["id"])
-        got, added = (art and fetch_copy(art, out / SANDBOX, seen, TOTAL_MB * MB)) or (0, None)
-        if added is not None:
+        copy = fetch_copy(art, out / SANDBOX, seen, TOTAL_MB * MB) if art else MISSING
+        if not isinstance(copy, str) and copy[1] is not None:
+            got, added = copy
             print(f"{SANDBOX}: CI run {run['id']} ({run['head_sha'][:12]}), {got // MB} MB, {added // MB} MB of it new")
             return {"sha": run["head_sha"], "run_id": int(run["id"]), "bytes": got}, added
         print(f"{SANDBOX}: CI run {run['id']} has no copy that can be used", file=sys.stderr)
@@ -401,8 +405,8 @@ def cmd_previews(a) -> int:
     for _, pr, run, art in found:
         n = int(pr["number"])
         copy = fetch_copy(art, out / f"pr-{n}", seen, TOTAL_MB * MB - used)
-        if copy is None:
-            skipped.append({"pr": n, "reason": "artifact refused"})
+        if isinstance(copy, str):
+            skipped.append({"pr": n, "reason": copy})
             continue
         got, added = copy
         if added is None:  # more than a whole deployment holds, whatever the live site shares
@@ -548,6 +552,8 @@ def comment_body(status: str, url: str, entry: dict | None = None) -> str:
             f"{MARKER}\n**Preview not deployed:** no successful CI run of this pull request has a site artifact (they are kept for "
             "90 days). It is deployed again after the next push that passes CI."
         )
+    if status == "unfetched":
+        return f"{MARKER}\n**Preview not deployed:** its site artifact could not be fetched from GitHub. The next deployment tries again."
     if status == "refused":
         return f"{MARKER}\n**Preview not deployed:** its site artifact was refused (see the PR previews run's log)."
     if status == "removed":
@@ -593,7 +599,7 @@ def cmd_comment(a) -> int:
         raise PreviewError(f"unexpected page URL {url!r}")
     for e in manifest.get("previews", []):
         print(f"pr-{e['pr']}: live, comment {upsert_comment(e['pr'], comment_body('live', url, e), create=True)}")
-    reasons = {"budget": ("budget", True), "artifact refused": ("refused", True), MISSING: ("missing", False), NO_SITE: ("texts", False)}
+    reasons = {"budget": ("budget", True), REFUSED: ("refused", True), UNFETCHED: ("unfetched", True), MISSING: ("missing", False), NO_SITE: ("texts", False)}
     for s in manifest.get("skipped", []):
         status, create = reasons.get(s.get("reason"), (None, False))
         if status:  # "missing", "texts": only an earlier comment is corrected; a pull request whose CI fails says so itself
