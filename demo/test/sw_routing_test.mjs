@@ -141,6 +141,11 @@ const fetchIn = (t, url) => t.frame.evaluate(async (u) => {
       values: r.ok && !/^text|json/.test(type) ? [...new Set(new Uint32Array(buf.slice(0, buf.byteLength - (buf.byteLength % 4))))].slice(0, 5) : [] };
   } catch (e) { return { error: String(e.message || e) }; }
 }, url);
+/** what a page shows whose hook did not come: the slab it is opening, why that failed, the banner, the hook's own status */
+const shows = (page) => page.evaluate(() => {
+  const text = (id) => (document.getElementById(id)?.textContent || '').trim().slice(0, 160), h = document.getElementById('ng')?.contentWindow?.__hwNg;
+  return { opening: text('openwait'), failed: text('openfail'), banner: text('bn-line'), hook: h ? h.status : 'no Neuroglancer page yet' };
+}).catch((e) => ({ unreadable: String(e.message || e).split('\n')[0].slice(0, 160) }));
 /** the hook window of a tab opened on a link, once ready */
 async function hookOf(page, timeoutMs = 180000) {
   const t0 = Date.now();
@@ -151,7 +156,7 @@ async function hookOf(page, timeoutMs = 180000) {
     }
     await sleep(500);
   }
-  throw new Error('the hook did not become ready');
+  throw new Error(`the hook did not become ready in ${timeoutMs / 1000} s; the page shows ${JSON.stringify(await shows(page))}`);
 }
 const pendingPy = (f) => f.evaluate(() => window.__hwNg.pendingPy.map((p) => p.name));
 /** fetch the chunk at the center of a tab's Python segmentation through the service worker, as Neuroglancer does */

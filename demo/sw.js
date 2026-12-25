@@ -388,6 +388,14 @@ function createRouter(env2, options = {}) {
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
+  async function goneTogether(page, asker) {
+    if (page && await env2.get(page)) return false;
+    for (let ms = 100; ms < 3e4; ms *= 2) {
+      if (!await env2.get(asker)) return true;
+      await env2.sleep(ms);
+    }
+    return !await env2.get(asker);
+  }
   async function routeOnce(req, signal) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -435,7 +443,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
   }
-  async function route(req, signal) {
+  async function route(req, signal, asker) {
     const token = req.token;
     if (!token || !PAGE_TOKEN.test(token))
       return errorReply(
@@ -444,11 +452,13 @@ function createRouter(env2, options = {}) {
       );
     if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
     pending++;
+    let r;
     try {
-      return await routeOnce({ ...req, token }, signal);
+      r = await routeOnce({ ...req, token }, signal);
     } finally {
       pending--;
     }
+    return r.status === 504 && asker && await goneTogether(windowOf.get(token), asker) ? givenUp() : r;
   }
   return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }
@@ -516,7 +526,7 @@ sw.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(
-    router.route(req, e.request.signal).then(toResponse).catch(
+    router.route(req, e.request.signal, e.clientId).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
         headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }
