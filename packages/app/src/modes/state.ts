@@ -442,12 +442,6 @@ export function pairingOf(layout: Layout | undefined): { a: string[]; b: string[
 export const paletteKeys = (classes: readonly number[]): { cls: number; key: string | null }[] =>
   classes.map((cls, i) => ({ cls, key: i < 9 ? String(i + 1) : null }));
 
-/** the class a number key selects, or null */
-export function classForKey(key: string, classes: readonly number[]): number | null {
-  if (!/^[1-9]$/.test(key)) return null;
-  return classes[+key - 1] ?? null;
-}
-
 /** Blind mode hides every visible layer that is not an image and not this page's own tracing (model, Python, other labels). */
 export const blindHides = (layers: readonly LayerLike[]): string[] =>
   layers.filter((l) => l.visible !== false && l.type !== 'image' && !isTraceLayer(l)).map((l) => l.name);

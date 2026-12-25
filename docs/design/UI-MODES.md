@@ -129,6 +129,14 @@ stains, brightness, views, place, scale bar and zoom. What is needed less often 
 drawing tools and is off at the start, so a stroke stays a line until someone fills it. There is no Line tool: Freehand and Polygon without a
 fill draw lines. Lines drawn before still load. See section 4 of docs/user/GUIDE.md.
 
+The right panel has only the annotations (`packages/app/src/modes/annotate-panel.ts`): the list grouped by label, and a box for the
+selected shape. A label is chosen by its heading or its number key, in the label's menu in the bar, or added with ＋. One shape has one
+label, and one label has one color. A class that is chosen takes the place of a typed label. **Undo** brings the typed label back as it
+was; shapes drawn after the class was chosen are undone first. A name of its own is stored only when a person types it (`properties.name` in docs/labels/SCHEMA.md).
+The others are named after their label, with a number in the order of drawing (the time stored with each shape), so a shape keeps its number
+when a file is opened. Typed names are free text: the page says so before they go into a project file, a link or a label file.
+Settings for new outlines, the results of software and the seldom used buttons for the selected shape are under •••.
+
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
   what was drawn on this plane, save with provenance.
