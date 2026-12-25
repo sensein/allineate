@@ -6,6 +6,7 @@
 // - a slab that seems to be another section asks first and reads nothing of the MRI before; one without a place says so, and the set
 //   comes back on the next slab; a link brings the MRI back;
 // - in Annotate one draws and changes shapes in the views of the stains only, with the mouse and with a finger;
+// - Space and the middle button move the image in every view, with every tool, and a finger does so after a pen;
 // - the photo of the slab, from DANDI: the color under the mouse is that of the upright photo, as the browser itself reads it, at the place
 //   that demo/photo-places.json gives; nothing of it is read before, and its words and its warning are there;
 // - the stains do not wait for the places of the MRI, and an MRI or a photo that does not come is said;
@@ -157,6 +158,18 @@ try {
   const n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
   const drag = async (i, down = 0) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2 + down]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
+  // while Space is held, and with the middle button, the image moves in every view and with every tool, also in the middle of a shape (#461)
+  { const NAMES = ['MRI', 'photo', 'stains'], view = () => page.evaluate(() => { const h = window.__shell.hook(), v = h.core.viewer.navigationState, i = h.trace.info(); return { x: v.position.value[0], zoom: v.zoomFactor.value, z: v.position.value[2], drawing: i.drawing, placing: i.placing }; }), mid = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2 + 60]; };
+    const told = () => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].some((q) => q.style.display !== 'none' && /^Draw in/.test(q.textContent)));
+    const move = async (i, how, d) => { const [x, y] = await mid(i), button = how === 'Space' ? 'left' : 'middle'; await page.mouse.move(x, y); if (how === 'Space') await page.keyboard.down('Space'); await page.mouse.down({ button }); await page.mouse.move(x + 60 * d, y + 20 * d, { steps: 6 }); await page.mouse.up({ button }); if (how === 'Space') await page.keyboard.up('Space'); await page.waitForTimeout(250); };
+    for (const tool of ['freehand', 'polygon', 'edit']) {
+      await page.click(`#hw-rail button[data-tool="${tool}"]`); const begun = tool === 'polygon' ? 2 : 0; if (begun) { const [x, y] = await mid(2); await page.mouse.click(x - 50, y); await page.mouse.click(x + 40, y - 50); await page.waitForTimeout(300); }
+      for (const i of [0, 1, 2]) { const got = []; for (const [how, d] of [['Space', 1], ['middle button', -1]]) { const a = await view(); await move(i, how, d); const b = await view(); got.push({ how, px: +(((a.x - b.x) / a.zoom) * d).toFixed(1), told: await told(), same: a.z === b.z && b.placing === begun && b.drawing === !!begun }); }
+        check(`${tool}: Space and the middle button move the image in the view of the ${NAMES[i]}${begun ? ', and the points that were placed stay' : ''}`, (await n()) === 0 && got.every((q) => Math.abs(q.px - 60) < 2 && q.same && !q.told), JSON.stringify(got)); }
+      if (begun) { const a = await view(); const said = []; for (const i of [0, 1]) { await page.mouse.click(...await mid(i)); let t = false; for (let k = 0; k < 20 && !(t = await told()); k++) await page.waitForTimeout(100); said.push(t); }   // the words come with the next frame
+        const b = await view(); check('a click in the MRI or the photo adds no point and moves nothing', b.placing === begun && a.x === b.x && said.every(Boolean), JSON.stringify([a, b, said])); await page.keyboard.press('Escape'); check('and Esc gives the shape up', !(await view()).drawing); await page.waitForTimeout(3000); }
+    }
+    await freehand(page); }
   // the note about thick planes lies over the first view, in a small or narrow window over most of it, and the line about the tool above it. Both step back while the view answers a press, and come back after
   { const big = page.viewportSize(), note = () => page.evaluate(() => { const e = document.getElementById('hw-coarse'); return !e.hidden && getComputedStyle(e).visibility === 'visible'; });
     for (const [width, height] of [[1280, 720], [600, 900]]) { await page.setViewportSize({ width, height }); await page.waitForSelector('#hw-coarse:not([hidden])', { timeout: 60000 }); await page.waitForTimeout(1500);
@@ -208,6 +221,11 @@ try {
     // the buttons for a finger do not lie where the next points go: the first point here is in the lower half
     await page.click('#hw-rail button[data-tool="polygon"]'); const m = await mid(2), h = (await page.locator('#ng').boundingBox()), low = [m[0], h.y + h.height * 0.75]; await touch('touchStart', [low]); await touch('touchEnd', []); await page.waitForSelector('#draft:not([hidden])', { timeout: 10000 }); const d = await page.locator('#draft').boundingBox();
     check('the buttons of a polygon leave the place of the points free', d.y + d.height < h.y + h.height / 2, JSON.stringify([low, d])); await page.screenshot({ path: path.join(OUT, 'slab_mri_draft.png') }); await page.click('#draft-cancel');
+    // a finger with a drawing tool does nothing in the MRI; after a pen it moves the image there, as in the view of a stain (#461). The pen's events are made in the page (touch_test.mjs)
+    { const finger = async () => { const [x, y] = await mid(0), was = await at(); await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k, y + 4 * k]]); await page.waitForTimeout(20); } await touch('touchEnd', []); await page.waitForTimeout(600); return (await at()) !== was; }, count = () => T('t.shapes().length + (t.info().drawing ? 100 : 0)');
+      const still = []; for (const tool of ['polygon', 'freehand']) { await page.click(`#hw-rail button[data-tool="${tool}"]`); still.push(await finger(), await count()); } check('a finger with a drawing tool does nothing in the MRI', still.join() === 'false,1,false,1', still.join());
+      await ng(page).evaluate(([x, y]) => { const o = window.frameElement.getBoundingClientRect(), e = document.elementFromPoint(x - o.left, y - o.top); for (const t of ['pointerdown', 'pointerup']) e.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 50, isPrimary: true, clientX: x - o.left, clientY: y - o.top })); }, await mid(0)); await page.waitForTimeout(900);
+      const moved = await finger(); check('after a pen it moves the image there, and draws nothing', moved && (await count()) === 1, `${moved} ${await count()}`); }
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }); }
   // labels and models keep to the slab while the view of the MRI is the active one
   await page.click('#hw-coarse-ok'); await f().locator('.hwv-head').nth(0).click(); const active = () => page.evaluate(() => window.__shell.hook().sets.info().set.active); check('the view of the MRI is the active one', (await active()) === 0);
