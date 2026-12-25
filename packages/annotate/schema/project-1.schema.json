@@ -251,6 +251,144 @@
           "type": "null"
         }
       ]
+    },
+    "review": {
+      "description": "Since 1.1.0 (issue #253), optional: Review's queue and decisions, as Review exports them (allineate.review/1), with the slab they are for. Restored only when the same strips are on screen; a broken one is left out with a warning. Item ids are unique, each record names one item once, and positions have the viewer's dimensions: the readers check what a schema cannot.",
+      "type": "object",
+      "required": ["schema", "slab", "items", "records"],
+      "properties": {
+        "schema": {
+          "const": "allineate.review/1"
+        },
+        "slab": {
+          "type": "object",
+          "required": ["strips"],
+          "properties": {
+            "sub": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "stain": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "sample": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "session": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "mode": {
+              "enum": ["slab", "strip"]
+            },
+            "strips": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              }
+            }
+          }
+        },
+        "queue_without_slab": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": ["id", "position"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "position": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "crossSectionScale": {
+                "type": "number"
+              },
+              "question": {
+                "type": "string",
+                "maxLength": 300
+              }
+            }
+          }
+        },
+        "records": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": ["item", "decision", "reasons", "note", "reviewer", "time", "view", "layers"],
+            "properties": {
+              "item": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "decision": {
+                "enum": ["accept", "reject", "unsure"]
+              },
+              "reasons": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "reviewer": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "self-asserted; \"anonymous\" when names were left out"
+              },
+              "time": {
+                "type": "string"
+              },
+              "view": {
+                "type": "object",
+                "required": ["position"],
+                "properties": {
+                  "position": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "crossSectionScale": {
+                    "type": "number"
+                  },
+                  "image": {
+                    "enum": ["even", "stored", "seams", "mixed"]
+                  }
+                }
+              },
+              "layers": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

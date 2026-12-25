@@ -16,6 +16,7 @@ import {
   PROJECT_LIMITS,
   PROJECT_VERSION,
   readAnnotateSettings,
+  reviewErrors,
   buildProject,
   checkLabelFile,
   checkLabelFileSize,
@@ -59,6 +60,7 @@ const LABELS = readJson<LabelDocJson>('labels-small.json');
 const LABELS_TEXT = fs.readFileSync(FIX('labels-small.json'), 'utf8');
 const NG = readJson<ViewState>('ng-state.json');
 const UI = readJson<Record<string, unknown>>('ui.json');
+const REVIEW = readJson<Record<string, unknown>>('review.json');
 const SCHEMA = JSON.parse(fs.readFileSync(new URL('../schema/project-1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
 const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../demo/assets.json', import.meta.url), 'utf8')) as { zarr: string }[];
 const CREATED = '2026-12-16T12:00:00Z';
@@ -167,10 +169,11 @@ describe('project file: build', () => {
   });
 
   it('names left out: a new version records the change, so verify_version and the version chain (#10) hold', async () => {
-    const { bytes } = await writeProject(input({ includeNames: false }));
+    const { bytes } = await writeProject(input({ includeNames: false, review: REVIEW }));
     if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-v1.allineate.zip'), bytes); // tests/test_project.py checks it in Python
     expect(bytes).toEqual(readBytes('ts-anon-v1.allineate.zip'));
-    for (const who of ['annotator-a', 'annotator-b']) expect(new TextDecoder().decode(bytes)).not.toContain(who); // entries are stored: plain text
+    // entries are stored: plain text
+    for (const who of ['annotator-a', 'annotator-b', 'reviewer-r']) expect(new TextDecoder().decode(bytes)).not.toContain(who);
     const p = await readProject(bytes);
     const { doc, text } = p.labels[0]!;
     const old = LABELS.version!;
@@ -450,20 +453,30 @@ describe('project file: read and load', () => {
   });
 
   it('reads the project the Python writer made (stored and deflated) to the same content', async () => {
-    const ts = await readProject((await writeProject(input())).bytes);
+    const ts = await readProject((await writeProject(input({ review: REVIEW }))).bytes);
     for (const f of ['python-v1.allineate.zip', 'deflated.allineate.zip']) {
       const py = await readProject(readBytes(f));
       expect(schemaErrors(SCHEMA, py.manifest)).toEqual([]);
       expect(docs(py)).toEqual(docs(ts));
       for (const lit of ['"voxel_size_um":[8.0,5.0,5.0]', '"position_um":26.0']) expect(py.labels[0]!.text).toContain(lit); // number for number
       expect(py.code).toEqual(ts.code);
-      for (const k of ['view', 'model_runs', 'labels', 'editor_code', 'created', 'created_by', 'sources', 'schema_version'] as const)
+      for (const k of [
+        'view',
+        'model_runs',
+        'labels',
+        'editor_code',
+        'created',
+        'created_by',
+        'sources',
+        'schema_version',
+        'review',
+      ] as const)
         expect(py.manifest[k]).toEqual(ts.manifest[k]);
     }
   });
 
   it('writes the same bytes for the same input (golden file the Python tests read)', async () => {
-    const { bytes } = await writeProject(input());
+    const { bytes } = await writeProject(input({ review: REVIEW }));
     if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-v1.allineate.zip'), bytes);
     expect(bytes).toEqual(readBytes('ts-v1.allineate.zip'));
   });
@@ -497,6 +510,84 @@ describe('project file: read and load', () => {
     const p = await readProject(newer);
     expect(p.manifest.future_section).toEqual({ a: 1 });
     expect(p.manifest.model_runs[0]!.future_field).toBe('x');
+  });
+});
+
+describe("project file: Review's queue and decisions (1.1.0, #253)", () => {
+  const slab = REVIEW.slab as { strips: string[] };
+  const records = REVIEW.records as Record<string, unknown>[];
+  const withReview = async (edit: (r: Record<string, unknown>) => unknown) =>
+    rezip((await writeProject(input({ review: REVIEW }))).bytes, (files) => {
+      const m = json(files.get('project.json')!);
+      m.review = edit(JSON.parse(JSON.stringify(REVIEW)) as Record<string, unknown>);
+      if (m.review === undefined) delete m.review;
+      files.set('project.json', bytesOf(m));
+    });
+
+  it('keeps the queue with its slab, strip ids and decisions, as the Python writer does', async () => {
+    expect(reviewErrors(REVIEW)).toEqual([]);
+    const { bytes, manifest, report } = await writeProject(input({ review: REVIEW }));
+    expect(validateManifest(manifest)).toEqual([]);
+    expect(schemaErrors(SCHEMA, manifest)).toEqual([]);
+    expect(report.contains).toContain('the review queue of MITU01 YO sample 90 (2 items, 1 decision)');
+    expect(report.names).toBe(true);
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest.review).toEqual(REVIEW);
+    expect(describeProject(p).join('\n')).toContain(
+      'the review queue of MITU01 YO sample 90: 2 items, 1 decision (shown only on that slab)',
+    );
+    for (const f of ['python-v1.allineate.zip', 'deflated.allineate.zip'])
+      expect((await readProject(readBytes(f))).manifest.review).toEqual(REVIEW);
+    expect((await writeProject(input())).manifest).not.toHaveProperty('review'); // no queue, no key
+  });
+
+  it('names left out: the reviewers are anonymous, and the notes are listed as kept', async () => {
+    const { bytes, report } = await writeProject(input({ review: REVIEW, includeNames: false }));
+    expect(report.names).toBe(false);
+    expect(report.kept).toContain('the review: 1 decision note');
+    const rv = (await readProject(bytes)).manifest.review!;
+    expect((rv.records as Record<string, unknown>[]).map((r) => [r.reviewer, r.note])).toEqual([['anonymous', records[0]!.note]]);
+    expect(new TextDecoder().decode(bytes)).not.toContain('reviewer-r');
+  });
+
+  it('checks the queue on load: a broken one is left out with a warning and the rest loads; none loads as before', async () => {
+    const bad: [string, (r: Record<string, unknown>) => unknown][] = [
+      ['review: an object required', () => 'v1'],
+      ['review.schema', (r) => ({ ...r, schema: 'allineate.review/2' })],
+      ['review.slab: the slab', (r) => ({ ...r, slab: null })],
+      ['review.slab.strips', (r) => ({ ...r, slab: { ...slab, strips: ['../../etc'] } })],
+      ['review.items:', (r) => ({ ...r, items: Array(1001).fill((r.items as unknown[])[0]) })],
+      ['review.items[1].id', (r) => ({ ...r, items: [(r.items as unknown[])[0], (r.items as unknown[])[0]] })],
+      ['review.items[0].position', (r) => ({ ...r, items: [{ id: 'v1', position: [1, 'x'] }, (r.items as unknown[])[1]] })],
+      ['review.records[0].item', (r) => ({ ...r, records: [{ ...records[0], item: 'v9' }] })],
+      ['review.records[1].item', (r) => ({ ...r, records: [records[0], records[0]] })],
+      ['review.records[0].decision', (r) => ({ ...r, records: [{ ...records[0], decision: 'maybe' }] })],
+      ['review.records[0].note', (r) => ({ ...r, records: [{ ...records[0], note: 'x'.repeat(2001) }] })],
+      ['review.records[0].time', (r) => ({ ...r, records: [{ ...records[0], time: 'yesterday' }] })],
+      [
+        'review.records[0].view.image',
+        (r) => ({ ...r, records: [{ ...records[0], view: { ...(records[0]!.view as object), image: 'bright' } }] }),
+      ],
+    ];
+    for (const [why, edit] of bad) {
+      const p = await readProject(await withReview(edit));
+      expect(p.manifest, why).not.toHaveProperty('review');
+      expect(p.warnings.length, why).toBe(1);
+      expect(p.warnings[0], why).toMatch(/^the review queue was left out \(/);
+      expect(p.warnings[0], why).toContain(why);
+      expect(p.labels.length, why).toBe(1); // the rest of the file loads
+    }
+    const none = await readProject(await withReview(() => undefined));
+    expect(none.warnings).toEqual([]);
+    expect(none.manifest).not.toHaveProperty('review');
+  });
+
+  it('the writer leaves out a queue that a reader would not take, and says so', async () => {
+    const broken = { ...REVIEW, records: [{ ...records[0], reviewer: 'x'.repeat(201) }] };
+    const { manifest, report } = await writeProject(input({ review: broken }));
+    expect(manifest).not.toHaveProperty('review');
+    expect(report.contains.find((c) => c.startsWith('not the review queue'))).toMatch(/records\[0\]\.reviewer/);
   });
 });
 

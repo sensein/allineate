@@ -17,6 +17,7 @@ DATA = pathlib.Path(__file__).resolve().parent / "fixtures" / "project"
 LABELS = json.loads((DATA / "labels-small.json").read_text())
 NG = json.loads((DATA / "ng-state.json").read_text())
 UI = json.loads((DATA / "ui.json").read_text())
+REVIEW = json.loads((DATA / "review.json").read_text())
 PY = "py: probe"
 HREG = "hwseg regions (hierarchical): depth bands / white matter"
 CHUNK = "labels/trace/chunks/regions/labels/0.0.0"
@@ -67,7 +68,7 @@ def test_reads_the_shared_fixtures_to_the_same_content(name):
 
 def test_typescript_and_python_writers_agree():
     ts, py = P.read(DATA / "ts-v1.allineate.zip"), P.read(DATA / "python-v1.allineate.zip")
-    for k in ("view", "model_runs", "labels", "editor_code", "created", "created_by", "sources", "schema_version"):
+    for k in ("view", "model_runs", "labels", "editor_code", "created", "created_by", "sources", "schema_version", "review"):
         assert ts.manifest[k] == py.manifest[k], k
     assert ts.code == py.code and ts.label_json == py.label_json
 
@@ -96,7 +97,9 @@ def test_names_left_out_keep_a_verifiable_version_chain():
     "anonymous", and a new version records that change, so verify_version holds and the version chain (#10) continues."""
     data = (DATA / "ts-anon-v1.allineate.zip").read_bytes()
     assert b"annotator-a" not in data and b"annotator-b" not in data   # provenance annotators and who drew each shape
+    assert b"reviewer-r" not in data                                   # and who decided in Review (#253)
     p = P.read(data)
+    assert [(r["reviewer"], r["note"]) for r in p.review["records"]] == [("anonymous", REVIEW["records"][0]["note"])]
     doc, ref = p.labels["trace"], L.LabelDocument.from_dict(LABELS)
     assert p.created_by is None
     assert L.verify_version(doc)
@@ -247,6 +250,60 @@ def test_a_1_0_file_without_settings_still_loads():
         m = json.loads(files["project.json"]); m["view"]["ui"].pop("annotate"); files["project.json"] = json.dumps(m).encode()
     q = P.read(rezip(project_bytes(), drop))
     assert q.warnings == [] and "annotate" not in q.view["ui"]
+
+
+# ---- Review's queue and decisions with their slab (project format 1.1.0, issue #253)
+
+@pytest.mark.parametrize("name", ["ts-v1.allineate.zip", "python-v1.allineate.zip", "deflated.allineate.zip"])
+def test_the_review_queue_comes_back_from_both_writers(name):
+    assert P.review_errors(REVIEW) == []
+    p = P.read(DATA / name)
+    assert p.review == REVIEW and p.warnings == []
+    assert "review queue of MITU01 YO sample 90: 2 items, 1 decision" in p.summary()
+    q = P.read(P.write_project(None, p))                                # written again by Python: the same
+    assert q.review == REVIEW
+    assert "review" not in P.read(project_bytes()).manifest            # no queue, no key
+
+
+def _with_review(edit):
+    def go(files):
+        m = json.loads(files["project.json"])
+        r = edit(copy.deepcopy(REVIEW))
+        if r is None:
+            m.pop("review", None)
+        else:
+            m["review"] = r
+        files["project.json"] = json.dumps(m).encode()
+    return rezip(project_bytes(review=REVIEW), go)
+
+
+@pytest.mark.parametrize("why,edit", [
+    ("review: an object required", lambda r: "v1"),
+    ("review.schema", lambda r: {**r, "schema": "allineate.review/2"}),
+    ("review.slab: the slab", lambda r: {**r, "slab": None}),
+    ("review.slab.strips", lambda r: {**r, "slab": {**r["slab"], "strips": ["../../etc"]}}),
+    ("review.items:", lambda r: {**r, "items": r["items"][:1] * 1001}),
+    ("review.items[1].id", lambda r: {**r, "items": r["items"][:1] * 2}),
+    ("review.items[0].position", lambda r: {**r, "items": [{"id": "v1", "position": [1, "x"]}, r["items"][1]]}),
+    ("review.items[0].position", lambda r: {**r, "items": [{"id": "v1", "position": [1, True]}, r["items"][1]]}),
+    ("review.records[0].item", lambda r: {**r, "records": [{**r["records"][0], "item": "v9"}]}),
+    ("review.records[1].item", lambda r: {**r, "records": r["records"] * 2}),
+    ("review.records[0].decision", lambda r: {**r, "records": [{**r["records"][0], "decision": "maybe"}]}),
+    ("review.records[0].note", lambda r: {**r, "records": [{**r["records"][0], "note": "x" * 2001}]}),
+    ("review.records[0].time", lambda r: {**r, "records": [{**r["records"][0], "time": "yesterday"}]}),
+    ("review.records[0].view.image", lambda r: {**r, "records": [{**r["records"][0], "view": {**r["records"][0]["view"], "image": "bright"}}]}),
+])
+def test_a_broken_review_queue_is_left_out_with_a_warning(why, edit):
+    p = P.read(_with_review(edit))
+    assert "review" not in p.manifest and p.review is None and list(p.labels) == ["trace"]   # the rest of the file loads
+    assert len(p.warnings) == 1 and p.warnings[0].startswith("the review queue was left out (") and why in p.warnings[0]
+
+
+def test_the_review_queue_is_checked_when_written():
+    q = P.read(_with_review(lambda r: None))
+    assert q.warnings == [] and q.review is None                       # a file without a queue loads as before
+    with pytest.raises(P.ProjectError, match=r"records\[0\]\.reviewer"):
+        project_bytes(review={**REVIEW, "records": [{**REVIEW["records"][0], "reviewer": "x" * 201}]})
 
 
 def test_refusals():

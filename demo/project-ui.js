@@ -79,16 +79,17 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
     await shapesDone(h, say, 'file');                                            // a shape that is still being filled belongs into the file
     if ($('proj-names').checked && !(await askName(h.trace))) { say('not saved'); return null; }
-    const done = savePoint(h), { labels, said } = await labelsToSave(h);
+    const done = savePoint(h), { labels, said } = await labelsToSave(h), m = modes();
+    const rv = m && m.reviewToSave ? m.reviewToSave() : { review: null, saved() {} };   // Review's queue, with its slab (issue #253)
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
-      ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
+      ng: h.viewState(), ui: uiState(), labels, review: rv.review, editorCode: $('proj-editor').checked ? $('pycode').value : null,
       createdBy: names && who ? who : null, includeCode: $('proj-code').checked, includeNames: names,
       assets, dandiset: '000108', extraSources: sources(), app: { name: 'allineate', url: site() },
     });
     const name = `allineate-project-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${PROJECT_SUFFIX}`, a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    done();
+    done(); if (report.contains.some((c) => c.startsWith('the review queue'))) rv.saved();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '';
     say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
     return { name, bytes, report };
@@ -121,7 +122,7 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
     }
     const p = await readProject(bytes);                                            // validated; nothing in it has run
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
-    const lost = unsaved(hasView ? p.manifest.view.ui || {} : null);
+    const lost = unsaved(hasView ? p.manifest.view.ui || {} : null, !!p.manifest.review);   // the one question before a load (issue #252)
     const ask = `Load the project file ${file.name}?\n\n${describeProject(p).map((l) => '- ' + l).join('\n')}\n\n`
       + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.')
       + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
@@ -158,6 +159,8 @@ export function installProject({ $, sources = () => [], hook, uiState, applyAnno
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
+    // Review's queue (issue #253): only on its own strips; it replaces the queue without asking again (the question above did)
+    if (p.manifest.review && m && m.restoreReview) notes.push(m.restoreReview(p.manifest.review).message);
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
     if (code) { offerEditorCode(code, `the project file ${file.name}`); notes.push('code for the Python editor waits for your review (banner above)'); }
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);

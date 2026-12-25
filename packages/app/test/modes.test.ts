@@ -27,6 +27,7 @@ import {
   progress,
   randomQueue,
   readQueue,
+  readReview,
   reviewCsv,
   sameStrips,
   step,
@@ -283,6 +284,38 @@ describe('Review', () => {
     expect(() => readQueue(JSON.stringify({ items, slab: 'MITU01' }), 3)).toThrow(/slab/);
     expect(sameStrips(slab, { ...slab, strips: [...slab.strips].reverse() })).toBe(true);
     expect(sameStrips(slab, { ...slab, strips: slab.strips.slice(1) })).toBe(false);
+  });
+  it('reads a review saved in a project file back to the same queue and decisions, at the first open item (#253)', () => {
+    let s: ReviewState = { ...emptyReview(), items: randomQueue({ ...spec, n: 3 }), slab };
+    const rec = {
+      reasons: ['boundary off'],
+      note: 'n',
+      reviewer: 'me',
+      time: '2026-12-16T11:30:00.000Z',
+      view: { position: [1, 2, 3] },
+      layers: ['x'],
+    };
+    s = decide(s, { ...rec, decision: 'reject' });
+    s = decide(s, { ...rec, decision: 'accept', view: { position: [1, 2, 3], crossSectionScale: 4, image: 'even' } });
+    const saved = JSON.parse(exportReview(s)) as Record<string, unknown>;
+    expect(readReview(saved, 3)).toEqual({ ...s, i: 2 });
+    expect(readReview({ ...saved, records: [] }, 3).i).toBe(0);
+    expect(readReview({ ...saved, queue_without_slab: true }, 3).unnamed).toBe(true);
+    const bad = (over: Record<string, unknown>, why: RegExp) => expect(() => readReview({ ...saved, ...over }, 3)).toThrow(why);
+    const r0 = (saved.records as Record<string, unknown>[])[0]!;
+    bad({ schema: 'allineate.review/0' }, /not a review/);
+    bad({ slab: null }, /which slab/);
+    bad({ slab: { ...slab, strips: ['x'] } }, /slab/);
+    bad({ items: [{ position: [1, 2] }] }, /3 numbers/);
+    bad({ records: [{ ...r0, item: 'nope' }] }, /record 1: an item of the queue/);
+    bad({ records: [r0, r0] }, /record 2: an item of the queue/);
+    bad({ records: [{ ...r0, decision: 'maybe' }] }, /decision/);
+    bad({ records: [{ ...r0, note: 'x'.repeat(2001) }] }, /note/);
+    bad({ records: [{ ...r0, reviewer: 7 }] }, /reviewer/);
+    bad({ records: [{ ...r0, view: { position: [1, 2] } }] }, /view.position/);
+    bad({ records: [{ ...r0, view: { position: [1, 2, 3], image: 'bright' } }] }, /view.image/);
+    bad({ records: [{ ...r0, layers: 'x' }] }, /layers/);
+    bad({ records: 'all' }, /records/);
   });
   it('validates queue files', () => {
     expect(
