@@ -1,0 +1,170 @@
+// The memory of a page (issue #406): how much each store may hold on which device, and what happens when the device has no more.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHUNK_CACHE, freeChunks, outOfMemory, Zarr } from '@legacy/zarr.js';
+import { isTablet, MEMORY_LIMITS, memoryLimits, ViewerMemory, type ChunkQueueLike } from '../src/memory.js';
+import { VolumeHost } from '../src/host.js';
+
+const page = (maxTouchPoints: number, platform: string, coarse: boolean) => ({
+  navigator: { maxTouchPoints, platform },
+  matchMedia: (q: string) => ({ matches: q === '(pointer: coarse)' && coarse }),
+});
+const total = (l: object) => Object.values(l).reduce((a, b) => a + b, 0);
+
+describe('the limits', () => {
+  it.each([
+    ['an iPad, whose Safari says it is a Mac', page(5, 'MacIntel', true), true],
+    ['an iPad with a touch pad', page(5, 'MacIntel', false), true],
+    ['an iPhone', page(5, 'iPhone', true), true],
+    ['an Android tablet', page(5, 'Linux armv81', true), true],
+    ['a Mac', page(0, 'MacIntel', false), false],
+    ['a laptop with a touch screen', page(10, 'Win32', false), false],
+    ['a computer', page(0, 'Linux x86_64', false), false],
+  ])('%s', (_, p, tablet) => {
+    expect(isTablet(p)).toBe(tablet);
+    expect(memoryLimits(p)).toBe(MEMORY_LIMITS[tablet ? 'tablet' : 'computer']);
+  });
+  it('a tablet keeps less in every store, and less than 1.5 GB in all', () => {
+    const { tablet, computer } = MEMORY_LIMITS;
+    for (const k of Object.keys(tablet) as (keyof typeof tablet)[]) expect(tablet[k], k).toBeLessThan(computer[k]);
+    expect(total(tablet)).toBeLessThan(1.5e9);
+    expect(tablet.graphics).toBeLessThan(tablet.system); // what is on the card is held in memory too
+  });
+});
+
+/** a source of Neuroglancer with chunks: [state, priority, number, bytes] */
+const source = (...chunks: [number, number, number, number][]) => {
+  const s = new Float64Array(8 * 9 + 2);
+  for (const [state, tier, n, bytes] of chunks) {
+    const i = (state * 3 + tier) * 3;
+    [s[i], s[i + 1], s[i + 2]] = [n, bytes, state === 0 ? bytes : 0];
+  }
+  return { s, invalidateCache: vi.fn() };
+};
+const viewer = (...sources: ReturnType<typeof source>[]) => {
+  const limit = (n: number) => ({ sizeLimit: { value: n, defaultValue: n } });
+  const queue = {
+    capacities: { systemMemory: limit(2e9), gpuMemory: limit(1e9) },
+    getStatistics: () => Promise.resolve(new Map(sources.map((q) => [q, q.s]))),
+  };
+  const limits = () => [queue.capacities.systemMemory, queue.capacities.gpuMemory].map((c) => c.sizeLimit.value / 1e6);
+  return { queue: queue as ChunkQueueLike, limits };
+};
+const [CARD, MEMORY, FAILED] = [0, 1, 6];
+const [VISIBLE, RECENT] = [0, 2];
+
+describe('what the viewer holds', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('has the limits as its default too, so that they are in no link', () => {
+    const { queue } = viewer();
+    new ViewerMemory(queue, { system: 6e8, graphics: 4e8 });
+    expect(queue.capacities.systemMemory.sizeLimit).toEqual({ value: 6e8, defaultValue: 6e8 });
+    expect(queue.capacities.gpuMemory.sizeLimit).toEqual({ value: 4e8, defaultValue: 4e8 });
+  });
+  it('tells what is used', async () => {
+    const { queue } = viewer(source([CARD, VISIBLE, 1, 3e6], [MEMORY, RECENT, 2, 5e6]), source([CARD, RECENT, 1, 1e6]));
+    expect(await new ViewerMemory(queue, { system: 6e8, graphics: 4e8 }).use()).toEqual({
+      system: { used: 9e6, limit: 6e8 },
+      graphics: { used: 4e6, limit: 4e8 },
+    });
+  });
+  it('gives back what no view shows, keeps half as much, and asks again for what failed', async () => {
+    const seen = source([CARD, VISIBLE, 9, 9e6]);
+    const old = source([CARD, RECENT, 9, 9e6]);
+    const mri = source([CARD, VISIBLE, 1, 1e6], [FAILED, VISIBLE, 1, 0]);
+    const { queue, limits } = viewer(seen, old, mri);
+    await new ViewerMemory(queue, { system: 6e8, graphics: 4e8 }).giveBack();
+    expect(limits()).toEqual([300, 200]);
+    expect([seen, old, mri].map((q) => q.invalidateCache.mock.calls.length)).toEqual([0, 1, 1]);
+    await vi.advanceTimersByTimeAsync(20_000); // one that failed meanwhile
+    expect(mri.invalidateCache).toHaveBeenCalledTimes(2);
+  });
+  it('never keeps less than the images on screen need', async () => {
+    const { queue, limits } = viewer(source([CARD, VISIBLE, 280, 280e6]));
+    const m = new ViewerMemory(queue, { system: 6e8, graphics: 4e8 });
+    for (let i = 0; i < 9; i++) await m.giveBack();
+    expect(limits()).toEqual([350, 350]);
+  });
+  it('asks again a few times only', async () => {
+    const mri = source([FAILED, VISIBLE, 1, 0]);
+    const m = new ViewerMemory(viewer(mri).queue, { system: 6e8, graphics: 4e8 });
+    for (let i = 0; i < 50; i++) await m.giveBack();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(mri.invalidateCache).toHaveBeenCalledTimes(8); // 4 times, each now and a little later
+  });
+});
+
+describe('a read that fails for lack of memory', () => {
+  const { max, least, onshort } = CHUNK_CACHE;
+  const { retryDelays } = Zarr;
+  const N = 32; // bytes of a chunk
+  let short: ReturnType<typeof vi.fn>;
+  let fails = 0;
+  let asked = 0;
+  const strip = () => {
+    const z = new Zarr('00000000-0000-0000-0000-00000000000a');
+    z.levels = [{ path: '0', shape: [1, 4, 64], chunks: [1, 4, 4], sp: [1, 1, 1], tr: [0, 0, 0] }];
+    z.top = 0;
+    return z;
+  };
+  beforeEach(() => {
+    freeChunks(false);
+    Object.assign(CHUNK_CACHE, { max: 8 * N, least: 3 * N, freed: -Infinity, onshort: (short = vi.fn()) });
+    Zarr.retryDelays = [0, 0, 0];
+    fails = asked = 0;
+    vi.stubGlobal('fetch', () => {
+      asked++;
+      if (fails-- <= 0) return Promise.resolve(new Response(null, { status: 404 })); // all 0, a chunk of N bytes
+      const body = { ok: true, status: 200, arrayBuffer: () => Promise.reject(new RangeError('Out of memory')) };
+      return Promise.resolve(body as unknown as Response);
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    freeChunks(false);
+    Object.assign(CHUNK_CACHE, { max, least, onshort, freed: -Infinity });
+    Zarr.retryDelays = retryDelays;
+  });
+
+  it.each([
+    ['Out of memory', true], // Safari
+    ['Array buffer allocation failed', true], // Chrome
+    ['HTTP 503', false],
+  ])('"%s"', (message, yes) => expect(outOfMemory(new RangeError(message))).toBe(yes));
+
+  it('empties the cache, halves its limit, and is read again', async () => {
+    const z = strip();
+    for (let x = 0; x < 5; x++) await z.chunk(0, 0, 0, x);
+    expect([CHUNK_CACHE.bytes, z.bytes]).toEqual([5 * N, 5 * N]);
+    [fails, asked] = [2, 0];
+    expect(await z.chunk(0, 0, 0, 9)).toEqual(new Uint16Array(16));
+    expect(asked).toBe(3);
+    expect([...z.cache.keys()]).toEqual(['0/0/0/9']); // all others are gone
+    expect([CHUNK_CACHE.bytes, z.bytes, CHUNK_CACHE.max]).toEqual([N, N, 4 * N]); // halved once, though it failed twice
+    expect(short).toHaveBeenCalledTimes(1);
+  });
+  it('is not tried for ever', async () => {
+    [fails, asked] = [Infinity, 0];
+    await expect(strip().chunk(0, 0, 0, 1)).rejects.toMatchObject({ transient: true, message: expect.stringContaining('Out of memory') });
+    expect(asked).toBe(4);
+  });
+  it('halves the limit once in 5 s, and not below the least', () => {
+    const now = vi.spyOn(performance, 'now');
+    for (let t = 0; t < 60_000; t += 1000) {
+      now.mockReturnValue(1e6 + t);
+      freeChunks();
+    }
+    expect(CHUNK_CACHE.max).toBe(3 * N);
+    expect(short).toHaveBeenCalledTimes(12); // each 5 s
+  });
+  it('is asked again by the viewer, without a message for each', async () => {
+    const said: string[] = [];
+    const provider = { info: () => Promise.reject(new RangeError('Out of memory')), chunk: () => Promise.reject(new Error('no')) };
+    const host = new VolumeHost({ provider: () => provider, claim: () => 1 }, { onError: (m) => said.push(m), short: outOfMemory });
+    const ask = async (which: string) => (await host.serve({ which, id: 'a', path: 'info' } as never)).status;
+    expect([await ask('slab'), said]).toEqual([503, []]);
+    expect([await ask('seg'), said.length]).toEqual([500, 1]); // the result of a model: it is not computed again and again
+  });
+});

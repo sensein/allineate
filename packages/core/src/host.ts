@@ -79,6 +79,8 @@ export interface HostBackend {
 export interface HostOptions {
   /** show a message in the UI (status line, shell banner) */
   onError?: (message: string) => void;
+  /** an image could not be read: true when the device has no more memory, and the page frees some. Then it is asked again (503), without a message each */
+  short?: (e: unknown) => boolean;
   /** page visibility and focus, used by the worker to break ties between pages */
   visible?: () => boolean;
   focused?: () => boolean;
@@ -248,6 +250,7 @@ export class VolumeHost {
     } catch (e) {
       if (signal?.aborted) return errorReply(499, 'nobody waits for this chunk any more'); // not a failure
       if (e instanceof VolumeError && e.quiet) return errorReply(e.status, e.message);
+      if (req.which !== 'seg' && this.options.short?.(e)) return errorReply(503, 'this device has no more memory'); // a model is not run again and again
       // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume
       transient = (e as { transient?: boolean } | null)?.transient === true;
       const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;

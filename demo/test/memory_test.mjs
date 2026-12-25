@@ -1,0 +1,64 @@
+// When the device has no more memory (issue #406), on the assembled site with a real slab of DANDI 000108. Reads of the archive fail here as Safari
+// says it ("Out of memory"), a few in a row. The page empties its caches, keeps less from then on, reads again, and says it once. An MRI that does
+// not come names memory as the reason. Also: a page on a touch screen may hold less than one on a computer. Needs the network (DANDI).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+import { chromium } from 'playwright';
+import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
+import { watchCsp } from './csp_watch.mjs';
+const PORT = +(process.env.PORT || 8493), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
+const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
+await new Promise((res) => srv.stdout.once('data', res));
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser), errors = []; let fails = 0;
+const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+const ng = (page) => page.frames().find((f) => /\/ng\/index/.test(f.url()));
+const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).mri.url.split('|')[0];
+async function open(look) {
+  const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
+  await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes
+  // the next `n` parts of images cannot be read into memory
+  await ctx.addInitScript(() => { const read = Response.prototype.arrayBuffer, s = (window.__noRoom = { n: 0, failed: 0 }); Response.prototype.arrayBuffer = function () { if (s.n > 0 && /\/zarr\/[0-9a-f-]{36}\/\d+\/0\/0\//.test(this.url)) { s.n--; s.failed++; return Promise.reject(new RangeError('Out of memory')); } return read.call(this); }; });
+  const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(`http://127.0.0.1:${PORT}/index.html?app=explore&sub=MITU01&stain=NN&sample=99`);
+  await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && window.__shell.current && window.__modes); }, null, { timeout: 180000 }); return page;
+}
+/** MB that each store may hold and holds: [the viewer's parts, the app page's, Neuroglancer's memory, its graphics memory] */
+const own = (frame) => frame.evaluate(async () => { const { CHUNK_CACHE: C } = await import(new URL(location.pathname.includes('/ng/') ? '../zarr.js' : 'zarr.js', location.href).href); return [C.max / 1e6, C.bytes / 1e6]; });
+const stores = async (page) => {
+  const [v, a, c] = [await own(ng(page)), await own(page.mainFrame()), await ng(page).evaluate(() => { const q = window.viewer.chunkQueueManager.capacities; return [q.systemMemory, q.gpuMemory].map((l) => l.sizeLimit.value / 1e6); })];
+  return { limits: [v[0], a[0], ...c], used: v[1] };
+};
+const whole = (page) => until(() => ng(page).evaluate(() => { const v = window.viewer, p = v.layerManager.managedLayers.filter((m) => m.visible && !/mri/i.test(m.name)).flatMap((m) => (m.layer?.renderLayers ?? []).map((q) => q.layerChunkProgressInfo)).filter((q) => q && q.numVisibleChunksNeeded); return p.length > 0 && p.every((q) => q.numVisibleChunksAvailable === q.numVisibleChunksNeeded); }), 90000);
+const zoom = (page, k) => ng(page).evaluate((f) => { window.viewer.crossSectionScale.value *= f; }, k).then(() => page.waitForTimeout(700));
+const short = (page, n) => ng(page).evaluate((k) => { Object.assign(window.__noRoom, { n: k, failed: 0 }); }, n), failed = (page) => ng(page).evaluate(() => window.__noRoom.failed);
+const said = (page) => page.evaluate(() => { const t = document.getElementById('told'), r = t.getBoundingClientRect(); return !t.hidden && r.width && r.height ? t.firstChild.textContent : ''; });
+const lines = (page) => page.evaluate(() => { const go = () => document.getElementById('bn-toggle').click(); go(); const t = document.getElementById('bn-log').textContent; go(); return t.split('\n'); });
+const TEXT = 'This device is short of memory: fewer images are kept, so moving is slower.';
+
+try {
+  const page = await open({ hasTouch: true });
+  check('the slab opens', await whole(page)); const first = await stores(page);
+  check('a page on a touch screen may hold 1.2 GB, all stores together', JSON.stringify(first.limits) === '[150,50,600,400]', JSON.stringify(first.limits));
+  await zoom(page, 1 / 4); await whole(page); const full = await stores(page); check('the cache holds parts of the image', full.used > 20, `${full.used.toFixed(0)} MB`);
+
+  // eight reads fail, together or one after the other
+  await short(page, 8); const least = { used: Infinity }; const watch = setInterval(async () => { try { least.used = Math.min(least.used, (await stores(page)).used); } catch (e) { /* the page is busy */ } }, 100);
+  await zoom(page, 1 / 4); check('eight reads fail for lack of memory', await until(async () => await failed(page) === 8, 60000), String(await failed(page)));
+  check('the image comes all the same', await whole(page)); clearInterval(watch); const after = await stores(page);
+  check('the cache was emptied', least.used < full.used / 2, `${full.used.toFixed(0)} MB, then ${least.used.toFixed(0)} MB`);
+  check('all stores hold less from now on', after.limits.every((n, i) => n < first.limits[i]) && after.limits[0] >= 32 && after.limits[2] >= 200, JSON.stringify(after.limits));
+  check('the page says it in plain words', await until(async () => await said(page) === TEXT, 5000), await said(page)); await page.screenshot({ path: path.join(SHOTS, 'memory.png') });
+  await page.click('#told button', { timeout: 5000 }).catch(() => {}); check('and it goes with OK', await said(page) === '', await said(page));
+  await page.waitForTimeout(5500); await short(page, 5); await zoom(page, 1 / 2); await until(async () => await failed(page) === 5, 60000); await whole(page); await page.waitForTimeout(1000);
+  const log = await lines(page); check('it is said once, also when it happens again', await said(page) === '' && log.filter((l) => l.includes(TEXT)).length === 1, `${await said(page)} | ${log.filter((l) => l.includes(TEXT)).length} lines`);
+  check('and there is no line for each read', !log.some((l) => /request failed|could not read/i.test(l)), log.filter((l) => /request failed|could not read/i.test(l)).slice(0, 2).join(' / '));
+  const link = await page.evaluate(() => decodeURIComponent(window.__shell.shareUrl())); check('a link does not carry the limits of this device', !/MemoryLimit/.test(link));
+
+  await page.click('#set-mri'); const why = () => ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join());
+  await until(async () => /not come yet|cannot be read/.test(await why()), 40000); check('an MRI that does not come: the reason is memory, not the archive', /^The MRI .*this device is short of memory/.test(await why()), await why());
+  await page.screenshot({ path: path.join(SHOTS, 'memory_mri.png') }); await page.context().close();
+
+  const desk = await open({}); check('a page on a computer keeps more', JSON.stringify((await stores(desk)).limits) === '[300,100,2000,1000]', JSON.stringify((await stores(desk)).limits)); await desk.context().close();
+} catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(SHOTS, 'memory_fail.png') }).catch(() => {}); }
+check('no page errors', !errors.length, errors.slice(0, 3).join(' / ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
+console.log(fails ? `\n${fails} FAILED` : '\nall passed'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
