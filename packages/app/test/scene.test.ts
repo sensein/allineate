@@ -272,6 +272,40 @@ describe('the images of a scene', () => {
     expect(p).toMatchObject({ name: PLACES, annotations: [{ type: 'point', description: 'first target' }] });
     expect((p!.annotations[0] as { point: number[] }).point.map((q) => +q.toFixed(6))).toEqual([50.5, 22.5, 7.5]);
   });
+  // so nothing of it has to be asked about: a person is asked about shaders and other sites when a view is loaded, and a scene is not
+  it('no shader, address or setting of the file is in the view that the page builds', async () => {
+    const MARK = 'zz_of_the_file';
+    const own = {
+      shader: `${HOLLOW}// ${MARK} https://example.org/`,
+      shaderControls: { normalized: { range: [1, 2], window: [0, 9], channel: [MARK] }, [MARK]: MARK },
+      panels: [{ tab: MARK }],
+      [MARK]: MARK,
+    };
+    const source = (c: string) => ({
+      url: `${BASE}${ID(c)}/|zarr3:`,
+      subsources: { [MARK]: true },
+      enableDefaultSubsources: false,
+      [MARK]: MARK,
+    });
+    const { v, back } = await opened();
+    const x = made({
+      layers: [layer('a', { ...own, source: source('a') }), layer('b', { ...own, source: source('b') })],
+      selectedLayer: { layer: MARK },
+      layout: MARK,
+      dataSources: [`https://${MARK}.example.org/`],
+      [MARK]: `https://${MARK}.example.org/`,
+    });
+    const s = readScene(x);
+    expect(s.images.map((i) => i.range)).toEqual([
+      [1, 2],
+      [1, 2],
+    ]);
+    const state = fileNgState(v, '', { width: 1000, height: 800 });
+    dressed(state, s, back, v);
+    expect(JSON.stringify([s, state])).not.toMatch(/zz_of_the_file|example\.org/);
+    for (const l of state.layers as { type: string; shader?: string }[])
+      if (l.type === 'image') expect(presetShader('image', l.shader!)).toBe(l.shader);
+  });
   it('the pixel size is that of the finest image that is on at a place', async () => {
     const { v } = await opened();
     const at = applied(v.beside![0]!.matrix, [30, 20, 10]);
