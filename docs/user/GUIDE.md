@@ -456,7 +456,9 @@ exported. Before anything drops unsaved work (opening another sample or stain, *
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
-Shapes loaded from a project or a label file cannot be edited yet: their box says "from a file".
+Shapes loaded from a project or a label file can be edited like your own. Each keeps who drew it, and the file records who
+edited it and when. When a shape's outline or fill must stay as it is, its box in the right panel says why: for example a
+shape with holes or more than one piece, or labels where another tool painted over the shapes.
 [PROJECT-FILE.md](PROJECT-FILE.md) gives the details: what is saved, the limits on files from others, and how to read a
 project file in Python.
 
@@ -613,7 +615,6 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Feature | Issue |
 |---|---|
 | A voxel brush, an eraser, a fill tool and points (the shape tools exist) | [#21](https://github.com/sensein/allineate/issues/21) |
-| Editing shapes loaded from a project or a label file | [#254](https://github.com/sensein/allineate/issues/254) |
 | Annotate settings, hidden regions and review decisions in the project file | [#253](https://github.com/sensein/allineate/issues/253) |
 | Two annotators' labels side by side, and a map of where two results differ | [#25](https://github.com/sensein/allineate/issues/25), [#16](https://github.com/sensein/allineate/issues/16) |
 | Correcting and adding outlines in a review, label images, HiP-CT and MRI in a review | [#288](https://github.com/sensein/allineate/issues/288) |

@@ -222,8 +222,8 @@ if (F.fr) {
   const atOnce = await F.p.evaluate(async () => { document.getElementById('regionspanel').dataset.live = '1'; await null; return document.querySelectorAll('#regions-list li[data-id]').length; });
   check('the list is drawn in the same turn as it comes on screen', atOnce === 2, `${atOnce} rows`);
   await ctl(F.p, '#trace-on', true); await press(F.p, '#regions-list .region-go'); await until(F.p, () => !document.getElementById('hw-shape').hidden, null, 5000);
-  const disabled = await F.p.$$eval('#hw-name, #hw-shape-label, #hw-shape-color', (bs) => bs.length === 3 && bs.every((b) => b.disabled));
-  check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);
+  const enabled = await F.p.$$eval('#hw-name, #hw-shape-label, #hw-shape-color', (bs) => bs.length === 3 && bs.every((b) => !b.disabled));
+  check('reload (export + load): labels and colors intact; a loaded shape can be renamed, relabeled and recolored (#254)', same(g.shapes, st.shapes) && enabled && await F.p.isHidden('#hw-fixed'), `${g.shapes.length} shapes`);
 } else check('fresh page ready', false);
 await F.ctx.close();
 const link = await page.evaluate(() => window.__shell.shareUrl());

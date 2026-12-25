@@ -238,6 +238,23 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
     ]);
     expect(describeKeptNames({ annotations: [{ author: 'Carol' }] }, 'Bob').lines[0]).toBe('"Carol": annotations[].author');
   });
+  it('lists who edited a loaded shape (properties.edited_by, #254) among the names that stay', () => {
+    const doc = {
+      annotations: [
+        { author: 'Carol', properties: { edited_by: 'Dave' } },
+        { author: 'Dave', properties: { edited_by: 'anonymous' } },
+        { properties: 'x' },
+      ],
+    };
+    expect(namesInLabels(doc)).toEqual([
+      { name: 'Carol', fields: ['annotations[].author'] },
+      { name: 'Dave', fields: ['annotations[].author', 'annotations[].properties.edited_by'] },
+    ]);
+    expect(describeKeptNames({ annotations: [{ author: 'Carol', properties: { edited_by: 'Dave' } }] }, 'Bob').lines.slice(0, 2)).toEqual([
+      '"Carol": annotations[].author',
+      '"Dave": annotations[].properties.edited_by',
+    ]);
+  });
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',

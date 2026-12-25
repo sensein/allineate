@@ -107,6 +107,21 @@ VOLUME = {"shape": [10, 40, 50], "voxel_size_um": [6.0, 3.0, 3.0], "origin_um": 
           "dandiset": "000108", "asset": "zarr-a+zarr-b"}
 
 
+def composed(vol, blocks, outlines, task):
+    """What the page shows of label set `task` after a load: the blocks, then each shape's own voxels in order (#254)."""
+    got = np.zeros(vol["shape"], np.uint8)
+    for b in blocks:
+        if b["task"] == task:
+            z0, y0, x0, nz, ny, nx = b["box"]
+            sub = got[z0:z0 + nz, y0:y0 + ny, x0:x0 + nx]
+            sub[b["data"] > 0] = b["data"][b["data"] > 0]
+    for o in outlines:
+        if o["task"] == task and "mask" in o:
+            z0, y0, x0, nz, ny, nx = o["mask"]["box"]
+            got[z0:z0 + nz, y0:y0 + ny, x0:x0 + nx][o["mask"]["data"].reshape(nz, ny, nx) > 0] = o["cls"] if o["mode"] == "add" else 0
+    return got
+
+
 def stroke(ng, task, cls, mode, verts, index=4, axis="z"):
     r0, c0, m, poly = ng.trace.fill(np.asarray(verts, float), (40, 50) if axis == "z" else None)
     h, w = m.shape
@@ -147,23 +162,21 @@ def test_export_import_round_trip_and_project_file(ng):
     d = json.loads(text)
     vol, blocks, outlines = ng.trace.load(d)
     assert vol["level"] == 1 and vol["shape"] == [10, 40, 50]
-    got = np.zeros(vol["shape"], np.uint8)
-    for b in blocks:
-        z0, y0, x0, nz, ny, nx = b["box"]
-        sub = got[z0:z0 + nz, y0:y0 + ny, x0:x0 + nx]
-        sub[b["data"] > 0] = b["data"][b["data"] > 0]
-        assert b["prov"]["source"] == "human" and b["prov"]["tool"] == "allineate.trace"
+    got = composed(vol, blocks, outlines, "layers")
     assert int((got == 9).sum()) == 17 * 27 and got[4, 3, 3] == 9 and got[5].sum() == 0
     (o,) = outlines
     assert o["axis"] == "z" and o["index"] == 4 and o["cls"] == 9 and np.allclose(o["vertices"][0], [3, 3])
-    # re-exporting the loaded blocks keeps their provenance
-    again = ng.trace.document(vol, [{"task": "layers", "box": b["box"], "data": b["data"].reshape(-1), "fill": None, "prov": b["prov"]} for b in blocks])
+    assert not blocks and o["mask"]["box"][0] == 4 and "fixed" not in o   # the stroke's voxels are its own (#254)
+    assert o["prov"]["source"] == "human" and o["prov"]["tool"] == "allineate.trace"
+    # re-exporting what was loaded (the shape's voxels with its provenance) gives the same labels
+    again = ng.trace.document(vol, [{"task": "layers", "box": o["mask"]["box"], "data": o["mask"]["data"].reshape(-1), "fill": o["cls"], "prov": o["prov"]}])
     assert np.array_equal(again.label_sets["layers"].labels.get(), L.LabelDocument.from_dict(d).label_sets["layers"].labels.get())
     # a project file (issue #22) carrying the labels loads the same way
     proj = L.to_project(L.LabelDocument.from_dict(d))
     meta, data = ng.trace.load_js(json.dumps(proj))
     meta = json.loads(meta)
-    assert sum(b["length"] for b in meta["blocks"]) == data.size and len(meta["outlines"]) == 1
+    assert sum(b["length"] for b in meta["blocks"]) + sum(o["mask"]["length"] for o in meta["outlines"]) == data.size
+    assert len(meta["outlines"]) == 1 and meta["outlines"][0]["mask"]["offset"] == sum(b["length"] for b in meta["blocks"])
 
 
 def test_load_refuses_labels_that_need_too_much_memory_to_display(ng, monkeypatch):
@@ -586,3 +599,620 @@ def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
     assert '"notes": "half \\ud83d of an emoji"' in out and out.encode()
     back = L.LabelDocument.from_dict(json.loads(out))
     assert back.to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji" and back.version == d["version"]
+
+
+# ---- shapes loaded from a document can be edited (issue #254): a label set splits into its shapes' own voxels and the rest
+T = "2026-12-20T12:00:0{}.000Z"
+PLANE = {"z": (40, 50), "y": (10, 50), "x": (10, 40)}
+
+
+def saved_session(ng):
+    """A document an earlier session saved: overlapping shapes drawn one after another (a region, an erase inside it, a
+    region over its corner), a line, an unfilled polygon, a shape of another label set, and a model's voxels where no shape is."""
+    big = shape(ng, "regions", 5, "freehand", [[5, 5], [5, 25], [25, 25], [25, 5]], sid="sbig")
+    hole = shape(ng, "regions", 5, "polygon", [[10, 10], [10, 15], [15, 15]], mode="subtract", sid="shole")
+    over = shape(ng, "regions", 6, "polygon", [[20, 20], [20, 35], [30, 35], [30, 20]], sid="sover")
+    line = shape(ng, "regions", 5, "line", [[2, 3], [8.5, 9.1], [12, 4]], sid="sline")
+    unfilled = shape(ng, "regions", 6, "polygon", [[30, 1], [30, 6], [35, 6]], fill=False, sid="sopen")
+    other = shape(ng, "tissue", 4, "polygon", [[1, 1], [1, 8], [8, 8]], index=2, sid="stissue")
+    for i, e in enumerate([big, hole, over, line, unfilled, other]):
+        e["shape"]["created"] = T.format(i)
+    model = {"task": "regions", "box": [6, 0, 0, 1, 4, 4], "data": np.full(16, 6, np.uint8), "fill": None,
+             "prov": {"id": 9, "source": "pseudo", "date": "2026-12-01", "tool": "unet3d"}}
+    return L.canonical_json(ng.trace.document(VOLUME, [model, big, hole, over, line, unfilled, other], annotator="tester").to_dict())
+
+
+def page_edit(ng, o, vertices=None, by="editor-b", at="2026-12-22T09:00:00.000Z"):
+    """A loaded shape (an outline of trace.load) as the page sends it after an edit: the shape with its new vertices, who
+    edited it and when, and its voxels filled again from them (the page's own fill, without simplification)."""
+    sh = {k: o[k] for k in ("id", "kind", "mode", "cls", "label", "axis", "index", "author", "created", "fill")}
+    sh.update(closed=o["kind"] != "line", level=1, vertices=vertices or o["vertices"], edited_by=by, edited=at)
+    e = {"task": o["task"], "base_shape": o["id"], "shape": sh, "edited": True, "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None}
+    if sh["closed"] and sh["fill"]:
+        r0, c0, m, poly = ng.trace.fill(np.asarray(sh["vertices"], float), PLANE[sh["axis"]])
+        sh["vertices"] = [[round(float(a), 4), round(float(b), 4)] for a, b in poly]
+        h, w, i = int(m.shape[0]), int(m.shape[1]), sh["index"]
+        e["box"] = {"z": [i, r0, c0, 1, h, w], "y": [r0, i, c0, h, 1, w], "x": [r0, c0, i, h, w, 1]}[sh["axis"]]
+        e["box"] = [int(v) for v in e["box"]]
+        e["data"], e["fill"] = m.reshape(-1), sh["cls"] if sh["mode"] == "add" else 0
+    return e
+
+
+def page_export(ng, vol, edits, base_text, annotator="editor-b", omit=None):
+    """The page's export (document_js): the edits as JSON with offsets into one byte string; `omit`: the current name, with
+    "Omit my current name"."""
+    meta, parts, off = [], [], 0
+    for e in edits:
+        d = np.asarray(e.get("data", np.zeros(0, np.uint8)), np.uint8).reshape(-1)
+        meta.append({**{k: v for k, v in e.items() if k != "data"}, "offset": off, "length": int(d.size)})
+        off += d.size
+        parts.append(d)
+    return json.loads(ng.trace.document_js(json.dumps(vol), json.dumps(meta), np.concatenate(parts).tobytes() if parts else b"",
+                                           annotator, "ignored", base_text, *([omit] if omit else [])))
+
+
+def put(arr, e, value):
+    z0, y0, x0, nz, ny, nx = e["box"]
+    arr[z0:z0 + nz, y0:y0 + ny, x0:x0 + nx][np.asarray(e["data"]).reshape(nz, ny, nx) > 0] = value
+
+
+def test_loaded_shapes_come_with_their_own_voxels(ng):
+    text = saved_session(ng)
+    d = json.loads(text)
+    doc = L.LabelDocument.from_dict(d)
+    vol, blocks, outlines = ng.trace.load(d)
+    # in the order they were drawn, each filled shape with its own voxels; nothing is fixed
+    assert [o["id"] for o in outlines] == ["sbig", "shole", "sover", "sline", "sopen", "stissue"]
+    assert [o["id"] for o in outlines if "mask" in o] == ["sbig", "shole", "sover", "stissue"] and not any("fixed" in o for o in outlines)
+    # the blocks hold what no shape covers (the model's voxels); the shapes' voxels painted in order over them give the sets back
+    assert [(b["task"], b["prov"]["source"], int((b["data"] > 0).sum())) for b in blocks] == [("regions", "pseudo", 16)]
+    for task in ("regions", "tissue"):
+        assert np.array_equal(composed(vol, blocks, outlines, task), doc.label_sets[task].labels.get())
+    meta, data = ng.trace.load_js(text)
+    meta = json.loads(meta)
+    assert sum(b["length"] for b in meta["blocks"]) + sum(o["mask"]["length"] for o in meta["outlines"] if "mask" in o) == data.size
+
+
+def test_edited_loaded_shapes_keep_their_author_and_record_the_edit(ng):
+    text = saved_session(ng)
+    before = json.loads(text)
+    vol, _blocks, outlines = ng.trace.load(before)
+    o = {x["id"]: x for x in outlines}
+    big = page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])            # moved by (2, 1)
+    line = page_edit(ng, o["sline"], [[2, 3], [9, 12], [12, 4]])                     # a vertex moved
+    gone = {"task": "regions", "base_shape": "sover", "removed": True, "box": [0] * 6, "fill": None}
+    out = page_export(ng, vol, [big, line, gone], text)
+    assert L.validate(out) == [] and out["doc_id"] == before["doc_id"]
+    old, new = ({a["id"]: a for a in x["annotations"]} for x in (before, out))
+    # untouched shapes are written byte for byte as they were; the removed one is gone
+    for sid in ("shole", "sopen", "stissue"):
+        assert L.canonical_json(new[sid]) == L.canonical_json(old[sid])
+    assert "sover" not in new and set(new) == set(old) - {"sover"}
+    assert out["provenance"][:len(before["provenance"])] == before["provenance"]
+    (rec,) = out["provenance"][len(before["provenance"]):]
+    assert rec["source"] == "human" and rec["annotator"] == "editor-b" and rec["tool"] == "allineate.trace"
+    # an edited shape keeps its id, author, created time and label; who edited it and when are recorded beside them
+    for sid, e in (("sbig", big), ("sline", line)):
+        a, b = old[sid], new[sid]
+        assert (b["author"], b["created"], b["label"], b["label_set"], b["class"]) == (a["author"], a["created"], a["label"], a["label_set"], a["class"])
+        assert b["properties"]["edited_by"] == "editor-b" and b["properties"]["edited"] == "2026-12-22T09:00:00.000Z"
+        assert {k: v for k, v in b["properties"].items() if k not in ("edited_by", "edited")} == a["properties"]
+        assert b["prov"] == rec["id"] != a["prov"] and b["geometry"] != a["geometry"]
+    assert new["sbig"]["geometry"]["vertices_um"][0] == [7 * 3.0 + 1.5, 6 * 3.0 + 1.5]
+    # its voxels: what no shape covers, then the shapes in order, the moved region with the editor's record, the corner gone
+    back = L.LabelDocument.from_dict(out)
+    want = np.zeros(VOLUME["shape"], np.uint8)
+    want[6, :4, :4] = 6
+    put(want, big, 5)
+    put(want, shape(ng, "regions", 5, "polygon", [[10, 10], [10, 15], [15, 15]]), 0)
+    lab, prov = back.class_and_prov("regions")
+    assert np.array_equal(lab, want)
+    assert set(np.unique(prov[lab == 5]).tolist()) == {rec["id"]} and set(np.unique(prov[6, :4, :4]).tolist()) == {before["provenance"][0]["id"]}
+    assert out["label_sets"]["tissue"] == before["label_sets"]["tissue"]
+    # loaded again: it still splits into its shapes, the edit shows, and an export without edits changes nothing
+    vol2, blocks2, outlines2 = ng.trace.load(out)
+    o2 = {x["id"]: x for x in outlines2}
+    assert not any("fixed" in x for x in outlines2) and o2["sbig"]["edited_by"] == "editor-b" and "edited_by" not in o2["shole"]
+    assert np.array_equal(composed(vol2, blocks2, outlines2, "regions"), lab)
+    again = L.LabelDocument.from_dict(page_export(ng, vol2, [], L.canonical_json(out)))
+    assert again.content_hash() == back.content_hash()
+
+
+def test_a_set_painted_over_by_another_tool_keeps_its_filled_shapes_fixed(ng):
+    d = json.loads(saved_session(ng))
+    doc = L.LabelDocument.from_dict(d)
+    p = doc.add_provenance("pseudo", tool="unet3d")
+    doc.paint("regions", (slice(4, 5), slice(8, 12), slice(8, 12)), "white_matter", p)   # over the region and its erase
+    text = L.canonical_json(doc.to_dict())
+    vol, blocks, outlines = ng.trace.load(json.loads(text))
+    o = {x["id"]: x for x in outlines}
+    assert all("fixed" in o[s] and "mask" not in o[s] for s in ("sbig", "shole", "sover", "sline", "sopen"))
+    assert "other labels were painted over the shapes" in o["sbig"]["fixed"] and "mask" in o["stissue"] and "fixed" not in o["stissue"]
+    assert np.array_equal(composed(vol, blocks, outlines, "regions"), doc.label_sets["regions"].labels.get())   # the blocks hold it all
+    with pytest.raises(L.SchemaError, match="cannot be changed here"):
+        page_export(ng, vol, [page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])], text)
+    # a line has no voxels: it can still be edited, and the set's voxels stay as they were
+    out = page_export(ng, vol, [page_edit(ng, o["sline"], [[2, 3], [9, 12], [12, 4]])], text)
+    assert out["label_sets"]["regions"] == json.loads(text)["label_sets"]["regions"]
+    assert {a["id"]: a for a in out["annotations"]}["sline"]["properties"]["edited_by"] == "editor-b"
+
+
+# ---- holes and pieces (label schema 1.4.0): a polygon's voxels are what an odd number of its rings go around, an edit keeps its
+# rings, and a polygon with fill false marks nothing, whichever tool made it
+HOLE = [[10, 10], [10, 20], [20, 20], [20, 10]]
+PIECE = [[33, 5], [33, 12], [38, 12], [38, 5]]
+
+
+def ringed_session(ng):
+    """A document with a region that has a hole and a second piece (`rings_um`), painted as its rings say, a polygon beside
+    it, and an outline of another tool with fill false."""
+    ring = shape(ng, "regions", 5, "polygon", [[5, 5], [5, 30], [30, 30], [30, 5]], sid="sring")
+    beside = shape(ng, "regions", 6, "polygon", [[2, 35], [2, 45], [12, 45]], sid="sbeside")
+    for i, e in enumerate([ring, beside]):
+        e["shape"]["created"] = T.format(i)
+    doc = ng.trace.document(VOLUME, [ring, beside], annotator="tester")
+    a = doc.annotations["sring"]
+    a.geometry["rings_um"] = [[[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in x] for x in (HOLE, PIECE)]
+    for x, paint in ((HOLE, False), (PIECE, True)):
+        r0, c0, m, _ = ng.trace.fill(np.asarray(x, float), (40, 50))
+        region, mask = (slice(4, 5), slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])), m[None] > 0
+        if paint:
+            doc.paint("regions", region, 5, a.prov, mask=mask)
+        else:
+            doc.erase("regions", region, mask=mask)
+    other = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    doc.add_annotation("polygon", 6, other, {"plane": {"axis": "z", "position_um": 4 * 6.0 + 3.0},
+                                             "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in [[22, 35], [22, 45], [30, 45]]]},
+                       ann_id="sbare", label_set="regions", properties={"fill": False})
+    return L.canonical_json(doc.to_dict())
+
+
+def test_a_shape_with_holes_and_pieces_has_its_own_voxels_and_an_outline_without_fill_none(ng):
+    text = ringed_session(ng)
+    doc = L.LabelDocument.from_dict(json.loads(text))
+    vol, blocks, outlines = ng.trace.load(json.loads(text))
+    o = {x["id"]: x for x in outlines}
+    assert not any("fixed" in x for x in outlines) and not blocks
+    assert len(o["sring"]["rings"]) == 2 and "mask" in o["sring"] and "mask" in o["sbeside"]
+    assert o["sbare"]["fill"] is False and "mask" not in o["sbare"]                # fill false marks nothing, of any tool
+    z0, y0, x0, nz, ny, nx = o["sring"]["mask"]["box"]
+    m = np.zeros(vol["shape"], bool)
+    m[z0:z0 + nz, y0:y0 + ny, x0:x0 + nx] = o["sring"]["mask"]["data"].reshape(nz, ny, nx) > 0
+    assert not m[4, 15, 15] and m[4, 7, 7] and m[4, 35, 8]                          # the hole is out, the piece in
+    assert np.array_equal(composed(vol, blocks, outlines, "regions"), doc.label_sets["regions"].labels.get())
+
+
+def test_an_edit_of_a_shape_with_holes_keeps_its_rings_and_its_outline_cannot_change(ng):
+    text = ringed_session(ng)
+    before = json.loads(text)
+    vol, _blocks, outlines = ng.trace.load(before)
+    o = {x["id"]: x for x in outlines}
+    r = o["sring"]
+    # relabeled on the page: the same outline, its own voxels with the new class
+    sh = {k: r[k] for k in ("id", "kind", "mode", "axis", "index", "author", "created", "fill", "vertices")}
+    sh.update(cls=6, label={"source": "list", "list": "regions", "text": L.CLASS_BY_ID[6].name, "class": 6}, closed=True, level=1,
+              edited_by="editor-b", edited="2026-12-22T09:00:00.000Z")
+    relabel = {"task": "regions", "base_shape": "sring", "shape": sh, "edited": True, "box": r["mask"]["box"], "data": r["mask"]["data"], "fill": 6}
+    out = page_export(ng, vol, [relabel], text)
+    assert L.validate(out) == []
+    old, new = ({a["id"]: a for a in x["annotations"]} for x in (before, out))
+    assert new["sring"]["geometry"] == old["sring"]["geometry"] and len(new["sring"]["geometry"]["rings_um"]) == 2
+    assert new["sring"]["class"] == old["sbeside"]["class"] != old["sring"]["class"] and new["sring"]["properties"]["edited_by"] == "editor-b"
+    assert all(L.canonical_json(new[s]) == L.canonical_json(old[s]) for s in ("sbeside", "sbare"))
+    lab, _ = L.LabelDocument.from_dict(out).class_and_prov("regions")
+    assert (lab[4, 7, 7], lab[4, 35, 8], lab[4, 15, 15]) == (6, 6, 0)              # the piece too, and the hole stays empty
+    # a moved outline would lose the holes and the piece: refused
+    moved = {**relabel, "shape": {**sh, "vertices": [[v[0] + 1, v[1]] for v in sh["vertices"]]}}
+    with pytest.raises(L.SchemaError, match="holes or more than one piece"):
+        page_export(ng, vol, [moved], text)
+    # deleted: its voxels go with it, the hole and the piece too
+    gone = page_export(ng, vol, [{"task": "regions", "base_shape": "sring", "removed": True, "box": [0] * 6, "fill": None}], text)
+    lab, _ = L.LabelDocument.from_dict(gone).class_and_prov("regions")
+    assert "sring" not in {a["id"] for a in gone["annotations"]} and not (lab == 5).any() and lab[4, 5, 40] == 6
+
+
+# ---- what an edit of a loaded shape keeps (issue #254): a name or a color keeps its record and its voxels, the author comes
+# from the record when the file has none, shapes that are not a person's keep their outline and class, the split has limits
+def square(r, c, n):
+    return [[r, c], [r, c + n], [r + n, c + n], [r + n, c]]
+
+
+def drawn(ng, doc, sid, cls, prov, verts, index=4, plane=(40, 50), **kw):
+    """A polygon on plane z = `index` of label set regions, painted as the page fills it."""
+    doc.add_annotation("polygon", cls, prov, {"plane": {"axis": "z", "position_um": index * 6.0 + 3.0},
+                                              "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in verts]},
+                       ann_id=sid, label_set="regions", **kw)
+    r0, c0, m, _ = ng.trace.fill(np.asarray(verts, float), plane)
+    doc.paint("regions", (slice(index, index + 1), slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])), cls, prov, mask=m[None] > 0)
+    return m
+
+
+def mixed_session(ng, person_first=True, authors=True, volume=VOLUME):
+    """A person's traced region and a model's region over it (or under it), a polygon of another tool with properties of its
+    own, and a consensus region a reviewer accepted."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict(volume))
+    doc.add_label_set("regions", "regions")
+    me = doc.add_provenance("human", annotator="tester", tool="allineate.trace")
+    model = doc.add_provenance("pseudo", tool="unet3d")
+    other = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    agreed = doc.add_provenance("consensus", annotator="reviewer", params={"status": "accepted"})
+    pair = [("sme", 5, me, square(5, 5, 15), {"tool": "trace", "kind": "polygon", "mode": "add", "level": 1, "fill": True}),
+            ("smodel", 6, model, square(12, 12, 15), {})]
+    for i, (sid, cls, p, v, props) in enumerate(pair if person_first else pair[::-1]):
+        drawn(ng, doc, sid, cls, p, v, properties=props, created=T.format(i), author="tester" if p == me and authors else None)
+    drawn(ng, doc, "sother", 6, other, square(30, 30, 6), created=T.format(3),
+          properties={"tool": "drawit", "level": 0, "kind": "blob", "color": "red", "name": 7, "stroke": 2})
+    drawn(ng, doc, "sagreed", 5, agreed, square(30, 5, 6), created=T.format(4))
+    return L.canonical_json(doc.to_dict())
+
+
+def loaded(ng, text):
+    vol, blocks, outlines = ng.trace.load(json.loads(text))
+    return vol, blocks, {o["id"]: o for o in outlines}
+
+
+def removal(sid):
+    return {"task": "regions", "base_shape": sid, "removed": True, "box": [0] * 6, "fill": None}
+
+
+def by_id(d):
+    return {a["id"]: a for a in d["annotations"]}
+
+
+def test_a_new_name_or_color_keeps_the_record_and_the_voxels(ng):
+    text = saved_session(ng)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    named = page_edit(ng, o["sbig"])
+    named["shape"].update(name="cortex left", color="#12ab34")
+    # a shape that only took the new color of its label: not edited, so nobody is recorded as its editor
+    touched = page_edit(ng, o["sover"])
+    touched.pop("edited")
+    touched["shape"].update(color="#12ab34")
+    out = page_export(ng, vol, [named, touched], text)
+    assert L.validate(out) == []
+    assert out["label_sets"] == before["label_sets"] and out["provenance"] == before["provenance"]   # no new record, no repaint
+    old, new = by_id(before), by_id(out)
+    assert new["sbig"]["prov"] == old["sbig"]["prov"] and new["sover"]["prov"] == old["sover"]["prov"]
+    assert new["sbig"]["properties"] == {**old["sbig"]["properties"], "name": "cortex left", "color": "#12ab34",
+                                         "edited_by": "editor-b", "edited": "2026-12-22T09:00:00.000Z"}
+    assert new["sover"]["properties"] == {**old["sover"]["properties"], "color": "#12ab34"}
+    assert [a["id"] for a in out["annotations"]] == [a["id"] for a in before["annotations"]]
+
+
+def test_an_edit_writes_the_author_from_the_record_when_the_file_has_none(ng):
+    # a traced shape without its author, another tool's polygon, a model's region and a consensus label
+    text = mixed_session(ng, authors=False)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    shown = {s: x["author"] for s, x in o.items()}
+    assert shown == {"sme": "tester", "smodel": "", "sother": "someone else", "sagreed": "reviewer"}
+    edits = [page_edit(ng, o["sme"], square(6, 6, 15)), page_edit(ng, o["sother"], square(31, 31, 6))]
+    for sid in ("smodel", "sagreed"):
+        e = page_edit(ng, o[sid])
+        e["shape"]["name"] = "checked"
+        edits.append(e)
+    out = page_export(ng, vol, edits, text)
+    assert L.validate(out) == []
+    old, new = by_id(before), by_id(out)
+    assert (new["sme"]["author"], new["sother"]["author"]) == ("tester", "someone else")
+    assert new["sme"]["prov"] != old["sme"]["prov"] and new["sother"]["prov"] != old["sother"]["prov"]   # moved: this session's record
+    assert all("author" not in new[s] and new[s]["prov"] == old[s]["prov"] for s in ("smodel", "sagreed"))   # their records stay
+    _vol, _blocks, o2 = loaded(ng, L.canonical_json(out))
+    assert {s: x["author"] for s, x in o2.items()} == shown
+
+
+def test_an_edit_of_another_tools_polygon_keeps_its_own_properties(ng):
+    text = mixed_session(ng)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    out = page_export(ng, vol, [page_edit(ng, o["sother"], square(31, 31, 6))], text)
+    old, new = by_id(before), by_id(out)
+    assert new["sother"]["properties"] == {**old["sother"]["properties"], "edited_by": "editor-b", "edited": "2026-12-22T09:00:00.000Z"}
+    assert all(L.canonical_json(new[s]) == L.canonical_json(old[s]) for s in ("sme", "smodel", "sagreed"))
+
+
+def test_shapes_that_are_not_a_persons_keep_their_outline_and_class_and_can_be_deleted(ng):
+    text = mixed_session(ng)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    assert not any("fixed" in x for x in o.values())
+    assert (o["smodel"]["made"], o["sagreed"]["made"]) == ("it was made by a model", "it is a consensus label")
+    assert "made" not in o["sme"] and "made" not in o["sother"]
+    with pytest.raises(L.SchemaError, match="made by a model, so its outline and class cannot be changed here"):
+        page_export(ng, vol, [page_edit(ng, o["smodel"], square(13, 13, 15))], text)
+    relabel = page_edit(ng, o["sagreed"])
+    relabel["shape"]["cls"] = relabel["fill"] = 6
+    with pytest.raises(L.SchemaError, match="consensus label, so its outline and class cannot be changed here"):
+        page_export(ng, vol, [relabel], text)
+    # deleted: its voxels go and the person's region under it shows whole again; every record and every other shape stays
+    out = page_export(ng, vol, [removal("smodel")], text)
+    assert L.validate(out) == [] and out["provenance"] == before["provenance"]
+    old, new = by_id(before), by_id(out)
+    assert set(new) == set(old) - {"smodel"} and all(L.canonical_json(new[s]) == L.canonical_json(old[s]) for s in new)
+    lab, prov = L.LabelDocument.from_dict(out).class_and_prov("regions")
+    want = L.LabelDocument.from_dict(before)
+    want.label_sets["regions"].labels.data.clear(); want.label_sets["regions"].prov.data.clear()
+    for sid in ("sme", "sother", "sagreed"):
+        want.rasterize_annotation(sid, "regions")
+    assert np.array_equal(lab, want.class_and_prov("regions")[0]) and np.array_equal(prov, want.class_and_prov("regions")[1])
+    # undone on the page, nothing is left to export: the file comes back as it was
+    assert L.canonical_json(page_export(ng, vol, [], text)) == L.canonical_json(before)
+
+
+@pytest.mark.parametrize("person_first", [True, False])
+def test_an_edit_of_a_persons_shape_leaves_the_voxels_of_a_model_alone(ng, person_first):
+    text = mixed_session(ng, person_first)
+    before = json.loads(text)
+    vol, _blocks, o = loaded(ng, text)
+    doc = L.LabelDocument.from_dict(before)
+    model = doc.annotations["smodel"].prov
+    out = page_export(ng, vol, [page_edit(ng, o["sme"], square(2, 2, 15))], text)
+    assert L.validate(out) == []
+    lab, prov = L.LabelDocument.from_dict(out).class_and_prov("regions")
+    mine, theirs = np.zeros(vol["shape"], bool), np.zeros(vol["shape"], bool)
+    for m, v in ((mine, square(2, 2, 15)), (theirs, square(12, 12, 15))):
+        r0, c0, q, _ = ng.trace.fill(np.asarray(v, float), (40, 50))
+        m[4, r0:r0 + q.shape[0], c0:c0 + q.shape[1]] = q > 0
+    # the model's region keeps its class and record wherever no person's shape is painted over it now; where the person's
+    # region lay under it or over it before, the model's voxels are as its outline says
+    shown = theirs & ~mine if not person_first else theirs
+    assert (lab[shown] == 6).all() and (prov[shown] == model).all() and shown[4, 20, 20]
+    assert by_id(out)["smodel"] == by_id(before)["smodel"]
+
+
+def test_a_coverage_region_another_tool_did_not_paint_stands_beside_editable_shapes(ng):
+    doc = L.LabelDocument.from_dict(json.loads(saved_session(ng)))
+    p = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    doc.add_annotation("polygon", 1, p, {"plane": {"axis": "z", "position_um": 4 * 6.0 + 3.0},
+                                         "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(0, 0, 38)]},
+                       ann_id="scover", label_set="regions", properties={"complete": True})
+    text = L.canonical_json(doc.to_dict())
+    vol, blocks, o = loaded(ng, text)
+    assert "coverage region" in o["scover"]["fixed"] and "mask" not in o["scover"]
+    assert all("mask" in o[s] and "fixed" not in o[s] for s in ("sbig", "shole", "sover"))
+    assert np.array_equal(composed(vol, blocks, list(o.values()), "regions"), doc.label_sets["regions"].labels.get())
+    out = page_export(ng, vol, [page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])], text)
+    assert by_id(out)["scover"] == by_id(json.loads(text))["scover"]
+    with pytest.raises(L.SchemaError, match="coverage region"):
+        page_export(ng, vol, [removal("scover")], text)
+
+
+def test_shapes_without_a_created_time_keep_their_order_after_an_edit(ng):
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    for sid, cls, v in (("s3", 5, square(5, 5, 12)), ("s1", 6, square(10, 10, 12)), ("s2", 5, square(15, 15, 12))):
+        drawn(ng, doc, sid, cls, p, v)                                  # each over the one before
+    d = doc.to_dict()
+    d["annotations"] = [{a["id"]: a for a in d["annotations"]}[s] for s in ("s3", "s1", "s2")]   # another tool's file: not in the order of their ids
+    text = L.canonical_json(d)
+    vol, _blocks, o = loaded(ng, text)
+    assert not any("fixed" in x for x in o.values())
+    out = page_export(ng, vol, [page_edit(ng, o["s1"], square(9, 9, 12))], text)
+    assert [a["id"] for a in out["annotations"]] == ["s3", "s1", "s2"] and L.validate(out) == []
+    _vol, _blocks, o2 = loaded(ng, L.canonical_json(out))
+    assert not any("fixed" in x for x in o2.values())
+
+
+def test_a_fixed_filled_shape_cannot_be_deleted_or_relabeled(ng):
+    d = json.loads(saved_session(ng))
+    doc = L.LabelDocument.from_dict(d)
+    doc.paint("regions", (slice(4, 5), slice(8, 12), slice(8, 12)), "white_matter", doc.add_provenance("pseudo", tool="unet3d"))
+    text = L.canonical_json(doc.to_dict())
+    vol, _blocks, o = loaded(ng, text)
+    relabel = page_edit(ng, o["sbig"])
+    relabel["shape"]["cls"] = relabel["fill"] = 6
+    for e in (removal("sbig"), relabel):
+        with pytest.raises(L.SchemaError, match="cannot be changed here: other labels were painted over"):
+            page_export(ng, vol, [e], text)
+    named = page_edit(ng, o["sbig"])
+    named["data"], named["box"] = np.zeros(0, np.uint8), [0] * 6               # a fixed shape has no voxels of its own on the page
+    named["shape"]["name"] = "cortex left"
+    out = page_export(ng, vol, [named], text)
+    assert out["label_sets"] == json.loads(text)["label_sets"] and by_id(out)["sbig"]["properties"]["name"] == "cortex left"
+
+
+def test_the_reason_a_set_does_not_split_is_true(ng):
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    drawn(ng, doc, "s1", 5, p, square(5, 5, 10))
+    doc.erase("regions", (slice(4, 5), slice(5, 6), slice(0, 50)))           # filled without its first row (as another fill might)
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "filled another way than this page fills them" in o["s1"]["fixed"]
+    doc.annotations["s1"].properties["params"] = {"custom_fill": True}
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "filled with a custom fill" in o["s1"]["fixed"]
+    del doc.annotations["s1"].properties["params"]
+    doc.label_sets["regions"].labels.data.clear(); doc.label_sets["regions"].prov.data.clear()   # its voxels were never painted
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "have no voxels: they were never painted" in o["s1"]["fixed"]
+    # filled by the label library, which takes a column more than the page's fill does: an edit would leave that column behind
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    doc.add_annotation("polygon", 5, p, {"plane": {"axis": "z", "position_um": 4 * 6.0 + 3.0},
+                       "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in [[5, 5], [5, 15.04], [15, 15.04], [15, 5]]]},
+                       ann_id="s1", label_set="regions")
+    doc.rasterize_annotation("s1", "regions")
+    assert doc.label_sets["regions"].labels.get()[4, 10, 15] == 5
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "filled another way than this page fills them" in o["s1"]["fixed"]
+
+
+def test_an_outline_that_changes_without_its_voxels_takes_the_new_record_with_them(ng):
+    # the page writes vertices on its own grid: the outline changes, its voxels do not
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="someone else", tool="another tool")
+    drawn(ng, doc, "s1", 5, p, [[5, 5], [5, 14.96], [15, 14.96], [15, 5]])
+    text = L.canonical_json(doc.to_dict())
+    vol, _blocks, o = loaded(ng, text)
+    e = page_edit(ng, o["s1"])
+    assert e["shape"]["vertices"] != o["s1"]["vertices"]
+    out = page_export(ng, vol, [e], text)
+    back = L.LabelDocument.from_dict(out)
+    lab, prov = back.class_and_prov("regions")
+    assert np.array_equal(lab, doc.class_and_prov("regions")[0]) and set(np.unique(prov[lab > 0]).tolist()) == {back.annotations["s1"].prov} != {p}
+    _vol, _blocks, o2 = loaded(ng, L.canonical_json(out))
+    assert "fixed" not in o2["s1"]
+
+
+def test_a_set_beyond_the_limits_of_the_split_stays_fixed_and_nothing_is_filled(ng, monkeypatch):
+    text = saved_session(ng)
+    fill = ng.trace._mask
+    monkeypatch.setattr(ng.trace, "_mask", staticmethod(lambda doc, a: pytest.fail("filled") if a.label_set == "regions" else fill(doc, a)))
+    for limit, value, why in (("SPLIT_SHAPES", 2, "more than 2 filled shapes"), ("SPLIT_VOXELS", 100, "too large or too detailed"),
+                              ("SPLIT_CROSSINGS", 20, "too large or too detailed")):
+        with monkeypatch.context() as m:
+            m.setattr(ng.trace, limit, value)
+            _vol, _blocks, o = loaded(ng, text)
+            assert all(why in o[s]["fixed"] for s in ("sbig", "shole", "sover", "sline", "sopen")) and "mask" in o["stissue"]
+    # at the limits as they are: shapes of many thousand vertices that zigzag over the plane, and one over a whole large plane
+    doc = L.LabelDocument.from_dict(json.loads(text))
+    zig = [[0.5 + 38 * (i % 2), 1 + i * 47 / 9990] for i in range(9990)] + [[39, 49], [39, 0.5]]
+    for i in range(6):
+        doc.add_annotation("polygon", 5, doc.annotations["sbig"].prov, {"plane": {"axis": "z", "position_um": i * 6.0 + 3.0},
+                           "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in zig]}, ann_id=f"szig{i}", label_set="regions")
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert all("too large or too detailed" in x["fixed"] for x in o.values() if x["task"] == "regions") and "mask" in o["stissue"]
+    doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [2, 4100, 4100]}))
+    doc.add_label_set("regions", "regions")
+    doc.add_annotation("polygon", 5, doc.add_provenance("human", annotator="tester"), {"plane": {"axis": "z", "position_um": 3.0},
+                       "vertices_um": [[r * 3.0 + 1.5, c * 3.0 + 1.5] for r, c in square(0, 0, 4099)]}, ann_id="swhole", label_set="regions")
+    _vol, _blocks, o = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert "too large or too detailed" in o["swhole"]["fixed"]
+
+
+def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng, monkeypatch):
+    """Small shapes in many chunks of a section at a fine level stay editable: the split compares only what the shapes
+    cover, chunk by chunk, and an edit rewrites only the chunks where the shape was and is."""
+    vol = {**VOLUME, "shape": [32, 1024, 768]}
+    doc = L.LabelDocument(L.VolumeRef.from_dict(vol))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="tester", tool="allineate.trace")
+    for i in range(48):                                                  # one in each chunk of plane 4, and one over four chunks
+        drawn(ng, doc, f"s{i:02d}", 5 + i % 2, p, square(128 * (i // 6) + 20, 128 * (i % 6) + 20, 12), plane=(1024, 768),
+              created=f"2026-12-20T12:00:{i:02d}.000Z")
+    drawn(ng, doc, "scross", 6, p, square(120, 120, 16), plane=(1024, 768), created="2026-12-20T12:01:00.000Z")
+    text = L.canonical_json(doc.to_dict())
+    v, blocks, o = loaded(ng, text)
+    assert not any("fixed" in x for x in o.values()) and not blocks
+    assert np.array_equal(composed(v, blocks, list(o.values()), "regions"), doc.label_sets["regions"].labels.get())
+    e = page_edit(ng, o["s07"], square(128 + 30, 128 + 30, 12))
+    r0, c0, m, _poly = ng.trace.fill(np.asarray(e["shape"]["vertices"], float), (1024, 768))
+    e["box"], e["data"] = [4, r0, c0, 1, *m.shape], m.reshape(-1)
+    out = page_export(ng, v, [e], text)
+    back = L.LabelDocument.from_dict(out)
+    before = doc.label_sets["regions"]
+    after = back.label_sets["regions"]
+    changed = {k for k in {*before.labels.data, *after.labels.data}
+               if not np.array_equal(before.labels.data.get(k, 0), after.labels.data.get(k, 0))
+               or not np.array_equal(before.prov.data.get(k, 0), after.prov.data.get(k, 0))}
+    assert changed == {(0, 1, 1)}
+    _v, _blocks, o2 = loaded(ng, L.canonical_json(out))
+    assert not any("fixed" in x for x in o2.values())
+    # a set whose voxels do not match stops at its first chunk that does not: the shapes of the later chunks are not filled
+    doc.label_sets["regions"].labels.data.clear(); doc.label_sets["regions"].prov.data.clear()
+    calls, mask = [], ng.trace._mask
+    monkeypatch.setattr(ng.trace, "_mask", staticmethod(lambda d, a: calls.append(a.id) or mask(d, a)))
+    _v, _blocks, o3 = loaded(ng, L.canonical_json(doc.to_dict()))
+    assert all("never painted" in x["fixed"] for x in o3.values())
+    assert 0 < len(calls) <= 2, calls
+    text = saved_session(ng)
+    vol, _blocks, o = loaded(ng, text)
+    first = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["sbig"], [[7, 6], [7, 26], [27, 26], [27, 6]])], text))
+    vol, _blocks, o = loaded(ng, first)
+    later = page_edit(ng, o["sover"], square(21, 21, 10), by="anonymous")  # a later session, saved with "Omit my current name"
+    out = page_export(ng, vol, [later], first, annotator="anonymous", omit="editor-b")
+    new = by_id(out)
+    assert new["sbig"]["properties"]["edited_by"] == new["sover"]["properties"]["edited_by"] == "anonymous"
+    assert by_id(page_export(ng, vol, [later], first, annotator="anonymous"))["sbig"]["properties"]["edited_by"] == "editor-b"
+
+
+# ---- who made the first draft survives every step (issue #254; satra on #451): save, open, an edit by a second person, save,
+# and a merge of the result
+def first_draft(ng, traced):
+    """A document of alice: two filled shapes of one label (traced by this page, or another tool's polygons without author)."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="alice", tool="allineate.trace" if traced else "another tool")
+    props = {"tool": "trace", "kind": "polygon", "mode": "add", "level": 1, "fill": True} if traced else {}
+    for i, (sid, v) in enumerate((("s1", square(5, 5, 12)), ("s2", square(22, 30, 8)))):
+        drawn(ng, doc, sid, 5, p, v, properties=props, created=T.format(i), author="alice" if traced else None)
+    return L.canonical_json(doc.to_dict())
+
+
+def someone_else(ng):
+    """bob's document of the same volume, to merge with."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    drawn(ng, doc, "s1", 5, doc.add_provenance("human", annotator="bob"), square(6, 6, 12), created=T.format(0), author="bob")
+    return doc
+
+
+def merged(ng, text):
+    from hwseg import merge as M
+    m = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(text)), "lab2": someone_else(ng)},
+                          merged_by="dave", date="2026-12-24", doc_id="m1").doc
+    return L.canonical_json(m.to_dict())
+
+
+def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_has_no_author_key(ng):
+    text = first_draft(ng, traced=False)
+    vol, _blocks, o = loaded(ng, text)
+    assert o["s1"]["author"] == "alice"
+    one = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["s1"], square(6, 6, 12))], text))       # editor-b moves it
+    vol, _blocks, o = loaded(ng, one)
+    assert o["s1"]["author"] == "alice" and o["s1"]["edited_by"] == "editor-b" and o["s1"]["prov"]["annotator"] == "editor-b"
+    e = page_edit(ng, o["s1"], square(7, 6, 12), by="editor-c")                                           # a second person
+    two = page_export(ng, vol, [e], one, annotator="editor-c")
+    a = by_id(two)["s1"]
+    assert a["author"] == "alice" and a["properties"]["edited_by"] == "editor-c"
+    assert "author" not in by_id(two)["s2"]                                                               # nobody edited it
+    vol, _blocks, o = loaded(ng, L.canonical_json(two))
+    assert (o["s1"]["author"], o["s2"]["author"]) == ("alice", "alice")
+    # merged with bob's labels: still alice's, also edited in the merged file
+    m = merged(ng, L.canonical_json(two))
+    vol, _blocks, o = loaded(ng, m)
+    assert (o["lab1/s1"]["author"], o["lab1/s1"]["edited_by"], o["lab2/s1"]["author"]) == ("alice", "editor-c", "bob")
+    out = page_export(ng, vol, [page_edit(ng, o["lab1/s1"], square(8, 6, 12), by="dave")], m, annotator="dave")
+    assert by_id(out)["lab1/s1"]["author"] == "alice"
+    _vol, _blocks, o = loaded(ng, L.canonical_json(out))
+    assert o["lab1/s1"]["author"] == "alice" and o["lab1/s1"]["edited_by"] == "dave"
+
+
+def test_a_new_name_or_color_never_takes_the_record_through_saves_and_a_merge(ng):
+    text = first_draft(ng, traced=True)
+    first = json.loads(text)
+    alice = by_id(first)["s1"]["prov"]
+    vol, _blocks, o = loaded(ng, text)
+    named = page_edit(ng, o["s1"])
+    named["shape"].update(name="left", color="#12ab34")
+    took = page_edit(ng, o["s2"])                                        # the same label: it takes the new color, nothing else
+    took.pop("edited")
+    took["shape"].update(color="#12ab34")
+    one = L.canonical_json(page_export(ng, vol, [named, took], text))
+    vol, _blocks, o = loaded(ng, one)
+    e = page_edit(ng, o["s1"], by="editor-c")                            # a second person: a new name and color again
+    e["shape"].update(name="left part", color="#3456cd")
+    two = page_export(ng, vol, [e], one, annotator="editor-c")
+    a = by_id(two)["s1"]
+    assert (a["prov"], a["author"], a["properties"]["edited_by"], a["properties"]["name"]) == (alice, "alice", "editor-c", "left part")
+    assert by_id(two)["s2"]["prov"] == alice and "edited_by" not in by_id(two)["s2"]["properties"]
+    assert two["label_sets"] == first["label_sets"] and two["provenance"] == first["provenance"]          # no repaint, no new record
+    # merged with bob's labels: alice's record (her name kept in it) still holds the shape and its voxels; a new name in the
+    # merged file keeps it too
+    m = merged(ng, L.canonical_json(two))
+    md = json.loads(m)
+    rec = {p["id"]: p for p in md["provenance"]}[by_id(md)["lab1/s1"]["prov"]]
+    assert rec["source"] == "human" and rec["params"]["identity"]["annotator"] == "alice"
+    doc = L.LabelDocument.from_dict(md)
+    lab, prov = doc.class_and_prov("regions__lab1")
+    assert set(np.unique(prov[lab > 0]).tolist()) == {rec["id"]}
+    vol, _blocks, o = loaded(ng, m)
+    e = page_edit(ng, o["lab1/s1"], by="dave")
+    e["shape"]["name"] = "left, merged"
+    out = page_export(ng, vol, [e], m, annotator="dave")
+    assert by_id(out)["lab1/s1"]["prov"] == rec["id"] and out["label_sets"] == md["label_sets"] and out["provenance"] == md["provenance"]

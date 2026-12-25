@@ -282,6 +282,24 @@ describe('project file: build', () => {
     expect(summarizeLabels('trace', doc).authors).toEqual(['anonymous']);
   });
 
+  it('who edited a loaded shape is a name too (properties.edited_by, #254): names off makes it anonymous, the time stays', async () => {
+    const doc = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    doc.provenance = doc.provenance.map((r) => ({ ...r, annotator: 'anonymous' }));
+    doc.version = { ...doc.version, author: 'anonymous' };
+    const anns = doc.annotations as Record<string, unknown>[];
+    for (const a of anns) delete a.author;
+    expect(hasNames(doc)).toBe(false);
+    const shape = anns.find((a) => isTracedShape(a))! as { id: string; properties: Record<string, unknown> };
+    shape.properties = { ...shape.properties, edited_by: 'Seeded Editor', edited: '2026-12-22T10:00:00.000Z' };
+    expect(hasNames(doc)).toBe(true);
+    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', doc }], includeNames: false }));
+    const back = (await readProject(bytes)).labels[0]!;
+    expect(hasNames(back.doc)).toBe(false);
+    expect(back.text).not.toContain('Seeded Editor');
+    const got = (back.doc.annotations as { id: string; properties: Record<string, unknown> }[]).find((a) => a.id === shape.id)!;
+    expect(got.properties).toMatchObject({ edited_by: 'anonymous', edited: '2026-12-22T10:00:00.000Z' });
+  });
+
   it('refuses label documents that are not hwseg.labels 1.x or have a bad name', async () => {
     await expect(buildProject(input({ labels: [{ name: 'a b', doc: LABELS }] }))).rejects.toThrow(/label document name/);
     const bad = { ...LABELS, schema_version: '2.0.0' };

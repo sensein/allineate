@@ -148,7 +148,9 @@ export function factLines(r: PanelRegion, stain: string): [string, string] {
   const who = r.drawnHere ? 'by you' : r.author && r.author !== 'anonymous' ? `by ${shownText(r.author)}` : 'no name given';
   return [
     [kindText(r), planeText(r), stain, sizeText(r)].filter(Boolean).join(' · '),
-    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : ''].filter(Boolean).join(' · '),
+    [r.label.term && shownText(r.label.term), who, r.loaded ? 'from a file' : '', r.edited_by ? `edited by ${shownText(r.edited_by)}` : '']
+      .filter(Boolean)
+      .join(' · '),
   ];
 }
 
@@ -409,11 +411,11 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       title: 'Color of the label, for all its shapes',
     });
     color.addEventListener('change', () => edit({ op: 'color', color: color.value }));
-    if (r.loaded)
-      for (const x of [input, select, color]) {
-        x.disabled = true;
-        x.title = 'Loaded from a file: cannot be edited yet';
-      }
+    // a shape loaded from a file keeps what its file needs (demo/trace-ui.js `held`): the panel says why
+    if (r.fixed && r.keeps?.includes('class')) {
+      select.disabled = true;
+      select.title = r.fixed;
+    }
     const [what, who] = factLines(r, stain);
     box.replaceChildren(
       h(
@@ -424,6 +426,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       ),
       h('div', { className: 'hw-line' }, select, color),
       h('p', { id: 'hw-facts' }, what, h('br'), `${who} · `, r.saved ? 'saved' : h('span', { className: 'hw-warn' }, 'not saved')),
+      h('p', { id: 'hw-fixed', hidden: !r.fixed }, r.fixed ?? ''),
       h(
         'div',
         { className: 'hw-line' },

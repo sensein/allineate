@@ -317,6 +317,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/shapes_test.mjs
+      - name: Shapes loaded from a project file can be edited (move, insert / delete vertices, delete; author kept, the edit recorded; untouched shapes byte for byte; a model's shape, a coverage region and a hole with voxels; signed later; issue #254)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_edit_test.mjs
       - name: Files and links of vector shapes (export / reload, a link, older files and links; the same shapes on their planes; about three minutes)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

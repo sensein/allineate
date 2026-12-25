@@ -384,7 +384,9 @@ class trace:
 
         base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
         provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
-        the edits are applied on top with a new provenance record.
+        the edits are applied on top with a new provenance record. An edit with `base_shape` (an annotation id of `base`)
+        changes that loaded shape instead (issue #254): its `shape` as it is now, with its voxels, or `removed: true`
+        (`_edit_loaded`). Shapes nobody edited are written as they were.
 
         Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
@@ -416,8 +418,14 @@ class trace:
                                                tool_version=trace.TOOL_VERSION)
             return pid_trace
 
-        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        changed = {e["base_shape"]: e for e in edits if e.get("base_shape")}
+        if changed:
+            if base is None:
+                raise L.SchemaError("edits of loaded shapes need the document they were loaded from")
+            trace._edit_loaded(doc, changed, prov_for, annotator)
         for e in edits:
+            if e.get("base_shape"):
+                continue
             task = e["task"]
             if task not in doc.label_sets:
                 doc.add_label_set(task, task)
@@ -438,48 +446,560 @@ class trace:
                 else:
                     doc.paint(task, region, int(fill), prov_for(e), mask=data != 0)
             st = e.get("shape") or e.get("stroke")
-            if not st:
+            got = st and trace._shape_annotation(doc, st)
+            if not got:
                 continue
-            kind = st.get("kind", "freehand")
-            closed = kind != "line"
-            if len(st["vertices"]) < (3 if closed else 2):
-                continue
-            ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
-            verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
-            pos = float(org[ax] + st["index"] * vs[ax])
-            props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
-                     "fill": bool(st.get("fill", True)) and closed}
-            if st.get("params"):
-                props["params"] = st["params"]
-            if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
-                props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
-            if isinstance(st.get("name"), str) and st["name"].strip():
-                props["name"] = st["name"].strip()[:256]                # a name that a person typed for this shape
-            if closed:
-                geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
-            else:
-                pts = np.zeros((len(verts), 3)); pts[:, others] = verts
-                on = round(pos, 4)
-                if abs(on - pos) > 1e-3 * vs[ax]:                        # thin planes: rounding would take the points off the plane
-                    on = pos
-                geom = {"plane": {"axis": st["axis"], "position_um": pos},
-                        "points_um": [[on if i == ax else round(float(c), 4) for i, c in enumerate(p)] for p in pts]}
+            typ, geom, props = got
             sid = st.get("id")
             extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
-            lab = st.get("label")
-            if lab and not L._validate_label(lab, "label"):
-                extra["label"] = lab
-            elif lab:                                                    # a label this schema cannot hold: keep the class
-                extra["label"] = _fallback_label(L, task, int(st["cls"]))
-            doc.add_annotation("polygon" if closed else "polyline", int(st["cls"]), prov_for(e), geom, label_set=task,
+            if st.get("label"):
+                extra["label"] = trace._shape_label(L, task, st)
+            doc.add_annotation(typ, int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
 
     @staticmethod
-    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None):
+    def _shape_annotation(doc, st):
+        """A shape of the viewer -> (annotation type, geometry, properties) on the document's grid; None when it has too
+        few vertices."""
+        kind = st.get("kind", "freehand")
+        closed = kind != "line"
+        if len(st["vertices"]) < (3 if closed else 2):
+            return None
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
+        verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
+        pos = float(org[ax] + st["index"] * vs[ax])
+        props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
+                 "fill": bool(st.get("fill", True)) and closed}
+        if st.get("params"):
+            props["params"] = st["params"]
+        if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
+            props["color"] = st["color"].lower()                        # the outline color (regions list, #149)
+        if isinstance(st.get("name"), str) and st["name"].strip():
+            props["name"] = st["name"].strip()[:256]                    # a name that a person typed for this shape
+        if closed:
+            geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                    "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
+        else:
+            pts = np.zeros((len(verts), 3)); pts[:, others] = verts
+            on = round(pos, 4)
+            if abs(on - pos) > 1e-3 * vs[ax]:                            # thin planes: rounding would take the points off the plane
+                on = pos
+            geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                    "points_um": [[on if i == ax else round(float(c), 4) for i, c in enumerate(p)] for p in pts]}
+        return ("polygon" if closed else "polyline"), geom, props
+
+    @staticmethod
+    def _shape_label(L, task, st):
+        """A shape's label, or its class's list item when the label schema cannot hold it."""
+        lab = st.get("label")
+        return lab if lab and not L._validate_label(lab, "label") else _fallback_label(L, task, int(st["cls"]))
+
+    # ---- shapes loaded from a document, and editing them (issue #254). A traced shape is stored as its outline, and the label
+    # set holds the voxels after every shape was painted (docs/labels/SCHEMA.md). To edit a loaded shape, the set is split into
+    # what no shape covers and its filled shapes, refilled from their outlines with the default fill: when painting those in
+    # order over the rest gives the set back exactly, each shape's own voxels are known and can be replaced.
+    # Python runs on the page's main thread, so a split must stay short: within these limits it takes well under a second in the
+    # page (timed in Pyodide); beyond them the set is not split, nothing is filled, and its loaded shapes stay fixed with the reason
+    SPLIT_SHAPES = 1000             # filled shapes in the set
+    SPLIT_VOXELS = 16_000_000       # voxels in the bounding boxes of their outlines (and rings), clipped to their planes
+    SPLIT_CROSSINGS = 2_000_000     # rows that the edges of those outlines cross: the work of the fill
+    _SHAPE_PROPS = ("mode", "tool", "level", "kind", "fill", "params", "color", "name", "edited_by", "edited")
+
+    @staticmethod
+    def _is_shape(a):
+        """An annotation the viewer shows as a shape: a polygon, or a traced line bound to a plane."""
+        if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
+            return False
+        return a.type == "polygon" or (a.properties.get("tool") == "trace" and a.properties.get("kind") == "line")
+
+    @staticmethod
+    def _filled(a):
+        """Whether a shape paints voxels: polygons, unless fill is off (label schema 1.4.0: any polygon with fill false
+        marks nothing)."""
+        fill = a.properties.get("fill", True)
+        return a.type == "polygon" and (fill if isinstance(fill, bool) else True)
+
+    @staticmethod
+    def _on_grid(doc, a):
+        """A shape's plane axis, plane index and vertices on the document's grid, as load() gives them to the page."""
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
+        v = (np.asarray(raw, float) - org[others]) / vs[others]
+        return ("zyx"[ax], int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
+                [[round(float(x), 4), round(float(y), 4)] for x, y in v])
+
+    @staticmethod
+    def _shapes(doc, name):
+        """The shapes of label set `name`, in the order they were painted: by created time (ties keep the document's order)."""
+        return sorted((a for a in doc.annotations.values() if a.label_set == name and trace._is_shape(a)),
+                      key=lambda a: a.created or "")
+
+    @staticmethod
+    def _fill_cost(doc, a):
+        """What filling a shape takes, from its vertices alone: (voxels in the bounding boxes of its rings on its plane, rows
+        that their edges cross, the box of all its rings as `_rings_on_grid` gives it). Nothing is filled, so a file with very
+        large or very many shapes costs no more than reading it."""
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        shp = [int(x) for x in doc.volume.shape]
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        if not 0 <= idx < shp[ax]:
+            return 0, 0, None
+        H, W = shp[others[0]], shp[others[1]]
+        voxels = crossings = 0
+        lo, hi = [H, W], [0, 0]
+        for ring in [a.geometry["vertices_um"], *a.geometry.get("rings_um", [])]:
+            v = (np.asarray(ring, float).reshape(-1, 2) - org[others]) / vs[others]
+            if not len(v):
+                continue
+            mn, mx = v.min(0), v.max(0)
+            r0, c0 = min(max(int(np.floor(mn[0])), 0), H), min(max(int(np.floor(mn[1])), 0), W)
+            r1, c1 = min(max(int(np.ceil(mx[0])) + 1, 0), H), min(max(int(np.ceil(mx[1])) + 1, 0), W)
+            lo, hi = [min(lo[0], r0), min(lo[1], c0)], [max(hi[0], r1), max(hi[1], c1)]
+            if len(v) < 3 or r1 <= r0 or c1 <= c0:
+                continue
+            voxels += (r1 - r0) * (c1 - c0)
+            a0 = v[:, 0] - r0; a1 = np.roll(a0, -1)
+            n = np.minimum(np.ceil(np.maximum(a0, a1)), r1 - r0) - np.maximum(np.ceil(np.minimum(a0, a1)), 0)
+            crossings += int(np.maximum(n, 0).sum())
+        return voxels, crossings, ((idx, lo, hi) if hi[0] > lo[0] and hi[1] > lo[1] else None)
+
+    @staticmethod
+    def _mask(doc, a):
+        """A filled shape's voxels as the page fills its outline: (region, mask) on the document's grid, or None. A polygon
+        with holes or pieces (`rings_um`, label schema 1.4.0) covers what an odd number of its rings go around."""
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        shp = [int(x) for x in doc.volume.shape]
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        if not 0 <= idx < shp[ax]:
+            return None
+        plane = (shp[others[0]], shp[others[1]])
+        parts = [util.fill_polygon(trace.outline(np.round((np.asarray(r, float) - org[others]) / vs[others], 4)), plane)   # as load() gives them
+                 for r in [a.geometry["vertices_um"], *a.geometry.get("rings_um", [])]]
+        parts = [(r, c, q) for r, c, q in parts if q.ndim == 2 and q.size]
+        if not parts:
+            return None
+        r0, c0 = min(r for r, _, _ in parts), min(c for _, c, _ in parts)
+        m = np.zeros((max(r + q.shape[0] for r, _, q in parts) - r0, max(c + q.shape[1] for _, c, q in parts) - c0), bool)
+        for r, c, q in parts:                                            # an odd number of rings: inside
+            m[r - r0:r - r0 + q.shape[0], c - c0:c - c0 + q.shape[1]] ^= q.astype(bool)
+        if not m.any():
+            return None
+        region = [slice(idx, idx + 1)] * 3
+        region[others[0]], region[others[1]] = slice(r0, r0 + m.shape[0]), slice(c0, c0 + m.shape[1])
+        return tuple(region), np.expand_dims(m.astype(bool), ax)
+
+    @staticmethod
+    def _pieces(arr, region):
+        """(chunk key, its slices of the region, the region's slices of it) for each chunk of `arr` that `region` touches."""
+        out = []
+        for key in arr._keys_for(region):
+            cs = arr.chunk_slices(key)
+            lo = [max(r.start, c.start) for r, c in zip(region, cs)]
+            hi = [min(r.stop, c.stop) for r, c in zip(region, cs)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue
+            out.append((key, tuple(slice(l - c.start, h - c.start) for l, h, c in zip(lo, hi, cs)),
+                        tuple(slice(l - r.start, h - r.start) for l, h, r in zip(lo, hi, region))))
+        return out
+
+    @staticmethod
+    def _chunk(arr, key):
+        """A copy of chunk `key` of `arr`, zeros where the file has none."""
+        ch = arr.data.get(key)
+        return ch.copy() if ch is not None else np.zeros([c.stop - c.start for c in arr.chunk_slices(key)], arr.dtype)
+
+    @staticmethod
+    def _value(a):
+        """What a filled shape paints: its class (0 for an erase outline)."""
+        return a.cls if a.properties.get("mode", "add") == "add" else 0
+
+    @staticmethod
+    def _coverage(a):
+        """A coverage region (label schema "Coverage regions"): where an annotator looked, which other tools do not paint."""
+        return a.cls == 1 and a.properties.get("complete") is True and a.properties.get("mode", "add") != "subtract"
+
+    @staticmethod
+    def _split(doc, name):
+        """Label set `name` split into its filled shapes and the rest, when painting the shapes in order over the voxels no
+        shape covers gives the set back, voxel for voxel and provenance for provenance: {"set", "masks": {annotation id:
+        (region, mask)}, "touched": {chunk key: [(shape, slices of the chunk, slices of its mask)] in the order they are
+        painted}, "cover": ids of coverage regions left out because their voxels are not painted}; else {"why": the reason
+        its loaded shapes cannot be edited}. The rest of a chunk is `_rest`. It works chunk by chunk: only chunks that
+        shapes touch are read, only the part the shapes cover is copied while it is compared, and a shape is filled when
+        the first chunk it touches is compared, so a set that does not match stops at its first chunk that does not."""
+        ls = doc.label_sets.get(name)
+        if ls is None or ls.kind != "semantic":
+            return {"why": "it is in no semantic label set of the file"}
+        shapes = [a for a in trace._shapes(doc, name) if trace._filled(a)]
+        if not shapes:
+            return {"set": ls, "masks": {}, "touched": {}, "cover": set()}  # no filled shapes: nothing to split
+        # the limits first, from what the file says, before anything is filled
+        if len(shapes) > trace.SPLIT_SHAPES:
+            return {"why": f"label set {name} has more than {trace.SPLIT_SHAPES} filled shapes, too many to split into its shapes here"}
+        voxels = crossings = 0
+        boxes = {}                                                       # annotation id -> its box on the grid, or None
+        for a in shapes:
+            v, c, boxes[a.id] = trace._fill_cost(doc, a)
+            voxels += v; crossings += c
+            if voxels > trace.SPLIT_VOXELS or crossings > trace.SPLIT_CROSSINGS:
+                return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
+        if ls.prov.chunks != ls.labels.chunks or max(int(a.prov) for a in shapes) > np.iinfo(ls.prov.dtype).max:
+            return {"why": f"the provenance of label set {name} does not fit its shapes"}
+        other = f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
+        filled = {}                                                      # annotation id -> (region, mask) or None, as it is filled
+        try:
+            touched = trace._compose(doc, ls, shapes, boxes, filled)
+            cover = {a.id for a in shapes if trace._coverage(a)}
+            if touched is None and cover:                                # a coverage region another tool did not paint
+                touched = trace._compose(doc, ls, [a for a in shapes if a.id not in cover], boxes, filled)
+            else:
+                cover = set()
+        except (ValueError, MemoryError):
+            return {"why": f"the filled shapes of label set {name} are too large or too detailed to split into its shapes here"}
+        masks = {k: v for k, v in filled.items() if v is not None and k not in cover}
+        if touched == "other":
+            return {"why": other}
+        if touched is not None:
+            return {"set": ls, "masks": {a.id: masks[a.id] for a in shapes if a.id in masks}, "touched": touched, "cover": cover}
+        return {"why": trace._why_not_split(doc, name, shapes, masks)}
+
+    @staticmethod
+    def _near(doc, a, masks):
+        """Where the label library's fill of a filled shape may hold voxels that the page's fill does not: (region, mask), the
+        voxels next to its page mask on its plane, or its whole box when the page fills none of it. None when off the grid."""
+        shp = [int(x) for x in doc.volume.shape]
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        if a.id not in masks:
+            v = trace._rings_on_grid(doc, a)[0]
+            if v is None:
+                return None
+            idx, lo, hi = v
+            region = [slice(idx, idx + 1)] * 3
+            region[others[0]], region[others[1]] = slice(lo[0], hi[0]), slice(lo[1], hi[1])
+            return tuple(region), np.ones([r.stop - r.start for r in region], bool)
+        region, m = masks[a.id]
+        m2 = np.squeeze(m, ax)
+        lo = [max(region[o].start - 1, 0) for o in others]
+        hi = [min(region[o].stop + 1, shp[o]) for o in others]
+        big = np.zeros((hi[0] - lo[0], hi[1] - lo[1]), bool)
+        r0, c0 = region[others[0]].start - lo[0], region[others[1]].start - lo[1]
+        big[r0:r0 + m2.shape[0], c0:c0 + m2.shape[1]] = m2
+        near = big.copy()
+        near[1:] |= big[:-1]; near[:-1] |= big[1:]; near[:, 1:] |= big[:, :-1]; near[:, :-1] |= big[:, 1:]
+        near &= ~big
+        out = [region[ax]] * 3
+        out[others[0]], out[others[1]] = slice(lo[0], hi[0]), slice(lo[1], hi[1])
+        return tuple(out), np.expand_dims(near, ax)
+
+    @staticmethod
+    def _rings_on_grid(doc, a):
+        """((plane index, low, high corner of the box), rings) of a polygon in voxels of its plane, as
+        hwseg.labels.annotation_mask takes them; ((None), rings) when off the grid."""
+        from hwseg import labels as L
+        vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
+        shp = np.asarray(doc.volume.shape)
+        ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+        rings = [(r - org[others]) / vs[others] for r in L.polygon_rings(a.geometry)]
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        v = np.concatenate(rings)
+        lo = np.clip(np.floor(v.min(0)).astype(int), 0, shp[others])
+        hi = np.clip(np.ceil(v.max(0)).astype(int) + 1, 0, shp[others])
+        if not 0 <= idx < shp[ax] or np.any(hi <= lo):
+            return None, rings
+        return (idx, [int(x) for x in lo], [int(x) for x in hi]), rings
+
+    @staticmethod
+    def _library_fills(doc, a, points):
+        """Which of these voxels (rows of the two plane indices) hwseg.labels fills for polygon `a`: its even-odd rule at
+        voxel centres (polygon_mask), worked in the same frame as annotation_mask so that the ties fall the same way."""
+        box, rings = trace._rings_on_grid(doc, a)
+        if box is None:
+            return np.zeros(len(points), bool)
+        lo = np.asarray(box[1])
+        out = np.zeros(len(points), bool)
+        for i in range(0, len(points), 256):
+            p = np.asarray(points[i:i + 256]) - lo
+            rr, cc = p[:, :1].astype(float), p[:, 1:].astype(float)
+            inside = np.zeros(len(p), bool)
+            for ring in rings:
+                r = ring - lo
+                x0, y0 = r[:, 0], r[:, 1]
+                x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+                keep = x0 != x1
+                x0, y0, x1, y1 = x0[keep], y0[keep], x1[keep], y1[keep]
+                cond = (rr >= np.minimum(x0, x1)) & (rr < np.maximum(x0, x1))
+                b_at = y0 + (rr - x0) * (y1 - y0) / (x1 - x0)
+                inside ^= ((cond & (cc < b_at)).sum(1) % 2).astype(bool)
+            out[i:i + 256] = inside
+        return out
+
+    @staticmethod
+    def _compose(doc, ls, shapes, boxes, filled):
+        """The chunks the shapes' masks touch ({key: [(shape, slices of the chunk, slices of its mask)]}, in paint order) when
+        painting them in order over the rest gives each chunk back, else None; "other" when the rest holds voxels of a shape,
+        its class and record, that the label library's fill gives it and the page's does not (it was filled another way, and
+        an edit would leave them behind). Chunk by chunk, only the box the masks cover and the voxels around them; a shape is
+        filled (`filled`: id -> (region, mask) or None, kept for the next call) when the first chunk it may touch (`boxes`:
+        id -> the box of its rings, `_fill_cost`) comes."""
+        shp = [int(x) for x in doc.volume.shape]
+        near_of, pieces = {}, {}                                         # id -> (region, mask) or None; id -> {key: pieces}
+        by_key = {}
+        for a in shapes:                                                 # the chunks a shape may touch: its box and one voxel more
+            box = boxes[a.id]
+            if box is None:
+                continue
+            idx, lo, hi = box
+            ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+            region = [slice(idx, idx + 1)] * 3
+            for o, l, h in zip(others, lo, hi):
+                region[o] = slice(max(l - 1, 0), min(h + 1, shp[o]))
+            for key in ls.labels._keys_for(tuple(region)):
+                by_key.setdefault(key, []).append(a)
+
+        def get(a):
+            if a.id not in pieces:
+                if a.id not in filled:
+                    filled[a.id] = trace._mask(doc, a)
+                m, ps, masks = filled[a.id], {}, ({a.id: filled[a.id]} if filled[a.id] is not None else {})
+                for key, dst, src in (trace._pieces(ls.labels, m[0]) if m is not None else ()):
+                    ps.setdefault(key, [None, None])[0] = (dst, src)
+                near_of[a.id] = trace._near(doc, a, masks) if trace._value(a) else None
+                if near_of[a.id] is not None:
+                    for key, dst, src in trace._pieces(ls.labels, near_of[a.id][0]):
+                        ps.setdefault(key, [None, None])[1] = (dst, near_of[a.id][1][src])
+                pieces[a.id] = ps
+            return pieces[a.id]
+
+        touched = {}
+        for key in sorted(by_key):
+            parts, around = [], []
+            for a in by_key[key]:                                        # in paint order
+                mine = get(a).get(key)
+                if mine and mine[0]:
+                    parts.append((a, *mine[0]))
+                if mine and mine[1]:
+                    around.append((a, *mine[1]))
+            if not parts and not around:
+                continue
+            ds = [d for _, d, _ in parts] + [d for _, d, _ in around]
+            lo = [min(d[i].start for d in ds) for i in range(3)]
+            hi = [max(d[i].stop for d in ds) for i in range(3)]
+            box = tuple(slice(l, h) for l, h in zip(lo, hi))
+
+            def local(dst, lo=lo):
+                return tuple(slice(d.start - l, d.stop - l) for d, l in zip(dst, lo))
+            lab, prov = (arr.data[key][box] if key in arr.data else np.zeros([h - l for l, h in zip(lo, hi)], arr.dtype)
+                         for arr in (ls.labels, ls.prov))                # read only: views of the chunks
+            got_l, got_p = lab.copy(), prov.copy()
+            at = [(a, local(dst), filled[a.id][1][src]) for a, dst, src in parts]
+            for _, d, m in at:
+                got_l[d][m] = 0; got_p[d][m] = 0
+            cs = ls.labels.chunk_slices(key)
+            for a, dst, m in around:                                     # the rest, next to a shape, with its class and record
+                d = local(dst)
+                left = m & (got_p[d] == a.prov) & (got_l[d] == trace._value(a))
+                if left.any():
+                    ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
+                    pts = np.argwhere(np.squeeze(left, ax)) + [cs[o].start + dst[o].start for o in others]
+                    if trace._library_fills(doc, a, pts).any():
+                        return "other"
+            for a, d, m in at:
+                v = trace._value(a)
+                got_l[d][m] = v; got_p[d][m] = a.prov if v else 0
+            if not (np.array_equal(got_l, lab) and np.array_equal(got_p, prov)):
+                return None
+            if parts:
+                touched[key] = parts
+        return touched
+
+    @staticmethod
+    def _rest(sp, key):
+        """The voxels of chunk `key` of a split set that no filled shape covers: (labels, provenance), new arrays."""
+        ls = sp["set"]
+        lab, prov = trace._chunk(ls.labels, key), trace._chunk(ls.prov, key)
+        for a, dst, src in sp["touched"].get(key, ()):
+            m = sp["masks"][a.id][1][src]
+            lab[dst][m] = 0; prov[dst][m] = 0
+        return lab, prov
+
+    @staticmethod
+    def _why_not_split(doc, name, shapes, masks):
+        """Why painting the shapes of label set `name` in order does not give the set back, as far as the file tells."""
+        if any(isinstance(a.properties.get("params"), dict) and a.properties["params"].get("custom_fill") for a in shapes):
+            return f"some shapes of label set {name} were filled with a custom fill"
+        own, prov = {int(a.prov) for a in shapes}, doc.label_sets[name].prov
+        if any(not set(np.unique(prov.get(region)[m]).tolist()) <= own | {0} for region, m in masks.values()):
+            return f"other labels were painted over the shapes of label set {name}"
+        labels = doc.label_sets[name].labels
+        if any(trace._value(a) and a.id in masks and not labels.get(masks[a.id][0])[masks[a.id][1]].any() for a in shapes):
+            return f"some shapes of label set {name} have no voxels: they were never painted"
+        return f"the shapes of label set {name} were filled another way than this page fills them (for example by the label library)"
+
+    @staticmethod
+    def _view(L, a):
+        """What load() gives the page of a shape besides its place: kind, mode, fill, label and, when the file has them, params,
+        and the color and name of a traced shape."""
+        traced = a.properties.get("tool") == "trace"
+        kind = a.properties.get("kind") if traced else None
+        if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
+            kind = "freehand" if a.type == "polygon" else "line"
+        fill = a.properties.get("fill", True)                           # false: an outline alone, as hwseg.labels reads it
+        v = {"kind": kind, "mode": a.properties.get("mode", "add"), "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon",
+             "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)}
+        if a.properties.get("params"):
+            v["params"] = a.properties["params"]
+        c = a.properties.get("color")
+        if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+            v["color"] = c.lower()
+        if traced and isinstance(a.properties.get("name"), str):
+            v["name"] = a.properties["name"]
+        return v
+
+    @staticmethod
+    def _not_a_person(doc, a):
+        """'' when a shape's record is a person's (source human); else why its outline and class stay as loaded. Voxels of a
+        model, a program or a consensus become truth by a review, never by an edit here (docs/labels/SCHEMA.md, "Merging")."""
+        rec = doc.provenance.get(int(a.prov))
+        src = rec.source if rec else None
+        if src == "human":
+            return ""
+        return {"pseudo": "it was made by a model", "program": "it was made by a program",
+                "consensus": "it is a consensus label"}.get(src, "it was not drawn by a person")
+
+    @staticmethod
+    def _edit_loaded(doc, changed, prov_for, annotator):
+        """Edits of shapes loaded with `doc` (issue #254): {annotation id: edit}, an edit holding the shape as it is now with
+        its voxels (`box`, `data`, `fill`), or `removed: true`; `edited: true` when it was edited here (not when it only took
+        the new color of its label). A label set whose voxels change is rebuilt from its split, chunk by chunk: the rest, then
+        its shapes in order, an edited one with its new voxels and this session's provenance record, a removed one left out,
+        every other one with its own record. An edited annotation keeps its id, author (from its record when the file has
+        none), created time, place in the document, label set, instance and the properties the page did not change;
+        `properties.edited_by` / `properties.edited` say who edited it and when. Its prov becomes this session's record only
+        when its outline, class or voxels change, which only a person's shape may (`_not_a_person`); a new name or color, or a
+        label of the same class, keeps its record and its voxels. Shapes nobody edited, and their voxels, stay as they were.
+        What the page refuses is refused here too: a change of the voxels of a set that does not split, of a coverage region
+        left out of it, or of a shape that is not a person's."""
+        from hwseg import labels as L
+        sets, info = {}, {}
+        for sid, e in changed.items():
+            a = doc.annotations.get(sid)
+            if a is None or not trace._is_shape(a):
+                raise L.SchemaError(f"no shape {sid} in the loaded document")
+            sets.setdefault(a.label_set, []).append(sid)
+            if e.get("removed"):
+                continue
+            st = e["shape"]
+            got = trace._shape_annotation(doc, st)
+            if not got:
+                raise L.SchemaError(f"shape {sid}: too few vertices")
+            typ, geom, props = got
+            same = typ == a.type and trace._on_grid(doc, a) == (st["axis"], int(st["index"]), [[round(float(x), 4), round(float(y), 4)] for x, y in st["vertices"]])
+            if not same and a.geometry.get("rings_um"):
+                raise L.SchemaError(f"shape {sid} has holes or more than one piece: its outline cannot be changed here")
+            info[sid] = (typ, a.geometry if same else geom, props, same, int(st["cls"]))
+            if (not same or int(st["cls"]) != a.cls) and (why := trace._not_a_person(doc, a)):
+                raise L.SchemaError(f"shape {sid}: {why}, so its outline and class cannot be changed here")
+        shp = tuple(int(x) for x in doc.volume.shape)
+        drawn = set()                                                    # shapes whose voxels change
+        for name, sids in sets.items():
+            sent = {}
+            for sid in sids:
+                e = changed[sid]
+                if e.get("removed") or not np.asarray(e.get("data", ())).size:
+                    continue
+                z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
+                if min(z0, y0, x0) < 0 or z0 + nz > shp[0] or y0 + ny > shp[1] or x0 + nx > shp[2]:
+                    raise L.SchemaError(f"shape {sid}: its voxels lie outside the label grid")
+                sent[sid] = ((slice(z0, z0 + nz), slice(y0, y0 + ny), slice(x0, x0 + nx)), np.asarray(e["data"], np.uint8).reshape(nz, ny, nx) != 0, int(e.get("fill") or 0))
+            # shapes that paint, or painted, voxels: they need the split
+            paints = [sid for sid in sids if sid in sent or trace._filled(doc.annotations[sid])]
+            if not paints:
+                continue                                                 # lines, unfilled shapes: no voxels
+            sp = trace._split(doc, name)
+            old, cover = sp.get("masks", {}), sp.get("cover", set())
+            new, gone = {}, set()
+            for sid in paints:
+                a, e = doc.annotations[sid], changed[sid]
+                if "why" not in sp and sid not in cover:
+                    if e.get("removed") or sid not in sent:
+                        if sid in old:
+                            gone.add(sid)                                # deleted, or no longer filled: its voxels go
+                        continue
+                    was, (_, _, _, same, cls) = old.get(sid), info[sid]
+                    if same and cls == a.cls and was and was[0] == sent[sid][0] and np.array_equal(was[1], sent[sid][1]) \
+                            and sent[sid][2] == trace._value(a):
+                        continue                                         # a new name or color: the same voxels and record
+                    new[sid] = sent[sid]
+                    continue
+                # a set that does not split, or a coverage region left out of it: only a name and a color may change
+                if e.get("removed") or sid in sent or info[sid][3] is False or info[sid][4] != a.cls:
+                    why = sp.get("why", "it is a coverage region that other tools do not paint")
+                    raise L.SchemaError(f"shape {sid} cannot be changed here: {why}")
+            for sid in [*new, *(s for s in gone if not changed[s].get("removed"))]:
+                if (why := trace._not_a_person(doc, doc.annotations[sid])):
+                    raise L.SchemaError(f"shape {sid}: {why}, so its voxels cannot be changed here")
+            if not new and not gone:
+                continue
+            ls, plan = sp["set"], {}
+            moved = {k for s in {*gone, *new} if s in old for k, _, _ in trace._pieces(ls.labels, old[s][0])}
+            moved |= {k for s in new for k, _, _ in trace._pieces(ls.labels, new[s][0])}   # chunks where a shape was or is now
+            for a in trace._shapes(doc, name):                          # in the order they are painted
+                if a.id in new:
+                    (region, m, v), pid = new[a.id], prov_for(changed[a.id])
+                elif a.id in old and a.id not in gone:
+                    (region, m), v, pid = old[a.id], trace._value(a), a.prov
+                else:
+                    continue
+                for key, dst, src in trace._pieces(ls.labels, region):
+                    if key in moved:
+                        plan.setdefault(key, []).append((dst, m[src], v, pid if v else 0))
+            for key in moved:                                            # only these chunks change
+                lab, prov = trace._rest(sp, key)
+                for dst, m, v, pid in plan.get(key, ()):
+                    lab[dst][m] = v; prov[dst][m] = pid
+                if lab.any():
+                    ls.labels.data[key], ls.prov.data[key] = lab, prov
+                else:
+                    ls.labels.data.pop(key, None); ls.prov.data.pop(key, None)
+            drawn |= set(new)
+        place = list(doc.annotations)
+        for sid, e in changed.items():
+            a = doc.annotations[sid]
+            if e.get("removed"):
+                doc.annotations.pop(sid)
+                continue
+            st, (typ, geom, props, same, cls) = e["shape"], info[sid]
+            view = trace._view(L, a)
+            keep = dict(a.properties)                                    # what the page did not change stays as the file has it
+            for k in ("mode", "kind", "fill", "params", "color", "name"):
+                if (k in props) == (k in view) and props.get(k) == view.get(k):
+                    continue
+                if k in props:
+                    keep[k] = props[k]
+                else:
+                    keep.pop(k, None)
+            if e.get("edited"):
+                keep.update(edited_by=str(st.get("edited_by") or annotator or "anonymous")[:200], edited=str(st.get("edited") or L._now())[:40])
+            rec = doc.provenance.get(int(a.prov))
+            author = a.author or (rec.annotator if rec and rec.source == "human" and rec.annotator else None)
+            label = a.label if st.get("label") == view["label"] else trace._shape_label(L, a.label_set, st)
+            pid = prov_for(e) if sid in drawn or not same or cls != a.cls else a.prov
+            doc.annotations.pop(sid)
+            doc.add_annotation(typ, cls, pid, geom, ann_id=sid, label_set=a.label_set, instance=a.instance,
+                               properties=keep, label=label, author=author, created=a.created)
+            doc.annotations[sid].extra = a.extra                         # keys of a newer minor version stay
+        doc.annotations = {k: doc.annotations[k] for k in place if k in doc.annotations}   # in the order of the file (document_js)
+
+    @staticmethod
+    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None, omit_name=None):
         """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
-        loaded document (or None) -> label JSON text."""
+        loaded document (or None) -> label JSON text. `omit_name` ("Omit my current name"): who edited a shape is written
+        "anonymous" where it is that name, in shapes edited in an earlier session too (docs/user/SHARING.md)."""
         import json
         from hwseg import labels as L
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
@@ -491,17 +1011,34 @@ class trace:
             b = json.loads(base_text)
             base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
         doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base)
-        return L.canonical_json(doc.to_dict())
+        if omit_name:
+            for a in doc.annotations.values():
+                if a.properties.get("edited_by") == omit_name:
+                    a.properties["edited_by"] = "anonymous"
+        out = doc.to_dict()
+        if base is not None:                                             # the annotations in the order of the loaded file, new
+            pos = {a.get("id"): i for i, a in enumerate(base.get("annotations", ()))}   # ones after them: shapes without a
+            ann = sorted(out["annotations"], key=lambda a: pos.get(a["id"], len(pos)))  # created time are painted in that order
+            ver = out.get("version")
+            if ann != out["annotations"] and not (isinstance(ver, dict) and L.stored_hash(out) == ver.get("content_hash")):
+                out["annotations"] = ann                                 # (not when its version holds as written: nothing changed)
+        return L.canonical_json(out)
 
     @staticmethod
     def load(d):
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
-        vertices, prov, params}. A polygon without kind, label, author or created (one of another tool) is a filled
-        freehand region labelled with its class from its label set's list. A document older than label schema 1.4.0 is
-        refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export starts from the document itself
-        (`document(..., base=d)`), so nothing here needs to be complete."""
+        vertices, prov, params}, in the order they were painted. A polygon without kind, label, author or created (one of
+        another tool) is a filled freehand region labelled with its class from its label set's list. A document older than
+        label schema 1.4.0 is refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
+        starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
+
+        Editable shapes (issue #254): when a label set splits into its shapes (`_split`), its blocks hold only the voxels no
+        shape covers, and each filled shape has its own voxels in `mask` ({box, data}); painting the outlines' masks in order
+        over the blocks gives the set back. Otherwise the blocks hold the whole set, and each of its shapes has `fixed`, why
+        its voxels cannot change (a filled one keeps its voxels, an unfilled one cannot be filled). A shape whose record is
+        not a person's has `made`, why its outline and class stay as loaded (`_not_a_person`)."""
         from hwseg import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
         # Python runs in WebAssembly, and a few MB of highly compressed chunks could ask it for gigabytes (#77)
@@ -510,13 +1047,16 @@ class trace:
         if errs:
             raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
-        blocks, outlines, shown = [], [], 0
+        blocks, outlines, shown, splits = [], [], 0, {}
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
                 continue                                                 # instance sets pass through on export; not shown here
+            sp = splits[name] = trace._split(doc, name)
+            touched = sp.get("touched", {})
             for key in sorted(ls.labels.data):
                 sl = ls.labels.chunk_slices(key)
-                lab, prov = ls.labels.data[key], ls.prov.get(sl)
+                # a split set shows the voxels no filled shape covers; each shape brings its own (`mask`)
+                lab, prov = trace._rest(sp, key) if key in touched else (ls.labels.data[key], ls.prov.get(sl))
                 pids = np.unique(prov[lab > 0])
                 shown += len(pids) * lab.size                            # one chunk-sized block per provenance record (#77)
                 if shown > cap:
@@ -527,45 +1067,43 @@ class trace:
                         blocks.append({"task": name, "box": [sl[0].start, sl[1].start, sl[2].start, *vals.shape], "data": vals,
                                        "prov": doc.provenance[int(pid)].to_dict()})
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
-        for a in doc.annotations.values():
-            traced = a.properties.get("tool") == "trace"
-            if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
-                continue                                                 # polylines in 3-D (vessel centrelines) pass through
-            if a.type == "polyline" and not (traced and a.properties.get("kind") == "line"):
-                continue                                                 # only traced lines are shapes
+        # polylines in 3-D (vessel centrelines) and untraced polylines pass through; shapes in the order they were painted
+        for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-            raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
-            v = (np.asarray(raw, float) - org[others]) / vs[others]
-            kind = a.properties.get("kind") if traced else None
-            if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
-                kind = "freehand" if a.type == "polygon" else "line"
-            fill = a.properties.get("fill", True)                       # false: an outline alone, as hwseg.labels reads it
-            label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
-            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
-                 "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
+            axis, index, vertices = trace._on_grid(doc, a)
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
                  "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
-                 "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
-                 "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+                 "axis": axis, "index": index, "vertices": vertices, "prov": doc.provenance[a.prov].to_dict()}
             if a.geometry.get("rings_um"):                              # holes and further pieces (schema 1.4.0), on the same grid
                 o["rings"] = [[[round(float(x), 4), round(float(y), 4)] for x, y in (np.asarray(r, float) - org[others]) / vs[others]]
                               for r in a.geometry["rings_um"]]
-            if a.properties.get("params"):
-                o["params"] = a.properties["params"]
-            c = a.properties.get("color")
-            if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
-                o["color"] = c.lower()
-            if traced and isinstance(a.properties.get("name"), str):
-                o["name"] = a.properties["name"]
+            if (made := trace._not_a_person(doc, a)):
+                o["made"] = made                                         # its outline and class stay; a name, a color and Delete do not
+            for k in ("edited_by", "edited"):                           # who edited it here last, also a shape of another tool
+                if isinstance(a.properties.get(k), str) and a.properties[k]:
+                    o[k] = a.properties[k]
+            sp = splits.get(a.label_set) or {"why": "it is in no semantic label set of the file"}
+            if "why" in sp:
+                o["fixed"] = sp["why"]
+            elif a.id in sp["cover"]:
+                o["fixed"] = "it is a coverage region, which marks where an annotator looked and is not painted like a shape"
+            elif a.id in sp["masks"]:
+                region, m = sp["masks"][a.id]
+                shown += m.size
+                if shown > cap:
+                    raise L.SchemaError(f"the labels need more than {cap} bytes to display")
+                o["mask"] = {"box": [region[0].start, region[1].start, region[2].start, *m.shape], "data": m.astype(np.uint8)}
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod
     def load_js(text):
-        """Viewer import: label JSON text -> (JSON of volume / blocks without data / outlines, concatenated block bytes)."""
+        """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines, concatenated
+        bytes of the blocks, then of the masks)."""
         import json
         vol, blocks, outlines = trace.load(json.loads(text))
         parts, off = [], 0
-        for b in blocks:
+        for b in [*blocks, *(o["mask"] for o in outlines if "mask" in o)]:  # a shape's voxels: offset / length in its mask
             d = np.ascontiguousarray(b.pop("data"), np.uint8).reshape(-1)
             b["offset"], b["length"] = off, int(d.size); off += d.size; parts.append(d)
         return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))

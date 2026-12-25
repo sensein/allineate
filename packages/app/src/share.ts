@@ -291,6 +291,11 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
   for (const h of doc.history ?? []) add(h.author, 'history[].author');
   // who drew each shape (#145): a loaded file's shapes keep their authors; the shapes drawn here are this export's own records
   for (const a of doc.annotations ?? []) if (a && typeof a === 'object') add((a as { author?: unknown }).author, 'annotations[].author');
+  // who edited a loaded shape (#254): kept for the shapes edited before, the current name is "anonymous" in the omitting export
+  for (const a of doc.annotations ?? []) {
+    const p = a && typeof a === 'object' ? (a as { properties?: unknown }).properties : null;
+    if (p && typeof p === 'object') add((p as { edited_by?: unknown }).edited_by, 'annotations[].properties.edited_by');
+  }
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }

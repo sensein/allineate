@@ -253,6 +253,10 @@ function namesInLabels(doc) {
   add(doc.version?.author, "version.author");
   for (const h of doc.history ?? []) add(h.author, "history[].author");
   for (const a of doc.annotations ?? []) if (a && typeof a === "object") add(a.author, "annotations[].author");
+  for (const a of doc.annotations ?? []) {
+    const p = a && typeof a === "object" ? a.properties : null;
+    if (p && typeof p === "object") add(p.edited_by, "annotations[].properties.edited_by");
+  }
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }

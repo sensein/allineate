@@ -42,6 +42,11 @@ export interface Region {
   hidden: boolean;
   chosen: boolean;
   loaded?: boolean;
+  /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
+  fixed?: string;
+  keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
+  /** who changed a shape loaded from a file, as the file says */
+  edited_by?: string;
   /** subtract: it cuts out of the other shapes */
   mode?: string;
   /** still being filled */
@@ -53,9 +58,11 @@ export const labelName = (l: { text: string; source?: string }): string => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-/** why a shape cannot be changed, or '' */
+/** why the fill of a shape cannot be changed, or '' */
 export const lockedText = (r: Region): string =>
-  r.loaded ? 'Loaded from a file: it cannot be changed yet.' : r.filling ? 'It is still being filled.' : '';
+  r.filling ? 'It is still being filled.' : r.keeps?.includes('fill') ? (r.fixed ?? '') : '';
+/** why the outline of a shape cannot be changed, or '' */
+export const outlineText = (r: Region): string => (r.keeps?.includes('outline') ? (r.fixed ?? '') : '');
 /** what the button for the fill of the selected shape says */
 export function fillText(r: Region): string {
   const cut = r.mode === 'subtract';
@@ -86,9 +93,7 @@ function toolText(s: ChipState): { title: string; text: string } {
     return s.selected
       ? {
           title: `${short(s.name ?? labelName(s.selected.label))} selected`,
-          text: s.selected.loaded
-            ? lockedText(s.selected)
-            : 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
+          text: outlineText(s.selected) || 'Drag a point. Double-click a point to remove it. Drag the outline to add one.',
         }
       : { title: 'Select', text: 'Click a shape to select it. Drag to move the image.' };
   const how =

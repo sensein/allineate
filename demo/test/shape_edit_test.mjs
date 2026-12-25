@@ -4,8 +4,8 @@
 // polygon turned into an open line and back (Open / close); a shape deleted; a polygon on the x-z panel edited and still bound to
 // its plane. After each edit the fill follows (the painted layer, as the service worker serves it, holds exactly the shape's
 // voxels) and each edit is one undo step: undo walks back through every step and redo forward again. A reload keeps the edited
-// shapes: export + load in a fresh page, and a shared link, give identical shapes and voxels, and shapes rebuilt from a link can
-// be edited again.
+// shapes: export + load in a fresh page, and a shared link, give identical shapes and voxels, and shapes loaded from the file
+// (#254) or rebuilt from a link can be edited again.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -247,8 +247,10 @@ if (F.fr) {
   const r = await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text), g = await T(F.p);
   check('reload (export + load in a fresh page) keeps the edited shapes and their voxels', r.outlines === final.shapes.length && same(g.shapes, final.shapes) && JSON.stringify(g.counts) === JSON.stringify(final.counts),
     `${g.shapes.length} shapes, ${JSON.stringify(g.counts)}`);
-  const m = await F.p.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'translate', d: [1, 1] }).then(() => 'edited', (e) => e.message), ID);
-  check('a shape loaded from a file says it cannot be edited yet (its voxels are in the file\'s blocks)', /loaded from a file/.test(m), m);
+  const m = await F.p.evaluate((id) => window.__shell.hook().trace.edit(id, { op: 'translate', d: [1, 1] }).then(() => 'edited', (e) => e.message), ID), g1 = await T(F.p);
+  const s0 = final.shapes.find((q) => q.id === ID), s1 = g1.shapes.find((q) => q.id === ID);
+  check('a shape loaded from a file can be edited (#254): it moves, stays loaded and says who edited it', m === 'edited' && !!s1 && s1.loaded && !!s1.edited_by
+    && Math.abs(s1.vertices[0][0] - (s0.vertices[0][0] + 1)) < 0.06, `${m} | ${JSON.stringify(s1 && { v: s1.vertices[0], was: s0.vertices[0], loaded: s1.loaded, by: s1.edited_by })}`);
 } else check('fresh page ready', false);
 await F.ctx.close();
 const link = await page.evaluate(() => window.__shell.shareUrl());
