@@ -33,7 +33,7 @@ describe('the MRI in the space of a slab', () => {
     ] as const) {
       const g = at(sample, stain);
       const b = mriFor(places, g) as Beside;
-      const t = (b.layer.source as unknown as { transform: ReturnType<typeof sourceTransform> }).transform;
+      const t = (b.layer!.source as unknown as { transform: ReturnType<typeof sourceTransform> }).transform;
       const A = fit.slabs[sample]!.stains[stain]!.scanner_um_from_file_um;
       const o = places.mri.origin_um;
       for (const v of [
@@ -92,7 +92,7 @@ describe('the MRI in the space of a slab', () => {
       by: 'LEC',
       down_um: 250,
     };
-    const matrix = (b: unknown) => ((b as Beside).layer.source as unknown as { transform: { matrix: number[][] } }).transform.matrix;
+    const matrix = (b: unknown) => ((b as Beside).layer!.source as unknown as { transform: { matrix: number[][] } }).transform.matrix;
     const nn = mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside;
     const lec = matrix(mriFor(p, at('110', 'LEC')));
     matrix(nn).forEach((row, i) => row.forEach((v, k) => expect(v).toBeCloseTo(lec[i]![k]! + (i === 1 && k === 5 ? 250 / 3.625 : 0), 9)));
@@ -175,7 +175,7 @@ describe('a set with the MRI', () => {
     const chosen = defaultSets(has).at(-1)!;
     const f = fitTo(chosen, { stains: ['YO', 'NN'], missing: { mri: 'Turned over.' } });
     expect(f.set).toBeNull();
-    expect(f.note).toBe('Turned over. MRI comes back with the next slab that has it.');
+    expect(f.note).toBe('Turned over. The set comes back with the next slab that has one of them.');
     expect(fitTo(chosen, has).set).toBe(chosen);
     const mixed = { ...chosen, set: 'stains' as const, changed: true as const };
     expect(fitTo(mixed, { stains: ['YO', 'NN'] })).toMatchObject({
