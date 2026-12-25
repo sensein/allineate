@@ -874,7 +874,9 @@ def older_error(version: str) -> str:
 
 
 def _parse_version(v) -> tuple[int, int, int] | None:
-    m = re.match(r"^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$", str(v))  # no part of 5000 digits, which int() refuses
+    # fullmatch: "$" would also match before a final line break, as in "1.4.0\n", which the page refuses; no part of 5000
+    # digits, which int() refuses
+    m = re.fullmatch(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})", v) if isinstance(v, str) else None
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -1080,10 +1082,8 @@ def validate(d: Any) -> list[str]:
     if d.get("schema") != SCHEMA:
         e.append(f"schema: {SCHEMA!r} required")
     v = _parse_version(d.get("schema_version"))
-    if v is None:
-        e.append("schema_version: MAJOR.MINOR.PATCH required")
-    elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
-        e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
+    if v is None or v[0] != _parse_version(SCHEMA_VERSION)[0]:      # the same words as the page
+        e.append(f"schema_version: {OLDEST_VERSION} or later in {SCHEMA_VERSION.split('.')[0]}.x required")
     elif v[:2] > _parse_version(SCHEMA_VERSION)[:2]:
         return [(f"schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads up to "
                  f"{SCHEMA_VERSION}: update hwseg")]

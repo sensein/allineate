@@ -415,7 +415,7 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   const v = parseVersion(d.schema_version);
   const known = parseVersion(LABELS_VERSION)!;
   const oldest = parseVersion(LABELS_OLDEST)!;
-  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: a ${known[0]}.x version required`);
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
   else if (v[1] > known[1])
     // what a newer version adds could change what is labeled (a hole, say): never guessed at
     return [
