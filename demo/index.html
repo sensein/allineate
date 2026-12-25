@@ -6,7 +6,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>allineate: annotate and segment light-sheet brain images</title>
-<script src="start.js"></script>
 <link rel="stylesheet" href="front.css">
 <style>
   :root { --bg:#f6f6f4; --panel:#ffffff; --ink:#1c1c1a; --muted:#6b6b66; --line:#d9d9d3; --accent:#2a6fdb; }
@@ -124,6 +123,9 @@
   .about-list { margin:4px 0; padding-left:18px; } .about-entry { margin:3px 0; } .about-name { font-weight:600; }
   .about-meta, .about-note { color:var(--muted); font-size:12px; } .about-note { margin:4px 0; }
 </style>
+<!-- the styles of the modes: start.js gives the link its address on the app's pages only, so that they are drawn in their mode from the first paint (#367) -->
+<link rel="stylesheet" id="hw-css" blocking="render">
+<script src="start.js"></script>
 </head>
 <body>
 <div id="banner" data-state="idle" role="status" aria-live="polite">
