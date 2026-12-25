@@ -2184,6 +2184,10 @@ function readableView(saved) {
   if (!ng) delete view.ng;
   return { view, problems };
 }
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
 function readLinkedView(text) {
   let saved;
   try {
@@ -4174,6 +4178,7 @@ export {
   fovFromState,
   fovRange,
   guardStateRestore,
+  hashValue,
   hashWithPageToken,
   headerPolicy,
   headersFor,

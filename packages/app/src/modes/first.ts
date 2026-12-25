@@ -1,7 +1,7 @@
 // The layout the app page starts in (issue #367). demo/start.js draws it before the first paint, from the address and what this
 // browser keeps, and the modes code starts in the same one: on the way in, the page shows no other mode and not the old sidebar.
 // Pure but for `drawFirst`; light, as start.js is a script in the head.
-import { readLinkedView } from '../../../core/src/shared-view.js';
+import { hashValue, readLinkedView } from '../../../core/src/shared-view.js';
 import { LIST_KEY, PANE_KEY, parseListWidth, parsePane, type ListWidth } from './pane.js';
 import { decodeModes, type ModeName } from './state.js';
 
@@ -69,7 +69,7 @@ export function firstLayout(
   session: Store = storage('sessionStorage'),
 ): FirstLayout {
   // the link as the shell reads it (#356): what cannot be read is left out, and the shell says so
-  const s = new URLSearchParams(hash.slice(1)).get('s');
+  const s = hashValue(hash, 's');
   const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
   const review = reviewAsked(search, hash, session);
   // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.

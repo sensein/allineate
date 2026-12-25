@@ -108,6 +108,18 @@ export function readableView(saved: unknown): { view: SharedView | null; problem
   return { view, problems };
 }
 
+/**
+ * One value in the `#` of an address, as `new URLSearchParams(hash.slice(1)).get(key)` gives it, read from its own part alone, so
+ * that a very long link is read in a short time (#369). null when there is no such part.
+ */
+export function hashValue(hash: string, key: string): string | null {
+  const part = hash
+    .replace(/^#/, '')
+    .split('&')
+    .find((x) => x === key || x.startsWith(`${key}=`));
+  return part === undefined ? null : new URLSearchParams(part).get(key);
+}
+
 /** `readableView` of the text of a link. */
 export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
   let saved: unknown;

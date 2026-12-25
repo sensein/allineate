@@ -921,6 +921,10 @@ function readableView(saved) {
   if (!ng) delete view.ng;
   return { view, problems };
 }
+function hashValue(hash, key) {
+  const part = hash.replace(/^#/, "").split("&").find((x) => x === key || x.startsWith(`${key}=`));
+  return part === void 0 ? null : new URLSearchParams(part).get(key);
+}
 function readLinkedView(text3) {
   let saved;
   try {
@@ -2563,7 +2567,7 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
   return { named, word, again, guest, pending: !!(named || word || again && !other) };
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
-  const s = new URLSearchParams(hash.slice(1)).get("s");
+  const s = hashValue(hash, "s");
   const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
   const review = reviewAsked(search, hash, session);
   const viewLink = /(^|[#&])s=/.test(hash);
