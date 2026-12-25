@@ -292,20 +292,43 @@ def only_texts(pr: int) -> bool:
     return bool(names) and all(TEXTS.match(n) for n in names)
 
 
+SHORT_NAME = 100  # bytes: a longer name does not fit in the header of a tar entry
+
+
+def tar_names(folder: Path, at: str) -> dict[Path, str]:
+    """A folder and all it holds, each with its name in a tar that has the folder as `at`."""
+    return {folder: f"{at}/"} | {f: f"{at}/{f.relative_to(folder).as_posix()}{'/' if f.is_dir() else ''}" for f in folder.rglob("*")}
+
+
+def tar_bytes(folder: Path, at: str = ".", linked=()) -> int:
+    """What a folder takes in a tar, as GNU tar writes it: a header of 512 bytes for each file and folder, a file's content in
+    blocks of 512, and for a long name one more header and the name in such blocks. `linked`: files the tar has already."""
+    def blocks(n: int) -> int:
+        return -(-n // 512) * 512
+
+    total = 0
+    for f, name in tar_names(folder, at).items():
+        n = len(os.fsencode(name))
+        total += 512 + (512 + blocks(n + 1) if n > SHORT_NAME else 0) + (0 if f.is_dir() or f in linked else blocks(f.stat().st_size))
+    return total
+
+
 def link_same(folder: Path, seen: dict, room: int) -> int | None:
     """Every file that an earlier preview holds too (`seen`: size and SHA-256 -> file) becomes a hard link to that one, so a
-    runtime all previews carry is on disk, and in the tar ci.yml hands to its build job, once. Returns the bytes that are new,
-    or None, with nothing changed, if they are more than `room`."""
-    files = {f: (f.stat().st_size, hashlib.sha256(f.read_bytes()).digest()) for f in folder.rglob("*") if f.is_file()}
-    new = {key: f for f, key in files.items() if key not in seen}
-    added = sum(size for size, _ in new)
+    runtime all previews carry is on disk, and in the tar ci.yml hands to its build job, once. Returns what the preview adds to
+    that tar, or None, with nothing changed, if it is more than `room`."""
+    at = f"./{folder.name}"
+    # not those with a long name: a tar repeats it for each link
+    short = [f for f, name in tar_names(folder, at).items() if f.is_file() and len(os.fsencode(name)) <= SHORT_NAME]
+    files = {f: (f.stat().st_size, hashlib.sha256(f.read_bytes()).digest()) for f in short}
+    linked = {f: seen[key] for f, key in files.items() if key in seen}
+    added = tar_bytes(folder, at, linked)
     if added > room:
         return None
-    for f, key in files.items():
-        if key in seen:
-            f.unlink()
-            os.link(seen[key], f)
-    seen.update(new)
+    for f, first in linked.items():
+        f.unlink()
+        os.link(first, f)
+    seen.update({key: f for f, key in files.items() if f not in linked})
     return added
 
 
@@ -335,7 +358,7 @@ def cmd_previews(a) -> int:
                 gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
                 got = extract_site(z, dest, skip_previews=False)
                 added = link_same(dest, seen, TOTAL_MB * MB - used)
-            except (PreviewError, OSError, tarfile.TarError, zipfile.BadZipFile) as e:
+            except Exception as e:  # noqa: BLE001  whatever an artifact makes zipfile, zlib or tarfile raise
                 # one bad artifact (refused, malformed, a failed download) skips that pull request, never the others
                 shutil.rmtree(dest, ignore_errors=True)
                 print(f"pr-{n}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
@@ -410,11 +433,6 @@ def own_files(folder: Path) -> None:
             f.write_bytes(data)
 
 
-def tar_bytes(folder: Path) -> int:
-    """What a folder takes in the deployment's tar: a header of 512 bytes for each file, and its content in blocks of 512."""
-    return sum(512 + -(-f.stat().st_size // 512) * 512 for f in folder.rglob("*") if f.is_file())
-
-
 def cmd_place(a) -> int:
     site, previews = Path(a.site), Path(a.previews)
     try:
@@ -425,7 +443,7 @@ def cmd_place(a) -> int:
             n = int(p["pr"])
             source = previews / f"pr-{n}"
             shared = share_runtimes(site, source)
-            size = tar_bytes(source)
+            size = tar_bytes(source, f"./pr-{n}")
             if size > left:
                 skipped.append({"pr": n, "reason": "budget"})
                 print(f"pr-{n}: {size // MB} MB, no space left")

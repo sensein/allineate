@@ -183,9 +183,34 @@ Python and a network in a preview that shares the runtimes and in one that chang
 with the script that deploys.
 
 **Trust model.** Only branches of this repository get previews, so only people with write access can publish one. A
-preview is served on the production origin, `https://sensein.group`, by decision for now. It shares the live site's
-`localStorage`, including stored Python code, and can register a worker under `/allineate/pr-<n>/`. Moving previews
+preview is served on the production origin, `https://sensein.group`, by decision for now. Its code could read what the live
+site keeps in the browser, and can register a worker under `/allineate/pr-<n>/`. Moving previews
 (and the site) to an origin of their own is #68 (docs/security/REVIEW.md, M2).
+
+**What the browser keeps.** A browser has one storage for the whole origin. So a preview, and the sandbox that #377 plans at
+`/allineate/staging/`, put their name in front of everything they keep (`packages/core/src/nested-site.ts`, called by the first
+script of each page). Drafts and settings on the live site are neither shown nor changed there, and keep the names they always
+had. A site served by itself, such as the artifact of a CI run, uses the plain names too.
+
+| Kind | What the page keeps there | In a preview or the sandbox |
+| --- | --- | --- |
+| `localStorage` | Python code, reviewer's name, recent labels, ontology terms, sizes of panels, notes of a review | its own entries, `pr-<n>/...` or `staging/...` |
+| `sessionStorage` (one tab) | annotator's name, the open review, the background, lists from DANDI | its own entries, likewise |
+| IndexedDB | review sets with their answers, folders opened before | its own databases, `staging/allineate-reviews` and so on |
+| Messages between tabs (`BroadcastChannel`) | "this review is open in another tab" | its own channel |
+| Service worker | nothing; it passes on the volumes that the page computes | its own, see "Base path" |
+| The browser's cache of files | files by address | its own addresses |
+| Cookies, Cache storage | not used; `packages/core/test/nested-site.test.ts` fails when code starts to | |
+
+- It prevents mix-ups and is no protection against harmful code, which needs #68. The permission to read a folder and the
+  space for `localStorage` (about 5 MB) still belong to the whole origin.
+- A preview built before this was on `main` shares the live site's storage until its next CI run with `main` merged in. What a
+  person kept in such a preview is still there, on the live site.
+
+**The label.** Above the front page, and below the app in every mode, a preview says "Preview of pull request <n>", and the
+sandbox "Sandbox" with its commit (`version.json`), with a link to the live site (`packages/app/src/front/site-label.ts`). Both
+go by the address of the page, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
+checks the storage, the label, links and project files with one site at all three addresses.
 
 **Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits
 `main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
