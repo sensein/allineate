@@ -617,12 +617,18 @@ const commentOf = (q: Answer): Answer => ({
   ...(q.comment_in ? { comment_in: q.comment_in } : {}),
   ...(q.comment_since ? { comment_since: q.comment_since } : {}),
 });
-/** the comment of p took the place of that of q in the window that wrote both: q is a step to p */
+/** the same words of the same window and person; two windows can also say the same, and then each of them said it */
+const commentKey = (q: Answer): string => JSON.stringify([q.comment, q.comment_in ?? '', q.comment_from ?? '']);
+const sameComment = (p: Answer, q: Answer): boolean => commentKey(p) === commentKey(q);
+/** the reviewer wrote it in this window */
+const ownComment = (q: Answer, window: string | undefined): boolean => q.comment_in === window && !q.comment_from;
+/** the comment of p took the place of that of q in the window that wrote both, with nothing of another one in between: q is a step to p */
 const steppedTo = (q: Answer, p: Answer): boolean =>
   !!q.comment_in &&
   p.comment_in === q.comment_in &&
+  p.comment_from === q.comment_from &&
   p.commented > q.commented &&
-  (p.comment.includes(q.comment) || (p.comment_since ?? p.commented) <= q.commented);
+  (p.comment.includes(q.comment) || (!!p.comment_since && p.comment_since === q.comment_since));
 /**
  * The answers with one structure changed. Only an answer about the name or the outline sets `at` and `view`: a comment written later says
  * nothing about what was on the screen at the answer. A judgment that is replaced is kept in `earlier`, so that it leaves a trace, and what
@@ -632,13 +638,23 @@ export function answer(
   a: Answers,
   s: Structure,
   patch: AnswerPatch,
-  at: { now: string; view: SeenView | null; seconds: number; window?: string; typing?: boolean },
+  at: {
+    now: string;
+    view: SeenView | null;
+    seconds: number;
+    window?: string;
+    typing?: boolean;
+    /** the answer before the person began to type this comment */
+    before?: Answer;
+  },
 ): Answers {
   const was = a.by[s.id];
   const looked = (patch.name !== undefined && patch.name !== null) || (patch.outline !== undefined && patch.outline !== null);
   const judges = patch.name !== undefined || patch.outline !== undefined || patch.correct_label !== undefined;
   const judged = judges ? after(at.now, was?.judged) : (was?.judged ?? '');
   const commented = patch.comment !== undefined ? after(at.now, was?.commented) : (was?.commented ?? '');
+  // letters that were typed and taken back: the comment is still that of the other window or person
+  const back = patch.comment !== undefined && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
   const next: Answer = {
     structure: s.id,
     name: was?.name ?? null,
@@ -662,29 +678,35 @@ export function answer(
           ...(was?.comment_since ? { comment_since: was.comment_since } : {}),
           ...(was?.comment_open ? { comment_open: true as const } : {}),
         }
-      : {
-          ...(at.window
-            ? { comment_in: at.window, comment_since: was?.comment_in === at.window ? (was.comment_since ?? was.commented) : commented }
-            : {}),
-          ...(at.typing ? { comment_open: true as const } : {}),
-        }),
+      : back
+        ? {
+            ...(back.comment_from ? { comment_from: back.comment_from } : {}),
+            ...(back.comment_in ? { comment_in: back.comment_in, comment_since: commented } : {}),
+            ...(back.comment_open ? { comment_open: true as const } : {}),
+          }
+        : {
+            ...(at.window
+              ? {
+                  comment_in: at.window,
+                  comment_since: was && ownComment(was, at.window) ? (was.comment_since ?? was.commented) : commented,
+                }
+              : {}),
+            ...(at.typing ? { comment_open: true as const } : {}),
+          }),
   };
   if (next.name === 'not there') next.outline = null;
   if (next.name === 'right') next.correct_label = null;
   const earlier = [...(was?.earlier ?? []), ...(was && (replaced(was, next) || (judges && was.from)) ? [withoutEarlier(was)] : [])];
   // a finished comment of another window, which this one writes over
-  if (was?.comment && next.comment !== was.comment && was.comment_in !== at.window && !stillOpen(was, commented))
-    if (!earlier.some((q) => q.comment === was.comment)) earlier.push(commentOf(was));
-  if (earlier.length) next.earlier = lastOf(earlier);
+  if (was?.comment && next.comment !== was.comment && !ownComment(was, at.window) && !stillOpen(was, commented))
+    if (!earlier.some((q) => sameComment(q, was))) earlier.push(commentOf(was));
+  const others = earlier.filter((q) => said_(q) || !sameComment(q, next));
+  if (others.length) next.earlier = lastOf(others);
   return { ...a, by: { ...a.by, [s.id]: next } };
 }
-/** which judgment this is: the same one has the same key in every copy; a comment that lost is known by its text */
+/** which judgment this is: the same one has the same key in every copy; a comment that lost is known by its words and who wrote them where */
 const judgmentKey = (a: Answer) =>
-  JSON.stringify(
-    a.name === null && a.outline === null && !a.correct_label
-      ? [a.comment]
-      : [a.judged, a.name, a.outline, a.correct_label?.text, a.correct_label?.term],
-  );
+  said_(a) ? JSON.stringify([a.judged, a.name, a.outline, a.correct_label?.text, a.correct_label?.term]) : commentKey(a);
 /**
  * Two copies of the answer for one structure. The judgment (name, outline, right name) and the comment are joined apart, of each the later
  * one. A judgment that loses and is not merely a step on the way to one that is kept goes into `earlier`; so does a comment of another
@@ -695,7 +717,10 @@ function joinAnswer(a: Answer, b: Answer): Answer {
   const [won, lost] = a.judged > b.judged || (a.judged === b.judged && ka >= kb) ? [a, b] : [b, a];
   const said = a.commented > b.commented || (a.commented === b.commented && a.comment >= b.comment) ? a : b;
   const chain = new Map<string, Answer>();
-  for (const q of [...(a.earlier ?? []), ...(b.earlier ?? [])]) if (!chain.has(judgmentKey(q))) chain.set(judgmentKey(q), q);
+  for (const q of [...(a.earlier ?? []), ...(b.earlier ?? [])]) {
+    const p = chain.get(judgmentKey(q));
+    if (!p || p.commented < q.commented) chain.set(judgmentKey(q), q); // words that came back are as late as that
+  }
   chain.delete(judgmentKey(won));
   if (ka !== kb && said_(lost) && ![won, ...chain.values()].some((q) => lost.judged <= q.judged && !replaced(lost, q)))
     chain.set(judgmentKey(lost), withoutEarlier(lost));
@@ -704,7 +729,7 @@ function joinAnswer(a: Answer, b: Answer): Answer {
     if (said_(p) && !isDone(p) && [won, ...chain.values()].some((q) => q !== p && said_(q) && p.judged <= q.judged && !replaced(p, q)))
       chain.delete(k);
   const unsaid = said === a ? b : a;
-  chain.delete(JSON.stringify([said.comment]));
+  chain.delete(commentKey(said));
   // what a window wrote on the way to its later text
   for (const [k, q] of chain) if (!said_(q) && [said, ...chain.values()].some((p) => p !== q && steppedTo(q, p))) chain.delete(k);
   // a finished comment stays, also when the judgment that it stood beside does not
@@ -713,9 +738,9 @@ function joinAnswer(a: Answer, b: Answer): Answer {
       q.comment &&
       !stillOpen(q, said.commented) &&
       (said.comment_in || q.comment_in || said.comment_from !== q.comment_from) &&
-      ![said, ...chain.values()].some((p) => p.comment === q.comment || steppedTo(q, p))
+      ![said, ...chain.values()].some((p) => (sameComment(p, q) && p.commented >= q.commented) || steppedTo(q, p))
     )
-      chain.set(JSON.stringify([q.comment]), commentOf(q));
+      chain.set(commentKey(q), commentOf(q));
   const when = (q: Answer) => q.judged || q.commented;
   const earlier = lastOf([...chain.values()].sort((p, q) => (when(p) < when(q) ? -1 : when(p) > when(q) ? 1 : 0)));
   return {

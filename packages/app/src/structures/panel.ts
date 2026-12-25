@@ -1601,7 +1601,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       if (patch.comment === undefined) return;
     }
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing });
+    const before = patch.comment === undefined ? undefined : commentWas;
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing, before });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -1667,8 +1668,10 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   // finished one is kept among the earlier ones when another window writes over it.
   const PAUSE = 2000;
   let commentFor: string | null = null;
+  let commentWas: Answer | undefined; // what was there before the first of these letters
   let pausing = 0;
   comment.oninput = () => {
+    if (commentFor !== chosen) commentWas = answers?.by[chosen ?? ''];
     commentFor = chosen;
     takeComment(true);
     clearTimeout(pausing);
