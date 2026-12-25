@@ -256,6 +256,44 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
     .filter(Boolean)
     .join(' ');
 }
+/**
+ * What a scene file does to an image beside turning and moving it. `um`: the size of its voxels in the view (z, y, x). `tags`, `text`: said when a
+ * side is more than 5 % longer or shorter than the file of the image says, and when the image is mirrored: left and right matter in a brain.
+ */
+export function reshaped(
+  b: Pick<BesideImage, 'how' | 'matrix' | 'voxel' | 'system'>,
+  first: Pick<VolumeInfo, 'voxel' | 'system'>,
+): { um: VolumeInfo['voxel']; tags: string[]; text: string } {
+  const plain = { um: b.voxel, tags: [], text: '' };
+  const { voxel } = first;
+  if (b.how !== 'scene' || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k]! * voxel[i]!))) as Three;
+  const times = um.map((u, k) => u / b.voxel[k]!) as Three;
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t: number) => String(+t.toPrecision(3));
+  // a file can say itself that its pixels run the other way
+  const way = (m?: Affine) => {
+    const [z, y, x] = (m ?? SAME) as [number[], number[], number[]];
+    const minor = (i: number, j: number) => y[i]! * x[j]! - y[j]! * x[i]!;
+    return Math.sign(z[0]! * minor(1, 2) - z[1]! * minor(0, 2) + z[2]! * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  return {
+    um: other ? um : b.voxel,
+    tags: [...(other ? [evenly ? `${n(times[2])} times as large` : 'stretched'] : []), ...(mirrored ? ['mirrored'] : [])],
+    text: [
+      !other
+        ? ''
+        : evenly
+          ? `The scene shows it ${n(times[2])} times as large as its file says.`
+          : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
+      mirrored ? 'The scene shows it mirrored: check left and right.' : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}
 /** all files of an opened image: those of the first one, and of the images beside it */
 export const filesIn = (v: Pick<VolumeInfo, 'files' | 'beside'>): FileRef[] => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 /** all Zarrs that an opened image reads */

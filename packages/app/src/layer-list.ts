@@ -1,6 +1,16 @@
 // The images that are open together (issue #242), as a small list on the view: each on or off, how much of it is seen, its brightness, and
 // whether it is known where it lies. The page (demo/shell.js) installs it; the list reads and changes the layers through the viewer core.
-import { apartName, applied, besideName, inverse, laidText, type BesideImage, type LayerSpec, type VolumeInfo } from '@hwseg/core';
+import {
+  apartName,
+  applied,
+  besideName,
+  inverse,
+  laidText,
+  reshaped,
+  type BesideImage,
+  type LayerSpec,
+  type VolumeInfo,
+} from '@hwseg/core';
 import { h } from './modes/dom.js';
 import { SETTINGS } from './scene.js';
 
@@ -23,7 +33,8 @@ export interface LayerItem {
   beside?: number;
 }
 const subject = (path: string): string | undefined => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
-type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside' | 'scene'>;
+type Shown = Pick<VolumeInfo, 'name' | 'files' | 'zarr' | 'channels' | 'apart' | 'rgb' | 'beside' | 'scene'> &
+  Partial<Pick<VolumeInfo, 'voxel' | 'system'>>;
 /** The layers of an opened image and of those beside it, in the order they are drawn. */
 export function besideLayers(v: Shown): LayerItem[] {
   const whose = (f: VolumeInfo['files'][number] | undefined) => subject(f?.dandi?.path ?? f?.name ?? '');
@@ -85,13 +96,17 @@ export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v))
 }
 /**
  * Of images that are open together: the first one, whose pixels the view counts, and the finest one that is on and holds the place `at`
- * (z, y, x in voxels of the first), with the um of a pixel. Null for one image alone.
+ * (z, y, x in voxels of the first), with the um of a pixel as it is shown. Null for one image alone.
  */
 export function pixelsAt(
-  v: Shown & Pick<VolumeInfo, 'voxel' | 'size'>,
+  v: Shown & Pick<VolumeInfo, 'voxel' | 'size' | 'system'>,
   at: readonly number[],
   on: (layer: string) => boolean,
-): { first: { name: string; um: number | null }; finest: { name: string; um: number; beside: number } | null } | null {
+): {
+  first: { name: string; um: number | null };
+  /** `file`: what its file says, when the scene shows it in another size */
+  finest: { name: string; um: number; beside: number; file?: number } | null;
+} | null {
   if (!v.beside?.length) return null;
   const items = besideLayers(v);
   const names = namesOf(v, items);
@@ -100,9 +115,10 @@ export function pixelsAt(
     const b = i.beside === undefined ? null : v.beside![i.beside]!;
     if ((!b && k > 0) || !on(i.layer)) return [];
     const back = b && inverse(b.matrix);
-    const um = (b ?? v).voxel[2];
-    return um !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size))
-      ? [{ name: names[k]!, um, beside: i.beside ?? -1 }]
+    const file = (b ?? v).voxel[2];
+    const um = b ? reshaped(b, v).um[2] : file;
+    return um !== null && file !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size))
+      ? [{ name: names[k]!, um, beside: i.beside ?? -1, ...(um !== file ? { file } : {}) }]
       : [];
   });
   return {
@@ -207,8 +223,11 @@ export function installLayerList(o: LayerListOptions) {
                     : null;
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;
+          // that it is mirrored or stretched is said beside where it is from
+          const { tags, text } = at !== undefined && v.voxel ? reshaped(v.beside![at]!, { ...v, voxel: v.voxel }) : { tags: [], text: '' };
           const place = [
             state ? h('span', { className: i.aligned && !i.unchecked ? 'll-hand' : 'll-loose', title: state[1]! }, state[0]!) : null,
+            ...tags.map((t) => h('span', { className: 'll-loose ll-shape', title: text }, t)),
             ...(o.hand && at !== undefined
               ? [
                   tool('Align…', 'Mark the same places in this image and in the first one', () =>

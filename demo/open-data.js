@@ -369,6 +369,30 @@ function laidText(beside, first) {
     beside.some((b) => b.how === "center" && b.voxel[2] === null) ? "Where the size of a pixel is not known, a pixel is drawn as a pixel." : ""
   ].filter(Boolean).join(" ");
 }
+function reshaped(b, first) {
+  const plain = { um: b.voxel, tags: [], text: "" };
+  const { voxel } = first;
+  if (b.how !== "scene" || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k] * voxel[i])));
+  const times = um.map((u, k) => u / b.voxel[k]);
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t) => String(+t.toPrecision(3));
+  const way = (m) => {
+    const [z, y, x] = m ?? SAME;
+    const minor = (i, j) => y[i] * x[j] - y[j] * x[i];
+    return Math.sign(z[0] * minor(1, 2) - z[1] * minor(0, 2) + z[2] * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  return {
+    um: other ? um : b.voxel,
+    tags: [...other ? [evenly ? `${n(times[2])} times as large` : "stretched"] : [], ...mirrored ? ["mirrored"] : []],
+    text: [
+      !other ? "" : evenly ? `The scene shows it ${n(times[2])} times as large as its file says.` : `The scene stretches it: it is ${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as its file says.`,
+      mirrored ? "The scene shows it mirrored: check left and right." : ""
+    ].filter(Boolean).join(" ")
+  };
+}
 var filesIn = (v) => [...v.files, ...(v.beside ?? []).map((b) => b.file)];
 
 // packages/core/src/chunkvalues.ts
@@ -1483,7 +1507,9 @@ async function openOmeZarrs(given, get, id = sha256, how) {
         notes: [
           laidText(beside, info.name),
           ...info.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
-          ...beside.flatMap((b) => b.notes.map((t) => `${b.name}: ${t}`))
+          ...beside.flatMap(
+            (b) => [reshaped(b, { voxel, ...systemOf(all[first]) }).text, ...b.notes].filter(Boolean).map((t) => `${b.name}: ${t}`)
+          )
         ],
         beside,
         ...systemOf(all[first])
@@ -3426,8 +3452,9 @@ function pixelsAt(v, at, on) {
     const b = i.beside === void 0 ? null : v.beside[i.beside];
     if (!b && k > 0 || !on(i.layer)) return [];
     const back = b && inverse(b.matrix);
-    const um = (b ?? v).voxel[2];
-    return um !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size)) ? [{ name: names[k], um, beside: i.beside ?? -1 }] : [];
+    const file = (b ?? v).voxel[2];
+    const um = b ? reshaped(b, v).um[2] : file;
+    return um !== null && file !== null && (b ? back && holds(applied(back, at), b.size) : holds(at, v.size)) ? [{ name: names[k], um, beside: i.beside ?? -1, ...um !== file ? { file } : {} }] : [];
   });
   return {
     first: { name: names[0], um: v.voxel[2] },
@@ -3500,10 +3527,12 @@ function installLayerList(o) {
           });
           const bad = h("p", { className: "ll-bad", hidden: true });
           const state = !i.aligned ? ["not aligned", "It is not known where this image lies on the first one"] : i.unchecked ? ["not checked", "Both files name the same space, but they are of different subjects: look whether they fit"] : i.hand ? ["aligned by hand", "A person laid it there. Nobody else checked it"] : i.how === "scene" ? ["placed by the scene file", "A scene file of the dataset says where it lies. The page does not check it"] : i.how === "space" ? ["placed by its file", "Both files name the same space. The page does not check it"] : null;
-          const tool = (text5, title2, onclick) => h("button", { type: "button", title: title2, onclick }, text5);
+          const tool = (text6, title2, onclick) => h("button", { type: "button", title: title2, onclick }, text6);
           const at = i.beside;
+          const { tags, text: text5 } = at !== void 0 && v.voxel ? reshaped(v.beside[at], { ...v, voxel: v.voxel }) : { tags: [], text: "" };
           const place2 = [
             state ? h("span", { className: i.aligned && !i.unchecked ? "ll-hand" : "ll-loose", title: state[1] }, state[0]) : null,
+            ...tags.map((t) => h("span", { className: "ll-loose ll-shape", title: text5 }, t)),
             ...o.hand && at !== void 0 ? [
               tool(
                 "Align…",
@@ -4702,8 +4731,12 @@ function installOpenData(o) {
     if (!back2) throw new ReadError("the scene has fewer than two images that this page can show");
     const all2 = { ...info, scene: sceneOf(s, back2, file) };
     const out = [...left, ...brightnessOf(s, all2).left];
-    const say2 = leftText(out);
-    if (say2 !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
+    const shapes = (all2.beside ?? []).flatMap((b) => {
+      const { text: text5 } = reshaped(b, all2);
+      return text5 ? [`"${all2.scene.names[b.zarr.zarr] ?? b.name}": ${text5}`] : [];
+    });
+    const say2 = [...shapes, leftText(out)].filter(Boolean).join(" ");
+    if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
     return { info: all2, dress: (state) => dressed(state, s, back2, all2), say: say2 };
   }
   async function openScene(i, newest = o.turn?.() ?? (() => true)) {
