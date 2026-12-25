@@ -84,15 +84,17 @@ describe('another slab beside the one on screen', () => {
     const [on, off] = [true, false].map((q) => besideMatrix(places, at(q)[0]!, at(q)[1]!).placed);
     expect([on, off]).toEqual([true, false]);
   });
+  it('has no place where its voxels are drawn with another height than the one that the fit counts in', () => {
+    const p = known(turn(0, 0, 0, 0), turn(0, 0, 0, 0));
+    p.slabs['B s']!.stains.YO!.voxel_height_um = 3.6;
+    const placed = (high: number) => besideMatrix(p, slab('A', 's'), slab('B', 's', { sp: [2, high, 4] })).placed;
+    expect([placed(3.6), placed(4)]).toEqual([true, false]);
+  });
   it('of the same brain says that the place is approximate', () => {
-    const [h, t] = ['99', '100'].map((s) =>
-      slab(
-        s,
-        Object.keys(places.slabs)
-          .find((k) => k.startsWith(`${s} `))!
-          .split(' ')[1]!,
-      ),
-    );
+    const [h, t] = ['99', '100'].map((s) => {
+      const key = Object.keys(places.slabs).find((k) => k.startsWith(`${s} `))!;
+      return slab(s, key.split(' ')[1]!, { sp: [2, places.slabs[key]!.stains.YO!.voxel_height_um!, 4] });
+    });
     const b = slabBeside(places, h!, t!, 'next', { type: 'image', name: 'x', source: '' }, 'precomputed://x');
     expect(b.text).toContain('Approximate, not checked.');
   });

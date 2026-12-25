@@ -120,7 +120,12 @@ function fitted(p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain'
   return { by, place: m.map((r, i) => (i === 1 ? [r[0], r[1], r[2], r[3] + down] : r)) as unknown as Affine };
 }
 const isMisplaced = (no: string | undefined) => /wrong places/.test(no ?? '');
-export const placeOf = (p: SlabPlaces, at: SlabGrid): Affine | null => fitted(p, at)?.place ?? null;
+/** The fit counts in the voxel size of the files: at their places, a slab that is drawn with another one does not fit. */
+const otherSize = (at: SlabGrid, high?: number | null) => !at.corrected && !!high && Math.abs(at.sp[1]! / high - 1) > 0.05;
+export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
+  const fit = fitted(p, at);
+  return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`]!.stains[fit.by]!.voxel_height_um) ? fit.place : null;
+}
 
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
@@ -149,8 +154,7 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     return { no: warn ? `${warn} Its place in the MRI is not known.` : `The MRI cannot be shown for this slab: ${why}.` };
   }
   const { strips_elsewhere: out, voxel_height_um: high } = stains[by]!;
-  // the fit counts in the voxel size of the files: a slab drawn with another one does not fit
-  if (!at.corrected && high && Math.abs(at.sp[1]! / high - 1) > 0.05)
+  if (otherSize(at, high))
     return {
       no: `The MRI cannot be shown for this image: its voxels are drawn ${+at.sp[1]!.toFixed(3)} µm high, and the fit has ${high} µm.`,
     };
