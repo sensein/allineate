@@ -180,6 +180,35 @@ var CRC_TABLE = (() => {
   return t;
 })();
 
+// packages/annotate/src/trace.ts
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str2 = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str2(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str2(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
 // packages/annotate/src/project.ts
 var PROJECT_LIMITS = {
   /** the file itself */
@@ -416,35 +445,6 @@ function zoomBy(v, by2) {
 var thousands = (n) => Math.floor(n).toLocaleString("en-US");
 function placeText(names, at) {
   return names.map((n, i) => [n, at[i]]).filter(([n, x]) => (n === "x" || n === "y") && x !== void 0 && Number.isFinite(x)).map(([n, x]) => `${n} ${thousands(x)}`).join("  ");
-}
-
-// packages/annotate/src/trace.ts
-var LABEL_SOURCES = ["list", "ontology", "text"];
-var LABEL_MAX = 256;
-var IRI_MAX = 2048;
-var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
-var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
-var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
-function sanitizeLabel(lab, isClass = () => true) {
-  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
-  const l = lab;
-  const str2 = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
-  if (!LABEL_SOURCES.includes(l.source) || !str2(l.text, LABEL_MAX)) return null;
-  const out = { source: l.source, text: l.text };
-  for (const k of ["list", "term", "ontology", "version", "iri"]) {
-    if (l[k] === void 0) continue;
-    if (!str2(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
-    out[k] = l[k];
-  }
-  if (l.class !== void 0) {
-    if (!isClassId(l.class) || !isClass(l.class)) return null;
-    out.class = l.class;
-  }
-  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
-  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
-  if (out.source === "list" && !out.list) return null;
-  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
-  return out;
 }
 
 // packages/annotate/src/labels.ts
@@ -1688,12 +1688,7 @@ function decodeModes(ui, search) {
     if (isMode(raw)) session.mode = raw;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
-  const an = obj2(u.annotate);
-  if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
-  const cls = int(an.cls, 0, 255);
-  if (cls !== null) session.annotate.cls = cls;
-  if (an.stroke === "add" || an.stroke === "subtract") session.annotate.stroke = an.stroke;
-  if (typeof an.blind === "boolean") session.annotate.blind = an.blind;
+  session.annotate = decodeAnnotate(u.annotate);
   const cm = obj2(u.compare);
   session.compare.a = strings(cm.a);
   session.compare.b = strings(cm.b);
@@ -1710,6 +1705,16 @@ function decodeModes(ui, search) {
     if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
   }
   return { session, notice };
+}
+function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
+  const an = obj2(x);
+  const out = { ...base };
+  if (typeof an.task === "string" && an.task.length <= 40) out.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) out.cls = cls;
+  if (an.stroke === "add" || an.stroke === "subtract") out.stroke = an.stroke;
+  if (typeof an.blind === "boolean") out.blind = an.blind;
+  return out;
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
@@ -2663,7 +2668,7 @@ function buildExplore(d) {
     sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
   }
   let openings = 0;
-  async function openNow(s, primary, choice = true, leavesList = true) {
+  async function openNow(s, primary, choice = true, leavesList = true, say = "") {
     if (choice) {
       clearTimeout(timer);
       stepping = 0;
@@ -2691,7 +2696,7 @@ function buildExplore(d) {
     try {
       if (e && "assets" in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true);
-        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same });
+        await d.shell.openEntry({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say });
         if (n && n === openings) renderOpened(primary, []);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell("");
         return;
@@ -2717,13 +2722,13 @@ function buildExplore(d) {
       if (n === openings) delete document.body.dataset.hwExploreOpening;
     }
   }
-  async function openFirst() {
+  async function openFirst(say = "") {
     load();
     await others_;
     if (openings) return true;
     const first = cards.find((c) => c.s.dataset === filters.dataset && canOpen(c.primary));
     if (!first) return false;
-    await openNow(first.s, first.primary, false, false);
+    await openNow(first.s, first.primary, false, false, say);
     return openings > 0 && !failedAt && !!d.onScreen();
   }
   let channels = [];
@@ -7714,10 +7719,13 @@ async function installModes(o) {
   }
   function enterAnnotate(again = false) {
     const a2 = session.annotate;
+    const cls = a2.cls;
     if (byId("trace-task") && [...byId("trace-task").options].some((x) => x.value === a2.task))
       setControl("trace-task", a2.task);
-    if (classes().includes(a2.cls)) setControl("trace-cls", String(a2.cls));
-    else session.annotate.cls = classes()[0] ?? a2.cls;
+    if (classes().includes(cls)) {
+      session.annotate.cls = cls;
+      setControl("trace-cls", String(cls));
+    } else session.annotate.cls = classes()[0] ?? cls;
     setStroke(a2.stroke);
     if (again && toolIn === core()) setTool(currentTool);
     else setTool("edit");
@@ -7728,6 +7736,12 @@ async function installModes(o) {
     const now = core()?.state();
     if (now && cutAxis(now) === null) straighten();
     updatePlane();
+  }
+  function restoreAnnotate(ui) {
+    session.annotate = decodeAnnotate(ui, session.annotate);
+    if (session.mode !== "annotate") return;
+    if (!session.annotate.blind && blind.checked) setBlind(false);
+    enterAnnotate();
   }
   function leaveAnnotate() {
     coarseBox.hidden = true;
@@ -8387,6 +8401,7 @@ async function installModes(o) {
       return session.mode;
     },
     setMode,
+    restoreAnnotate,
     follow: (dataset, { list: list2 = false, keep = false } = {}) => {
       if (!keep) explore.follow(dataset);
       explore.show(list2 ? "browse" : "view");
@@ -8449,6 +8464,7 @@ export {
   compareLayout,
   comparePresets,
   decide,
+  decodeAnnotate,
   decodeModes,
   defaultPairing,
   emptyReview,

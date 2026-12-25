@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PROJECT_LIMITS,
   PROJECT_VERSION,
+  readAnnotateSettings,
   buildProject,
   checkLabelFile,
   checkLabelFileSize,
@@ -513,6 +514,99 @@ describe('project file: read and load', () => {
     const p = await readProject(newer);
     expect(p.manifest.future_section).toEqual({ a: 1 });
     expect(p.manifest.model_runs[0]!.future_field).toBe('x');
+  });
+});
+
+describe("project file: Annotate's settings and hidden regions (1.1.0, #253)", () => {
+  const SETTINGS = UI.annotate as Record<string, unknown>;
+  it('the shared fixture holds every setting, and the TypeScript writer and reader keep them as they are', async () => {
+    expect(Object.keys(SETTINGS).sort()).toEqual(
+      ['blind', 'cls', 'edit_tol', 'fill', 'hidden', 'label', 'ontologies', 'simplify', 'smooth', 'stroke', 'task'].sort(),
+    );
+    expect(readAnnotateSettings(SETTINGS)).toEqual({ settings: SETTINGS, dropped: [] });
+    const { bytes, manifest } = await writeProject(input());
+    expect(manifest.schema_version).toBe('1.1.0');
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest.view.ui.annotate).toEqual(SETTINGS);
+    expect(describeProject(p).join('\n')).toContain('Annotate settings (label "pial surface"), 1 shape hidden in the list of annotations');
+  });
+
+  it('reads the settings the Python writer wrote, the same', async () => {
+    for (const f of ['python-v1.allineate.zip', 'deflated.allineate.zip']) {
+      const p = await readProject(readBytes(f));
+      expect(p.manifest.schema_version).toBe('1.1.0');
+      expect(p.manifest.view.ui.annotate).toEqual(SETTINGS);
+    }
+  });
+
+  it('checks each setting: a broken one is left out with a warning, the rest load', async () => {
+    const bad = {
+      ...SETTINGS,
+      fill: 'yes',
+      simplify: 3,
+      smooth: true,
+      cls: 256,
+      label: { source: 'list', list: 'regions', text: 'cortex', class: 5 },
+      hidden: ['s0freehand1', 'not an id!', 7, 's0freehand1'],
+      later: { kept: 1 },
+    };
+    const r = readAnnotateSettings(bad);
+    expect(r.settings).toEqual({
+      task: 'regions',
+      stroke: 'add',
+      blind: false,
+      edit_tol: 2,
+      ontologies: 'uberon',
+      hidden: ['s0freehand1'],
+    });
+    expect(r.dropped.map((d) => d.split(':')[0])).toEqual(
+      ['cls', 'fill', 'simplify', 'smooth', 'label', 'hidden'].map((k) => `view.ui.annotate.${k}`),
+    );
+    expect(
+      readAnnotateSettings({ label: { source: 'ontology', text: 'cortex', term: 'not a curie', iri: 'http://x', ontology: 'u' } }).dropped,
+    ).toHaveLength(1);
+    expect(readAnnotateSettings({ label: null, hidden: 'sA' })).toEqual({
+      settings: { label: null },
+      dropped: [`view.ui.annotate.hidden: a list of at most ${PROJECT_LIMITS.annotationsPerDoc} shape ids required`],
+    });
+    expect(readAnnotateSettings('regions').dropped).toEqual(['view.ui.annotate: an object required']);
+    expect(readAnnotateSettings({ hidden: ['s0freehand1\n', 's0freehand1'] })).toEqual({
+      settings: { hidden: ['s0freehand1'] },
+      dropped: ['view.ui.annotate.hidden: 1 entries that are not shape ids'],
+    }); // as hwseg.project reads it (fullmatch)
+    const bytes = await rezip((await writeProject(input())).bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      m.view.ui.annotate = bad;
+      files.set('project.json', bytesOf(m));
+    });
+    const p = await readProject(bytes);
+    expect(p.manifest.view.ui.annotate).toEqual({ later: { kept: 1 }, ...r.settings }); // keys that are not settings stay as written
+    expect(p.warnings).toHaveLength(6);
+    expect(p.warnings[0]).toMatch(/^a setting was left out \(view\.ui\.annotate\.cls: /);
+  });
+
+  it('loads a 1.0.0 file (no tracing settings, no hidden shapes) as before', async () => {
+    const old = { task: 'layers', cls: 9, stroke: 'subtract', blind: true };
+    const bytes = await rezip((await writeProject(input())).bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      m.schema_version = '1.0.0';
+      m.view.ui.annotate = old;
+      files.set('project.json', bytesOf(m));
+    });
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest.view.ui.annotate).toEqual(old);
+    expect(readAnnotateSettings(p.manifest.view.ui.annotate).settings).toEqual(old);
+    expect(describeProject(p).join('\n')).not.toContain('Annotate settings');
+    const none = await rezip(bytes, (files) => {
+      const m = json(files.get('project.json')!) as unknown as ProjectManifest;
+      delete m.view.ui.annotate;
+      files.set('project.json', bytesOf(m));
+    });
+    const q = await readProject(none);
+    expect(q.warnings).toEqual([]);
+    expect(q.manifest.view.ui.annotate).toBeUndefined();
   });
 });
 

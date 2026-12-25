@@ -40,6 +40,11 @@ panel, you chose **Ignore** there, or it was refused) is left out even with **Co
 code you did not run, unless you tick **Also include** in that notice. That box is the only control for it; the review panel
 has none. Whoever opens such a link reviews the code again before it runs.
 
+**A link that is not complete.** A chat or an email program may cut a long link off. The page still opens and says what it could
+not read, for example "The link could not be read: it is not complete, or not a link of this page." The message is over the
+image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link names, and can go on
+from there. Ask for the link again, or for a project file.
+
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link
 like the code and the view it contains.
