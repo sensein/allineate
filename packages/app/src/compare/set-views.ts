@@ -708,6 +708,7 @@ export function installSetViews(o: SetViewsOptions) {
       const slow = late(set!.views[i]!.show);
       const name = nameOf(set!.views[i]!.show);
       h.say.style.display = wait || here || lost || slow ? '' : 'none';
+      h.say.classList.toggle('low', here);
       h.say.textContent = here
         ? 'Draw in a view of a stain'
         : lost ||
