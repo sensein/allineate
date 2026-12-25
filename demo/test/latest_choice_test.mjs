@@ -24,7 +24,7 @@ async function open(url, rules = {}) {
     if (q && q.wait) await sleep(q.wait);
     await (q && q.status ? r.fulfill({ status: q.status, headers: { 'access-control-allow-origin': '*' }, body: '<Error/>' }) : r.continue()).catch(() => {});
   });
-  await p.goto(url); await p.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 }); return p;
+  await p.goto(url); await p.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); return p;
 }
 const shown = (p, stain) => p.waitForFunction((s) => { const c = window.__shell.current, h = window.__shell.hook(); return !!(c && (!s || c.at.stain === s) && h && h.ready && h.core && h.core.layerSourceUrls().length); }, stain, { timeout: 90000 }).then(() => true, () => false);
 const pick = (p, v) => p.evaluate((v_) => { for (const [id, x] of Object.entries(v_)) { const e = document.getElementById(id); e.value = x; e.dispatchEvent(new Event('change', { bubbles: true })); } }, v);
@@ -106,7 +106,7 @@ const comes = (q, s) => until(() => s.ids.some((i) => q.blocks.has(i))), brief =
   const early = next.ids.some((i) => q.blocks.has(i)); await q.keyboard.press('f'); const came = await comes(q, next); check('F: the next stain asks for its blocks, and its picture comes', !early && came && await ready(), brief(await stains(q))); await q.close();
 }
 {
-  const q = await busy('index.html?app=explore'); await q.waitForFunction(() => !!window.__shell && !!document.body.dataset.hwMode, null, { timeout: 60000 }); await q.evaluate(() => { void window.__shell.openSample({ sub: 'MITU01', sample: '105', stain: 'YO', channels: ['NN'] }); });
+  const q = await busy('index.html?app=explore'); await q.waitForFunction(() => !!window.__modes, null, { timeout: 60000 }); await q.evaluate(() => { void window.__shell.openSample({ sub: 'MITU01', sample: '105', stain: 'YO', channels: ['NN'] }); });
   await until(async () => (await stains(q))[1]?.waits); const press = () => q.locator('#ch-rows > .ch-row').nth(1).locator('.ch-mute').evaluate((b) => b.click()), l = await stains(q); check('Explore: a stain added to the slab is hidden, and waits', l.length === 2 && !l[1].shown && l[1].waits, brief(l));
   await press(); await until(async () => !(await stains(q))[1].waits, 5000); await press(); const m = await stains(q); await press();
   check('switched on, off and on again before its files are there: it asks for its blocks', !m[1].shown && !m[1].waits && await comes(q, l[1]), brief(m)); await q.close();
