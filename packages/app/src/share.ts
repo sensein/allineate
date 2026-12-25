@@ -209,6 +209,12 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
     const v = (a as { properties?: { params?: { image?: unknown } } } | null)?.properties?.params?.image;
     if (typeof v === 'string') images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
+  // a line, or an outline without fill, has no voxels in the label sets: whoever counts areas must know
+  const open = (doc.annotations ?? []).filter((a) => {
+    const p = (a as { properties?: { tool?: unknown; fill?: unknown } } | null)?.properties;
+    return p?.tool === 'trace' && p.fill === false;
+  }).length;
+  if (open) out.push(`${plural(open, 'shape')} ${open === 1 ? 'is' : 'are'} not filled: outlines only, no area`);
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(', ')}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(', ')}`);

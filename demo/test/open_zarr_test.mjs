@@ -10,7 +10,7 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
-import { freehand } from './controls.mjs';
+import { filled, freehand, openData } from './controls.mjs';
 const PORT = +(process.env.PORT || 8452), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -82,7 +82,7 @@ async function fresh(at, viewport = { width: 1300, height: 850 }) {
 }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `open_zarr_${name}.png`) });
 const say = (p) => p.textContent('#od-say'), info = (p) => p.evaluate(() => { const { name, format, shape, dtype, size, voxel, notes, rgb, id } = window.__shell.current.image; return { name, format, shape, dtype, size, voxel, notes, rgb, id }; });
-async function lookUp(p, text) { if (!(await p.evaluate(() => { const d = document.getElementById('opendata'); return d && d.open; }))) await p.click('#open-data'); await p.fill('#od-input', text); await p.click('#od-form button[type=submit]'); await p.waitForFunction(() => /License|image/.test(document.getElementById('od-say').textContent) && !/…$/.test(document.getElementById('od-say').textContent), null, { timeout: 30000 }).catch(() => {}); }
+async function lookUp(p, text) { if (!(await p.evaluate(() => { const d = document.getElementById('opendata'); return d && d.open; }))) await openData(p); await p.fill('#od-input', text); await p.click('#od-form button[type=submit]'); await p.waitForFunction(() => /License|image/.test(document.getElementById('od-say').textContent) && !/…$/.test(document.getElementById('od-say').textContent), null, { timeout: 30000 }).catch(() => {}); }
 /** the image is there, its first parts are on screen, and nothing waits */
 const up = async (p, name) => {
   await p.waitForFunction((n) => { const c = window.__shell && window.__shell.current, h = c && window.__shell.hook(); return c && c.image && c.image.name.includes(n) && h && h.ready && h.trace && c.drawn; }, name, { timeout: 90000 }).catch(() => {});
@@ -146,7 +146,7 @@ check('the page says that no model applies, and Python neither', /None of the mo
 async function draw(p, r) { const [X, Y] = await middle(p), n = await p.evaluate(() => window.__shell.hook().trace.shapes().length); await freehand(p); await p.mouse.move(X - r, Y - r); await p.mouse.down(); for (const [x, y] of [[r, -r], [r, r], [-r, r], [-r, -r + 4]]) await p.mouse.move(X + x, Y + y, { steps: 6 }); await p.mouse.up(); await p.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 180000 }).catch(() => {}); }
 /** the shapes in voxels of the finest level: [x0, y0, x1, y1, plane], and what the export says about the volume */
 const shapes = (p) => p.evaluate(async () => { const h = window.__shell.hook(), g = h.trace.info().grid, Z = window.__shell.current.image.zarr, L = Z.length === 1 ? Z[0].levels[g.level].factor : [1, 2 ** g.level, 2 ** g.level]; return { at: h.trace.shapes().map((s) => { const [ys, xs] = [0, 1].map((k) => s.vertices.map((v) => v[k])); return [Math.min(...xs) * L[2], Math.min(...ys) * L[1], Math.max(...xs) * L[2], Math.max(...ys) * L[1], s.index * L[0]].map((v) => +v.toFixed(2)); }), vol: JSON.parse(await h.trace.exportJson()).volume }; });
-await seen(A, 120, 100, 30, 0.5); await draw(A, 60); let D = await shapes(A);
+await seen(A, 120, 100, 30, 0.5); await filled(A); await draw(A, 60); let D = await shapes(A);
 check('an outline drawn over 60 voxels lies where it was drawn', D.at.length === 1 && near(D.at[0], [90.5, 70.5, 150.5, 130.5, 30], 1.5), JSON.stringify(D.at)); check('the export: size of a label voxel in micrometers, the shape of that level', D.vol.voxel_size_um.join() === '20,10,10' && D.vol.shape.join() === '61,201,241' && !D.vol.pixel_axes && /^f[0-9a-f]{64}$/.test(D.vol.asset), JSON.stringify(D.vol));
 const inside = await seen(A, 120, 100, 30, 0.5), bare = gray(brain([30, 100, 120])); check('the fill is on the image', !near(inside, bare, 10), JSON.stringify([inside, bare])); await shot(A, 'outline');
 const link = await A.evaluate(() => window.__shell.shareUrl()), [dl] = await Promise.all([A.waitForEvent('download', { timeout: 120000 }), A.click('#hw-save-project')]), FILE = path.join(SHOTS, 'open_zarr.allineate.zip'); await dl.saveAs(FILE);

@@ -181,6 +181,8 @@ describe('chunks that wait for a worker', () => {
   it('a worker that says nothing counts as stopped, and the page goes on', async () => {
     vi.useFakeTimers();
     const { made, u } = pool(1, { quiet: 20000 });
+    const told = vi.fn();
+    u.onstop = told;
     const had = settled(u.unpack(pack(values), values.length));
     const more = [u.unpack(pack(values), values.length), u.unpack(pack(values), values.length)];
     const second = settled(more[0]!);
@@ -192,6 +194,7 @@ describe('chunks that wait for a worker', () => {
     expect([await had, await second]).toEqual(['Error', 'Error']);
     expect(await more[1]).toEqual(values); // it waited here, so it is not read again
     expect(vi.getTimerCount()).toBe(0);
+    expect(told.mock.calls.map(([e]) => (e as Error).message)).toEqual(['the worker that unpacks images does not answer']);
   });
   it('a worker that is slow, or has nothing to do, is left alone', async () => {
     vi.useFakeTimers();
