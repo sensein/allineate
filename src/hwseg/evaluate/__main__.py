@@ -21,6 +21,7 @@ import json
 import os
 import sys
 
+from .. import labels as L
 from . import accuracy as A
 from . import consistency as K
 from . import instances as IN
@@ -120,8 +121,11 @@ def cmd_run(a):
         print("strata:", fam["strata"]["status"], flush=True)
     if "accuracy" in fams:
         by = {v.id: v for v in views}
-        items = A.truth_from_documents(_docs(a.truth), by, a.truth_set, split=a.truth_split) if a.truth else []
-        tune = A.truth_from_documents(_docs(a.tune_truth), by, a.truth_set, split="tune") if a.tune_truth else None
+        try:                                               # a label file it cannot read (an older label schema, say)
+            items = A.truth_from_documents(_docs(a.truth), by, a.truth_set, split=a.truth_split) if a.truth else []
+            tune = A.truth_from_documents(_docs(a.tune_truth), by, a.truth_set, split="tune") if a.tune_truth else None
+        except (L.SchemaError, KeyError, ValueError) as e:
+            sys.exit(f"accuracy: truth labels: {e}")
         try:
             shape = A.ShapeOptions(iou_thresholds=tuple(float(t) for t in _csv(a.iou_thresholds)), centroid_max_um=a.centroid_max_um,
                                    boundary_tol_um=a.boundary_tol_um, split_merge_fraction=a.split_merge_fraction,

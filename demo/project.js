@@ -574,7 +574,8 @@ function sanitizeLabel(lab, isClass = () => true) {
 var PROJECT_SCHEMA = "hwseg.project";
 var PROJECT_VERSION = "1.1.0";
 var LABELS_SCHEMA = "hwseg.labels";
-var LABELS_MAJOR = 1;
+var LABELS_VERSION = "1.4.0";
+var LABELS_OLDEST = "1.4.0";
 var PROJECT_MANIFEST = "project.json";
 var PROJECT_SUFFIX = ".allineate.zip";
 var PROJECT_LIMITS = {
@@ -810,7 +811,17 @@ function validateLabelDoc(d, docName, form, limits = {}) {
   const e = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
-  if (!v || v[0] !== LABELS_MAJOR) e.push(`${where}.schema_version: a ${LABELS_MAJOR}.x version required`);
+  const known = parseVersion(LABELS_VERSION);
+  const oldest = parseVersion(LABELS_OLDEST);
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
+  else if (v[1] > known[1])
+    return [
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ${LABELS_VERSION}: load the page again to get the newest one`
+    ];
+  else if (v[1] < oldest[1] || v[1] === oldest[1] && v[2] < oldest[2])
+    return [
+      `${where}: made with an earlier version of the label format (${String(d.schema_version)}); this page opens label files of ${LABELS_OLDEST} or later only, since ${LABELS_OLDEST} changed what an outline marks (holes and separate pieces). The file is unchanged.`
+    ];
   if (typeof d.doc_id !== "string" || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;
   const shape = isObj(vol) && Array.isArray(vol.shape) && vol.shape.length === 3 && vol.shape.every((s) => Number.isInteger(s) && s > 0) ? vol.shape : null;
@@ -824,6 +835,11 @@ function validateLabelDoc(d, docName, form, limits = {}) {
         const pts = g[k];
         if (Array.isArray(pts) && pts.length > L.outlinePoints)
           e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+      if (Array.isArray(g.rings_um)) {
+        const n = [g.vertices_um, ...g.rings_um].reduce((s, r) => s + (Array.isArray(r) ? r.length : 0), 0);
+        if (Math.max(n, g.rings_um.length) > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.rings_um: ${n} points in ${g.rings_um.length + 1} rings (limit ${L.outlinePoints})`);
       }
     });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
@@ -1482,7 +1498,9 @@ function describeProject(p) {
 export {
   ANNOTATE_CHOICES,
   ANONYMIZED_MESSAGE,
+  LABELS_OLDEST,
   LABELS_SCHEMA,
+  LABELS_VERSION,
   NAME_PARAMS,
   PROJECT_LIMITS,
   PROJECT_MANIFEST,
