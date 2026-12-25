@@ -81,6 +81,7 @@ import {
   blindHides,
   classForKey,
   compareLayout,
+  decodeAnnotate,
   ARRANGE_KEY,
   decodeModes,
   encodeModes,
@@ -204,6 +205,8 @@ export interface ShellLike extends ExploreShell {
 export interface ModesApi {
   readonly mode: ModeName;
   setMode(m: ModeName): void;
+  /** Annotate's label set, class, stroke and blind from a project file (`ui.annotate`, checked as a link's are; issue #253) */
+  restoreAnnotate(ui: unknown): void;
   /**
    * An image was opened that Explore's list did not ask for (a link, Open data, a folder): the mode stays, and the list becomes that of
    * its dataset (null: of none), closed beside a view or open (`list`). `keep`: the link says how the list stands.
@@ -212,7 +215,7 @@ export interface ModesApi {
   /** the dataset whose list Explore shows, when that is not the built-in one: nothing of another dataset opens beside it then */
   readonly listOf: { dataset: string; /** no other filter is set */ all: boolean } | null;
   /** its first image opens beside the list; false when there is none, or it did not open */
-  openFirst(): Promise<boolean>;
+  openFirst(say?: string): Promise<boolean>;
   /** the `ui` keys a shared link carries for the modes */
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
@@ -1743,10 +1746,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   /** `again`: the same mode, in a new viewer: a tool that was chosen since it is there stays */
   function enterAnnotate(again = false) {
     const a = session.annotate;
+    const cls = a.cls; // a new label set resets the class (the task's change handler): the one asked for is put back
     if (byId<HTMLSelectElement>('trace-task') && [...byId<HTMLSelectElement>('trace-task')!.options].some((x) => x.value === a.task))
       setControl('trace-task', a.task);
-    if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
-    else session.annotate.cls = classes()[0] ?? a.cls;
+    if (classes().includes(cls)) {
+      session.annotate.cls = cls;
+      setControl('trace-cls', String(cls));
+    } else session.annotate.cls = classes()[0] ?? cls;
     setStroke(a.stroke);
     if (again && toolIn === core()) setTool(currentTool);
     else setTool('edit'); // Annotate never opens with a drawing tool on
@@ -1758,6 +1764,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const now = core()?.state();
     if (now && cutAxis(now) === null) straighten();
     updatePlane();
+  }
+  function restoreAnnotate(ui: unknown) {
+    session.annotate = decodeAnnotate(ui, session.annotate);
+    if (session.mode !== 'annotate') return; // entering Annotate (or its next frame) applies them
+    if (!session.annotate.blind && blind.checked) setBlind(false);
+    enterAnnotate();
   }
   function leaveAnnotate() {
     coarseBox.hidden = true; // about drawing; checkThickness shows it again on return
@@ -2469,6 +2481,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return session.mode;
     },
     setMode,
+    restoreAnnotate,
     follow: (dataset, { list = false, keep = false } = {}) => {
       if (!keep) explore.follow(dataset);
       explore.show(list ? 'browse' : 'view');
