@@ -90,8 +90,8 @@ Definitions used throughout:
   so predicting any of them on a truth-background voxel is correct.
 - **Undefined MCC** (constant truth or prediction) is null in the JSON, in both the multiclass and the binary
   metrics, never 0.
-- **Macro PR-AUC**: the estimate is exact; its CI is computed from 512-bin score histograms for speed, so the estimate
-  can sit just outside the interval (`binned_est` gives the binned value).
+- **PR-AUC and ROC-AUC, and their CIs**: one estimator gives the estimate and every bootstrap draw (see
+  [ROC-AUC](#roc-auc) below).
 - View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
@@ -104,6 +104,18 @@ views of a split, and given a 95 % cluster-bootstrap CI over the same clusters a
 else acquisitions; never views or voxels). Strata get point estimates. Defaults can be changed with
 `accuracy(..., shape=ShapeOptions(...))` or the CLI options below; the report records them under
 `families.accuracy.settings.shape`.
+
+**Two conventions to know before reading a detection score:**
+
+- **AP_DSB is not COCO AP.** `ap_dsb` is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and
+  StarDist report it: AP(t) = TP / (TP + FP + FN) at IoU threshold t, averaged over the thresholds. The model's
+  instances have no confidence score, so nothing is ranked, and the report does not call it mAP. Reports written before
+  the rename used the key `map`; `instances.summarize` still writes `map` as an alias, and `render` reads either.
+- **Truth without instance ids counts touching objects as one.** Its true instances are then the connected components
+  of the class (26-connected by default). Two cells that touch become one true instance, which changes the positives
+  and every detection score. The report shows a warning for each such class, with the number of views; `report.json`
+  has it in the split's `warnings` and in `views_without_ids` of the detection entry, and `accuracy()` raises a Python
+  warning. To avoid it, give the label set instance ids.
 
 **Instance detection** (`instances.py`), for the instance classes (`nucleus_soma`, `vessel_segment` and the model's
 object classes). The true instances are the instance ids of the label set (or its connected components when it has
@@ -129,11 +141,7 @@ outside the annotated part of a view is neither a hit nor a false positive.
   5 um, about a soma radius), the most pairs, then the smallest summed distance. A cell is one voxel or less from
   level 2 on, where IoU says little and the centroid still does; raise the distance for coarse levels.
 - **Scores**: precision, recall and F1 at the first threshold (`--iou-thresholds`, default 0.50, 0.55, ..., 0.90, as
-  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb` in `report.json`), the mean over thresholds of AP(t) = TP /
-  (TP + FP + FN). This is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and StarDist report it.
-  The model's instances have no confidence score, so it is not the score-ranked AP or mAP of COCO or PASCAL VOC, and
-  the report does not call it mAP. Reports written before the rename used the key `map`; `instances.summarize` still
-  writes `map` as an alias, and `render` reads either.
+  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb`, above).
 - **Splits and merges**: a predicted instance belongs to the true instance that holds more than half of its voxels
   (`--split-merge-fraction`, 0.5 to 1). A true instance with two or more predicted instances is a split. A predicted
   instance holding more than half of each of two or more true instances is a merge. More than half of an instance can
@@ -163,9 +171,9 @@ outside the annotated part of a view is neither a hit nor a false positive.
 - One tolerance in micrometers is used for every level. At levels 5-6 a voxel is 70-230 um, so read the boundary
   F-score per stratum (level band) there.
 
-**ROC-AUC** (`roc.py`), per class one-vs-rest, for models that give probabilities:
+<a id="roc-auc"></a>**ROC-AUC** (`roc.py`), per class one-vs-rest, for models that give probabilities:
 
-- The exact estimate is the Mann-Whitney statistic: the probability that a random positive voxel scores above a
+- The estimate is the Mann-Whitney statistic: the probability that a random positive voxel scores above a
   random negative one, ties counting one half. It is reported next to PR-AUC and its floor (the prevalence), as
   QA.md asks ("ROC-AUC only alongside PR-AUC"), never alone. Macro ROC-AUC (over the classes present) joins macro
   PR-AUC in the split's summary and its CI, and is withheld below the minimum of positives like the other
@@ -175,8 +183,18 @@ outside the annotated part of a view is neither a hit nor a false positive.
   false-positive rate at which false positives equal all the positives (beyond it, precision is below 0.5 even at
   full recall), and **McClish's standardized partial ROC-AUC** over FPR in [0, fpr_max]: 0.5 is chance and 1 is
   perfect, and with balanced classes it equals ROC-AUC.
-- CIs come from 512-bin score histograms per view, as for PR-AUC; `binned_est` gives the binned value next to the
-  exact estimate.
+- **The estimate and its CI use one estimator** (#115), for PR-AUC, ROC-AUC, the partial AUC and their macro averages.
+  Scores are counted per view in groups, and the same function turns the counts of all views, or of a bootstrap draw,
+  into the metric. Each distinct score of a positive is a group, and so are the negatives between two of them. This
+  loses nothing, so the numbers equal the exact ones, ties included (tested on every draw). A class with more than
+  4,096 distinct positive scores uses 4,096 of them at even ranks, in the estimate and the draws alike; ROC-AUC then
+  differs from the exact value by less than 0.00013.
+- Before, the estimate was exact and the draws used 512 fixed bins. A model whose scores all lie near 1 then got an
+  interval of 0.50 to 0.50 around an ROC-AUC of 0.79. Reports written before this change have `binned_est` for the old
+  value.
+- **A percentile interval can still miss its estimate**, when the statistic is biased under resampling. That is
+  information, so the interval is never moved. It did not happen in 800 intervals over 100 random cases, where the 512
+  bins missed 279.
 
 In `report.json`, each accuracy split has `detection` (per instance class), `boundary` (per region class) and `roc`
 (`per_class`) blocks, each with its `ci`, plus `shape_ci` (clusters and replicates). The per-class report gains
@@ -339,8 +357,8 @@ How the harness differs from `content.py`:
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
-`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (34 test
-functions, 48 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
+`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (40 test
+functions, 94 cases, about 30 seconds) covers instance detection, boundary error and ROC-AUC:
 
 - known answers: a perfect match, a split, a merge, empty prediction or truth (both for detection and boundaries), a
   shift by 1, 2 or 4 voxels along each axis with anisotropic voxels (ASSD = HD95 = k x voxel size, the boundary F-score
@@ -358,6 +376,9 @@ functions, 48 cases, a few seconds) covers instance detection, boundary error an
   spread over five donors (every metric gets its interval); the positives and the detection count the same truth
   instances, with the same minimum flag, for face and full connectivity and for explicit instance ids;
 - the detection score under its name `ap_dsb`, and a report with the earlier key `map` rendering the same page.
+- the estimate and every bootstrap draw against the exact estimators, with tied scores (#115), intervals that contain
+  their estimate on 30 random cases, an interval that is not moved when it misses, and the warning for truth without
+  instance ids.
 
 The tests were run against deliberately broken versions of the code, one change at a time: greedy matching below
 0.5, no IoU tie-break in the Hungarian matching, centroids at voxel corners, ties broken by id in splits and merges,
