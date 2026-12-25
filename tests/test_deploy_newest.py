@@ -152,7 +152,7 @@ def test_december_23_would_not_have_gone_back(tmp_path, monkeypatch, case):
     # the site the preview run put together: the same choice as it made then
     runs, jobs = _as_of(case["assembled_at"])
     monkeypatch.setenv("GH_REPO", REPO)
-    monkeypatch.setattr(pp, "on_main", lambda sha: True)
+    monkeypatch.setattr(pp, "on_branch", lambda sha, branch: True)
     monkeypatch.setattr(pp, "gh_json", lambda path, paginate=False: jobs[int(path.split("/")[-2])] if "/jobs?" in path else {"workflow_runs": runs})
     assert pp.latest_main_run()["id"] == case["held"]
     # right before it published: held back in the two cases that went back, and not in the others

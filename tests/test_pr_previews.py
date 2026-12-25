@@ -68,6 +68,18 @@ def test_production_leaves_out_its_previews_and_manifest(tmp_path):
     assert (tmp_path / "out/pr-notes.txt").exists()
 
 
+def test_production_leaves_out_its_sandbox(tmp_path):
+    z = _zip(tmp_path / "a.zip", _tar(SITE + [("./staging", None), ("./staging/index.html", b"old"), ("./staging.txt", b"kept")]))
+    pp.extract_site(z, tmp_path / "out", skip_previews=True)
+    assert not (tmp_path / "out/staging").exists() and (tmp_path / "out/staging.txt").exists()
+
+
+def test_the_page_and_the_script_mean_the_same_folders():
+    """packages/core/src/nested-site.ts keeps what these sites store in the browser apart from the live site."""
+    page = re.search(r"NESTED_SITE = /\^\(\?:(.+?)\)\\//", (ROOT / "packages/core/src/nested-site.ts").read_text()).group(1)
+    assert pp.NESTED_DIR.pattern == f"^(?:{page})$"
+
+
 @pytest.mark.parametrize("bad", [
     [("../evil.js", b"x")],
     [("./ng/../../evil.js", b"x")],
@@ -75,7 +87,8 @@ def test_production_leaves_out_its_previews_and_manifest(tmp_path):
     [("./a\\..\\b", b"x")],
     [("./link", ("symlink", "/etc/passwd"))],
     [("./hard", ("hardlink", "index.html"))],
-    [("./pr-3", None), ("./pr-3/index.html", b"nested")],   # a preview may not carry previews of its own
+    [("./pr-3", None), ("./pr-3/index.html", b"nested")],   # a preview may not carry previews of its own,
+    [("./staging/index.html", b"nested")],                  # nor a sandbox
 ])
 def test_refuses_unsafe_members_before_writing_anything(tmp_path, bad):
     z = _zip(tmp_path / "a.zip", _tar(SITE + bad))
@@ -120,18 +133,20 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
     assert "separate from the live site's" in live and "shares" not in live, "since #389"
     # a hash that is not a hash is left out
     assert "<img" not in pp.comment_body("live", url, {"pr": 7, "sha": "<img src=x>", "run_id": 99})
-    for s in ("budget", "missing", "refused", "removed", "texts"):
+    for s in ("budget", "missing", "refused", "removed", "texts", "unfetched"):
         assert pp.comment_body(s, url).startswith(pp.MARKER + "\n")
 
 
 class FakeGitHub:
     """Stands in for `gh api`: open pull requests, their CI runs and artifacts, and the comments written."""
 
-    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=(), on_main=None, unpublished=()):
+    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=(), on_main=None, unpublished=(), branches=("main",)):
         self.tmp, self.prs, self.runs, self.artifacts = tmp, prs, runs, artifacts
         self.on_main = on_main   # commits whose compare with main says "behind" or "identical"; None: every commit
         self.comments = comments or {}
         self.closed = list(closed)
+        self.branches = branches
+        self.asked = []
         self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
         self.published_at = ["2026-12-20T10:20:00Z"]   # when the others did, once for each attempt that published
         self.files = {}   # what a pull request changes; else a file of the page
@@ -139,6 +154,9 @@ class FakeGitHub:
 
     def json(self, path, *, paginate=False, method="GET", body=None):
         base = path.split("?")[0]
+        self.asked.append(path)
+        if base.startswith(f"repos/{REPO}/git/matching-refs/heads/"):   # GitHub gives every branch whose name begins so
+            return [{"ref": f"refs/heads/{b}"} for b in self.branches if b.startswith(base.split("/heads/")[1])]
         if method != "GET":
             self.writes.append((method, base, body))
             return {}
@@ -278,6 +296,7 @@ UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplemente
 
 @pytest.mark.parametrize("kind", ["not a zip", "corrupt tar", "clash", "download fails", "os error", *UNREADABLE])
 def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, capsys, kind):
+    why = pp.UNFETCHED if kind in ("download fails", "os error") else pp.REFUSED   # both while the copy is fetched: not its fault
     prs = [_pr(1, "a"), _pr(2, "b")]
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
     arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
@@ -287,14 +306,14 @@ def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, cap
     out, manifest = tmp_path / "site", tmp_path / "m.json"
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
-    assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
+    assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": why}], m
     log = capsys.readouterr().err
-    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in log
+    assert not (out / "pr-2").exists() and f"pr-2: {why}: {UNREADABLE.get(kind, '')}" in log
     assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
     # a warning on the run's page, unless it is one of the script's own checks that refused the copy
-    kinds = re.findall(r"^::warning title=(.+?)::pr-2: (\w+), see the log$", log, re.MULTILINE)
-    assert log.count("::warning") == len(kinds) == ("refused: PreviewError" not in log), log
-    assert not kinds or (kinds[0][0] == "Preview left out" and f"refused: {kinds[0][1]}: " in log)
+    kinds = re.findall(rf"^::warning title=Preview left out::pr-2: {why}, (\w+), see the log$", log, re.MULTILINE)
+    assert log.count("::warning") == len(kinds) == (f"{pp.REFUSED}: PreviewError" not in log), log
+    assert not kinds or f"{why}: {kinds[0]}: " in log
 
 
 def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, monkeypatch, capsys):
@@ -313,11 +332,86 @@ def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, mon
     shutil.rmtree(tmp_path / "site")
     with monkeypatch.context() as m:
         m.setattr(pp, "link_same", lambda folder, seen: None)   # called with one argument too many: a TypeError for each
-        assert warnings() == ["Preview left out::pr-2: TypeError, see the log", "Preview left out::pr-1: TypeError, see the log", none]
+        assert warnings() == [f"Preview left out::pr-{n}: artifact refused, TypeError, see the log" for n in (2, 1)] + [none]
     fake.artifacts = {}
     assert warnings() == [none]
     fake.runs = []
     assert warnings() == [], "nothing to show yet"
+
+
+# ---- the sandbox (#377)
+
+
+def _staging(rid, n, **kw):
+    return {**_run(rid, "staging", n, "2026-12-01T00:00:00Z"), "event": "push", "pull_requests": [], **kw}
+
+
+def _sandbox(tmp_path, monkeypatch, runs, arts, branches=("main", "staging"), broken=None, on_branch=None, large=None):
+    """Collects with one pull request open. Returns what is in the folder, the manifest and the fake."""
+    def write(path, dest):
+        if f"/{large}/" in path:
+            _zip(dest, _tar(SITE + [("./newer.txt", b"x"), ("./large.bin", b"x" * 20000)]))
+        else:
+            (_broken("damaged data") if f"/{broken}/" in path else fake.download)(path, dest)
+
+    arts = {rid: [{"id": 100 + rid, "name": pp.ARTIFACT, "expired": False}] for rid in arts}
+    fake = _setup_collect(tmp_path, monkeypatch, [_pr(1, "a")], [_run(11, "a", 1, "2026-12-01T00:00:00Z"), *runs], arts)
+    fake.branches, fake.on_main = branches, on_branch
+    monkeypatch.setattr(pp, "gh_download", write)
+    out = tmp_path / "previews"
+    shutil.rmtree(out, ignore_errors=True)
+    assert pp.main(["previews", "--out", str(out), "--manifest", str(tmp_path / "m.json")]) == 0
+    m = json.loads((tmp_path / "m.json").read_text())
+    assert [p["pr"] for p in m["previews"]] == [1] and (out / "pr-1/which.txt").read_text() == "111", "the preview is there in any case"
+    return {f.name: (f / "which.txt").read_text() for f in out.iterdir() if f.is_dir()}, m, fake
+
+
+def test_the_sandbox_is_the_newest_successful_run_on_staging(tmp_path, monkeypatch):
+    runs = [_staging(21, 5), _staging(23, 7, event="workflow_dispatch"), _staging(22, 6),
+            _staging(24, 8, event="pull_request"),                                    # the pull request from staging into main
+            _staging(25, 9, head_repository={"full_name": "someone/allineate"}),      # a fork's branch of that name
+            _staging(26, 10)]                                                         # a commit that is no longer on the branch
+    got, m, fake = _sandbox(tmp_path, monkeypatch, runs, [11, 21, 22, 23, 24, 25, 26], on_branch={f"{n:040x}" for n in range(1, 10)})
+    assert got == {"pr-1": "111", "staging": "123"}
+    assert m["staging"] == {"sha": f"{7:040x}", "run_id": 23, "bytes": m["previews"][0]["bytes"]}
+    assert all("status=success" in p for p in fake.asked if "branch=staging" in p), "a run whose tests failed is never shown"
+
+
+def test_an_older_copy_of_the_sandbox_is_used_when_the_newest_is_missing_or_damaged(tmp_path, monkeypatch, capsys):
+    runs = [_staging(21, 5), _staging(22, 6), _staging(23, 7)]
+    got, m, _ = _sandbox(tmp_path, monkeypatch, runs, [11, 21, 22], broken=122)
+    assert got == {"pr-1": "111", "staging": "121"} and m["staging"]["run_id"] == 21
+    log = capsys.readouterr().err
+    assert "CI run 23 has no copy" in log and "CI run 22 has no copy" in log and "No sandbox" not in log
+    got, m, _ = _sandbox(tmp_path, monkeypatch, runs, [11])   # none left: the rest goes on, and the run says so
+    assert got == {"pr-1": "111"} and "staging" not in m
+    assert capsys.readouterr().err.count("::warning title=No sandbox::") == 1
+
+
+@pytest.mark.parametrize("older", [True, False])
+def test_nothing_stays_of_a_copy_of_the_sandbox_that_is_too_large(tmp_path, monkeypatch, capsys, older):
+    monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes
+    monkeypatch.setattr(pp, "TOTAL_MB", 14000)
+    got, m, _ = _sandbox(tmp_path, monkeypatch, [_staging(21, 5), _staging(22, 6)], [11, 22] + [21] * older, large=122)
+    assert got == {"pr-1": "111"} | ({"staging": "121"} if older else {}) and ("staging" in m) is older
+    assert not list((tmp_path / "previews").rglob("newer.txt")) and not list((tmp_path / "previews").rglob("large.bin"))
+    assert pp.tar_bytes(tmp_path / "previews") <= 14000   # what ci.yml hands to its build job
+    assert ("::warning title=No sandbox::" in capsys.readouterr().err) is not older
+
+
+def test_only_the_newest_five_runs_on_staging_are_looked_through(tmp_path, monkeypatch):
+    got, _, fake = _sandbox(tmp_path, monkeypatch, [_staging(n, n) for n in range(21, 28)], [11, 21, 22])
+    assert got == {"pr-1": "111"}
+    asked = {int(p.split("/runs/")[1].split("/")[0]) for p in fake.asked if "/artifacts?" in p}
+    assert asked - {11} == {23, 24, 25, 26, 27}
+
+
+@pytest.mark.parametrize("branches", [("main",), ("main", "staging-notes")])
+def test_without_a_staging_branch_there_is_no_sandbox(tmp_path, monkeypatch, capsys, branches):
+    """Also when it is deleted again: its runs and their copies stay."""
+    got, m, fake = _sandbox(tmp_path, monkeypatch, [_staging(21, 5)], [11, 21], branches=branches)
+    assert got == {"pr-1": "111"} and set(m) == {"previews", "skipped", "total_mb"}
+    assert not any("branch=staging" in p for p in fake.asked) and "::warning" not in capsys.readouterr().err
 
 
 def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tmp_path, monkeypatch):
@@ -344,6 +438,17 @@ def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tm
     ]
 
 
+@pytest.mark.parametrize("why, says", [(pp.REFUSED, "was refused"), (pp.UNFETCHED, "could not be fetched")])
+def test_the_comment_says_whose_fault_it_is_that_there_is_no_preview(tmp_path, monkeypatch, why, says):
+    monkeypatch.setenv("GH_REPO", REPO)
+    fake = FakeGitHub(tmp_path, [], [], {})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    monkeypatch.setattr(pp, "recently_closed", lambda: [])
+    (tmp_path / "m.json").write_text(json.dumps({"previews": [], "skipped": [{"pr": 5, "reason": why}]}))
+    assert pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "https://sensein.github.io/allineate/"]) == 0
+    assert [w[0] for w in fake.writes] == ["POST"] and says in fake.writes[0][2]["body"]
+
+
 def _tree(root, files):
     for name, data in files.items():
         f = root / name
@@ -363,11 +468,12 @@ LIVE = {"index.html": b"live", "vendor/runtime.js": RUNTIME_JS, "vendor/fzstd.js
 
 
 def _place(tmp_path, previews, site=LIVE, order=None):
-    """`previews`: pull request -> the files its site has. Returns (exit code, the site's folder, the manifest)."""
+    """`previews`: pull request, or "staging" -> the files its site has. Returns (exit code, the site's folder, the manifest)."""
     _tree(tmp_path / "site", site)
     for n, files in previews.items():
-        _tree(tmp_path / f"previews/pr-{n}", files)
-    m = {"previews": [{"pr": n, "sha": "", "run_id": 1, "bytes": 1} for n in order or previews], "skipped": [], "total_mb": 950}
+        _tree(tmp_path / "previews" / (n if n == "staging" else f"pr-{n}"), files)
+    m = {"previews": [{"pr": n, "sha": "", "run_id": 1, "bytes": 1} for n in order or previews if n != "staging"], "skipped": [], "total_mb": 950}
+    m |= {"staging": {"sha": "a" * 40, "run_id": 2, "bytes": 1}} if "staging" in previews else {}
     (tmp_path / "previews").mkdir(exist_ok=True)
     (tmp_path / "previews" / pp.MANIFEST).write_text(json.dumps(m))
     code = pp.main(["place", "--previews", str(tmp_path / "previews"), "--site", str(tmp_path / "site"), "--manifest", str(tmp_path / "m.json")])
@@ -399,6 +505,29 @@ def test_a_preview_leaves_out_a_runtime_only_if_the_live_site_has_the_same_files
         assert p["bytes"] == pp.tar_bytes(site / f"pr-{n}")
     # nothing of a pull request reaches the live site's own files
     assert {k: v for k, v in _files(site).items() if not k.startswith("pr-")} == LIVE
+
+
+def test_the_sandbox_gets_its_space_before_the_previews_and_shares_runtimes_too(tmp_path, monkeypatch):
+    changed = LIVE | {"index.html": b"sandbox", PY + "a.wasm": b"newer" * 99}
+    left = pp.tar_bytes(_tree(tmp_path / "live", LIVE)) + pp.tar_bytes(_tree(tmp_path / "all", changed))
+    monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes: room for the whole sandbox, and then not for a preview, small as it is
+    monkeypatch.setattr(pp, "RESERVE_MB", 0)
+    monkeypatch.setattr(pp, "TOTAL_MB", left)
+    code, site, m = _place(tmp_path, {1: {"index.html": b"preview" * 999}, "staging": changed})
+    assert code == 0 and [p["pr"] for p in m["previews"]] == [] and m["skipped"] == [{"pr": 1, "reason": "budget"}]
+    assert m["staging"] == {"sha": "a" * 40, "run_id": 2, "bytes": pp.tar_bytes(site / "staging"), "shared": [ORT]}
+    assert (site / "staging" / PY / "a.wasm").read_bytes() == b"newer" * 99 and not (site / "staging" / ORT).exists()
+    assert {k: v for k, v in _files(site).items() if not k.startswith("staging/") and k != pp.MANIFEST} == LIVE
+    assert json.loads((site / pp.MANIFEST).read_text()) == m
+
+
+def test_a_sandbox_without_room_is_left_out_with_a_warning(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pp, "MB", 1)
+    monkeypatch.setattr(pp, "RESERVE_MB", 0)
+    monkeypatch.setattr(pp, "TOTAL_MB", pp.tar_bytes(_tree(tmp_path / "live", LIVE)) + 5000)
+    code, site, m = _place(tmp_path, {1: {"index.html": b"preview"}, "staging": {"index.html": b"x" * 9000}})
+    assert code == 0 and [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [] and "staging" not in m
+    assert not (site / "staging").exists() and capsys.readouterr().err.count("::warning title=No sandbox::") == 1
 
 
 def test_a_live_site_with_a_new_runtime_shares_nothing_older(tmp_path):
@@ -434,13 +563,14 @@ def test_no_page_file_names_a_runtime_folder_itself():
             assert not re.search(r"(['\"`]|\./)vendor/(pyodide|onnxruntime-web)/", f.read_text()), f
 
 
+@pytest.mark.parametrize("first", [1, "staging"])
 @pytest.mark.parametrize("fails", ["rename", "write_manifest"])
-def test_a_failure_leaves_the_live_site_without_previews_and_unchanged(tmp_path, monkeypatch, fails):
+def test_a_failure_leaves_the_live_site_without_previews_and_unchanged(tmp_path, monkeypatch, fails, first):
     real, calls = Path.rename, []
 
     def rename(self, target):
         calls.append(target)
-        if len(calls) > 3:   # after the first preview is in place
+        if len(calls) > 3:   # after the first of them is in place
             raise OSError("no space left on device")
         return real(self, target)
 
@@ -449,7 +579,7 @@ def test_a_failure_leaves_the_live_site_without_previews_and_unchanged(tmp_path,
 
     monkeypatch.setattr(*((Path, "rename", rename) if fails == "rename" else (pp, "write_manifest", write_manifest)))
     with pytest.raises(OSError):
-        _place(tmp_path, {1: LIVE, 2: LIVE})
+        _place(tmp_path, {first: LIVE, 2: LIVE})
     assert _files(tmp_path / "site") == LIVE
 
 
@@ -625,4 +755,4 @@ def test_production_run_must_be_on_mains_history(tmp_path, monkeypatch):
     fake.on_main = set()
     with pytest.raises(pp.PreviewError):
         pp.latest_main_run()
-    assert pp.on_main("not-a-sha") is False
+    assert pp.on_branch("not-a-sha", "main") is False

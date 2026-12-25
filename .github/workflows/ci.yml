@@ -2,7 +2,7 @@ name: CI
 on:
   pull_request:   # every base branch, so stacked pull requests get CI; ci_vouch.py trusts only runs of pull requests based on main (#182)
   push:
-    branches: [main]
+    branches: [main, staging]   # staging: the sandbox (issue #377); only a run on main deploys, pr-preview.yml puts the sandbox online
   workflow_dispatch:
 
 permissions: { contents: read }   # least privilege; only the deploy job asks for write (pages, id-token); tree and previews read actions
@@ -10,8 +10,9 @@ permissions: { contents: read }   # least privilege; only the deploy job asks fo
 concurrency:
   group: ci-${{ github.ref }}
   # a new push to a pull request cancels its older run; on main a run is never cancelled once started (it may be deploying),
-  # and a newer push waits for it. A run on main whose tree already passed on its pull request skips the suites (job tree).
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # and a newer push waits for it. So on staging, where merges in quick succession would otherwise never let a run end. A run on
+  # main whose tree already passed on its pull request skips the suites (job tree).
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging' }}
 
 jobs:
   tree:
@@ -134,10 +135,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: { persist-credentials: false }
-      - name: Each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
+      - name: The sandbox under staging/ and each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
         id: collect
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         continue-on-error: true
+        # a slow step ends before its job does: it only leaves out the previews
+        timeout-minutes: 10
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
           python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
@@ -147,6 +150,7 @@ jobs:
         id: upload
         if: steps.collect.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 3
         with: { name: pr-previews, path: "${{ runner.temp }}/pr-previews.tar", retention-days: 1, if-no-files-found: ignore }
 
   build:
@@ -170,9 +174,9 @@ jobs:
         id: ngsrc
         run: bash scripts/build_neuroglancer.sh --fetch-only
       # Any job of a run on main can write cache entries, and this key is predictable, so a run on main (the only runs that
-      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs, whose site is tested but never deployed,
-      # restore it; a fresh build is saved for them.
-      - name: Neuroglancer build cache (pull requests only; a run on main builds afresh)
+      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs and those on staging, whose site is tested but
+      # never the live one, restore it; a fresh build is saved for them.
+      - name: Neuroglancer build cache (pull requests and staging; a run on main builds afresh)
         id: ngcache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -206,7 +210,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: pr-previews, path: "${{ runner.temp }}" }
       # here, not in the previews job: a preview may only leave out a runtime that this very site has (scripts/pr_previews.py)
-      - name: The previews into the site under pr-<n>/, without the runtimes this site has too
+      - name: The sandbox and the previews into the site, without the runtimes this site has too
         if: steps.previews.outcome == 'success'
         continue-on-error: true   # the script then leaves the site as it was, without previews
         run: |
