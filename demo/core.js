@@ -1240,6 +1240,65 @@ var Wanted = class {
   }
 };
 
+// packages/core/src/behind.ts
+var Behind = class {
+  /** `shown`: how a volume's layers are; `onLayers`: calls back when the layers change, until the function it returns is called */
+  constructor(shown, onLayers) {
+    this.shown = shown;
+    this.onLayers = onLayers;
+  }
+  shown;
+  onLayers;
+  /** more than one for a key when a volume is opened again while its first read waits */
+  reads = /* @__PURE__ */ new Set();
+  off = null;
+  due = false;
+  /** runs `read`; its signal fires when the read is wanted now */
+  async read(key, read) {
+    const r = { key, now: new AbortController(), ids: /* @__PURE__ */ new Set() };
+    this.reads.add(r);
+    try {
+      return await read(r.now.signal);
+    } finally {
+      this.reads.delete(r);
+      this.follow();
+    }
+  }
+  /** what `key` reads is asked for: by the hidden volume `id`, which can wait until it is shown, or by somebody who wants it now */
+  asked(key, id) {
+    for (const r of this.reads) {
+      if (r.key !== key) continue;
+      if (id === void 0) r.now.abort();
+      else r.ids.add(id);
+    }
+    this.follow();
+  }
+  /** follows the layers as long as a hidden volume waits */
+  follow() {
+    const waits = [...this.reads].some((r) => r.ids.size && !r.now.signal.aborted);
+    if (waits) this.off ??= this.onLayers(() => this.changed());
+    else {
+      this.off?.();
+      this.off = null;
+    }
+  }
+  /** looks once the change is over: while Neuroglancer builds its layer list again, the list is empty for a moment */
+  changed() {
+    if (this.due) return;
+    this.due = true;
+    queueMicrotask(() => {
+      this.due = false;
+      for (const r of this.reads)
+        for (const id of r.ids) {
+          const s = this.shown(id);
+          if (s === "shown") r.now.abort();
+          else if (s === "closed") r.ids.delete(id);
+        }
+      this.follow();
+    });
+  }
+};
+
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 var ZARR_URL = /^(?:zarr:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/(?:[A-Za-z0-9_.-]+\/)*$/;
@@ -3898,6 +3957,7 @@ export {
   AheadView,
   BLEND_UM,
   BUILTIN_KINDS,
+  Behind,
   CACHE_POLICY,
   CHANNEL_SHADER,
   CLAIM,
