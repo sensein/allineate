@@ -465,7 +465,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
-  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `server-error-retry.patch`, which reads again after a server error; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
   `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
