@@ -386,9 +386,26 @@ describe('a file of the archive on a connection that stalls', () => {
     const never = (async (_u: string, o: RequestInit) =>
       new Promise((_, no) => o.signal!.addEventListener('abort', () => no(o.signal!.reason as Error)))) as unknown as typeof fetch;
     await expect(new RemoteFile({ name: 'x', size: 5, url }, never, [0], 50).arrayBuffer()).rejects.toMatchObject({
-      message: 'x could not be read (no answer)',
+      message: 'x could not be read (nothing came for 0.05 s)',
       transient: true,
     });
+  });
+  it('is not read further when it sends more than was asked for, and says so when it sends nothing', async () => {
+    let sent = 0;
+    let ended = 0;
+    const more = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          { pull: (q) => (sent++, q.enqueue(new Uint8Array(1000))), cancel: () => void ended++ },
+          { highWaterMark: 0 },
+        ),
+        { status: 206 },
+      )) as unknown as typeof fetch;
+    const read = (get: typeof fetch) => new RemoteFile({ name: 'x', size: 2500, url }, get, [0]).arrayBuffer();
+    await expect(read(more)).rejects.toThrow('x could not be read (more than the 2500 bytes asked for)');
+    expect([sent, ended]).toEqual([6, 2]); // three parts in each of two tries
+    const none = (async () => new Response(null, { status: 206 })) as unknown as typeof fetch;
+    await expect(read(none)).rejects.toThrow('x could not be read (0 bytes instead of 2500)');
   });
 });
 

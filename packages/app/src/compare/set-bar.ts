@@ -11,6 +11,7 @@ import {
   setName,
   SET_NAMES,
   stainRole,
+  noPicture,
   stainsIn,
   viewText,
   type Has,
@@ -115,7 +116,7 @@ export function installSetBar(o: SetBarOptions) {
     const set = i?.set ?? null;
     const now = set?.set ?? '';
     // the button stays where the slab has no MRI, and says why
-    const no = offered.some((s) => s.set === 'mri') ? '' : has?.missing?.mri;
+    const no = offered.some((s) => s.set === 'mri') ? '' : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
@@ -127,7 +128,7 @@ export function installSetBar(o: SetBarOptions) {
       wide,
       has?.stains,
       has?.others,
-      has?.missing?.mri,
+      no,
     ]);
     if (key === drawn) return;
     drawn = key;

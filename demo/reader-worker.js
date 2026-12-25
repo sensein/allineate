@@ -49,6 +49,25 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 
 // packages/core/src/answer.ts
 var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again, done };
+}
 
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
@@ -1316,35 +1335,38 @@ var RemoteFile = class {
   size;
   url;
   blocks = /* @__PURE__ */ new Map();
-  /** when the last bytes came: a large request, and one that waits for a connection behind others of this file, may take longer */
-  heard = 0;
-  /** the bytes of an answer, `length` of them; it ends early when more come */
+  /** of the requests that run. Any byte of this file starts them again: a large request, and one that waits behind others, may take longer */
+  limits = /* @__PURE__ */ new Set();
+  /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
   async bytes(r, length) {
     const b = new Uint8Array(length);
     let n = 0;
-    const body = r.body.getReader();
-    for (; ; ) {
+    const body = r.body?.getReader();
+    while (body) {
       const { done, value: value2 } = await body.read();
-      if (done) return { b, n };
-      this.heard = Date.now();
-      if (n + value2.length <= length) b.set(value2, n);
+      if (done) break;
+      for (const l of this.limits) l.again();
+      if (n + value2.length > length) {
+        await body.cancel().catch(() => {
+        });
+        return `more than the ${length} bytes asked for`;
+      }
+      b.set(value2, n);
       n += value2.length;
     }
+    return n === length ? b : `${n} bytes instead of ${length}`;
   }
   async request(from, to) {
     for (let t = 0; ; t++) {
       let why;
-      const give = new AbortController();
-      const start = Date.now();
-      const watch = setInterval(() => {
-        if (Date.now() - Math.max(start, this.heard) > this.stalled) give.abort(new Error("no answer"));
-      }, this.stalled / 12);
+      const limit = timeLimit(void 0, this.stalled);
+      this.limits.add(limit);
       try {
-        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: give.signal });
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
         if (r.status === 206 || r.status === 200 && from === 0 && to === this.size) {
-          const { b, n } = await this.bytes(r, to - from);
-          if (n === to - from) return b;
-          why = `${n} bytes instead of ${to - from}`;
+          const b = await this.bytes(r, to - from);
+          if (typeof b !== "string") return b;
+          why = b;
         } else {
           if (r.status === 404 || r.status === 200)
             throw new ReadError(
@@ -1356,7 +1378,8 @@ var RemoteFile = class {
         if (e instanceof ReadError) throw e;
         why = e.message;
       } finally {
-        clearInterval(watch);
+        limit.done();
+        this.limits.delete(limit);
       }
       if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
       await new Promise((r) => setTimeout(r, this.wait[t]));

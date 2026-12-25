@@ -62,6 +62,25 @@ function imageLevels(v) {
 
 // packages/core/src/answer.ts
 var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again2 = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again2();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again: again2, done };
+}
 async function textUpTo(r, most) {
   const from = r.body?.getReader();
   if (!from) return "";
@@ -2015,9 +2034,9 @@ async function jsonUpTo(r, most) {
 var getJson = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why;
+    const limit = timeLimit(signal);
     try {
-      const limit = AbortSignal.timeout(STALLED);
-      const r = await fetch(url, { headers: { accept: "application/json" }, signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      const r = await fetch(url, { headers: { accept: "application/json" }, signal: limit.signal });
       if (r.ok) return await (most === void 0 ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError("the archive does not have it");
       if (r.status === 401 || r.status === 403) throw new DandiError("it is not public (embargoed)");
@@ -2025,6 +2044,8 @@ var getJson = async (url, signal, most) => {
     } catch (e) {
       if (e instanceof DandiError || signal?.aborted) throw e;
       why = e.message;
+    } finally {
+      limit.done();
     }
     if (t >= WAIT.length) throw new DandiError(`the DANDI archive did not answer (${why}); try again`);
     await new Promise((r) => setTimeout(r, WAIT[t]));
@@ -5311,8 +5332,8 @@ function installOpenData(o) {
       return shownFrom(s, await filesOfSpec({ files: [...s.files, ...s.beside ?? []] }, get), view);
     },
     /** One image of the archive that the page draws beside another: read here, not shown. In pixels; the page says where it lies. */
-    async readAsset(a) {
-      const files = await filesOfSpec({ files: [a] }, get);
+    async readAsset(a, stop2) {
+      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, stop2, most));
       refuseTooLarge(files);
       const im = await openFiles(files);
       try {
