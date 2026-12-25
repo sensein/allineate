@@ -36,7 +36,7 @@ const S = [
   ['stains_XPCT.ome.zarr', makeZarr({ axes: [{ name: 'c', type: 'channel' }, ...ZYX], shape: [2, 8, 8, 8], chunk: [1, 8, 8, 8], dtype: 'uint16', scale: [1, 4, 4, 4], value: () => 7 })],
   ['broken_XPCT.ome.zarr', new Map()],
   // stored plane by plane, in larger and in smaller parts: cheap from the front, thousands of requests from the side. Without values: all is 0
-  ['planes_XPCT.ome.zarr', bare([900, 900, 900], [1, 512, 512], [1.5, 0.5], 4)], ['parts_XPCT.ome.zarr', bare([3000, 900, 900], [1, 64, 64], [0.5, 0.5])],
+  ['planes_XPCT.ome.zarr', bare([900, 900, 900], [1, 512, 512], [0.5, 0.5], 4)], ['parts_XPCT.ome.zarr', bare([3000, 900, 900], [1, 64, 64], [0.5, 0.5])],
 ].map(([name, store], i) => ({ asset_id: `a${i}000000-0000-4000-8000-00000000000${i}`, zarr: `b${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store }));
 const OTHER = 'b9000000-0000-4000-8000-000000000009';   // an image of another dataset
 const D = { x: [20e-6, 'm'], y: [20e-6, 'm'], z: [20e-6, 'm'] }, at = (i) => `https://dandiarchive.s3.amazonaws.com/zarr/${S[i].zarr}/|zarr3:`, range = (a, b) => ({ normalized: { range: [a, b], window: [0, 65535] } });
@@ -172,12 +172,16 @@ await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('t
 // ---- what a view costs is worked out as the images lie
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(6)'); const cost = (p) => p.waitForSelector('#od-cost', { timeout: 30000 }).then((e) => e.textContent(), () => '');
   // 900 planes: two parts of each in the largest level, and one in each of the three others. The largest alone would not be asked about
+  const parts = new Set(); Q.on('request', (r) => { if (r.url().includes(`/${S[5].zarr}/`) && /\/c\//.test(r.url())) parts.add(r.url()); });
   { const t = await cost(Q); check('planes that a scene puts upright: the page asks first, and counts all levels', /One view of these 3 images together can need 4,5\d\d requests/.test(t), t); await shot(Q, 'cost'); } await Q.click('#od-load', { timeout: 2000 }).catch(() => {});
   const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote'); await sleep(1500); await shot(Q, 'cost_open'); check('it opens them then', !u.fail && u.rows.length === 3, JSON.stringify(u));
   check('a mirrored image and one of another size are said', /"planes": Next to "whole", shown mirrored: check left and right\. "block": Next to "whole", shown 1\.5 times as large as the files say\./.test(t) && /mirrored/.test(u.rows[1]) && /other size: 1\.5 times/.test(u.rows[2]), `${t} // ${u.rows.join(' / ')}`);
   check('and so are a line and a brightness that is not used', /"marks": 1 of its 2 marks are shown: the page reads single points only; "block": its brightness is not one that its values can have/.test(t), t);
   { const b = await Q.evaluate(() => document.getElementById('plane-fine').textContent); check('the bar gives a pixel as it is shown, and as the file has it', b === 'block: 6 µm per pixel, 4 by its file', b); }
-  const link = await Q.evaluate(() => window.__shell.shareUrl()); await Q.context().close();
+  const link = await Q.evaluate(() => window.__shell.shareUrl());
+  // the zoom that needs the most, with all planes in view
+  await go(Q, [11.5, 11.5, 11.5], 0.65 / 20); for (let n = -1, k = 0; k < 60 && n !== parts.size; k++) { n = parts.size; await sleep(3000); }
+  check('   and the viewer asks for as many', parts.size >= 4400 && parts.size <= 4600, parts.size); await Q.context().close();
   { const P = await fresh(link), a = await cost(P); check('a link asks too', /4,5\d\d requests/.test(a), a); await P.click('#od-back', { timeout: 2000 }).catch(() => {}); const e = await P.waitForSelector('#openfail:not([hidden])', { timeout: 10000 }).then((x) => x.textContent(), () => ''); check('   and opens nothing without a yes', /you chose not to open it/.test(e), e); await P.context().close(); }
   { const P = await fresh(link); await P.click('#od-load', { timeout: 30000 }).catch(() => {}); const v = await up(P, 'whole'), n = await P.textContent('#imagenote'); check('   with a yes it opens, and says the same of the images', !v.fail && v.rows.length === 3 && /"planes": Next to "whole", shown mirrored.*"marks": 1 of its 2 marks/.test(n), JSON.stringify([v, n])); await P.context().close(); }
   // nobody is asked again when a person switches a hidden image on

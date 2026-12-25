@@ -120,14 +120,15 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   place, so an old mark can be told from one that a person changed when the scene file has changed since. The page says what it leaves out (for
   a link and a project as well), and when the scene shows an image mirrored, or more than 5 % larger or smaller than the files say, next to the
   first image. Which of the two the scene changed is not said.
-- **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts that one view of 1600 x 1000 pixels needs: each is a
-  request. It counts every level in use, as Neuroglancer loads the coarser ones too. In an ordinary file they add about a third. Where planes
-  are stored each on its own and stand upright, each level needs as many as the largest one. For images together it counts them where they lie,
-  turned and stretched, on the x and y of the first one. It looks for the zoom and the place where the images that are on need the most, so
-  images beside each other or one behind the other are not added up. Above 2,700 requests or 3.3 GB it asks, for a link and a project too, and
-  also when an image that is off needs as many alone. Above 27,000 requests, or 8 GB for one image, it leaves the costliest images of a scene
-  out; a link, or images chosen one by one, do not open then. The memory is that of all images, also of those that are never in one view. The
-  views xz and yz are not counted for images together.
+- **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts that one view of 1600 x 1000 pixels needs: each is
+  a request. It counts every level in use, as Neuroglancer loads the coarser ones too. In an ordinary file they add about a third. Where
+  planes are stored each on its own and stand upright, each level needs as many as the largest one. Shards do not change that: the viewer
+  asks for each part in a shard by itself, and once for the index of the shard. For images together it counts them where they lie, turned
+  and stretched, on the x and y of the first one. It looks for the zoom and the place where the images that are on need the most, so images
+  beside each other or one behind the other are not added up. Above 2,700 requests or 3.3 GB it asks, for a link and a project too, and also
+  when an image that is off needs as many alone. Above 27,000 requests, or 8 GB for one image, it leaves the costliest images of a scene
+  out; a link, or images chosen one by one, do not open then. The memory is that of all images, also of those that are never in one view.
+  The views xz and yz are not counted for images together.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not
