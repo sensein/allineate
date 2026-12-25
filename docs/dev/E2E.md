@@ -117,7 +117,7 @@ open_zarr from its first one (setup adds about half a minute; a slow runner take
 | 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front, slab_mri | ~17 min |
 | 5 | runtime (the segmentation runtime test, alone) | ~14 min |
-| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait | ~15 min |
+| 6 | project (the project file round trip: model runs regenerated in three fresh profiles), shapes_files, fill_wait, refused_files | ~15 min |
 | 7 | shapes, even, latest_choice, file_volume, missing, folder, ep_badge, compare, draw_plane, close_fill, open_together, preview_runtimes | ~16 min |
 | 8 | open_zarr, explore, structures, zoom_out, annotate_layout | ~15 min |
 

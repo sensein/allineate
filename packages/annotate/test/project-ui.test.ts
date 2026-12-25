@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installProject, modeAfterLoad, type ProjectUiHook } from '@legacy/project-ui.js';
+import { installProject, modeAfterLoad, type ProjectUi, type ProjectUiHook } from '@legacy/project-ui.js';
 import { labelContentHash, parseJsonText, readProject, setMember, stringifyJsonText, writeProject } from '../src/index.js';
 
 const FIX = (f: string) => new URL(`../../../tests/fixtures/project/${f}`, import.meta.url);
@@ -36,6 +36,9 @@ class FakeTrace {
     this.rev = 0;
     this.loaded = null;
     this.edits = 0;
+  }
+  async loadFile(f: File) {
+    return this.loadJson(await f.text());
   }
   async loadJson(text: string) {
     if (this.loaded) throw new Error('labels from a file are already loaded');
@@ -80,12 +83,7 @@ let downloads: Promise<Uint8Array>[];
 let dialogs: string[];
 let answer: (msg: string) => boolean;
 let current: ProjectUiHook;
-let project: {
-  save: () => Promise<void>;
-  load: (f: File) => Promise<void>;
-  last: { ok: boolean; msg: string } | null;
-  busy: boolean;
-};
+let project: ProjectUi;
 /** listeners project-ui.js put on the document (drag and drop), and the class names it put on the body */
 let docListeners: Record<string, (e: unknown) => void>;
 let bodyClasses: Set<string>;
@@ -380,6 +378,31 @@ describe('project file in the modes UI', () => {
     expect(dialogs.filter((d) => !/^Load the project file/.test(d))).toEqual([]);
     expect(els.pycode?.value ?? '').toBe('');
     expect(modesAsked).toEqual(['annotate']); // Workbench comes when the person puts the code in the editor (shell.js)
+  });
+});
+
+describe('a label file at each way in (#357)', () => {
+  it('"Load labels" says what is wrong as a project file does, and a load that works clears it', async () => {
+    trace().loadFile = async () => {
+      throw new Error('labels[file]: made with an earlier version of the label format (1.3.0)');
+    };
+    await project.loadLabels(new File([FIRST], 'old.json'));
+    expect(project.last?.ok).toBe(false);
+    expect(shown.at(-1)).toBe('The file was not opened: labels[file]: made with an earlier version of the label format (1.3.0).');
+    trace().loadFile = async (f: File) => trace().loadJson(await f.text());
+    await project.loadLabels(new File([FIRST], 'labels.json'));
+    expect(project.last?.msg).toBe('loaded labels from labels.json: 1 label blocks, 0 outlines');
+    expect(shown.at(-1)).toBe('');
+  });
+  it('a file dropped in Review is taken when it is a label or project file, and a review set is left to Review', async () => {
+    expect(await project.takes(new File([JSON.stringify({ schema: 'allineate.review-set', schema_version: '9.0.0' })], 'set.json'))).toBe(
+      false,
+    );
+    expect(await project.takes(new File(['{"schema": '], 'broken.json'))).toBe(false);
+    expect(await project.takes(new File([FIRST], 'labels.json'))).toBe(true);
+    for (let i = 0; i < 200 && (project.busy || !project.last); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(project.last?.msg).toBe('loaded labels from labels.json: 1 label blocks, 0 outlines');
+    expect(await hashOf(trace().loaded!)).toBe(await hashOf(FIRST));
   });
 });
 
