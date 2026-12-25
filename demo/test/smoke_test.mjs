@@ -1,13 +1,13 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
 // hook is ready, the info panel's Visible line is there (issue #158), Python runs (self-test, the hello demo and the blob demo
-// through the panel), markup in a status line stays text (#74), the hier_regions model (experimental) runs on a small view and
+// through the panel), markup in a status line stays text (#74), a link that names the retired model hier_regions opens with it, Run works on a small view and
 // the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
 // Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
+import { ctl, linkWith, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
 if (!LIVE) {
@@ -82,20 +82,20 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
   return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
 });
 const VIEW_ZOOM = 109;   // Neuroglancer crossSectionScale: the zoom the 640 px run was measured at (level 6, 363 um/px)
-// one model (hier_regions, registry status 'experimental': no model is stable, so the toggle is turned on) on a small view: hierarchical tissue / depth bands / white matter. A small viewer
+// one model on a small view: hier_regions (tissue / depth bands / white matter), which left the menu (#177), so a link names it, as older links do. A small viewer
 // at the same center and zoom shows the middle of the slab: under a minute on SwiftShader (4 CPUs), where the whole slab takes minutes.
-await step('model hier_regions runs on a small view', async () => {
+await step('a link with the retired model hier_regions opens with it, and Run works on a small view', async () => {
   // A fixed small view whatever the modes layout does: Workbench (the viewer beside the control panels) in an 821 x 220 window, a
   // viewer of about 180 x 42 px at one zoom. The model's work is the viewer's pixels (one pass, one tile). Below 820 px wide the
   // modes UI stacks its panels and the viewer takes the full width (640 x 217 px here), which since #185 made this step
   // 303 s on CI, past its cap; the page before #185 had a viewer about 640 x 4 px (16 s).
   await page.setViewportSize({ width: 821, height: 220 });
-  await press(page, '#hw-modeswitch button[data-mode="workbench"]'); await page.waitForTimeout(1500);
+  await page.goto(linkWith(base + '?app=workbench', { model: 'hier_regions', even: true }));
+  await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); await page.waitForTimeout(8000);
+  const named = await page.evaluate(() => [document.getElementById('model').selectedOptions[0]?.textContent, window.__shell.linkNotice]);
   await page.evaluate((z) => { document.getElementById('ng').contentWindow.viewer.crossSectionScale.value = z; }, VIEW_ZOOM); await page.waitForTimeout(3000);
   const pane = await page.evaluate(() => [...document.getElementById('ng').contentDocument.querySelectorAll('.neuroglancer-panel')].map((e) => [Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]));
   console.log('INFO  viewer panels (px): ' + JSON.stringify(pane));
-  await ctl(page, '#showexp', true);
-  await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || [])
     .filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
@@ -103,7 +103,7 @@ await step('model hier_regions runs on a small view', async () => {
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
   const last = await page.evaluate(() => window.__shell.hook().last), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
   const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;   // c[0]: background voxels
-  return [ok && (await ngLayers()).some((l) => /^allineate /.test(l)), String(msg).slice(0, 160)];
+  return [ok && /\[retired\]$/.test(named[0]) && /retired model/.test(named[1]) && (await ngLayers()).some((l) => /^allineate /.test(l)), `${named[0]} | ${String(msg).slice(0, 160)}`];
 });
 await page.waitForFunction(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && /\((?!by scale only;)[^()]*\)$/.test(dt.nextElementSibling.textContent); }, null, { timeout: 15000 }).catch(() => {});
 const vis1 = await visibleLine(); check('the Visible line uses the model run on this view and says what it checked (issue #158)', /\((?!by scale only;)[^()]*(checked by the last run|by scale only)[^()]*\)$/.test(vis1), vis1.slice(0, 160));

@@ -1,6 +1,6 @@
 # Cells: nuclei / somata (hand-written v2) (`fable_blobs_v2`)
 
-**Status: experimental** - gates not passed: empty (fail), levels (fail)
+**Status: retired** - hand-written weights; a trained model is to replace it, issue #177
 
 | field | value |
 |---|---|
