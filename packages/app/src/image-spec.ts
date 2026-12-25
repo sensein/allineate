@@ -47,6 +47,8 @@ export interface ImageSpec {
   beside?: SpecAsset[];
   /** where a person aligned them, one per image beside the first; null: as the files say */
   hand?: (HandAlign | null)[];
+  /** the scene file that says where they lie, and its digest when the view was saved */
+  scene?: SpecAsset & { digest?: string };
   /** the name of that folder */
   folder?: string;
   /** what the files of an OME-Zarr held (VolumeInfo.content) */
@@ -87,6 +89,7 @@ export function specOf(v: VolumeInfo): ImageSpec {
       : { files: v.files.map(assetIn) }),
     ...(v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {}),
     ...(v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {}),
+    ...(v.scene && v.beside?.length ? { scene: { ...assetIn(v.scene.file), digest: v.scene.file.digest } } : {}),
     ...(v.content ? { content: v.content } : {}),
     options: v.options,
     voxel: v.voxel,
@@ -152,6 +155,9 @@ export function readSpec(given: unknown): ImageSpec {
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
   if (x.hand !== undefined && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad('the alignment');
   const hand = Array.isArray(x.hand) ? x.hand.map((q: unknown) => (q === null ? null : (readHand(q) ?? bad('the alignment')))) : [];
+  if (x.scene !== undefined && !beside.length) return bad('the scene');
+  const digest = isObj(x.scene) ? text(x.scene.digest, 200) : undefined;
+  const scene = x.scene === undefined ? null : { ...readAsset(x.scene), ...(digest ? { digest } : {}) };
   const p = isObj(x.options) ? x.options : {};
   const count = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e5 ? (v as number) : 0);
   const options: ReadOptions = {
@@ -181,6 +187,7 @@ export function readSpec(given: unknown): ImageSpec {
     files: own ?? assets,
     ...(beside.length ? { beside } : {}),
     ...(hand.some(Boolean) ? { hand } : {}),
+    ...(scene ? { scene } : {}),
     ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),
     ...(typeof x.content === 'string' && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {}),
     options,

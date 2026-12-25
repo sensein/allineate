@@ -137,6 +137,24 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 - **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
+##### Scenes of a dataset
+
+Some datasets hold scene files: views in which their makers put several images together, such as a whole hemisphere and finer scans in it.
+"Open data" lists them above the images, under **Scenes**.
+
+- The images open together, each where the scene puts it, with its brightness. Switch one on or off in the list, and zoom in.
+- The places that the scene names are buttons in the list. One moves the view there.
+- The list says "placed by the scene file". The page does not check whether the images fit.
+- The bar under the view gives the pixel size of the finest image in the middle of the view, and of the first image, both by name.
+- Only whole images of the same dataset are opened. One that cannot be shown does not stop the others. The page says what it leaves out, and why.
+  Lines, boxes, colors and other settings of the scene file are not used.
+- The page says when the scene shows an image mirrored, or in another size than the files say, next to the first image. It cannot tell which of
+  the two is right. Check left and right then.
+- When a view needs very many requests or much memory, the page asks before it opens the images. It also asks when a hidden image would need
+  them. Images that need too much are left out.
+- A link and a project file bring the scene back, with the places from the scene file. They say so when the scene file has changed since.
+  Points that you add, move or rename in the layer "scene places" come back in the layer "added places".
+
 ##### Align them by hand
 
 **Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
@@ -149,7 +167,7 @@ volume, and for two slides or slabs.
 3. Mark three pairs or more, far apart. The bar says how far they are off, for each pair too. Click a pair to see it in both views. Drag a
    point to correct it.
 4. **See the fit** shows the same place in both views. **Done** keeps the alignment. "Save project" or a link keeps it for later: the page
-   asks before you leave marked pairs or an alignment that is not saved.
+   asks before you leave marked pairs or an alignment that is not saved. A project that you save before **Done** does not hold the marked pairs.
 
 **Turn and move** keeps shape and size. **Also change the size** stretches all directions alike. **Stretch each way** is a full affine, and
 needs four pairs that are not in one plane. **Mirrored** is for an image that shows the other side.
