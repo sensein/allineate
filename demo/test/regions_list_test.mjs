@@ -163,6 +163,7 @@ check('showing it brings it back', (served2[5] || 0) === (served0[5] || 0) && ba
 // ---------------------------------------------------------------- recolor, relabel, rename, delete: one undo step each
 const steps = [{ shapes: (await T()).shapes, counts: (await T()).counts }];
 let rev = (await T()).rev;
+await ctl(page, '#trace-on', true);                                        // off since the comparison above; Annotate, where the panel stands, has it on
 await choose(A.id); await page.$eval('#hw-shape-color', (el) => { el.value = '#ff00ff'; el.dispatchEvent(new Event('change', { bubbles: true })); });
 await waitRev(rev); st = await T();
 const annColor = await frame.evaluate((id) => window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations.find((a) => a.id === 'trace-' + id).props[3], A.id);
@@ -219,7 +220,7 @@ if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
   await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
   await until(F.p, () => document.querySelectorAll('#regions-list li[data-id]').length === 2, null, 5000);
-  await press(F.p, '#regions-list .region-go'); await until(F.p, () => !document.getElementById('hw-shape').hidden, null, 5000);
+  await ctl(F.p, '#trace-on', true); await press(F.p, '#regions-list .region-go'); await until(F.p, () => !document.getElementById('hw-shape').hidden, null, 5000);
   const disabled = await F.p.$$eval('#hw-name, #hw-shape-label, #hw-shape-color', (bs) => bs.length === 3 && bs.every((b) => b.disabled));
   check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);
 } else check('fresh page ready', false);
@@ -233,6 +234,27 @@ if (F.fr) {
   const g = await T(F.p);
   check('reload from a shared link: labels and colors intact', same(g.shapes, st.shapes), `${g.status}`);
 } else check('link page ready', false);
+await F.ctx.close();
+
+// ---------------------------------------------------------------- text of a file is text, and thousands of shapes do not hold the page up
+// in Annotate itself, where the panel is on screen
+F = { ctx: await browser.newContext({ viewport: { width: 1440, height: 900 } }) }; F.p = await F.ctx.newPage(); watch(F.p, 'many ');
+await F.p.goto(`http://localhost:${PORT}/?app=annotate`);
+if (await hookReady(F.p)) {
+  const odd = '<img src=x onerror="window.__odd=1"><b>', long = 'n'.repeat(5000), many = 3000, one = doc.annotations[0];
+  const big = { ...doc, annotations: Array.from({ length: many }, (_, i) => ({ ...one, id: `sbig${i}`, author: `${odd}${'a'.repeat(200)}`, label: { source: 'text', text: `${odd} ${i}` }, properties: { ...one.properties, name: `${i} ${odd} ${long}` } })) };
+  const t = Date.now(); await F.p.evaluate((x) => window.__shell.hook().trace.loadJson(x), JSON.stringify(big));
+  await until(F.p, (n) => document.querySelectorAll('#regions-list li[data-id]').length === n, many, 60000); const load = Date.now() - t;
+  // the longest time without a frame: while nothing happens, and while a row is chosen
+  const gap = (f) => F.p.evaluate(async (g) => { let longest = 0, last = performance.now(), go = true; const step = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (go) requestAnimationFrame(step); }; requestAnimationFrame(step); if (g) document.querySelector(g).click(); await new Promise((r) => setTimeout(r, 3000)); go = false; return Math.round(longest); }, f);
+  const idle = await gap(null), pick = await gap('#regions-list li[data-id="sbig40"] .region-go'); await until(F.p, () => !document.getElementById('hw-shape').hidden && document.getElementById('hw-shape').dataset.id === 'sbig40', null, 20000);
+  console.log(`INFO  ${many} shapes, each with its own label: ${load} ms to load and list, longest time without a frame ${idle} ms at rest, ${pick} ms when a row is chosen`);
+  const seen = await F.p.evaluate(() => { const b = document.getElementById('hw-shape'), side = b.parentElement.getBoundingClientRect(), chip = document.getElementById('hw-chip').getBoundingClientRect(), wide = [...b.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > side.right + 1; }).length;
+    return { made: document.querySelectorAll('#hw-side img, #hw-side b, #hw-chip img, #told img, #hw-label img').length, ran: !!window.__odd, name: document.getElementById('hw-name').value.length, facts: document.getElementById('hw-facts').textContent, wide, chip: [chip.right - side.left, chip.height, Math.max(...[...document.querySelectorAll('#hw-chip *')].map((e) => e.getBoundingClientRect().right)) - chip.right].map(Math.round), high: Math.max(...[...document.querySelectorAll('#regions-list li')].slice(0, 50).map((e) => e.offsetHeight)) }; });
+  check('names, labels and authors of a file are text, never markup', !seen.made && !seen.ran && seen.name === 256 && seen.facts.includes('by <img src=x') && / · from a file · saved$/.test(seen.facts), JSON.stringify(seen));
+  check('long ones keep a row, the box and the line about the tool in shape', !seen.wide && seen.high <= 48 && seen.facts.length < 250 && seen.chip[0] <= 0 && seen.chip[1] <= 48 && seen.chip[2] <= 0, JSON.stringify(seen));
+  check('thousands of shapes do not hold the page up', idle < 700 && pick < 2000, `${idle} ms, ${pick} ms`); await F.p.screenshot({ path: path.join(OUT, 'regions_many.png') });
+} else check('page for many shapes ready', false);
 await F.ctx.close();
 
 const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));
