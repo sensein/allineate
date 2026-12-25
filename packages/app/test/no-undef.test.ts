@@ -53,7 +53,7 @@ describe('the page sources get no-undef with the globals of where they run', () 
     const rules = (await configFor(PAGE)).rules ?? {};
     for (const rule of ['no-undef', 'no-eval', 'no-new-func', 'no-implied-eval', 'no-restricted-properties', 'no-restricted-syntax'])
       expect(rules[rule]?.[0], rule).toBe(2);
-    for (const f of [BOTH, WORKER, 'demo/ng-early.js']) expect((await configFor(f)).rules, f).toEqual(rules);
+    for (const f of [BOTH, WORKER, 'demo/project-ui.js']) expect((await configFor(f)).rules, f).toEqual(rules);
   });
   it('a page source has the page globals; a worker entry the worker globals; a module of both only the names both have', async () => {
     const page = (await configFor(PAGE)).languageOptions?.globals ?? {},
@@ -82,7 +82,7 @@ describe('the page sources get no-undef with the globals of where they run', () 
     ])
       expect(cfg.PLACES[f], f).toEqual(['page', 'worker']);
     expect(cfg.PLACES[WORKER]).toEqual(['worker']);
-    for (const f of ['demo/shell.js', 'demo/ng-hook.js', 'demo/trace-ui.js', 'demo/state-guard.js', 'demo/ng-early.js'])
+    for (const f of ['demo/shell.js', 'demo/ng-hook.js', 'demo/trace-ui.js', 'demo/state-guard.js', 'demo/project-ui.js'])
       expect(cfg.PLACES[f], f).toBeUndefined();
     expect(cfg.importedBy(WORKER)).toEqual(expect.arrayContaining(['demo/blosc.js']));
     expect(cfg.GENERATED).toEqual(expect.arrayContaining(['demo/runtime-worker.js', 'demo/reader-worker.js', 'demo/sw.js']));
