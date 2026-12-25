@@ -149,9 +149,14 @@ describe('what is read of a scene file', () => {
   });
   it('a file made to be slow is read at once', () => {
     const n = SCENE.bytes / 2;
-    const t = performance.now();
-    for (const shader of [`if (v == 0)${' '.repeat(n)}`, '/*'.repeat(n / 2), '== 0) '.repeat(n / 6), `== 0.${'0'.repeat(n)}`])
-      expect(readScene(made({}, [layer('c', { shader })])).images[2]!.place.hollow).toBeUndefined();
+    let t = performance.now();
+    // a small one first: a search that goes back and forth fails here after seconds, and would not end at the full size
+    for (const size of [n / 10, n]) {
+      for (const shader of [`if (v == 0)${' '.repeat(size)}`, '/*'.repeat(size / 2), '== 0) '.repeat(size / 6), `== 0.${'0'.repeat(size)}`])
+        expect(readScene(made({}, [layer('c', { shader })])).images[2]!.place.hollow).toBeUndefined();
+      expect(performance.now() - t).toBeLessThan(2000);
+    }
+    t = performance.now();
     const deep = JSON.parse(`{"a":${'['.repeat(n / 2)}${']'.repeat(n / 2)}}`) as { a: unknown };
     for (const o of [{ layers: deep.a }, { position: deep.a }, { dimensions: deep }])
       expect(() => readScene({ ...made(), ...o })).not.toThrow(RangeError);
