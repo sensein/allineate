@@ -5,7 +5,7 @@ import type { Affine, SlabPlaces } from '../src/compare/slab-mri.js';
 
 const places = JSON.parse(fs.readFileSync(new URL('../../../demo/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
 const slab = (sample: string, session: string, more: Partial<NearSlab> = {}): NearSlab => ({
-  ...{ sub: 'MITU01', sample, stain: 'YO', session, sp: [2, 4, 4], off: [100, 1000, 20000], shape: [101, 5001, 10001] },
+  ...{ sub: 'MITU01', sample, stain: 'YO', session, sp: [2, 4, 4], off: [100, 1000, 20000], shape: [101, 5001, 10001], plane: 180 },
   ...more,
 });
 const apply = (m: Affine, p: readonly number[]) => m.map((r) => r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]);
@@ -39,16 +39,33 @@ describe('another slab beside the one on screen', () => {
       expect(Math.hypot(want[0]! - got[0]!, want[1]! - got[1]!)).toBeLessThan(1e-6);
     }
   });
-  it('is not made larger or smaller, and its middle in depth lies on the other', () => {
-    const there = slab('B', 's', { off: [900, 0, 0], shape: [51, 100, 100] });
+  it('is not made larger or smaller, and the planes on which the two open lie on each other', () => {
+    const there = slab('B', 's', { off: [900, 0, 0], shape: [51, 100, 100], plane: 960 });
     const { matrix: m } = besideMatrix(known(turn(0, 0, 0, 0), turn(33, 7, 8, 9, 1.1)), slab('A', 's'), there);
     expect(m[0][0] * m[1][1] - m[0][1] * m[1][0]).toBeCloseTo(1, 9);
-    expect(apply(m, [0, 0, 950])[2]).toBeCloseTo(200, 9);
+    expect(apply(m, [0, 0, 960])[2]).toBeCloseTo(180, 9);
+  });
+  it('stands at the same place when the files put one of its strips far away in depth', () => {
+    // the fit is tilted: 1 um deeper is 0.3 um further along x
+    const tilted: Affine = [
+      [1, 0, -0.3, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+    ];
+    const at = (off: number, planes: number) =>
+      besideMatrix(
+        known(turn(0, 0, 0, 0), tilted),
+        slab('A', 's'),
+        slab('B', 's', { off: [off, 1000, 20000], shape: [planes, 5001, 10001], plane: 200_300 }),
+      );
+    const [good, far] = [at(200_000, 301), at(600, 100_000)];
+    expect(far.matrix).toEqual(good.matrix);
+    expect(apply(far.matrix, [0, 0, 200_300])[2]).toBeCloseTo(180, 6);
   });
   it('of another brain, or with no place, is laid middle on middle and says so', () => {
-    const [here, there] = [slab('99', 'x'), slab('7', 'x', { sub: 'OTHER', off: [0, 0, 0], shape: [11, 101, 101] })];
+    const [here, there] = [slab('99', 'x'), slab('7', 'x', { sub: 'OTHER', off: [0, 0, 0], shape: [11, 101, 101], plane: 14 })];
     const { matrix, placed } = besideMatrix(places, here, there);
-    expect([placed, apply(matrix, [200, 200, 10])]).toEqual([false, [40000, 11000, 200]]);
+    expect([placed, apply(matrix, [200, 200, 14])]).toEqual([false, [40000, 11000, 180]]);
     const b = slabBeside(places, here, there, 'next', { type: 'image', name: 'x', source: '' }, 'precomputed://x');
     expect([b.name, b.text]).toEqual(['OTHER 7 · YO', 'Another slab: OTHER 7. Laid middle on middle, not aligned.']);
   });
