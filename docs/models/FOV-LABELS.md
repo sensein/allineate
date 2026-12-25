@@ -96,6 +96,9 @@ consistency.
 | `strata` | the bank's heuristic tissue type and flags at the view centre (`snapshot.tissue_masks`, about 100 um grid): a flag gives a positive (cortex, white matter, vessels); a view wholly inside the empty stratum (more than 500 um from tissue, so field of view up to 1 mm) gives background 1 and every other label 0; any tissue flag gives background 0; otherwise unknown (the centre says nothing about the rest of a wide view) |
 | `stain` | cells for nuclear and cell-type stains (YO, NN, CR, GFAP, IBA1, NPY, PV, SST), vessels for vessel stains (LEC, CD31), laminae by cytoarchitecture for YO and NN in cortex |
 
+The bank's cortex and white matter do not match the MRI in most images ([SLAB-RULES.md](SLAB-RULES.md)), so the weak
+labels for these two, and the scores against them on bank views, are not reliable.
+
 The cells and vessels weak labels come from the stain, not from what is in the view: a YO view at cell scale is
 called "cells" because the stain labels nuclei, and a LEC view "vessels" because the stain labels vessels, whether or
 not the view shows any. A model that learns the stain (and the scale) matches them; matching them says nothing about

@@ -2,16 +2,22 @@
 
 Pages serves one artifact per deployment, so every deployment holds the production site at the root and every live preview
 under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``github-pages`` artifacts that
-CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository.
+CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository. The runtimes
+(Pyodide, ONNX Runtime) are most of a preview. Where the live site of the same deployment has the same files, the preview
+loads them from there and holds no copy (#378).
 
     pr_previews.py production --out SITE
         The newest CI run on main (push or Run workflow) that published: its github-pages artifact, extracted into SITE
         without the pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
-    pr_previews.py previews --out SITE --manifest FILE
-        For each open pull request from a branch of this repository (not a fork, not a bot's): the newest successful CI run
-        for it, its github-pages artifact extracted into SITE/pr-<n>/, newest first, while the whole site stays within the
-        size budget (Pages publishes at most 1 GB). Writes the manifest (also kept as SITE/pr-previews.json, and as the step
-        output `manifest`).
+    pr_previews.py previews --out FOLDER --manifest FILE
+        For each open pull request from a branch of this repository (not a fork, not a bot's) that changes more than
+        texts (docs/, README.md): the newest successful CI run for it, its github-pages artifact extracted into FOLDER/pr-<n>/. Those marked ready come
+        first, then drafts, each the newest first. Writes the manifest, also as FOLDER/pr-previews.json.
+    pr_previews.py place --previews FOLDER --site SITE --manifest FILE
+        Moves these previews into the finished SITE, in that order, while the whole site stays within the size budget (Pages
+        publishes at most 1 GB). A runtime of which SITE holds the same files is left out, and the preview's vendor/runtime.js
+        then points to SITE's copy. Writes the manifest (also as SITE/pr-previews.json, and as the step output `manifest`).
+        If anything goes wrong, SITE is left without previews.
     pr_previews.py comment --manifest FILE --url PAGE_URL
         One comment per pull request, edited in place: the preview's link, "not deployed" when it did not fit the budget,
         and "removed" on pull requests closed in the last two weeks.
@@ -26,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import filecmp
+import hashlib
 import json
 import os
 import re
@@ -45,6 +53,7 @@ MANIFEST = "pr-previews.json"  # kept at the site root: which previews a deploym
 MARKER = "<!-- allineate-pr-preview -->"  # the first line of the one comment this script keeps per pull request
 COMMENTER = "github-actions[bot]"
 PREVIEW_DIR = re.compile(r"^pr-(\d+)$")
+RUNTIME_DIR = re.compile(r"^vendor/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MB = 1 << 20
 TOTAL_MB = int(os.environ.get("PR_PREVIEW_TOTAL_MB", "950"))  # the whole deployment; Pages publishes at most 1 GB
@@ -53,6 +62,8 @@ MAX_ARTIFACT_MB = 400  # one site, zipped or as a tar
 MAX_FILES = 20000  # members of one site's tar
 CLOSED_DAYS = 14  # how far back "removed" comments are written
 MISSING = "no successful CI run with a site artifact"
+NO_SITE = "changes only texts that are not on the site"
+TEXTS = re.compile(r"^(docs/.+|[^/]+\.md)$")
 
 
 class PreviewError(RuntimeError):
@@ -82,7 +93,7 @@ def gh_json(path: str, *, paginate: bool = False, method: str = "GET", body: dic
     if paginate:  # --slurp: one list per page
         items = []
         for page in data:
-            items += page if isinstance(page, list) else page.get("workflow_runs", page.get("artifacts", []))
+            items += page if isinstance(page, list) else page.get("jobs", [])
         return items
     return data
 
@@ -94,11 +105,11 @@ def gh_download(path: str, dest: Path) -> None:
         raise PreviewError(f"download {path} failed: {out.stderr.decode(errors='replace').strip()[:300]}")
 
 
-def site_artifact(run_id: int) -> dict | None:
-    """The run's github-pages artifact, if it has one that has not expired."""
+def site_artifact(run_id: int, until: str | None = None) -> dict | None:
+    """The run's github-pages artifact, if it has one that has not expired; with `until`, only one that was there by then."""
     arts = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/artifacts?name={ARTIFACT}&per_page=10")["artifacts"]
-    arts = [a for a in arts if a.get("name") == ARTIFACT and not a.get("expired")]
-    return arts[0] if arts else None
+    arts = [a for a in arts if a.get("name") == ARTIFACT and not a.get("expired") and (until is None or a["created_at"] <= until)]
+    return max(arts, key=lambda a: a.get("created_at") or "", default=None)
 
 
 def same_repo(run_or_pr_repo: dict | None) -> bool:
@@ -197,10 +208,6 @@ def _check_names(members) -> None:
         raise PreviewError(f"a name is both a file and a directory in the artifact: {clash[0][:120]!r}")
 
 
-def tree_bytes(path: Path) -> int:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-
-
 # ---- production
 
 
@@ -211,11 +218,11 @@ def on_main(sha: str) -> bool:
     return gh_json(f"repos/{repo()}/compare/{sha}...main").get("status") in ("identical", "ahead")
 
 
-def published(run_id: int) -> bool:
-    """The run put its site online, in any of its attempts (a run that is run again is not `success` until it ends)."""
-    jobs = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/jobs?filter=all&per_page=100")["jobs"]
+def published(run_id: int) -> str | None:
+    """When the run last put its site online, in any of its attempts (a run that is run again is not `success` until it ends)."""
+    jobs = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/jobs?filter=all&per_page=100", paginate=True)
     steps = [s for j in jobs if j.get("name") == DEPLOY_JOB for s in j.get("steps") or []]
-    return any(s.get("name") == DEPLOY_STEP and s.get("conclusion") == "success" for s in steps)
+    return max((s["completed_at"] for s in steps if s.get("name") == DEPLOY_STEP and s.get("conclusion") == "success"), default=None)
 
 
 def latest_main_run() -> dict:
@@ -224,19 +231,21 @@ def latest_main_run() -> dict:
     runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
     runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == "main" and same_repo(r.get("head_repository"))]
     for r in sorted(runs, key=lambda r: int(r["id"]), reverse=True):  # newest first
-        if not published(r["id"]):
+        when = published(r["id"])
+        if not when:
             continue
         if on_main(r.get("head_sha", "")):
-            return r
+            return {**r, "published_at": when}
         print(f"CI run {r.get('id')}: its commit is not on main, skipped", file=sys.stderr)
     raise PreviewError("no CI run on main has published: run CI on main first (Actions > CI > Run workflow)")
 
 
 def cmd_production(a) -> int:
     run = latest_main_run()
-    art = site_artifact(run["id"])
+    # a run that is run again uploads a new copy long before its tests end: only a copy that was published counts
+    art = site_artifact(run["id"], run["published_at"])
     if not art:
-        raise PreviewError(f"CI run {run['id']} on main has no {ARTIFACT} artifact left (expired?): run CI on main again")
+        raise PreviewError(f"CI run {run['id']} on main has no {ARTIFACT} artifact left that it published: run CI on main again, or let it end")
     out = Path(a.out)
     with tempfile.TemporaryDirectory() as tmp:
         z = Path(tmp) / "site.zip"
@@ -276,59 +285,184 @@ def preview_entry(pr: dict, run: dict, nbytes: int) -> dict:
     return {"pr": int(pr["number"]), "sha": sha if SHA.match(sha) else "", "run_id": int(run["id"]), "bytes": int(nbytes)}
 
 
+def only_texts(pr: int) -> bool:
+    """The pull request changes only docs/ and Markdown files next to it (README.md, CONTRIBUTING.md): nothing of the site."""
+    files = gh_json(f"repos/{repo()}/pulls/{int(pr)}/files?per_page=100", paginate=True)
+    names = [n for f in files for n in (f.get("filename"), f.get("previous_filename")) if n]
+    return bool(names) and all(TEXTS.match(n) for n in names)
+
+
+SHORT_NAME = 100  # bytes: a longer name does not fit in the header of a tar entry
+
+
+def tar_names(folder: Path, at: str) -> dict[Path, str]:
+    """A folder and all it holds, each with its name in a tar that has the folder as `at`."""
+    return {folder: f"{at}/"} | {f: f"{at}/{f.relative_to(folder).as_posix()}{'/' if f.is_dir() else ''}" for f in folder.rglob("*")}
+
+
+def tar_bytes(folder: Path, at: str = ".", linked=()) -> int:
+    """What a folder takes in a tar, as GNU tar writes it: a header of 512 bytes for each file and folder, a file's content in
+    blocks of 512, and for a long name one more header and the name in such blocks. `linked`: files the tar has already."""
+    def blocks(n: int) -> int:
+        return -(-n // 512) * 512
+
+    total = 0
+    for f, name in tar_names(folder, at).items():
+        n = len(os.fsencode(name))
+        total += 512 + (512 + blocks(n + 1) if n > SHORT_NAME else 0) + (0 if f.is_dir() or f in linked else blocks(f.stat().st_size))
+    return total
+
+
+def link_same(folder: Path, seen: dict, room: int) -> int | None:
+    """Every file that an earlier preview holds too (`seen`: size and SHA-256 -> file) becomes a hard link to that one, so a
+    runtime all previews carry is on disk, and in the tar ci.yml hands to its build job, once. Returns what the preview adds to
+    that tar, or None, with nothing changed, if it is more than `room`."""
+    at = f"./{folder.name}"
+    # not those with a long name: a tar repeats it for each link
+    short = [f for f, name in tar_names(folder, at).items() if f.is_file() and len(os.fsencode(name)) <= SHORT_NAME]
+    files = {f: (f.stat().st_size, hashlib.sha256(f.read_bytes()).digest()) for f in short}
+    linked = {f: seen[key] for f, key in files.items() if key in seen}
+    added = tar_bytes(folder, at, linked)
+    if added > room:
+        return None
+    for f, first in linked.items():
+        f.unlink()
+        os.link(first, f)
+    seen.update({key: f for f, key in files.items() if f not in linked})
+    return added
+
+
 def cmd_previews(a) -> int:
     out = Path(a.out)
-    base = tree_bytes(out) if out.exists() else 0
-    out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when no preview is deployed
-    budget = TOTAL_MB * MB - max(base, RESERVE_MB * MB)
+    out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when there is no preview
     found, skipped = [], []
     for pr in open_prs():
+        if only_texts(pr["number"]):
+            skipped.append({"pr": int(pr["number"]), "reason": NO_SITE})
+            continue
         run = latest_pr_run(pr)
         art = site_artifact(run["id"]) if run else None
         if not art:
             skipped.append({"pr": int(pr["number"]), "reason": MISSING})
             continue
         found.append((run.get("updated_at") or "", pr, run, art))
-    found.sort(key=lambda x: x[0], reverse=True)  # the most recently built first
-    previews, used = [], 0
+    found.sort(key=lambda x: x[0], reverse=True)  # the most recently built first,
+    found.sort(key=lambda x: bool(x[1].get("draft")))  # and pull requests marked ready before drafts
+    previews, seen, used = [], {}, 0
     with tempfile.TemporaryDirectory() as tmp:
         for _, pr, run, art in found:
             n = int(pr["number"])
-            left = budget - used
-            if int(art.get("size_in_bytes") or 0) > left:  # the zip is never larger than the tar it holds (stored or deflated)
-                skipped.append({"pr": n, "reason": "budget"})
-                continue
             z = Path(tmp) / f"pr-{n}.zip"
             dest = out / f"pr-{n}"
             try:
                 gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
-                with zipfile.ZipFile(z) as zz:
-                    size = sum(i.file_size for i in zz.infolist())
-                if size > left:
-                    skipped.append({"pr": n, "reason": "budget"})
-                    z.unlink()
-                    continue
-                shutil.rmtree(dest, ignore_errors=True)
-                got = extract_site(z, dest, skip_previews=False, max_bytes=min(left, MAX_ARTIFACT_MB * MB))
-            except (PreviewError, OSError, tarfile.TarError, zipfile.BadZipFile) as e:
+                got = extract_site(z, dest, skip_previews=False)
+                added = link_same(dest, seen, TOTAL_MB * MB - used)
+            except Exception as e:  # noqa: BLE001  whatever an artifact makes zipfile, zlib or tarfile raise
                 # one bad artifact (refused, malformed, a failed download) skips that pull request, never the others
                 shutil.rmtree(dest, ignore_errors=True)
                 print(f"pr-{n}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
                 skipped.append({"pr": n, "reason": "artifact refused"})
-                z.unlink(missing_ok=True)
                 continue
-            z.unlink()
-            used += size  # the tar's size: a little more than the files it holds
+            finally:
+                z.unlink(missing_ok=True)
+            if added is None:  # more than a whole deployment holds, whatever the live site shares
+                shutil.rmtree(dest)
+                skipped.append({"pr": n, "reason": "budget"})
+                continue
+            used += added
             previews.append(preview_entry(pr, run, got))
-            print(f"pr-{n}: CI run {run['id']} ({str(run.get('head_sha', ''))[:12]}), {got // MB} MB")
-    previews.sort(key=lambda p: p["pr"])
-    skipped.sort(key=lambda p: p["pr"])
-    manifest = {"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}
+            print(f"pr-{n}: CI run {run['id']} ({str(run.get('head_sha', ''))[:12]}), {got // MB} MB, {added // MB} MB of it new")
+    write_manifest({"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}, out, a.manifest)
+    print(f"{len(previews)} previews collected, {len(skipped)} skipped")
+    return 0
+
+
+def write_manifest(manifest: dict, folder: Path, *others: str) -> None:
     text = json.dumps(manifest, indent=1) + "\n"
-    Path(a.manifest).write_text(text)
-    (out / MANIFEST).write_text(text)
+    for f in (folder / MANIFEST, *map(Path, others)):
+        f.write_text(text)
+
+
+# ---- into the site: what the live site has too is loaded from there
+
+RUNTIME_JS = "runtime.js"  # demo/vendor/runtime.js: every address of a runtime comes from its runtimeDir() and runtimeUrl()
+OWN_JS = "runtime.own.js"  # a preview's own runtime.js, when the one below takes its place
+SHARED_JS = """// Written by scripts/pr_previews.py when this preview was deployed. The runtimes named here are, byte for byte, the ones the
+// live site serves at the same address, so this preview has no copy and loads the live site's. All else is in %(own)s.
+import * as own from './%(own)s';
+export * from './%(own)s';
+const SHARED = %(shared)s;
+const shared = (rt) => SHARED.includes(own.runtimeDir(rt));
+export const runtimeDir = (rt) => (shared(rt) ? '../' : '') + own.runtimeDir(rt);
+export const runtimeUrl = (rt) => (shared(rt) ? new URL('../../' + own.runtimeDir(rt), import.meta.url).href : own.runtimeUrl(rt));
+"""
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    """The two folders hold the same files, byte for byte."""
+    if not (a.is_dir() and b.is_dir()):
+        return False
+    names = [sorted(str(f.relative_to(d)) for f in d.rglob("*") if not f.is_dir()) for d in (a, b)]
+    return names[0] == names[1] and all(filecmp.cmp(a / n, b / n, shallow=False) for n in names[0])
+
+
+def share_runtimes(site: Path, preview: Path) -> list[str]:
+    """Take out of a preview each runtime (vendor/<name>/<version>/) of which the site at the root holds the same files, and
+    let the preview load it from there. A runtime with any difference stays, whole. Writes in the preview only."""
+    js, own = preview / "vendor" / RUNTIME_JS, preview / "vendor" / OWN_JS
+    text = js.read_text(errors="replace") if js.is_file() else ""
+    if own.exists() or not all(f"export const {name} = " in text for name in ("runtimeDir", "runtimeUrl")):
+        return []  # its page could not be told: it keeps its copies
+    dirs = sorted(d.relative_to(preview).as_posix() + "/" for d in preview.glob("vendor/*/*") if d.is_dir())
+    shared = [d for d in dirs if RUNTIME_DIR.match(d) and same_folder(preview / d, site / d)]
+    if shared:
+        js.rename(own)
+        js.write_text(SHARED_JS % {"own": OWN_JS, "shared": json.dumps(shared)})
+        for d in shared:
+            shutil.rmtree(preview / d)
+    return shared
+
+
+def own_files(folder: Path) -> None:
+    """Undo link_same: a deployment holds no links (Pages takes none, and extract_site refuses them when it reads main's site)."""
+    for f in folder.rglob("*"):
+        if f.is_file() and f.stat().st_nlink > 1:
+            data = f.read_bytes()
+            f.unlink()
+            f.write_bytes(data)
+
+
+def cmd_place(a) -> int:
+    site, previews = Path(a.site), Path(a.previews)
+    try:
+        manifest = json.loads((previews / MANIFEST).read_text())
+        left = TOTAL_MB * MB - max(tar_bytes(site), RESERVE_MB * MB)
+        placed, skipped = [], list(manifest["skipped"])
+        for p in manifest["previews"]:  # in the order in which they get the space
+            n = int(p["pr"])
+            source = previews / f"pr-{n}"
+            shared = share_runtimes(site, source)
+            size = tar_bytes(source, f"./pr-{n}")
+            if size > left:
+                skipped.append({"pr": n, "reason": "budget"})
+                print(f"pr-{n}: {size // MB} MB, no space left")
+                continue
+            own_files(source)
+            source.rename(site / f"pr-{n}")
+            left -= size
+            placed.append({**p, "bytes": size, "shared": shared})
+            print(f"pr-{n}: {size // MB} MB, from the live site: {', '.join(shared) or 'nothing'}")
+        manifest.update(previews=sorted(placed, key=lambda p: p["pr"]), skipped=sorted(skipped, key=lambda p: p["pr"]))
+        write_manifest(manifest, site, a.manifest)
+    except Exception:  # the live site goes on without previews, never with half of one
+        for d in site.iterdir():
+            if PREVIEW_DIR.match(d.name):
+                shutil.rmtree(d)
+        (site / MANIFEST).unlink(missing_ok=True)
+        raise
     write_output("manifest", json.dumps(manifest, separators=(",", ":")))
-    print(f"{len(previews)} previews ({used // MB} MB), {len(skipped)} skipped")
+    print(f"{len(placed)} previews placed, {len(skipped)} skipped, {left // MB} MB left")
     return 0
 
 
@@ -358,9 +492,11 @@ def comment_body(status: str, url: str, entry: dict | None = None) -> str:
         )
     if status == "budget":
         return (
-            f"{MARKER}\n**Preview not deployed:** the Pages site is limited to 1 GB, and the previews of more recently built pull "
-            "requests fill it. It is deployed when space frees up (a pull request closes) or after the next push that passes CI."
+            f"{MARKER}\n**Preview not deployed:** the Pages site is limited to 1 GB, and the previews of other pull requests fill it "
+            "(those marked ready come first, then the most recently built). It is deployed when space frees up."
         )
+    if status == "texts":
+        return f"{MARKER}\n**No preview:** this pull request changes only texts that are not on the site (docs/, README.md and the like)."
     if status == "missing":
         return (
             f"{MARKER}\n**Preview not deployed:** no successful CI run of this pull request has a site artifact (they are kept for "
@@ -411,10 +547,10 @@ def cmd_comment(a) -> int:
         raise PreviewError(f"unexpected page URL {url!r}")
     for e in manifest.get("previews", []):
         print(f"pr-{e['pr']}: live, comment {upsert_comment(e['pr'], comment_body('live', url, e), create=True)}")
-    reasons = {"budget": ("budget", True), "artifact refused": ("refused", True), MISSING: ("missing", False)}
+    reasons = {"budget": ("budget", True), "artifact refused": ("refused", True), MISSING: ("missing", False), NO_SITE: ("texts", False)}
     for s in manifest.get("skipped", []):
         status, create = reasons.get(s.get("reason"), (None, False))
-        if status:  # "missing": only a comment that says live is corrected; a pull request whose CI fails says so itself
+        if status:  # "missing", "texts": only an earlier comment is corrected; a pull request whose CI fails says so itself
             print(f"pr-{s['pr']}: {status}, comment {upsert_comment(s['pr'], comment_body(status, url), create=create)}")
     for n in recently_closed():
         print(f"pr-{n}: closed, comment {upsert_comment(n, comment_body('removed', url), create=False)}")
@@ -429,12 +565,16 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("previews")
     s.add_argument("--out", required=True)
     s.add_argument("--manifest", required=True)
+    s = sub.add_parser("place")
+    s.add_argument("--previews", required=True)
+    s.add_argument("--site", required=True)
+    s.add_argument("--manifest", required=True)
     s = sub.add_parser("comment")
     s.add_argument("--manifest", required=True)
     s.add_argument("--url", required=True)
     a = p.parse_args(argv)
     try:
-        return {"production": cmd_production, "previews": cmd_previews, "comment": cmd_comment}[a.cmd](a)
+        return {"production": cmd_production, "previews": cmd_previews, "place": cmd_place, "comment": cmd_comment}[a.cmd](a)
     except PreviewError as e:
         print(f"pr_previews: {e}", file=sys.stderr)
         return 1

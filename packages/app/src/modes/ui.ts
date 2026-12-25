@@ -32,6 +32,7 @@ import {
   type Region,
   type ZoomViewer,
 } from './annotate-bars.js';
+import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
 import { BUILT_IN } from './catalog.js';
 import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
@@ -79,7 +80,6 @@ import {
   type Preset,
   MODES,
   blindHides,
-  classForKey,
   compareLayout,
   decodeAnnotate,
   ARRANGE_KEY,
@@ -136,6 +136,8 @@ interface TraceLike {
   /** every shape as the list shows it */
   regions?(): Region[];
   setHidden?(id: string, on: boolean): boolean;
+  setHiddenAll?(ids: string[], on: boolean): boolean;
+  showOnly?(ids: string[] | null): void;
   edit?(id: string, op: Record<string, unknown>): Promise<unknown>;
   options?(): { label?: { text: string; source?: string } | null };
 }
@@ -167,6 +169,15 @@ export interface SlabName {
 export interface ShellLike extends ExploreShell {
   openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
+  /** the label of new shapes, and how to choose another (demo/shell.js) */
+  currentLabel?(): Label;
+  /** the label of a class of the label set in use, as it is stored */
+  classLabel?(cls: number): Label;
+  chooseLabel?(l: Label): void;
+  /** a class takes the place of a typed label; Undo brings the label back */
+  dropPicked?(): void;
+  stainOf?(r: PanelRegion): string;
+  goToShape?(r: PanelRegion): void;
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
   askShape?(): Promise<boolean | null>;
@@ -223,6 +234,8 @@ export interface ModesApi {
   /** decisions of the review that no export holds yet */
   readonly unsavedReview: number;
   /** Annotate shows the panel that looks along this axis: the list goes to a shape on another kind of plane */
+  /** draw the list of annotations again, while it is on screen */
+  panel(): void;
   lookAlong(axis: string): void;
   /** empty the queue and its decisions (the person left its slab) */
   dropReview(): void;
@@ -737,17 +750,32 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ont.title =
       'Terms come from the EBI Ontology Lookup Service and are kept in this browser. A shape keeps the label, the id and the version of its term.';
   // a choice in the label's menu closes it; the drawing goes on
-  const chose = () => {
+  const chose = (own: boolean) => {
+    if (own || openPop?.button === plusBtn) annots.add(currentLabel()); // it stays in the list, also before its first shape
     if (closePop()) byId('ng')?.focus();
   };
   labelSec.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('.hw-cls, #trace-label-results button')) chose();
+    // a line that was chosen has left the page by now: the way of the click still knows where it was
+    const own = e.composedPath().some((x) => (x as HTMLElement).id === 'trace-label-results');
+    if ((e.target as HTMLElement).closest(own ? 'button' : '.hw-cls')) chose(own);
   });
   labelSec.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target === search && !search?.value) chose();
+    if (e.key === 'Enter' && e.target === search && !search?.value) chose(true);
   });
   const labelPop = popButton('hw-label', 'Label', 'Label for what you draw next (keys 1 to 9)', '', labelSec);
   const labelBtn = labelPop.querySelector('button')!;
+  /** the labels under another button: the + of the list */
+  function openLabels(button: HTMLButtonElement) {
+    const pop = labelPop.querySelector<HTMLElement>('.hw-pop')!;
+    const was = openPop?.button === button;
+    closePop();
+    if (was) return;
+    openPop = { pop, button };
+    pop.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    placePop();
+    search?.focus();
+  }
   const labelSwatch = h('i', { className: 'hw-swatch' });
   const labelText = h('span');
   labelBtn.append(labelSwatch, labelText, h('span', { className: 'note' }, '▾'));
@@ -792,12 +820,45 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     b.setAttribute('aria-label', word);
     b.title = id === 'trace-undo' ? 'Undo (Ctrl or Cmd + Z)' : 'Redo (Ctrl or Cmd + Shift + Z)';
   }
-  // shape editing (#147): the shell shows this block while the tool is Edit
-  const editSec = h('section', { id: 'hw-shape' }, h('h3', {}, 'Shape you edit'));
+  // what is seldom needed for the selected shape (#147): its points one by one, open and close, fewer points
+  const editSec = h('section', { id: 'hw-points' }, h('h3', {}, 'The selected shape'));
   adopt(editSec, ['trace-edit']);
   editSec.hidden = true;
-  // the regions list (#149) moves out of the sidebar into this panel; the shell refreshes it while it is on screen
-  const regions = byId('regionspanel');
+  // the right panel: the annotations, and the selected one
+  const plusBtn: HTMLButtonElement = h(
+    'button',
+    { type: 'button', id: 'hw-label-add', title: 'New label', 'aria-label': 'New label', onclick: () => openLabels(plusBtn) },
+    '＋',
+  );
+  const listLabel = (cls: number): Label =>
+    shell.classLabel?.(cls) ?? { source: 'list', text: CLASS_NAMES[cls] ?? String(cls), class: cls };
+  const currentLabel = (): Label => shell.currentLabel?.() ?? listLabel(session.annotate.cls);
+  const annots = annotatePanel(
+    {
+      regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      current: currentLabel,
+      classes: () => classes().map(listLabel),
+      classColor: (l) => CLASS_COLORS[l.class ?? NaN] ?? '#999',
+      stain: (r) => shell.stainOf?.(r) ?? '',
+      selected: () => (currentTool === 'edit' ? (shell.hook()?.trace?.selection?.()?.id ?? null) : null),
+      choose: (l) => chooseLabel(l),
+      go: (r) => {
+        const t = shell.hook()?.trace;
+        if (t?.hold?.()) return;
+        setTool('edit');
+        if (r.hidden) t?.setHidden?.(r.id, false);
+        shell.goToShape?.(r);
+      },
+      close: () => shell.hook()?.trace?.select?.(null),
+      edit: async (id, op) => shell.hook()?.trace?.edit?.(id, op),
+      hide: (ids, on) => shell.hook()?.trace?.setHiddenAll?.(ids, on),
+      showOnly: (ids) => shell.hook()?.trace?.showOnly?.(ids),
+    },
+    plusBtn,
+  );
+  const regions = annots.list;
+  // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
+  new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
   const refList = h('div', { id: 'hw-ref', role: 'group', 'aria-label': 'Reference overlay' });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -850,6 +911,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     'More',
     'More: open data, results, outlines, the viewer, about',
     '•••',
+    editSec,
     moreFirst,
     resultsSec,
     advSec,
@@ -971,7 +1033,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
   placeTrack();
   coarse.addEventListener('change', placeTrack);
-  panel('annotate', 'right', backToReview, regions, editSec).id = 'hw-side';
+  panel('annotate', 'right', backToReview, regions, annots.box).id = 'hw-side';
   const coarseBox = h('div', { id: 'hw-coarse', role: 'status', hidden: true });
   document.querySelector('main')?.append(coarseBox);
 
@@ -1447,7 +1509,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     placeShared();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     checkRoom();
-    if (regions) regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the shell refreshes the list only while it is on screen
+    regions.dataset.live = session.mode === 'annotate' ? '1' : '0'; // the list is drawn only while it is on screen
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
       typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
@@ -1523,19 +1585,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   /** the button of the label: its color and name */
   function labelNow(): string {
-    const own = shell.hook()?.trace?.options?.().label;
-    const cls = +(byId<HTMLSelectElement>('trace-cls')?.value ?? NaN);
-    return labelName(own ?? { text: CLASS_NAMES[cls] ?? String(cls), source: 'list' });
+    return labelName(currentLabel());
   }
   function renderLabel() {
-    const cls = +(byId<HTMLSelectElement>('trace-cls')?.value ?? NaN);
-    labelSwatch.style.background = CLASS_COLORS[cls] ?? '#999';
+    labelSwatch.style.background = annots.colorOf(currentLabel());
     const name = labelNow();
     if (labelText.textContent === name) return;
     labelText.textContent = name;
     labelBtn.setAttribute('aria-label', `Label: ${name}`);
   }
+  /** a label from the list of annotations, or its number key: what is drawn next. The tool stays as it is */
+  function chooseLabel(l: Label) {
+    // the class that its fill is stored with, when this label set has it
+    if (l.source !== 'list' && l.class !== undefined) setControl('trace-cls', String(l.class));
+    shell.chooseLabel?.(l);
+    session.annotate.task = byId<HTMLSelectElement>('trace-task')?.value ?? session.annotate.task;
+    session.annotate.cls = +(byId<HTMLSelectElement>('trace-cls')?.value ?? session.annotate.cls);
+    renderPalette();
+  }
   function setClass(cls: number) {
+    shell.dropPicked?.();
     setControl('trace-cls', String(cls));
     session.annotate.cls = cls;
     renderPalette();
@@ -1593,6 +1662,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       fill,
       cut,
       selected: shape,
+      name: shape ? annots.nameOf(shape.id) : undefined,
       touch: coarse.matches,
       blind: session.annotate.blind,
     });
@@ -2254,6 +2324,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
+  /** The name that is being typed (of a shape, or the person's own) belongs into the file. The person can type on. */
+  function finishName() {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !at.matches('#hw-name, #trace-annotator')) return;
+    at.blur();
+    at.focus({ preventScroll: true });
+  }
+  byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
+  document.addEventListener('close', finishName, true); // a dialog answered with the mouse gives the box the focus back, but no caret: letters were lost
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -2269,7 +2348,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (save) {
       if (session.mode === 'review' && structures.open) {
         if (!e.repeat) structures.save(); // the answers of the review, also while a comment is written
-      } else if (!e.repeat && project.offsetParent) byId<HTMLButtonElement>('proj-save')?.click(); // not where the page hides the project file
+      } else if (!e.repeat && project.offsetParent) {
+        // not where the page hides the project file
+        byId<HTMLButtonElement>('proj-save')?.click();
+      }
     } else if (undo) t!.undo?.();
     else t!.redo?.();
   }
@@ -2315,7 +2397,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       used = true;
       if (!e.repeat) shell.toggleEven();
     } else if (session.mode === 'annotate') {
-      const cls = classForKey(e.key, classes());
+      const label = annots.labelForKey(e.key);
       const tool = TOOLS.find((t) => t.key === k && !e.shiftKey);
       const t = shell.hook()?.trace;
       const chosen = k === 'h' ? (t?.regions?.().find((x) => x.chosen) ?? null) : null;
@@ -2334,7 +2416,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       else if (e.key === '?') showKeys();
       else if (tool) {
         if (tool.id === currentTool || !t?.hold?.()) setTool(tool.id); // another tool would end a shape that is being drawn
-      } else if (cls !== null) setClass(cls);
+      } else if (label) chooseLabel(label);
       else if ((k === 'a' || k === 's') && drawsShape()) {
         setFill(true);
         setStroke(k === 'a' ? 'add' : 'subtract');
@@ -2366,7 +2448,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     session.annotate.cls = classes()[0] ?? session.annotate.cls;
     renderPalette();
   });
-  byId('trace-cls')?.addEventListener('change', () => renderPalette());
+  byId('trace-cls')?.addEventListener('change', (e) => {
+    session.annotate.cls = +(e.target as HTMLSelectElement).value;
+    renderPalette();
+  });
   byId('trace-tool')?.addEventListener('change', () => {
     toolIn = core();
     syncTool();
@@ -2502,6 +2587,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     get unsavedReview() {
       return unsavedReview();
+    },
+    panel: () => {
+      if (regions.dataset.live === '1') annots.render();
     },
     lookAlong: (axis) => {
       const now = viewer() && getLayout(viewer()!);

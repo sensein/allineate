@@ -90,7 +90,7 @@ describe('volume URLs and ids', () => {
     expect(parseVirtualPath('/ng/index.html')).toBeNull();
     expect(parseVirtualPath('/virtual/seg/%E0%A4%A/info')).toBeNull();
   });
-  it('keeps a worker to its own site: not other paths of the origin, nor a pull request preview nested under it', () => {
+  it('keeps a worker to its own site: not other paths of the origin, nor a sandbox or a preview nested under it', () => {
     const prod = 'https://sensein.group/allineate/',
       pr = 'https://sensein.group/allineate/pr-7/';
     expect(scopedPath('https://sensein.group/allineate/virtual/slab/a/info', prod)).toBe('virtual/slab/a/info');
@@ -104,7 +104,14 @@ describe('volume URLs and ids', () => {
     // and production pages are outside the preview's scope
     expect(scopedPath('https://sensein.group/allineate/ng/index.html', pr)).toBeNull();
     expect(scopedPath('https://sensein.group/allineate/pr-70/ng/', pr)).toBeNull();
-    // only pr-<digits>/ is a nested site; other origins, other sites of the origin and bad URLs are not ours
+    // the sandbox (#377) likewise
+    const sandbox = 'https://sensein.group/allineate/staging/';
+    expect(scopedPath(`${sandbox}virtual/slab/a/info`, prod)).toBeNull();
+    expect(scopedPath(`${sandbox}ng/index.html`, prod)).toBeNull();
+    expect(scopedPath(`${sandbox}ng/index.html`, sandbox)).toBe('ng/index.html');
+    expect(scopedPath('https://sensein.group/allineate/ng/index.html', sandbox)).toBeNull();
+    expect(scopedPath('https://sensein.group/allineate/staging2/x', prod)).toBe('staging2/x');
+    // only staging/ and pr-<digits>/ are nested sites; other origins, other sites of the origin and bad URLs are not ours
     expect(scopedPath('https://sensein.group/allineate/pr-notes/x', prod)).toBe('pr-notes/x');
     expect(scopedPath('https://sensein.group/other/ng/index.html', prod)).toBeNull();
     expect(scopedPath('https://dandiarchive.s3.amazonaws.com/allineate/x', prod)).toBeNull();

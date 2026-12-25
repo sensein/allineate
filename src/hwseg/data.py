@@ -144,11 +144,12 @@ class StreamedSlab:
     re-acquired strips (covering most of an earlier strip's y-range) are dropped, each strip's log-intensity is shifted so
     neighbours agree in their overlap (chained, mean-zero), and overlaps are cross-faded. crop() returns log(I+1) float32."""
 
-    def __init__(self, zarr_ids, equalize=True, cache_dir=None, base="https://dandiarchive.s3.amazonaws.com/zarr/"):
+    def __init__(self, zarr_ids, equalize=True, cache_dir=None, base="https://dandiarchive.s3.amazonaws.com/zarr/", members=None):
         # `base` may be a local directory (tests use small synthetic OME-Zarr strips)
+        # `members`: the strips of zarr_ids already opened, for example with corrected places (scripts/check_strata_mri.py)
         if not zarr_ids:
             raise ValueError("StreamedSlab needs at least one strip")
-        members = [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]
+        members = list(members) if members else [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]
         ids = list(zarr_ids)
         top = len(members[0].levels) - 1
         yr = lambda m: (m.levels[top].tr[1], m.levels[top].tr[1] + m.levels[top].shape[-3 + 1] * m.levels[top].spacing_um[1])
