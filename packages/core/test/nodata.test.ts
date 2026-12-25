@@ -313,6 +313,47 @@ describe('strips the archive does not hold completely', () => {
       Zarr.retryDelays = retryDelays;
     }
   });
+  describe('reads behind the others (#371)', () => {
+    const { metaLimit, retryDelays } = Zarr;
+    afterEach(() => void Object.assign(Zarr, { metaLimit, retryDelays }));
+    /** answers nothing that is asked with low priority; `low` and `others`: the files asked for */
+    const busy = (answer: (url: string) => Promise<Response>) => {
+      const low: string[] = [],
+        others: string[] = [];
+      vi.stubGlobal('fetch', (url: string, o?: RequestInit) => {
+        const file = url.split('/').slice(4).join('/');
+        if (o?.priority !== 'low') return (others.push(file), answer(url));
+        low.push(file);
+        return new Promise((_, no) => o.signal?.addEventListener('abort', () => no(o.signal!.reason as Error)));
+      });
+      return { low, others };
+    };
+    it('they have no limit of their own, and are asked again once they are wanted, each file once', async () => {
+      Zarr.metaLimit = 10;
+      Zarr.retryDelays = []; // no second try: a read that was given up must not count as a failed one
+      const { low, others } = busy(archive({})),
+        now = new AbortController(),
+        s = new Slab(['a', 'b'].map(u)),
+        done = s.init(false, now.signal);
+      await new Promise((r) => setTimeout(r, 40));
+      expect([low.length, others.length]).toEqual([2, 0]);
+      now.abort();
+      await done;
+      expect(s.ids).toEqual(['a', 'b'].map(u));
+      expect(others.length).toBe(4); // .zattrs and one .zarray of each strip
+      expect(new Set(others).size).toBe(4);
+      expect(low.length).toBe(2);
+    });
+    it('when the archive fails after that, the tries are counted as always', async () => {
+      Zarr.retryDelays = [0, 0];
+      const { others } = busy(async () => new Response(null, { status: 503 })),
+        now = new AbortController(),
+        done = new Zarr(u('a')).init(false, now.signal);
+      now.abort();
+      await expect(done).rejects.toThrow(/HTTP 503/);
+      expect(others.length).toBe(3);
+    });
+  });
   it('a slab leaves them out and says which; the others keep their places', async () => {
     vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'c/0/.zarray': 403, 'd/.zattrs': 'no scale' }));
     const s = new Slab(['a', 'b', 'c', 'd', 'e'].map(u));

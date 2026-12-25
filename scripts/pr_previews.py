@@ -5,8 +5,8 @@ under ``pr-<n>/``. Nothing stores the previews: each deployment collects them ag
 CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository.
 
     pr_previews.py production --out SITE
-        The latest successful CI run on main (push or Run workflow): its github-pages artifact, extracted into SITE without
-        the pr-<n>/ folders and pr-previews.json it carried.
+        The newest CI run on main (push or Run workflow) that published: its github-pages artifact, extracted into SITE
+        without the pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
     pr_previews.py previews --out SITE --manifest FILE
         For each open pull request from a branch of this repository (not a fork, not a bot's): the newest successful CI run
         for it, its github-pages artifact extracted into SITE/pr-<n>/, newest first, while the whole site stays within the
@@ -40,6 +40,7 @@ from pathlib import Path
 
 WORKFLOW = "ci.yml"  # the CI workflow whose github-pages artifact is the site
 ARTIFACT = "github-pages"
+DEPLOY_JOB, DEPLOY_STEP = "Deploy to GitHub Pages", "Deploy the github-pages artifact"  # of ci.yml: what puts main's site online
 MANIFEST = "pr-previews.json"  # kept at the site root: which previews a deployment holds
 MARKER = "<!-- allineate-pr-preview -->"  # the first line of the one comment this script keeps per pull request
 COMMENTER = "github-actions[bot]"
@@ -210,15 +211,25 @@ def on_main(sha: str) -> bool:
     return gh_json(f"repos/{repo()}/compare/{sha}...main").get("status") in ("identical", "ahead")
 
 
+def published(run_id: int) -> bool:
+    """The run put its site online, in any of its attempts (a run that is run again is not `success` until it ends)."""
+    jobs = gh_json(f"repos/{repo()}/actions/runs/{int(run_id)}/jobs?filter=all&per_page=100")["jobs"]
+    steps = [s for j in jobs if j.get("name") == DEPLOY_JOB for s in j.get("steps") or []]
+    return any(s.get("name") == DEPLOY_STEP and s.get("conclusion") == "success" for s in steps)
+
+
 def latest_main_run() -> dict:
-    """The newest successful CI run on main (push or Run workflow) whose commit is on main's history."""
-    runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&status=success&per_page=30")["workflow_runs"]
+    """The newest CI run on main (push or Run workflow) that published and whose commit is on main's history. The deploy jobs
+    of pr-preview.yml and ci.yml ask by the same rule whether a newer one is online by now."""
+    runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
     runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == "main" and same_repo(r.get("head_repository"))]
-    for r in runs:  # newest first
+    for r in sorted(runs, key=lambda r: int(r["id"]), reverse=True):  # newest first
+        if not published(r["id"]):
+            continue
         if on_main(r.get("head_sha", "")):
             return r
         print(f"CI run {r.get('id')}: its commit is not on main, skipped", file=sys.stderr)
-    raise PreviewError("no successful CI run on main: run CI on main first (Actions > CI > Run workflow)")
+    raise PreviewError("no CI run on main has published: run CI on main first (Actions > CI > Run workflow)")
 
 
 def cmd_production(a) -> int:
@@ -234,6 +245,7 @@ def cmd_production(a) -> int:
         n = extract_site(z, out, skip_previews=True, max_bytes=(TOTAL_MB + 50) * MB)
     if not (out / "index.html").is_file():
         raise PreviewError("the production artifact has no index.html")
+    write_output("main_run", str(int(run["id"])))
     print(f"production: CI run {run['id']} ({run['head_sha'][:12]}), {n // MB} MB")
     return 0
 

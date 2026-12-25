@@ -152,6 +152,24 @@ def test_it_runs_the_tests_of_ci():
         assert r.stdout.split() == names
 
 
+def test_the_tests_of_a_shard_have_the_settings_of_ci():
+    # without COVER the runtime test runs the slowest model as well, and its time runs out (#342)
+    f = re.search(r"^settings_of\(\) \{.*?^\}", (ROOT / "scripts/e2e.sh").read_text(), re.S | re.M).group(0)
+    assert '"${set_here[@]}")' in (ROOT / "scripts/e2e.sh").read_text()
+    seen: dict[str, dict[str, str]] = {}
+    for s in yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e_shards"]["steps"]:
+        test = re.search(r"demo/test/([\w-]+)_test\.mjs", str(s.get("run", "")))
+        if not test:
+            continue
+        want = {k: str(v) for k, v in s.get("env", {}).items() if "${{" not in str(v)}
+        r = subprocess.run(["bash", "-c", f'{f}\nsettings_of "$1"', "-", test.group(1)], env={**os.environ, "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
+                           check=True, capture_output=True, text=True)  # fmt: skip
+        got = dict(x.split("=", 1) for x in r.stdout.splitlines())
+        assert got == want, test.group(1)
+        seen[test.group(1)] = got
+    assert seen["runtime"] == {"COVER": "hier_regions@24"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
+
+
 # ---- the steps that write, with a stand-in for gh
 
 GH = r"""#!/usr/bin/env python3
