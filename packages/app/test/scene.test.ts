@@ -5,7 +5,7 @@ import { openOmeZarrs, type GetJson } from '@hwseg/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
 import { besideLayers, pixelsAt, seenIn } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';
-import { dressed, PLACES, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
+import { brightnessOf, dressed, leftText, PLACES, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const BASE = 'https://dandiarchive.s3.amazonaws.com/zarr/';
@@ -40,11 +40,7 @@ const made = (o: object = {}, layers: object[] = []) => ({
       type: 'annotation',
       name: 'targets',
       source: { url: 'local://annotations', transform: { outputDimensions: dims(20e-6) } },
-      annotations: [
-        { type: 'point', id: '1', point: [50, 22, 7], description: 'first target\u202e' },
-        { type: 'line', id: '2', pointA: [0, 0, 0], pointB: [1, 1, 1] },
-        { type: 'point', id: '3', point: [1, 2, 'x'] },
-      ],
+      annotations: [{ type: 'point', id: '1', point: [50, 22, 7], description: 'first target\u202e' }],
     },
     ...layers,
   ],
@@ -67,6 +63,29 @@ describe('what is read of a scene file', () => {
       zoom: 10,
       left: [],
     });
+  });
+  it('says what it leaves out: marks that are no points, a brightness, a turned view', () => {
+    const marks = (...annotations: object[]) => ({ type: 'annotation', name: 'marks', source: 'local://annotations', annotations });
+    const [point, unread] = [
+      { type: 'point', point: [1, 2, 3], description: 'p' },
+      { type: 'point', point: [1, 2, 'x'] },
+    ];
+    const line = { type: 'line', pointA: [0, 0, 0], pointB: [1, 1, 1] };
+    const others = [line, { type: 'axis_aligned_bounding_box' }, { type: 'ellipsoid' }, { type: 'polyline' }, unread];
+    const left = (o: object, ...l: object[]) => readScene(made(o, l)).left;
+    expect(left({}, marks(point, ...others))).toEqual(['"marks": 1 of its 6 marks are shown: the page reads single points only']);
+    expect(left({}, marks(line), marks(point))).toEqual(['"marks": 0 of its 1 marks are shown: the page reads single points only']);
+    const dull = '"scan c": its brightness is not one that its values can have';
+    for (const range of [['0', '9'], [1, 1], 'x', [1]]) expect(left({}, layer('c', { shaderControls: { n: { range } } }))).toEqual([dull]);
+    expect(left({}, layer('c', { shaderControls: { gain: 3, n: { window: [0, 1] } } }))).toEqual([]);
+    expect(left({ crossSectionOrientation: [0, 0, 0, 1] })).toEqual([]);
+    expect(left({ crossSectionOrientation: [0, 0.7, 0, 0.7] })).toEqual(['the view is turned in the file, and straight here']);
+  });
+  it('one line for the person, and that colors are not used', () => {
+    expect(leftText([])).toBe('');
+    expect(leftText(['a', 'b'])).toBe('Not shown from the scene: a; b. Colors and other settings of the scene file are not used.');
+    expect(leftText([...'abcdefg'])).toMatch(/: a; b; c; d; e; and 2 more\. Colors/);
+    expect(leftText([...'abcdefg'], Infinity)).toMatch(/: a; b; c; d; e; f; g\. Colors/);
   });
   it('axes are taken by their names', () => {
     const o = { z: [20e-6, 'm'], y: [20e-6, 'm'], x: [20e-6, 'm'] };
@@ -271,6 +290,26 @@ describe('the images of a scene', () => {
     expect(presetShader('image', b!.shader)).toBe(b!.shader);
     expect(p).toMatchObject({ name: PLACES, annotations: [{ type: 'point', description: 'first target' }] });
     expect((p!.annotations[0] as { point: number[] }).point.map((q) => +q.toFixed(6))).toEqual([50.5, 22.5, 7.5]);
+  });
+  it('a brightness that the data cannot have is not used, and said', async () => {
+    const { v, back } = await opened();
+    for (const [range, ok] of [
+      [[0, 65535], true],
+      [[900, 100.4], true],
+      [[-5, 1e9], false],
+      [[0, 65536], false],
+    ] as const) {
+      const s = readScene(made({}, []));
+      s.images[0]!.range = [...range];
+      expect(brightnessOf(s, v).left).toEqual(ok ? [] : ['"scan a": its brightness is not one that its values can have']);
+      const state = fileNgState(v, '', { width: 1000, height: 800 });
+      dressed(state, s, back, v);
+      expect((state.layers[0] as { shaderControls?: object }).shaderControls).toEqual(ok ? { value: { range } } : undefined);
+    }
+    // any number will do for values with a fraction
+    const s = readScene(made());
+    s.images[0]!.range = [-5, 1e9];
+    expect(brightnessOf(s, { ...v, dtype: 'float32' }).left).toEqual([]);
   });
   // so nothing of it has to be asked about: a person is asked about shaders and other sites when a view is loaded, and a scene is not
   it('no shader, address or setting of the file is in the view that the page builds', async () => {

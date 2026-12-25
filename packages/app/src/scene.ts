@@ -1,7 +1,7 @@
 // A scene file: a view that the makers of a dataset saved from Neuroglancer (issue #242), which puts several of its images together: a whole
 // hemisphere and finer and finer scans inside it. It is a file of the archive, so nothing in it is trusted: the page takes the ids of
 // Zarrs, numbers and short texts out of it, and builds its own view. Addresses, shaders and settings of the file are never loaded. Pure.
-import { applied, besideName, inverse, ZARR_BASE, zarrIdOf, type Affine, type FileRef, type VolumeInfo } from '@hwseg/core';
+import { applied, besideName, inverse, ZARR_BASE, zarrIdOf, type Affine, type DataType, type FileRef, type VolumeInfo } from '@hwseg/core';
 import type { ScenePlace } from '@hwseg/readers';
 
 type Three = [number, number, number];
@@ -81,12 +81,11 @@ function matrixOf(transform: unknown): Affine | null | undefined {
   const mild = (a: Affine | null) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
   return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]!) < 1e9) ? m : undefined;
 }
-const rangeOf = (controls: unknown): [number, number] | undefined => {
-  for (const c of Object.values(obj(controls))) {
-    const r = list(obj(c).range);
-    if (r.length === 2 && r.every(isNum) && r[0] !== r[1]) return r as [number, number];
-  }
-  return undefined;
+/** the values from black to white; undefined when the file gives none, null when they cannot be read */
+const rangeOf = (controls: unknown): [number, number] | undefined | null => {
+  const all = Object.values(obj(controls)).map((c) => obj(c).range);
+  const r = all.map(list).find((q) => q.length === 2 && q.every(isNum) && q[0] !== q[1]);
+  return (r as [number, number] | undefined) ?? (all.some((q) => q !== undefined) ? null : undefined);
 };
 /**
  * The Zarr that a layer shows, whatever way the address is written: its id, or in words why not. Only the archive's own Zarrs, and only a whole
@@ -107,6 +106,15 @@ function zarrOf(source: unknown): { zarr: string } | string {
 const leavesOut0 = (shader: unknown): boolean =>
   typeof shader === 'string' && /==0(\.0*)?\)\{?discard/.test(shader.replace(/\/\*[^]*?(?:\*\/|$)|\/\/.*/g, ' ').replace(/\s+/g, ''));
 
+const BRIGHTNESS = 'its brightness is not one that its values can have';
+/** said of every scene: a shader can do anything, and is not read */
+export const SETTINGS = 'Colors and other settings of the scene file are not used.';
+/** what the page leaves out of a scene, for the person; empty when that is nothing */
+export const leftText = (left: readonly string[], most = 5): string =>
+  left.length
+    ? `Not shown from the scene: ${left.slice(0, most).join('; ')}${left.length > most ? `; and ${left.length - most} more` : ''}. ${SETTINGS}`
+    : '';
+
 /** Reads a scene file. Throws, with the reason, when nothing in it can be shown. */
 export function readScene(x: unknown): Scene {
   const s = obj(x);
@@ -126,10 +134,14 @@ export function readScene(x: unknown): Scene {
         no('its places are not in the file, or not in a way that this page reads');
         continue;
       }
-      for (const a of list(l.annotations).map(obj)) {
+      const marks = list(l.annotations).map(obj);
+      let other = 0;
+      for (const a of marks) {
         const at = a.type === 'point' ? placeIn(space, a.point) : null;
-        if (at && ++named <= SCENE.points) out.points.push({ name: text(a.description, 120) || `place ${out.points.length + 1}`, at });
+        if (!at) other++;
+        else if (++named <= SCENE.points) out.points.push({ name: text(a.description, 120) || `place ${out.points.length + 1}`, at });
       }
+      if (other) no(`${marks.length - other} of its ${marks.length} marks are shown: the page reads single points only`);
       continue;
     }
     // a layer without a type is an image, for the viewer too
@@ -145,6 +157,7 @@ export function readScene(x: unknown): Scene {
     else if (out.images.length >= SCENE.images) no(`a scene can have ${SCENE.images} images here`);
     else {
       const range = rangeOf(l.shaderControls);
+      if (range === null) no(BRIGHTNESS);
       const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
       // the one thing that is asked of its shader
       const hollow = leavesOut0(l.shader);
@@ -163,6 +176,12 @@ export function readScene(x: unknown): Scene {
   if (named > SCENE.points) out.left.push(`the file names ${named} places, and the page keeps the first ${SCENE.points}`);
   if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join('; ')}`);
   const space = spaceOf(s.dimensions);
+  if (
+    list(s.crossSectionOrientation)
+      .slice(0, 3)
+      .some((v) => v !== 0)
+  )
+    out.left.push('the view is turned in the file, and straight here');
   const position = space && placeIn(space, s.position);
   if (position) out.position = position;
   const zoom = space && isNum(s.crossSectionScale) ? s.crossSectionScale * Math.min(...space.um) : 0;
@@ -180,6 +199,30 @@ export function sceneOf(s: Scene, back: Affine, file: FileRef): NonNullable<Volu
     title: s.title,
     names: Object.fromEntries(s.images.map((i) => [i.zarr, i.name])),
     points: s.points.map((p) => ({ name: p.name, at: at(p.at) })),
+  };
+}
+const WHOLE: Partial<Record<DataType, readonly [number, number]>> = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1],
+};
+/** the brightness that a scene gives to its images, by the id of the Zarr, and in words where the data cannot have it: the viewer drops that */
+export function brightnessOf(
+  s: Scene,
+  info: Pick<VolumeInfo, 'zarr' | 'dtype' | 'beside'>,
+): { ranges: Map<string, [number, number]>; left: string[] } {
+  const types = new Map([[info.zarr?.[0]?.zarr, info.dtype], ...(info.beside ?? []).map((b) => [b.zarr.zarr, b.dtype] as const)]);
+  const given = s.images.filter((i) => i.range && types.has(i.zarr));
+  const can = (i: SceneImage) => {
+    const [lo, hi] = WHOLE[types.get(i.zarr)!] ?? [-Infinity, Infinity];
+    return i.range!.every((v) => Math.round(v) >= lo && Math.round(v) <= hi);
+  };
+  return {
+    ranges: new Map(given.filter(can).map((i) => [i.zarr, i.range!])),
+    left: given.filter((i) => !can(i)).map((i) => `"${i.name}": ${BRIGHTNESS}`),
   };
 }
 interface Layer {
@@ -201,13 +244,15 @@ export function dressed(state: State, s: Scene, back: Affine, info: VolumeInfo):
     ['image', info.zarr?.[0]?.zarr] as const,
     ...(info.beside ?? []).map((b, i) => [besideName(i), b.zarr.zarr] as const),
   ]);
+  const { ranges } = brightnessOf(s, info);
   for (const l of state.layers as Layer[]) {
     const i = s.images.find((q) => q.zarr === shown.get(l.name));
     if (!i) continue;
     // under all others, half of the first image would only be a darker one
     if (l.name !== 'image') l.opacity = i.opacity;
     if (!i.on) l.visible = false;
-    if (i.range) l.shaderControls = { ...obj(l.shaderControls), value: { range: i.range } };
+    const range = ranges.get(i.zarr);
+    if (range) l.shaderControls = { ...obj(l.shaderControls), value: { range } };
   }
   const points = info.scene?.points ?? [];
   if (points.length)

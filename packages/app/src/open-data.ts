@@ -56,7 +56,7 @@ import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
-import { dressed, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
+import { brightnessOf, dressed, leftText, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
 export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
@@ -943,12 +943,22 @@ export function installOpenData(o: OpenDataOptions) {
     // the archive may not state the size, or a wrong one
     return readScene(await get(f.url!, signal, SCENE.bytes));
   }
-  /** the opened images of a scene, with the places it names; `dress` shows them as it does */
-  function inScene(im: Opened, info: VolumeInfo, s: Scene, file: FileRef): { info: VolumeInfo; dress: NonNullable<ShownImage['dress']> } {
+  /** the opened images of a scene, with the places it names; `dress` shows them as it does; `say`: what is left out, with what `left` says */
+  function inScene(
+    im: Opened,
+    info: VolumeInfo,
+    s: Scene,
+    file: FileRef,
+    left: readonly string[],
+  ): { info: VolumeInfo; dress: NonNullable<ShownImage['dress']>; say: string } {
     const back = im.inScene && inverse(im.inScene);
     if (!back) throw new ReadError('the scene has fewer than two images that this page can show');
     const all = { ...info, scene: sceneOf(s, back, file) };
-    return { info: all, dress: (state) => dressed(state, s, back, all) };
+    const out = [...left, ...brightnessOf(s, all).left];
+    const say = leftText(out);
+    // the note is short, the log has all of it
+    if (say !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
+    return { info: all, dress: (state) => dressed(state, s, back, all), say };
   }
   /** opens the images of a scene file together, each where the scene puts it */
   async function openScene(i: DandiItem, newest: () => boolean = o.turn?.() ?? (() => true)) {
@@ -979,13 +989,10 @@ export function installOpenData(o: OpenDataOptions) {
       const cost = im.cost?.();
       if (cost && !(await agreed(cost, 'Open anyway'))) return tell('');
       if (late()) return;
-      const { info, dress } = inScene(im, describe(im.info, {}), s, own.files[0]!);
+      const { info, dress, say } = inScene(im, describe(im.info, {}), s, own.files[0]!, left);
       handle?.close();
       handle = im;
       dlg.close();
-      const say = left.length
-        ? `Not shown from the scene: ${left.slice(0, 5).join('; ')}${left.length > 5 ? `; and ${left.length - 5} more` : ''}.`
-        : '';
       await o.show({ info, files: filesIn(info), windows: [], dress, ...(say ? { say } : {}) });
     } catch (e) {
       const why = left.length ? `. ${left.slice(0, 3).join('; ')}` : '';
@@ -1212,7 +1219,12 @@ export function installOpenData(o: OpenDataOptions) {
       ...(s.planes ? { planes: s.planes } : {}),
       ...(s.hand ? { hand: s.hand } : {}),
     });
-    if (scene) ({ info } = inScene(im, info, scene, sceneFile!));
+    let left = '';
+    if (scene) {
+      const has = new Set(all.map((f) => zarrIdOf(f.url ?? '')));
+      const without = scene.images.filter((i) => !has.has(i.zarr)).map((i) => `"${i.name}": the view was saved without it`);
+      ({ info, say: left } = inScene(im, info, scene, sceneFile!, [...scene.left, ...without]));
+    }
     // as the link has it: the size of a pixel, the places that a person marked, and which of the images are on
     const cost = im.cost?.(info, seenIn(view, info)) ?? '';
     if (cost) {
@@ -1242,7 +1254,7 @@ export function installOpenData(o: OpenDataOptions) {
       sceneFile && s.scene!.digest && s.scene!.digest !== sceneFile.digest
         ? 'The scene file has changed on DANDI since the view was saved. The images can lie in other places now.'
         : '';
-    const text = [note, changed, moved, other, sized, cost].filter(Boolean).join(' ');
+    const text = [note, changed, moved, left, other, sized, cost].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,

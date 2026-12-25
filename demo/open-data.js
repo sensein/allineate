@@ -3190,6 +3190,187 @@ function knownPixel(k, assets, planes) {
   return a;
 }
 
+// packages/app/src/scene.ts
+var SCENE2 = { bytes: 2e6, layers: 200, images: 24, points: 200 };
+var obj4 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
+var list3 = (x) => Array.isArray(x) ? x : [];
+var text4 = (x, n) => typeof x === "string" ? x.slice(0, 10 * n).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, n) : "";
+var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var XYZ2 = ["x", "y", "z"];
+var UM2 = { m: 1e6, mm: 1e3, um: 1, "µm": 1, nm: 1e-3 };
+function spaceOf(x) {
+  const names = Object.keys(obj4(x));
+  const um = names.map((n) => {
+    const [size2, unit] = list3(obj4(x)[n]);
+    return isNum(size2) && typeof unit === "string" && Object.hasOwn(UM2, unit) ? size2 * UM2[unit] : NaN;
+  });
+  return names.length === 3 && XYZ2.every((a) => names.includes(a)) && um.every((u) => u >= 1e-6 && u <= 1e6) ? { names, um } : null;
+}
+var placeIn2 = (s, p) => {
+  const q = list3(p);
+  if (q.length !== 3 || !q.every(isNum)) return null;
+  const at = XYZ2.map((a) => q[s.names.indexOf(a)] * s.um[s.names.indexOf(a)]);
+  return at.every((v) => Math.abs(v) < 1e9) ? at : null;
+};
+function matrixOf(transform2) {
+  if (transform2 === void 0) return null;
+  const { matrix, outputDimensions, inputDimensions } = obj4(transform2);
+  const out = spaceOf(outputDimensions);
+  if (!out || inputDimensions !== void 0) return void 0;
+  if (matrix === void 0) return null;
+  const rows = list3(matrix).map(list3);
+  if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return void 0;
+  const m = XYZ2.map((a) => {
+    const k = out.names.indexOf(a);
+    const r = rows[k];
+    return [...r.slice(0, 3), r[3] * out.um[k]];
+  });
+  const mild = (a) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
+  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]) < 1e9) ? m : void 0;
+}
+var rangeOf = (controls) => {
+  const all = Object.values(obj4(controls)).map((c) => obj4(c).range);
+  const r = all.map(list3).find((q) => q.length === 2 && q.every(isNum) && q[0] !== q[1]);
+  return r ?? (all.some((q) => q !== void 0) ? null : void 0);
+};
+function zarrOf(source2) {
+  const url = typeof source2 === "string" ? source2 : obj4(source2).url;
+  const [, base = "", inner = ""] = typeof url === "string" && /^(?:zarr[23]?:\/\/)?([^|]*)(?:\|zarr[23]?:\/?([^|?#]*))?$/.exec(url) || [];
+  const at = base.replace(/([^/])$/, "$1/");
+  const zarr = zarrIdOf(at);
+  if (!zarr) return "it is not an OME-Zarr image of the archive";
+  return at === `${ZARR_BASE}${zarr}/` && !inner ? { zarr } : "its address is a part of an OME-Zarr, such as one level, and not the whole image";
+}
+var leavesOut0 = (shader) => typeof shader === "string" && /==0(\.0*)?\)\{?discard/.test(shader.replace(/\/\*[^]*?(?:\*\/|$)|\/\/.*/g, " ").replace(/\s+/g, ""));
+var BRIGHTNESS = "its brightness is not one that its values can have";
+var SETTINGS = "Colors and other settings of the scene file are not used.";
+var leftText = (left, most = 5) => left.length ? `Not shown from the scene: ${left.slice(0, most).join("; ")}${left.length > most ? `; and ${left.length - most} more` : ""}. ${SETTINGS}` : "";
+function readScene(x) {
+  const s = obj4(x);
+  const out = { title: text4(s.title, 120), images: [], points: [], left: [] };
+  const layers = list3(s.layers);
+  if (!layers.length) throw new Error("this file is not a scene of the viewer: it has no layers");
+  let named = 0;
+  for (const l of layers.slice(0, SCENE2.layers).map(obj4)) {
+    const name = text4(l.name, 80) || "a layer without a name";
+    const no = (why) => void out.left.push(`"${name}": ${why}`);
+    const source2 = Array.isArray(l.source) && l.source.length === 1 ? l.source[0] : l.source;
+    if (l.type === "annotation") {
+      const { url, transform: transform2 } = obj4(source2);
+      const space2 = transform2 === void 0 ? spaceOf(s.dimensions) : spaceOf(obj4(transform2).outputDimensions);
+      const own = (typeof source2 === "string" ? source2 : url) === "local://annotations";
+      if (!own || !space2 || obj4(transform2).matrix !== void 0 || obj4(transform2).inputDimensions !== void 0) {
+        no("its places are not in the file, or not in a way that this page reads");
+        continue;
+      }
+      const marks = list3(l.annotations).map(obj4);
+      let other = 0;
+      for (const a of marks) {
+        const at = a.type === "point" ? placeIn2(space2, a.point) : null;
+        if (!at) other++;
+        else if (++named <= SCENE2.points) out.points.push({ name: text4(a.description, 120) || `place ${out.points.length + 1}`, at });
+      }
+      if (other) no(`${marks.length - other} of its ${marks.length} marks are shown: the page reads single points only`);
+      continue;
+    }
+    const from = l.type === "image" || l.type === void 0 ? zarrOf(source2) : "it is not an image";
+    const matrix = matrixOf(obj4(source2).transform);
+    if (typeof from === "string") {
+      no(from);
+      continue;
+    }
+    const { zarr } = from;
+    if (matrix === void 0) no("its place is written in a way that this page does not read");
+    else if (out.images.some((i) => i.zarr === zarr)) no("its image is there already");
+    else if (out.images.length >= SCENE2.images) no(`a scene can have ${SCENE2.images} images here`);
+    else {
+      const range = rangeOf(l.shaderControls);
+      if (range === null) no(BRIGHTNESS);
+      const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
+      const hollow = leavesOut0(l.shader);
+      out.images.push({
+        zarr,
+        name,
+        place: { matrix, ...hollow ? { hollow } : {} },
+        ...range ? { range } : {},
+        // what cannot be seen is off: switched on, it is seen
+        opacity: opacity || 1,
+        on: opacity > 0 && l.visible !== false && l.archived !== true
+      });
+    }
+  }
+  if (layers.length > SCENE2.layers) out.left.push(`the file has ${layers.length} layers, and the page reads the first ${SCENE2.layers}`);
+  if (named > SCENE2.points) out.left.push(`the file names ${named} places, and the page keeps the first ${SCENE2.points}`);
+  if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join("; ")}`);
+  const space = spaceOf(s.dimensions);
+  if (list3(s.crossSectionOrientation).slice(0, 3).some((v) => v !== 0))
+    out.left.push("the view is turned in the file, and straight here");
+  const position = space && placeIn2(space, s.position);
+  if (position) out.position = position;
+  const zoom = space && isNum(s.crossSectionScale) ? s.crossSectionScale * Math.min(...space.um) : 0;
+  if (zoom > 1e-4 && zoom < 1e6) out.zoom = zoom;
+  return out;
+}
+var placesOf = (s) => new Map(s.images.map((i) => [i.zarr, { ...i.place, ...i.on ? {} : { off: true } }]));
+function sceneOf(s, back, file) {
+  const at = ([x, y, z]) => applied(back, [z, y, x]);
+  return {
+    file,
+    title: s.title,
+    names: Object.fromEntries(s.images.map((i) => [i.zarr, i.name])),
+    points: s.points.map((p) => ({ name: p.name, at: at(p.at) }))
+  };
+}
+var WHOLE = {
+  uint8: [0, 255],
+  int8: [-128, 127],
+  uint16: [0, 65535],
+  int16: [-32768, 32767],
+  uint32: [0, 2 ** 32 - 1],
+  int32: [-(2 ** 31), 2 ** 31 - 1]
+};
+function brightnessOf(s, info) {
+  const types = new Map([[info.zarr?.[0]?.zarr, info.dtype], ...(info.beside ?? []).map((b) => [b.zarr.zarr, b.dtype])]);
+  const given = s.images.filter((i) => i.range && types.has(i.zarr));
+  const can = (i) => {
+    const [lo, hi] = WHOLE[types.get(i.zarr)] ?? [-Infinity, Infinity];
+    return i.range.every((v) => Math.round(v) >= lo && Math.round(v) <= hi);
+  };
+  return {
+    ranges: new Map(given.filter(can).map((i) => [i.zarr, i.range])),
+    left: given.filter((i) => !can(i)).map((i) => `"${i.name}": ${BRIGHTNESS}`)
+  };
+}
+var PLACES = "scene places";
+function dressed(state, s, back, info) {
+  const step2 = Math.min(...info.voxel.map((v) => v ?? 1));
+  if (s.position) state.position = [...applied(back, [s.position[2], s.position[1], s.position[0]])].reverse();
+  if (s.zoom) state.crossSectionScale = s.zoom / step2;
+  const shown = new Map([
+    ["image", info.zarr?.[0]?.zarr],
+    ...(info.beside ?? []).map((b, i) => [besideName(i), b.zarr.zarr])
+  ]);
+  const { ranges } = brightnessOf(s, info);
+  for (const l of state.layers) {
+    const i = s.images.find((q) => q.zarr === shown.get(l.name));
+    if (!i) continue;
+    if (l.name !== "image") l.opacity = i.opacity;
+    if (!i.on) l.visible = false;
+    const range = ranges.get(i.zarr);
+    if (range) l.shaderControls = { ...obj4(l.shaderControls), value: { range } };
+  }
+  const points = info.scene?.points ?? [];
+  if (points.length)
+    state.layers.push({
+      type: "annotation",
+      name: PLACES,
+      // the viewer's own axes: others would move the view (inViewerSpace)
+      source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
+      annotationColor: "#ff5050",
+      annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: [...p.at].reverse(), description: p.name }))
+    });
+}
+
 // packages/app/src/layer-list.ts
 var subject = (path) => /(?:^|[/_])((?:sub|tpl)-[A-Za-z0-9+]+)(?=[/_])/.exec(path)?.[1];
 function besideLayers(v) {
@@ -3363,162 +3544,11 @@ function installLayerList(o) {
         h("p", { title: file?.dandi?.path ?? "" }, `Scene: ${title || file?.name || ""}`),
         ...points.map((p) => h("button", { type: "button", title: "Moves the view there", onclick: () => o.go?.(p.at) }, p.name))
       );
-      note.textContent = `${laidText(v.beside, "the first image")} Labels and outlines belong to ${names[0]}.`;
+      note.textContent = `${laidText(v.beside, "the first image")} Labels and outlines belong to ${names[0]}.${v.scene ? ` ${SETTINGS}` : ""}`;
       refresh();
     },
     refresh
   };
-}
-
-// packages/app/src/scene.ts
-var SCENE2 = { bytes: 2e6, layers: 200, images: 24, points: 200 };
-var obj4 = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-var list3 = (x) => Array.isArray(x) ? x : [];
-var text4 = (x, n) => typeof x === "string" ? x.slice(0, 10 * n).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, n) : "";
-var isNum = (x) => typeof x === "number" && Number.isFinite(x);
-var XYZ2 = ["x", "y", "z"];
-var UM2 = { m: 1e6, mm: 1e3, um: 1, "µm": 1, nm: 1e-3 };
-function spaceOf(x) {
-  const names = Object.keys(obj4(x));
-  const um = names.map((n) => {
-    const [size2, unit] = list3(obj4(x)[n]);
-    return isNum(size2) && typeof unit === "string" && Object.hasOwn(UM2, unit) ? size2 * UM2[unit] : NaN;
-  });
-  return names.length === 3 && XYZ2.every((a) => names.includes(a)) && um.every((u) => u >= 1e-6 && u <= 1e6) ? { names, um } : null;
-}
-var placeIn2 = (s, p) => {
-  const q = list3(p);
-  if (q.length !== 3 || !q.every(isNum)) return null;
-  const at = XYZ2.map((a) => q[s.names.indexOf(a)] * s.um[s.names.indexOf(a)]);
-  return at.every((v) => Math.abs(v) < 1e9) ? at : null;
-};
-function matrixOf(transform2) {
-  if (transform2 === void 0) return null;
-  const { matrix, outputDimensions, inputDimensions } = obj4(transform2);
-  const out = spaceOf(outputDimensions);
-  if (!out || inputDimensions !== void 0) return void 0;
-  if (matrix === void 0) return null;
-  const rows = list3(matrix).map(list3);
-  if (rows.length !== 3 || !rows.every((r) => r.length === 4 && r.every(isNum))) return void 0;
-  const m = XYZ2.map((a) => {
-    const k = out.names.indexOf(a);
-    const r = rows[k];
-    return [...r.slice(0, 3), r[3] * out.um[k]];
-  });
-  const mild = (a) => !!a?.every((r) => r.slice(0, 3).every((v) => Math.abs(v) <= 1001));
-  return mild(m) && mild(inverse(m)) && m.every((r) => Math.abs(r[3]) < 1e9) ? m : void 0;
-}
-var rangeOf = (controls) => {
-  for (const c of Object.values(obj4(controls))) {
-    const r = list3(obj4(c).range);
-    if (r.length === 2 && r.every(isNum) && r[0] !== r[1]) return r;
-  }
-  return void 0;
-};
-function zarrOf(source2) {
-  const url = typeof source2 === "string" ? source2 : obj4(source2).url;
-  const [, base = "", inner = ""] = typeof url === "string" && /^(?:zarr[23]?:\/\/)?([^|]*)(?:\|zarr[23]?:\/?([^|?#]*))?$/.exec(url) || [];
-  const at = base.replace(/([^/])$/, "$1/");
-  const zarr = zarrIdOf(at);
-  if (!zarr) return "it is not an OME-Zarr image of the archive";
-  return at === `${ZARR_BASE}${zarr}/` && !inner ? { zarr } : "its address is a part of an OME-Zarr, such as one level, and not the whole image";
-}
-var leavesOut0 = (shader) => typeof shader === "string" && /==0(\.0*)?\)\{?discard/.test(shader.replace(/\/\*[^]*?(?:\*\/|$)|\/\/.*/g, " ").replace(/\s+/g, ""));
-function readScene(x) {
-  const s = obj4(x);
-  const out = { title: text4(s.title, 120), images: [], points: [], left: [] };
-  const layers = list3(s.layers);
-  if (!layers.length) throw new Error("this file is not a scene of the viewer: it has no layers");
-  let named = 0;
-  for (const l of layers.slice(0, SCENE2.layers).map(obj4)) {
-    const name = text4(l.name, 80) || "a layer without a name";
-    const no = (why) => void out.left.push(`"${name}": ${why}`);
-    const source2 = Array.isArray(l.source) && l.source.length === 1 ? l.source[0] : l.source;
-    if (l.type === "annotation") {
-      const { url, transform: transform2 } = obj4(source2);
-      const space2 = transform2 === void 0 ? spaceOf(s.dimensions) : spaceOf(obj4(transform2).outputDimensions);
-      const own = (typeof source2 === "string" ? source2 : url) === "local://annotations";
-      if (!own || !space2 || obj4(transform2).matrix !== void 0 || obj4(transform2).inputDimensions !== void 0) {
-        no("its places are not in the file, or not in a way that this page reads");
-        continue;
-      }
-      for (const a of list3(l.annotations).map(obj4)) {
-        const at = a.type === "point" ? placeIn2(space2, a.point) : null;
-        if (at && ++named <= SCENE2.points) out.points.push({ name: text4(a.description, 120) || `place ${out.points.length + 1}`, at });
-      }
-      continue;
-    }
-    const from = l.type === "image" || l.type === void 0 ? zarrOf(source2) : "it is not an image";
-    const matrix = matrixOf(obj4(source2).transform);
-    if (typeof from === "string") {
-      no(from);
-      continue;
-    }
-    const { zarr } = from;
-    if (matrix === void 0) no("its place is written in a way that this page does not read");
-    else if (out.images.some((i) => i.zarr === zarr)) no("its image is there already");
-    else if (out.images.length >= SCENE2.images) no(`a scene can have ${SCENE2.images} images here`);
-    else {
-      const range = rangeOf(l.shaderControls);
-      const opacity = isNum(l.opacity) ? Math.min(1, Math.max(0, l.opacity)) : 0.5;
-      const hollow = leavesOut0(l.shader);
-      out.images.push({
-        zarr,
-        name,
-        place: { matrix, ...hollow ? { hollow } : {} },
-        ...range ? { range } : {},
-        // what cannot be seen is off: switched on, it is seen
-        opacity: opacity || 1,
-        on: opacity > 0 && l.visible !== false && l.archived !== true
-      });
-    }
-  }
-  if (layers.length > SCENE2.layers) out.left.push(`the file has ${layers.length} layers, and the page reads the first ${SCENE2.layers}`);
-  if (named > SCENE2.points) out.left.push(`the file names ${named} places, and the page keeps the first ${SCENE2.points}`);
-  if (!out.images.length) throw new Error(`this scene has no image that this page can show. ${out.left.slice(0, 3).join("; ")}`);
-  const space = spaceOf(s.dimensions);
-  const position = space && placeIn2(space, s.position);
-  if (position) out.position = position;
-  const zoom = space && isNum(s.crossSectionScale) ? s.crossSectionScale * Math.min(...space.um) : 0;
-  if (zoom > 1e-4 && zoom < 1e6) out.zoom = zoom;
-  return out;
-}
-var placesOf = (s) => new Map(s.images.map((i) => [i.zarr, { ...i.place, ...i.on ? {} : { off: true } }]));
-function sceneOf(s, back, file) {
-  const at = ([x, y, z]) => applied(back, [z, y, x]);
-  return {
-    file,
-    title: s.title,
-    names: Object.fromEntries(s.images.map((i) => [i.zarr, i.name])),
-    points: s.points.map((p) => ({ name: p.name, at: at(p.at) }))
-  };
-}
-var PLACES = "scene places";
-function dressed(state, s, back, info) {
-  const step2 = Math.min(...info.voxel.map((v) => v ?? 1));
-  if (s.position) state.position = [...applied(back, [s.position[2], s.position[1], s.position[0]])].reverse();
-  if (s.zoom) state.crossSectionScale = s.zoom / step2;
-  const shown = new Map([
-    ["image", info.zarr?.[0]?.zarr],
-    ...(info.beside ?? []).map((b, i) => [besideName(i), b.zarr.zarr])
-  ]);
-  for (const l of state.layers) {
-    const i = s.images.find((q) => q.zarr === shown.get(l.name));
-    if (!i) continue;
-    if (l.name !== "image") l.opacity = i.opacity;
-    if (!i.on) l.visible = false;
-    if (i.range) l.shaderControls = { ...obj4(l.shaderControls), value: { range: i.range } };
-  }
-  const points = info.scene?.points ?? [];
-  if (points.length)
-    state.layers.push({
-      type: "annotation",
-      name: PLACES,
-      // the viewer's own axes: others would move the view (inViewerSpace)
-      source: { url: "local://annotations", transform: { outputDimensions: state.dimensions } },
-      annotationColor: "#ff5050",
-      annotations: points.map((p, i) => ({ type: "point", id: `scene${i}`, point: [...p.at].reverse(), description: p.name }))
-    });
 }
 
 // packages/app/src/compare/bar.ts
@@ -3935,19 +3965,19 @@ var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
 var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 2e8 };
 var isZarr2 = (f) => f.url !== void 0 && zarrIdOf(f.url) !== null;
-var WHOLE = { say: 2e7, most: 5e8 };
+var WHOLE2 = { say: 2e7, most: 5e8 };
 var ZARR_LOADS = "OME-Zarr loads only what is on the screen.";
 function costText(files) {
   const whole = files.filter((f) => !f.local && !isZarr2(f));
   const n = whole.reduce((s, f) => s + f.size, 0);
-  if (n < WHOLE.say) return "";
+  if (n < WHOLE2.say) return "";
   return whole.length === 1 ? `This file is ${mb(n)} and is loaded as a whole. ${ZARR_LOADS}` : `These ${whole.length} files are ${mb(n)} together. Each is loaded as a whole when it is shown. ${ZARR_LOADS}`;
 }
 function refuseTooLarge(files) {
-  const large = files.find((f) => !isZarr2(f) && f.size > WHOLE.most);
+  const large = files.find((f) => !isZarr2(f) && f.size > WHOLE2.most);
   if (large)
     throw new ReadError(
-      `${large.name} is ${mb(large.size)}. TIFF, PNG and JPEG images are loaded as a whole, and more than ${mb(WHOLE.most)} is too much for a normal laptop. ${ZARR_LOADS}`
+      `${large.name} is ${mb(large.size)}. TIFF, PNG and JPEG images are loaded as a whole, and more than ${mb(WHOLE2.most)} is too much for a normal laptop. ${ZARR_LOADS}`
     );
 }
 function installOpenData(o) {
@@ -4667,11 +4697,14 @@ function installOpenData(o) {
     if ((f.size ?? 0) > SCENE2.bytes) throw new ReadError(`${f.name} is ${mb(f.size)}. That is too large for a scene file`);
     return readScene(await get(f.url, signal, SCENE2.bytes));
   }
-  function inScene(im, info, s, file) {
+  function inScene(im, info, s, file, left) {
     const back2 = im.inScene && inverse(im.inScene);
     if (!back2) throw new ReadError("the scene has fewer than two images that this page can show");
     const all2 = { ...info, scene: sceneOf(s, back2, file) };
-    return { info: all2, dress: (state) => dressed(state, s, back2, all2) };
+    const out = [...left, ...brightnessOf(s, all2).left];
+    const say2 = leftText(out);
+    if (say2 !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
+    return { info: all2, dress: (state) => dressed(state, s, back2, all2), say: say2 };
   }
   async function openScene(i, newest = o.turn?.() ?? (() => true)) {
     const c = collection;
@@ -4701,11 +4734,10 @@ function installOpenData(o) {
       const cost = im.cost?.();
       if (cost && !await agreed(cost, "Open anyway")) return tell("");
       if (late()) return;
-      const { info, dress } = inScene(im, describe(im.info, {}), s, own.files[0]);
+      const { info, dress, say: say2 } = inScene(im, describe(im.info, {}), s, own.files[0], left);
       handle?.close();
       handle = im;
       dlg.close();
-      const say2 = left.length ? `Not shown from the scene: ${left.slice(0, 5).join("; ")}${left.length > 5 ? `; and ${left.length - 5} more` : ""}.` : "";
       await o.show({ info, files: filesIn(info), windows: [], dress, ...say2 ? { say: say2 } : {} });
     } catch (e) {
       const why = left.length ? `. ${left.slice(0, 3).join("; ")}` : "";
@@ -4908,7 +4940,12 @@ function installOpenData(o) {
       ...s.planes ? { planes: s.planes } : {},
       ...s.hand ? { hand: s.hand } : {}
     });
-    if (scene) ({ info } = inScene(im, info, scene, sceneFile));
+    let left = "";
+    if (scene) {
+      const has = new Set(all2.map((f) => zarrIdOf(f.url ?? "")));
+      const without = scene.images.filter((i) => !has.has(i.zarr)).map((i) => `"${i.name}": the view was saved without it`);
+      ({ info, say: left } = inScene(im, info, scene, sceneFile, [...scene.left, ...without]));
+    }
     const cost = im.cost?.(info, seenIn(view, info)) ?? "";
     if (cost) {
       const go2 = await agreed(cost, "Open anyway");
@@ -4929,7 +4966,7 @@ function installOpenData(o) {
     const change = contentChange(s.content, im.info.content);
     const changed = change === "same" ? "" : change === "changed" ? changedText(all2.length, !!s.beside) : unknownText(all2.length, !!s.beside);
     const moved = sceneFile && s.scene.digest && s.scene.digest !== sceneFile.digest ? "The scene file has changed on DANDI since the view was saved. The images can lie in other places now." : "";
-    const text5 = [note, changed, moved, other, sized, cost].filter(Boolean).join(" ");
+    const text5 = [note, changed, moved, left, other, sized, cost].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
