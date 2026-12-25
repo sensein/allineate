@@ -124,12 +124,7 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
     if (isMode(raw)) session.mode = raw;
     else notice = `This link names an unknown mode (${JSON.stringify(String(raw).slice(0, 40))}); opened in Explore.`;
   }
-  const an = obj(u.annotate);
-  if (typeof an.task === 'string' && an.task.length <= 40) session.annotate.task = an.task;
-  const cls = int(an.cls, 0, 255);
-  if (cls !== null) session.annotate.cls = cls;
-  if (an.stroke === 'add' || an.stroke === 'subtract') session.annotate.stroke = an.stroke;
-  if (typeof an.blind === 'boolean') session.annotate.blind = an.blind;
+  session.annotate = decodeAnnotate(u.annotate);
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
@@ -142,6 +137,22 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
     if (typeof v === 'string' && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
   }
   return { session, notice };
+}
+
+/**
+ * Annotate's state from a link or a project file (`ui.annotate`): each field is checked, and a missing or malformed one keeps
+ * its value in `base`. Project files also keep the tracing tool, label and hidden shapes there (issue #253); the shell applies
+ * those (packages/annotate/src/project.ts, readAnnotateSettings).
+ */
+export function decodeAnnotate(x: unknown, base: AnnotateState = DEFAULT_ANNOTATE): AnnotateState {
+  const an = obj(x);
+  const out: AnnotateState = { ...base };
+  if (typeof an.task === 'string' && an.task.length <= 40) out.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) out.cls = cls;
+  if (an.stroke === 'add' || an.stroke === 'subtract') out.stroke = an.stroke;
+  if (typeof an.blind === 'boolean') out.blind = an.blind;
+  return out;
 }
 
 /** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). */

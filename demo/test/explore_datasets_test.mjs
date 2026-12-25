@@ -163,7 +163,22 @@ check('Clear shows every sample of every dataset', (await cards(o)).length > 170
   const a = await fresh(listLink({ filter: { dataset: '000108', subject: 'MITU01' } })); await photos(3)(a); const s = await near(a); check('slabs stand at their own places', s === '151 gap,150,150R2,152', s); await a.context().close();
   const b = await fresh(listLink({ filter: { dataset: '000108', contrast: 'photo' } })); await photos(3)(b); const p2 = await near(b); check('... and photos at theirs, when photos are listed', p2 === '150,151', p2); await b.context().close(); }
 
-// 9. lists that never answer hold up nothing
+// 9. a link that was cut off (#361): the message is over the image that the page opens, not over what the person opens meanwhile
+{ const cut = '#s=%7B%22v', lost = 'The link could not be read: it is not complete, or not a link of this page.', said = async (q) => ((await visible(q, '#imagenote')) ? q.textContent('#imagenote span') : ''), list = listLink({ filter: { dataset: '000001' } }) + cut;
+  const slab = (q) => until(q, () => { const c = window.__shell.current; return !!c && !c.image; });
+  const a = await fresh(list); check('beside the list of a dataset, its first image opens with the message', await shows(a, 1) && (await said(a)) === lost, await said(a)); await a.context().close();
+  slow = 6000; const b = await fresh(list); await until(b, () => !!window.__modes && !!document.querySelector('#hw-ex-list .hw-ex-card'));
+  await b.evaluate(() => { if (document.body.dataset.hwList !== 'list') document.getElementById('hw-list-more').click(); if (document.body.dataset.hwExplore === 'view') document.getElementById('hw-ex-back').click(); }); await b.click('#hw-ex-filter'); await b.selectOption('#hw-ex-set', '000108'); const early = await b.evaluate(() => !window.__shell.current); await b.click('#hw-ex-list .hw-ex-card[data-stain="YO"] .hw-ex-open');
+  const own = await slab(b); await b.waitForTimeout(slow + 2000); slow = 0; check('a slab that the person chooses while that image is on its way stays, without the message', early && own && await b.evaluate(() => !!window.__shell.current && !window.__shell.current.image) && (await said(b)) === '', `${early} ${own} ${await said(b)}`); await b.context().close();
+  for (const [what, url, at] of [['the list', '**/collections/000001.json', list], ['a review set', '**/reviews/none.json', `${URL0}?review=none${cut}`]]) {
+    let go; const gate = new Promise((res) => { go = res; }), c = await fresh('about:blank'); await c.context().route(url, async (r) => { await gate; return r.fulfill({ status: 404, body: '' }); }); await c.goto(at); await until(c, () => !!window.__modes);
+    await c.evaluate(() => { window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO' }); }); const there = await slab(c); go(); await c.waitForTimeout(2500);
+    check(`... nor over a slab that was opened while ${what} was on its way, and then does not come`, there && await slab(c) && (await said(c)) === '', `${there} ${await said(c)}`); await c.context().close(); }
+  const d = await fresh(`${URL0}?data=${id(1)}${cut}`); await until(d, () => !!document.querySelector('dialog[open] #od-ok') || !!window.__shell.current); if (await visible(d, '#od-ok')) { await d.fill('#od-px', '1'); await d.click('#od-ok'); }
+  check('an image that the address names (?data=) opens with the message', await shows(d, 1) && (await said(d)) === lost, await said(d)); await d.screenshot({ path: path.join(SHOTS, 'data_cut.png') });
+  await d.evaluate((n) => window.__shell.openEntry({ assets: [{ asset: n, dandiset: '000001', path: 'sub-M1/micr/sub-M1_sample-s3_stain-Nissl_BF.png' }], facts: [] }), id(3)); check('... and the next image without it', await shows(d, 3) && (await said(d)) !== lost && !(await said(d)).includes(lost), await said(d)); await d.context().close(); }
+
+// 10. lists that never answer hold up nothing
 silent = true; const z = await fresh(`${URL0}?app=explore`); check('the built-in list is there when the other lists do not answer', await until(z, () => document.querySelectorAll('#hw-ex-list > li').length > 170, null, 20000), String((await cards(z)).length)); await z.context().close(); silent = false;
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

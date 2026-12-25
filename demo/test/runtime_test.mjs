@@ -171,13 +171,15 @@ if (PARTS.includes('cancel')) {
   check('... and writes no result layer for the old view', JSON.stringify(after) === JSON.stringify(before), `${before} -> ${after}`);
   check(`the main thread stayed responsive while the worker computed (longest stall ${stall.toFixed(0)} ms)`, stall < 1000);
   // the worker is freed of the cancelled tile: it stops before its GPU work, or finishes that work (which cannot be interrupted:
-  // the worker is never terminated during it, issue #141), or is replaced once its grace time runs out
+  // the worker is never terminated during it, issue #141; it goes out in steps, #163), or is replaced once its grace time runs out
   const freed = await t.page.waitForFunction(() => window.__hwNg.runtime.client.inFlight === 0, null, { timeout: 60000, polling: 250 })
     .then(() => true, () => false);
   if (!freed) console.log(`TIMEOUT  the cancelled tile still holds the worker after 60 s; runtime state: ${JSON.stringify(await runtimeState(t))}`);
   s = await status(t);
   check('the worker is freed of the cancelled tile (stopped before its GPU work, finished it, or was replaced) within 60 s',
     freed && s.stats.worker.inFlight === 0, `${s.stats.worker.terminated - term0} replaced | ${JSON.stringify(s.stats.worker)}`);
+  const freeMs = await H(t, (p) => performance.now() - p, tPan);
+  check(`... within about one step of its GPU work (${freeMs.toFixed(0)} ms after the pan)`, freeMs <= s.stats.worker.gpuStepMaxMs + 5000, JSON.stringify(s.stats.worker));
   check('... and no worker was terminated while its GPU work ran (#141)', s.stats.worker.terminatedDuringGpu === 0, JSON.stringify(s.stats.worker));
   // the next run, on a small view (zoomed in 8x: one small tile, quick on SwiftShader)
   await H(t, () => { window.viewer.navigationState.zoomFactor.value /= 8; });

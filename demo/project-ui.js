@@ -9,7 +9,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
-import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
+import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,8 +25,10 @@ export function modeAfterLoad(savedUi) {
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
+ * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
+ * project file's only, never a link's.
  */
-export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, banner, assets, offerEditorCode, modes = () => null }) {
+export function installProject({ $, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, banner, assets, offerEditorCode, modes = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -133,6 +135,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
       const before = h;
+      applyAnnotate(p.manifest.view.ui.annotate);                                  // Annotate's settings, checked by readProject (issue #253)
       const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng }, `The project file ${file.name}`);   // checked like a link (state-guard.js); never re-run models on view changes from a file
       const g = window.__stateGuard && window.__stateGuard.last;
       if (g && g.refused.length) notes.push(`left out ${g.refused.length} refused part(s) of the view (see the log)`);
@@ -144,6 +147,12 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
       h.trace.clear();
       notes.push(await loadLabelText(h, doc.text, `labels "${doc.name}"`));
+      // the shapes the list of annotations hid when the file was saved (issue #253; ids in this document, checked by readProject):
+      // all in one pass, with one rebuild of the layers; the note counts those that are there
+      const hide = readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || [];
+      if (hide.length) h.trace.setHiddenAll(hide, true);
+      const hid = hide.length ? h.trace.regions().filter((r) => r.hidden).length : 0;
+      if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       state.project = { file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, docs };
       const rest = p.labels.filter((l) => l !== doc).map((l) => `"${l.name}"`);
