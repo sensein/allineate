@@ -1,6 +1,7 @@
 // Images that are open together, each a layer of its own (issue #242): where each lies on the pixels of the first one. An OME-Zarr can
 // name spaces and say where it lies in each. A name that several files use says where they lie to each other, as far as the files are
 // right: the page does not check it. Without such a name an image is put in the middle, at its size, and is not aligned. Pure.
+import { fitByHand, type HandAlign } from './align3d.js';
 import type { FileRef, VolumeInfo } from './source.js';
 import type { ZarrPart } from './zarrimage.js';
 
@@ -24,8 +25,11 @@ export interface Layable {
   /** in the file's own space, when the file gives units */
   own?: Affine;
 }
-/** `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle. */
-export type HowLaid = 'space' | 'own' | 'center';
+/**
+ * `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle.
+ * `hand`: a person aligned it.
+ */
+export type HowLaid = 'space' | 'own' | 'center' | 'hand';
 export interface Laid {
   matrix: Affine;
   how: HowLaid;
@@ -34,8 +38,17 @@ export interface Laid {
   about?: { size: Three; voxel: VolumeInfo['voxel']; rel: Affine };
 }
 /** An image that is open beside the first one: a layer, or one for each channel. */
-export type BesideImage = Pick<VolumeInfo, 'name' | 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | 'voxel' | 'notes' | 'apart'> &
-  Laid & { file: FileRef; zarr: ZarrPart };
+export type BesideImage = Pick<
+  VolumeInfo,
+  'name' | 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | 'voxel' | 'notes' | 'apart' | 'system'
+> &
+  Laid & {
+    file: FileRef;
+    zarr: ZarrPart;
+    /** `how` is `hand`: what the person marked, and the place that the files gave it */
+    hand?: HandAlign;
+    stated?: Laid;
+  };
 
 export const SAME: Affine = [
   [1, 0, 0, 0],
@@ -173,9 +186,31 @@ export function layTogether(all: readonly Layable[], first?: number): Together {
   });
   return { first: a, laid };
 }
-/** The places again after the pixel size of the first image was corrected: only what was put in the middle can change. */
+const laidOf = ({ matrix, how, space, about }: Laid): Laid => ({
+  matrix,
+  how,
+  ...(space !== undefined ? { space } : {}),
+  ...(about ? { about } : {}),
+});
+type First = Pick<VolumeInfo, 'size' | 'voxel'>;
+/** An image beside `v` where a person laid it, or (null) back where the files say; in words why the marked places give no fit. */
+export function layByHand(b: BesideImage, hand: HandAlign | null, v: First): BesideImage | string {
+  const { stated, ...rest } = b;
+  for (const k of ['hand', 'about', 'space'] as const) delete rest[k];
+  const file = stated ?? laidOf(b);
+  if (!hand) return { ...rest, ...file };
+  const f = fitByHand(hand, b, v);
+  return typeof f === 'string' ? f : { ...rest, matrix: f.matrix, how: 'hand', hand, stated: file };
+}
+const again = <T extends Laid>(b: T, v: First): T => (b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
+/** The places again after the pixel size of the first image was corrected: what was put in the middle, and what a person aligned. */
 export const laidAgain = (v: Pick<VolumeInfo, 'size' | 'voxel' | 'beside'>): BesideImage[] | undefined =>
-  v.beside?.map((b) => (b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b));
+  v.beside?.map((b) => {
+    if (!b.hand || !b.stated) return again(b, v);
+    const file = { ...b, stated: again(b.stated, v) };
+    const now = layByHand(file, b.hand, v);
+    return typeof now === 'string' ? (layByHand(file, null, v) as BesideImage) : now;
+  });
 
 const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
 const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
@@ -185,12 +220,20 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
-  const [shared, own, center] = (['space', 'own', 'center'] as const).map((h) => of(h).length) as [number, number, number];
+  const [shared, own, center, hand] = (['space', 'own', 'center', 'hand'] as const).map((h) => of(h).length) as [
+    number,
+    number,
+    number,
+    number,
+  ];
   return [
     shared
       ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
         'files name. Look whether they fit: the page does not check it.'
-      : 'The files name no common space.',
+      : hand === beside.length
+        ? ''
+        : 'The files name no common space.',
+    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : '',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',
     beside.some((b) => b.how === 'center' && b.voxel[2] === null)

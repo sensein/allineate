@@ -444,22 +444,33 @@ function scopeOf(params) {
   if (!Array.isArray(box) || box.length !== 4 || !box.every(isIndex)) return null;
   const [y0, y1, x0, x1] = box;
   if (y1 <= y0 || x1 <= x0) return null;
-  const { ids, virtual, seams } = src && typeof src === "object" ? src : {};
+  const { ids, virtual, seams, joined } = src && typeof src === "object" ? src : {};
   if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === "string")) return null;
   const z = [zA, zB];
-  return { ids: [...ids], virtual: !!virtual, seams: !!seams, level, box: [y0, y1, x0, x1], z, zl, umPerPx };
+  return {
+    ids: [...ids],
+    virtual: !!virtual,
+    seams: !!seams,
+    ...joined ? { joined: true } : {},
+    level,
+    box: [y0, y1, x0, x1],
+    z,
+    zl,
+    umPerPx
+  };
 }
 function scopeCovers(a, b) {
-  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && a.virtual === b.virtual && a.seams === b.seams && a.level === b.level && a.box[0] <= b.box[0] && b.box[1] <= a.box[1] && a.box[2] <= b.box[2] && b.box[3] <= a.box[3] && a.z[0] <= b.z[0] && b.z[1] <= a.z[1] && a.zl === b.zl && a.umPerPx === b.umPerPx;
+  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && a.virtual === b.virtual && a.seams === b.seams && !!a.joined === !!b.joined && a.level === b.level && a.box[0] <= b.box[0] && b.box[1] <= a.box[1] && a.box[2] <= b.box[2] && b.box[3] <= a.box[3] && a.z[0] <= b.z[0] && b.z[1] <= a.z[1] && a.zl === b.zl && a.umPerPx === b.umPerPx;
 }
 function describeScope(s) {
   if (!s) return "Reads: a view that cannot be read as a data scope, so an approval covers this layer only";
-  const src = s.virtual ? `the stitched slab of ${s.ids.length === 1 ? "strip" : "strips"} ${s.ids.join(", ")}${s.seams ? " (seams on)" : ""}` : s.ids.length > 1 ? `the strips ${s.ids.join(", ")}` : `the volume ${s.ids[0]}`;
+  const how = s.seams ? " (seams on)" : s.joined ? " (strips at corrected places)" : "";
+  const src = s.virtual ? `the stitched slab of ${s.ids.length === 1 ? "strip" : "strips"} ${s.ids.join(", ")}${how}` : s.ids.length > 1 ? `the strips ${s.ids.join(", ")}` : `the volume ${s.ids[0]}`;
   const [y0, y1, x0, x1] = s.box;
   const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString("en-US")).join(" × ");
   return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), seen at plane ${s.zl}${s.umPerPx === null ? "" : `, ${s.umPerPx} µm per screen pixel`}`;
 }
-var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx]) : JSON.stringify(["layer", id]);
+var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx, ...s.joined ? ["joined"] : []]) : JSON.stringify(["layer", id]);
 var ApprovalRecord = class {
   byKey = /* @__PURE__ */ new Map();
   hashOfId = /* @__PURE__ */ new Map();

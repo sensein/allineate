@@ -40,6 +40,8 @@ export { filesIn } from '@hwseg/core';
 export { besideLayers, installLayerList } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { installCompareBar } from './compare/bar.js';
+export { installAlign3dBar } from './compare/align3d-bar.js';
+export { alignFile } from './align-file.js';
 
 export interface ShownImage {
   info: VolumeInfo;
@@ -1089,7 +1091,12 @@ export function installOpenData(o: OpenDataOptions) {
     }
     handle?.close();
     handle = im;
-    const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...(s.planes ? { planes: s.planes } : {}) });
+    const info = describe(im.info, {
+      voxel: s.voxel,
+      shape: s.shape,
+      ...(s.planes ? { planes: s.planes } : {}),
+      ...(s.hand ? { hand: s.hand } : {}),
+    });
     const from = local ? 'project file' : 'link or file';
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {

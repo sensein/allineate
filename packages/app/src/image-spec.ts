@@ -5,6 +5,10 @@ import {
   CONTENT,
   FILE_VOLUME_ID,
   laidAgain,
+  layByHand,
+  readHand,
+  type BesideImage,
+  type HandAlign,
   type FileRef,
   type Orientation,
   type PlaneInfo,
@@ -41,6 +45,8 @@ export interface ImageSpec {
   files: SpecAsset[] | SpecLocal[];
   /** images that are open beside the first one, each a layer; `files` holds one then */
   beside?: SpecAsset[];
+  /** where a person aligned them, one per image beside the first; null: as the files say */
+  hand?: (HandAlign | null)[];
   /** the name of that folder */
   folder?: string;
   /** what the files of an OME-Zarr held (VolumeInfo.content) */
@@ -80,6 +86,7 @@ export function specOf(v: VolumeInfo): ImageSpec {
       ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder }
       : { files: v.files.map(assetIn) }),
     ...(v.beside?.length ? { beside: v.beside.map((b) => assetIn(b.file)) } : {}),
+    ...(v.beside?.some((b) => b.hand) ? { hand: v.beside.map((b) => b.hand ?? null) } : {}),
     ...(v.content ? { content: v.content } : {}),
     options: v.options,
     voxel: v.voxel,
@@ -143,6 +150,8 @@ export function readSpec(given: unknown): ImageSpec {
   if (x.beside !== undefined && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets.length !== 1))
     return bad('the images beside it');
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  if (x.hand !== undefined && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad('the alignment');
+  const hand = Array.isArray(x.hand) ? x.hand.map((q: unknown) => (q === null ? null : (readHand(q) ?? bad('the alignment')))) : [];
   const p = isObj(x.options) ? x.options : {};
   const count = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e5 ? (v as number) : 0);
   const options: ReadOptions = {
@@ -171,6 +180,7 @@ export function readSpec(given: unknown): ImageSpec {
     id: x.id,
     files: own ?? assets,
     ...(beside.length ? { beside } : {}),
+    ...(hand.some(Boolean) ? { hand } : {}),
     ...(own ? { folder: text(x.folder, 200) ?? 'folder' } : {}),
     ...(typeof x.content === 'string' && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {}),
     options,
@@ -244,7 +254,7 @@ export function renamedPlanesText(s: ImageSpec, files: readonly FileRef[], at: r
 /** The description to show: what the reader found, with what the person or the side files said. */
 export function describe(
   read: VolumeInfo,
-  said: { voxel?: VolumeInfo['voxel']; shape?: VolumeShape; planes?: readonly PlaneInfo[] },
+  said: { voxel?: VolumeInfo['voxel']; shape?: VolumeShape; planes?: readonly PlaneInfo[]; hand?: ImageSpec['hand'] },
 ): VolumeInfo {
   const planes = Array.from({ length: read.size[0] }, (_, z): PlaneInfo => {
     const own = read.planes?.[z];
@@ -264,7 +274,12 @@ export function describe(
   });
   const known = planes.some((p) => Object.keys(p).length);
   const voxel = said.voxel ?? read.voxel;
-  const beside = laidAgain({ ...read, voxel });
+  const hand = (b: BesideImage, i: number): BesideImage => {
+    const h = said.hand?.[i];
+    const laid = h ? layByHand(b, h, { size: read.size, voxel }) : b;
+    return typeof laid === 'string' ? b : laid;
+  };
+  const beside = laidAgain({ ...read, voxel })?.map(hand);
   return {
     ...read,
     voxel,

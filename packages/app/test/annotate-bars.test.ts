@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { chipText, labelName, placeText, planeMarks, umPerPixel, zoomBy, type Region } from '../src/modes/annotate-bars.js';
+import {
+  chipText,
+  fillText,
+  labelName,
+  lockedText,
+  placeText,
+  planeMarks,
+  umPerPixel,
+  zoomBy,
+  type Region,
+} from '../src/modes/annotate-bars.js';
 
 const shape = (o: Partial<Region>): Region => ({
   id: 'a',
@@ -81,5 +91,24 @@ describe('place, scale and zoom', () => {
   it('writes x and y of the place, whatever the order of the axes', () => {
     expect(placeText(['z', 'y', 'x'], [1, 5817.9, 42428.2])).toBe('y 5,817  x 42,428');
     expect(placeText(['x', 'y'], [Number.NaN, 3])).toBe('y 3');
+  });
+});
+
+describe('the button for the fill', () => {
+  const r = { id: 'a', axis: 'z', plane: 1, color: '#fff', label: { text: 'cortex' }, hidden: false, chosen: true };
+  it('says what it will do, also for a cut-out', () => {
+    expect(fillText(r)).toBe('Close and fill');
+    expect(fillText({ ...r, closed: true })).toBe('Fill');
+    expect(fillText({ ...r, closed: true, fill: true })).toBe('Remove fill');
+    expect(fillText({ ...r, mode: 'subtract' })).toBe('Close and cut out');
+    expect(fillText({ ...r, mode: 'subtract', closed: true })).toBe('Cut out');
+    expect(fillText({ ...r, mode: 'subtract', closed: true, fill: true })).toBe('Remove cut');
+  });
+  it('says why a shape cannot be changed', () => {
+    expect(lockedText(r)).toBe('');
+    expect(lockedText({ ...r, loaded: true })).toMatch(/Loaded from a file/);
+    expect(
+      chipText({ tool: 'edit', label: '', fill: false, cut: false, selected: { ...r, loaded: true }, touch: false, blind: false }).text,
+    ).toMatch(/Loaded from a file/);
   });
 });

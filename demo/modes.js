@@ -179,6 +179,12 @@ var labelName = (l) => {
   const t = l.source === "list" ? l.text.replace(/^(layer)_([1-6])$/, (_, w, n) => `${w} ${ROMAN[+n]}`).replace(/_/g, " ") : l.text;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+var lockedText = (r) => r.loaded ? "Loaded from a file: it cannot be changed yet." : r.filling ? "It is still being filled." : "";
+function fillText(r) {
+  const cut = r.mode === "subtract";
+  if (!r.closed) return cut ? "Close and cut out" : "Close and fill";
+  return r.fill ? cut ? "Remove cut" : "Remove fill" : cut ? "Cut out" : "Fill";
+}
 function chipText(s) {
   const said = toolText(s);
   return s.blind ? { ...said, text: `${said.text} Blind: results of software are hidden.` } : said;
@@ -187,7 +193,7 @@ function toolText(s) {
   if (s.tool === "edit")
     return s.selected ? {
       title: `${s.name ?? labelName(s.selected.label)} selected`,
-      text: "Drag a point. Double-click a point to remove it. Drag the outline to add one."
+      text: s.selected.loaded ? lockedText(s.selected) : "Drag a point. Double-click a point to remove it. Drag the outline to add one."
     } : { title: "Select", text: "Click a shape to select it. Drag to move the image." };
   const how = s.tool === "polygon" ? s.fill ? "Click the corners. Enter closes and fills." : "Click the corners. Enter ends, the first corner closes." : s.fill ? "Drag around a region. It is closed and filled." : "Drag to draw a line. End where you started to close it.";
   const tap = s.touch ? how.replace("Click", "Tap").replace(/Enter (ends|closes and fills), ?/, "Finish $1, ").replace("Enter", "Finish") : how;
@@ -1226,6 +1232,21 @@ var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`
 // packages/core/src/zarrimage.ts
 var ZARR_BASE = "https://dandiarchive.s3.amazonaws.com/zarr/";
 
+// packages/core/src/align3d.ts
+var HAND_POINTS = 100;
+var FAR = 1e7;
+function readHand(x) {
+  const o = x && typeof x === "object" ? x : {};
+  const kind = ["rigid", "similar", "affine"].find((k) => k === o.kind);
+  if (!kind || !Array.isArray(o.points) || o.points.length < 3 || o.points.length > HAND_POINTS) return void 0;
+  const place = (p) => Array.isArray(p) && p.length === 3 && p.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= FAR);
+  const points = o.points.map(
+    (q) => Array.isArray(q) && q.length === 2 && place(q[0]) && place(q[1]) ? [[...q[0]], [...q[1]]] : null
+  );
+  if (!points.every(Boolean)) return void 0;
+  return { kind, points, ...o.mirror === true ? { mirror: true } : {} };
+}
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -1395,6 +1416,8 @@ function readSpec(given) {
   if (x.beside !== void 0 && (!Array.isArray(x.beside) || x.beside.length > SPEC_BESIDE || own || assets2.length !== 1))
     return bad("the images beside it");
   const beside = Array.isArray(x.beside) ? x.beside.map(readAsset) : [];
+  if (x.hand !== void 0 && (!Array.isArray(x.hand) || x.hand.length !== beside.length)) return bad("the alignment");
+  const hand = Array.isArray(x.hand) ? x.hand.map((q) => q === null ? null : readHand(q) ?? bad("the alignment")) : [];
   const p = isObj2(x.options) ? x.options : {};
   const count = (v2) => Number.isInteger(v2) && v2 > 0 && v2 < 1e5 ? v2 : 0;
   const options = {
@@ -1421,6 +1444,7 @@ function readSpec(given) {
     id: x.id,
     files: own ?? assets2,
     ...beside.length ? { beside } : {},
+    ...hand.some(Boolean) ? { hand } : {},
     ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     ...typeof x.content === "string" && x.content.length <= 6 * SPEC_FILES && CONTENT.test(x.content) ? { content: x.content } : {},
     options,
@@ -3097,6 +3121,8 @@ function readReviewSet(text3) {
           if (ok) stains[st] = ids;
           else bad(`${w}.stains.${st.slice(0, 40)}`, "a list of the zarr ids of its strips");
         }
+      const at = str2(o, "strip_places", w, 40) ?? "stated";
+      if (!STRIP_PLACES.test(at)) bad(`${w}.strip_places`, '"stated", or "corrected" and a version');
       if (base.unit !== "um" || base.voxel.includes(null)) bad(w, "a slab has a known voxel size: unit um and three numbers");
       images[id2] = {
         ...base,
@@ -3105,7 +3131,8 @@ function readReviewSet(text3) {
         subject: named("subject"),
         session: named("session"),
         sample: named("sample"),
-        stains
+        stains,
+        strip_places: at
       };
     } else if (kind === "files") {
       try {
@@ -3282,6 +3309,15 @@ function wrongSlab(im, o) {
     if (how) return `the strips of ${stain} are not the ones of the set (${how})`;
   }
   return null;
+}
+var STRIP_PLACES = /^(stated|corrected [\w.]{1,20})$/;
+function otherPlaces(im, shown) {
+  if (im.kind !== "slab" || shown === im.strip_places) return null;
+  if (!shown) return "";
+  const text3 = (where, now) => `The outlines of this set were made with the strips ${where}. The outlines would lie beside the tissue. ${now}`;
+  if (im.strip_places === "stated") return text3("where the archive states them", "Switch even illumination off to answer.");
+  if (shown === "stated") return text3("where they fit together", "Switch even illumination on to answer; if it is on, reload the page.");
+  return text3(`at ${im.strip_places} places, the page has ${shown} ones`, "Ask for a new set.");
 }
 var ALONE2 = /^[A-Z][A-Za-z]?\d+\w*\b|\b(layers?|areas?|fields?|laminae?|regions?|zones?) ([IVX]+|\d+|[A-Z]{1,3}\d*)\b/;
 var MANY = /\b(vessel|capillary|arteriole|venule|cell|neuron|axon|space|artifact|slit)\b/i;
@@ -3496,6 +3532,7 @@ function readAnswers(text3, set, sha256) {
         unit_per_pixel: isNum(view.unit_per_pixel) ? view.unit_per_pixel : 0,
         stains: Array.isArray(view.stains) ? view.stains.filter((q) => typeof q === "string").slice(0, 50) : [],
         ...typeof view.values === "string" ? { values: view.values.slice(0, 20) } : {},
+        ...typeof view.strip_places === "string" ? { strip_places: view.strip_places.slice(0, 40) } : {},
         ...typeof view.loaded === "boolean" ? { loaded: view.loaded } : {},
         ...isNum(view.picture_voxel) || view.picture_voxel === null ? { picture_voxel: view.picture_voxel } : {},
         ...typeof view.outlines === "boolean" ? { outlines: view.outlines } : {}
@@ -4125,7 +4162,14 @@ function installStructures(o) {
   const showing = (im) => canShow(im) && !refused.has(im);
   const facts = { app: "allineate", images: {} };
   let frames = {};
-  const canAnswer = () => ready && picture;
+  const beside = () => {
+    const s = byIdOf(chosen);
+    return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
+  };
+  let placesWere = "";
+  let looking = false;
+  const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
+  const canAnswer = () => ready && picture && !moved() && beside() === null;
   const placeOf = (s) => set.places.find((p) => p.id === s.place);
   const imageOf = (s) => set.images[placeOf(s).image];
   const byIdOf = (id) => set?.structures.find((s) => s.id === id) ?? null;
@@ -4893,7 +4937,8 @@ Cancel, and press "Save my answers" to keep them.`
   const signText = h("p", { role: "status" });
   const signBtn = h("button", { type: "button", id: "hw-sign-again", onclick: () => tryAgain() }, "Try again");
   const skipBtn = h("button", { type: "button", id: "hw-sign-skip", onclick: () => goNext() }, "Skip");
-  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, signBtn, skipBtn);
+  const evenBtn = h("button", { type: "button", id: "hw-sign-even", onclick: () => shell.toggleEven?.() }, "Switch even illumination");
+  const sign = h("div", { id: "hw-set-wait", hidden: true }, signText, evenBtn, signBtn, skipBtn);
   let nothing = false;
   let failed = "";
   function tryAgain() {
@@ -4907,8 +4952,9 @@ Cancel, and press "Save my answers" to keep them.`
   function renderSign() {
     const s = byIdOf(chosen);
     const why = s && refused.get(imageOf(s));
-    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
+    const text3 = !s || !active || !card.hidden || canAnswer() || !canShow(imageOf(s)) ? "" : why ? `This is not the image of the set: ${why}. Its structures are left out.` : failed || ready && beside() || (nothing ? "There is no picture yet. The connection may be slow." : "Loading the picture...");
     sign.hidden = !text3;
+    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? "");
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text3) signText.textContent = text3;
@@ -4950,7 +4996,7 @@ Cancel, and press "Save my answers" to keep them.`
     return {
       voxel: Number.isFinite(worst) ? worst : null,
       // the viewer asks for no finer level than the screen can show
-      good: (need) => layers.length > 0 && layers.every((l) => l.have <= Math.max(need, l.asked) * 1.01)
+      good: (need) => layers.length > 0 && layers.every((l) => l.have < Infinity && l.have <= Math.max(need, l.asked) * 1.01)
     };
   }
   const scaleOf = (k) => {
@@ -5000,7 +5046,7 @@ Cancel, and press "Save my answers" to keep them.`
     const c = o.core();
     if (!overlay || !s || !c || !ready) return;
     const shown = set.structures.filter((q) => !switchedOff.has(q.id) && (q.id === s.id || others && q.place === s.place));
-    overlay.o.set(shown.flatMap(shapesOf), s.id);
+    overlay.o.set(beside() ? [] : shown.flatMap(shapesOf), s.id);
     overlay.o.show(active && outlinesOn);
     applySides();
   }
@@ -5103,9 +5149,11 @@ Cancel, and press "Save my answers" to keep them.`
           c.patchLayer?.(l, { shaderControls: { ...controlsOf(l), lo: +Math.log(lo + 1).toFixed(3), hi: +Math.log(hi + 1).toFixed(3) } });
       }
     }
-    ready = true;
+    ready = looking = true;
     await lookAt("structure");
     if (me !== goes) return;
+    looking = false;
+    placesWere = shell.stripPlaces ?? "";
     drawOutlines();
     render2();
     await waitPicture(s, me);
@@ -5308,6 +5356,7 @@ Cancel, and press "Save my answers" to keep them.`
       unit_per_pixel: +perPx.toPrecision(4),
       stains: im.kind === "slab" ? stainsOn() : [],
       ...shell.imageShown ? { values: shell.imageShown } : {},
+      ...im.kind === "slab" && shell.stripPlaces ? { strip_places: shell.stripPlaces } : {},
       loaded: sharp(),
       picture_voxel: at_ !== null && metre ? +(at_ / metre * unitOf(q)).toPrecision(4) : null,
       outlines: outlinesOn && !switchedOff.has(s.id)
@@ -5825,6 +5874,13 @@ Cancel, and press "Save my answers" to keep them.`
       tickClock();
       if (active) {
         quiet(true);
+        const s = byIdOf(chosen);
+        if (ready && !looking && s && moved()) {
+          placesWere = shell.stripPlaces;
+          drawOutlines();
+          void waitPicture(s, goes);
+          render2();
+        }
         renderBelow();
         renderSign();
         const text3 = !ready || sharp() ? "" : late ? "The picture is slow to come. The file says that you answered without all of it." : "The image is getting sharper...";
@@ -7111,8 +7167,9 @@ async function installModes(o) {
     addBtn.hidden = subBtn.hidden = !fill;
     selGroup.hidden = !shape;
     if (shape) {
-      selFill.textContent = !shape.closed ? "Close and fill" : shape.fill ? "Remove fill" : "Fill";
-      selFill.disabled = !!shape.loaded || !!shape.filling;
+      selFill.textContent = fillText(shape);
+      selFill.title = lockedText(shape);
+      selFill.disabled = !!selFill.title;
     }
     const cut = byId("trace-mode")?.value === "subtract";
     const said = chipText({
@@ -7145,7 +7202,7 @@ async function installModes(o) {
     const m = c.viewer.mouseState;
     const text3 = placeText(names, m?.active && m.position?.length ? m.position : c.position());
     if (posBtn.textContent !== text3) posBtn.textContent = text3;
-    drawScale(scale, umPerPixel(c.viewer));
+    drawScale(scale, shell.viewSetOn ? null : umPerPixel(c.viewer));
   }
   let planeNames = [];
   async function copyPlace() {
@@ -7803,8 +7860,7 @@ async function installModes(o) {
         setStroke(k === "a" ? "add" : "subtract");
         syncTool();
       } else if (k === "h" && chosen) t?.setHidden?.(chosen.id, !chosen.hidden);
-      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.())
-        byId(t.selection().vertex === null || e.shiftKey ? "trace-del-shape" : "trace-del-vertex")?.click();
+      else if ((e.key === "Delete" || e.key === "Backspace") && !inFrame(e) && t?.selection?.()) t.deleteKey?.(e);
       else if (PLANE_KEYS[e.key] && planeInfo()?.steps) stepPlane(PLANE_KEYS[e.key]);
       else if (k === "m") flashReference();
       else used = false;
@@ -7841,7 +7897,13 @@ async function installModes(o) {
     const ng = byId("ng")?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty("--hw-foot", `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    m.style.setProperty("--hw-head", shell.viewSetOn ? "30px" : "0px");
+    let head = 0;
+    const doc = shell.viewSetOn ? byId("ng")?.contentDocument : null;
+    for (const e of doc?.querySelectorAll(".hwv-head, .hwv-what:not(.ask)") ?? []) {
+      const b = e.getBoundingClientRect();
+      if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === "hwv-head" ? 0 : 4));
+    }
+    m.style.setProperty("--hw-head", `${head}px`);
   }
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
