@@ -1097,7 +1097,7 @@ def test_many_small_shapes_over_many_chunks_split_chunk_by_chunk(ng):
     assert not any("fixed" in x for x in o.values()) and not blocks
     assert np.array_equal(composed(v, blocks, list(o.values()), "regions"), doc.label_sets["regions"].labels.get())
     e = page_edit(ng, o["s07"], square(128 + 30, 128 + 30, 12))
-    r0, c0, m, poly = ng.trace.fill(np.asarray(e["shape"]["vertices"], float), (1024, 768))
+    r0, c0, m, _poly = ng.trace.fill(np.asarray(e["shape"]["vertices"], float), (1024, 768))
     e["box"], e["data"] = [4, r0, c0, 1, *m.shape], m.reshape(-1)
     out = page_export(ng, v, [e], text)
     back = L.LabelDocument.from_dict(out)
@@ -1121,3 +1121,90 @@ def test_omit_my_current_name_covers_who_edited_a_shape_in_an_earlier_session(ng
     new = by_id(out)
     assert new["sbig"]["properties"]["edited_by"] == new["sover"]["properties"]["edited_by"] == "anonymous"
     assert by_id(page_export(ng, vol, [later], first, annotator="anonymous"))["sbig"]["properties"]["edited_by"] == "editor-b"
+
+
+# ---- who made the first draft survives every step (issue #254; satra on #451): save, open, an edit by a second person, save,
+# and a merge of the result
+def first_draft(ng, traced):
+    """A document of alice: two filled shapes of one label (traced by this page, or another tool's polygons without author)."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    p = doc.add_provenance("human", annotator="alice", tool="allineate.trace" if traced else "another tool")
+    props = {"tool": "trace", "kind": "polygon", "mode": "add", "level": 1, "fill": True} if traced else {}
+    for i, (sid, v) in enumerate((("s1", square(5, 5, 12)), ("s2", square(22, 30, 8)))):
+        drawn(ng, doc, sid, 5, p, v, properties=props, created=T.format(i), author="alice" if traced else None)
+    return L.canonical_json(doc.to_dict())
+
+
+def someone_else(ng):
+    """bob's document of the same volume, to merge with."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
+    doc.add_label_set("regions", "regions")
+    drawn(ng, doc, "s1", 5, doc.add_provenance("human", annotator="bob"), square(6, 6, 12), created=T.format(0), author="bob")
+    return doc
+
+
+def merged(ng, text):
+    from hwseg import merge as M
+    m = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(text)), "lab2": someone_else(ng)},
+                          merged_by="dave", date="2026-12-24", doc_id="m1").doc
+    return L.canonical_json(m.to_dict())
+
+
+def test_the_first_author_stays_through_edits_saves_and_a_merge_when_the_file_has_no_author_key(ng):
+    text = first_draft(ng, traced=False)
+    vol, _blocks, o = loaded(ng, text)
+    assert o["s1"]["author"] == "alice"
+    one = L.canonical_json(page_export(ng, vol, [page_edit(ng, o["s1"], square(6, 6, 12))], text))       # editor-b moves it
+    vol, _blocks, o = loaded(ng, one)
+    assert o["s1"]["author"] == "alice" and o["s1"]["edited_by"] == "editor-b" and o["s1"]["prov"]["annotator"] == "editor-b"
+    e = page_edit(ng, o["s1"], square(7, 6, 12), by="editor-c")                                           # a second person
+    two = page_export(ng, vol, [e], one, annotator="editor-c")
+    a = by_id(two)["s1"]
+    assert a["author"] == "alice" and a["properties"]["edited_by"] == "editor-c"
+    assert "author" not in by_id(two)["s2"]                                                               # nobody edited it
+    vol, _blocks, o = loaded(ng, L.canonical_json(two))
+    assert (o["s1"]["author"], o["s2"]["author"]) == ("alice", "alice")
+    # merged with bob's labels: still alice's, also edited in the merged file
+    m = merged(ng, L.canonical_json(two))
+    vol, _blocks, o = loaded(ng, m)
+    assert (o["lab1/s1"]["author"], o["lab1/s1"]["edited_by"], o["lab2/s1"]["author"]) == ("alice", "editor-c", "bob")
+    out = page_export(ng, vol, [page_edit(ng, o["lab1/s1"], square(8, 6, 12), by="dave")], m, annotator="dave")
+    assert by_id(out)["lab1/s1"]["author"] == "alice"
+    _vol, _blocks, o = loaded(ng, L.canonical_json(out))
+    assert o["lab1/s1"]["author"] == "alice" and o["lab1/s1"]["edited_by"] == "dave"
+
+
+def test_a_new_name_or_color_never_takes_the_record_through_saves_and_a_merge(ng):
+    text = first_draft(ng, traced=True)
+    first = json.loads(text)
+    alice = by_id(first)["s1"]["prov"]
+    vol, _blocks, o = loaded(ng, text)
+    named = page_edit(ng, o["s1"])
+    named["shape"].update(name="left", color="#12ab34")
+    took = page_edit(ng, o["s2"])                                        # the same label: it takes the new color, nothing else
+    took.pop("edited")
+    took["shape"].update(color="#12ab34")
+    one = L.canonical_json(page_export(ng, vol, [named, took], text))
+    vol, _blocks, o = loaded(ng, one)
+    e = page_edit(ng, o["s1"], by="editor-c")                            # a second person: a new name and color again
+    e["shape"].update(name="left part", color="#3456cd")
+    two = page_export(ng, vol, [e], one, annotator="editor-c")
+    a = by_id(two)["s1"]
+    assert (a["prov"], a["author"], a["properties"]["edited_by"], a["properties"]["name"]) == (alice, "alice", "editor-c", "left part")
+    assert by_id(two)["s2"]["prov"] == alice and "edited_by" not in by_id(two)["s2"]["properties"]
+    assert two["label_sets"] == first["label_sets"] and two["provenance"] == first["provenance"]          # no repaint, no new record
+    # merged with bob's labels: alice's record (her name kept in it) still holds the shape and its voxels; a new name in the
+    # merged file keeps it too
+    m = merged(ng, L.canonical_json(two))
+    md = json.loads(m)
+    rec = {p["id"]: p for p in md["provenance"]}[by_id(md)["lab1/s1"]["prov"]]
+    assert rec["source"] == "human" and rec["params"]["identity"]["annotator"] == "alice"
+    doc = L.LabelDocument.from_dict(md)
+    lab, prov = doc.class_and_prov("regions__lab1")
+    assert set(np.unique(prov[lab > 0]).tolist()) == {rec["id"]}
+    vol, _blocks, o = loaded(ng, m)
+    e = page_edit(ng, o["lab1/s1"], by="dave")
+    e["shape"]["name"] = "left, merged"
+    out = page_export(ng, vol, [e], m, annotator="dave")
+    assert by_id(out)["lab1/s1"]["prov"] == rec["id"] and out["label_sets"] == md["label_sets"] and out["provenance"] == md["provenance"]
