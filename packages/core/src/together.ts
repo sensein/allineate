@@ -27,9 +27,9 @@ export interface Layable {
 }
 /**
  * `space`: by a space that both files name. `own`: by the places the files state, each in its own space. `center`: middle on middle.
- * `hand`: a person aligned it.
+ * `hand`: a person aligned it. `scene`: by a scene file of the dataset.
  */
-export type HowLaid = 'space' | 'own' | 'center' | 'hand';
+export type HowLaid = 'space' | 'own' | 'center' | 'hand' | 'scene';
 export interface Laid {
   matrix: Affine;
   how: HowLaid;
@@ -48,6 +48,8 @@ export type BesideImage = Pick<
     /** `how` is `hand`: what the person marked, and the place that the files gave it */
     hand?: HandAlign;
     stated?: Laid;
+    /** the value 0 stands for "no data" and is not drawn */
+    hollow?: true;
   };
 
 export const SAME: Affine = [
@@ -95,6 +97,12 @@ const box = (m: Affine, size: readonly number[]): [Three, Three] => {
 };
 /** whether the file says more about its place than that it begins at 0 */
 const says = (x: Layable): boolean => !!x.own?.some((r, k) => Math.abs(r[3]!) > Math.abs(r[k]!) && !(x.flat && k === 0));
+
+/** The places that a scene file gives to all of the images, in the form of a space that each names. */
+export function placedBy(all: readonly Layable[], places: readonly Affine[]): Layable[] {
+  return all.map((x, i) => ({ ...x, places: [{ space: SCENE, matrix: places[i]! }] }));
+}
+const SCENE = '\u0000scene';
 
 /** The images that name a common space, largest group first; an image is in one group at most. */
 function groupsOf(all: readonly Layable[]): { space: string; members: number[] }[] {
@@ -169,7 +177,7 @@ export function layTogether(all: readonly Layable[], first?: number): Together {
     for (const i of members) {
       if (done.has(i)) continue;
       const rel = compose(back, place(all[i]!, space)!);
-      if (lead === a) laid[i] = { matrix: rel, how: 'space', space };
+      if (lead === a) laid[i] = space === SCENE ? { matrix: rel, how: 'scene' } : { matrix: rel, how: 'space', space };
       else center(i, all[lead]!, rel);
       done.add(i);
     }
@@ -220,7 +228,8 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
-  const [shared, own, center, hand] = (['space', 'own', 'center', 'hand'] as const).map((h) => of(h).length) as [
+  const [shared, own, center, hand, scene] = (['space', 'own', 'center', 'hand', 'scene'] as const).map((h) => of(h).length) as [
+    number,
     number,
     number,
     number,
@@ -230,9 +239,13 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
     shared
       ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
         'files name. Look whether they fit: the page does not check it.'
-      : hand === beside.length
+      : hand + scene === beside.length
         ? ''
         : 'The files name no common space.',
+    scene
+      ? `${scene === beside.length ? 'The images are' : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: ` +
+        'the page does not check it.'
+      : '',
     hand ? `${count(hand)} ${be(hand)} aligned by hand.` : '',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',
@@ -242,6 +255,45 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   ]
     .filter(Boolean)
     .join(' ');
+}
+/**
+ * What a scene file does to an image beside turning and moving it. `um`: the size of its voxels in the view (z, y, x). `tags`, `text`: said when a
+ * side is more than 5 % longer or shorter than the files say, and when the image is mirrored: left and right matter in a brain. The view has the
+ * pixels of the first image (`to`: its name). It can be the one that the scene stretches or mirrors, so the words are about the two together.
+ */
+export function reshaped(
+  b: Pick<BesideImage, 'how' | 'matrix' | 'voxel' | 'system'>,
+  first: Pick<VolumeInfo, 'voxel' | 'system'>,
+  to: string,
+): { um: VolumeInfo['voxel']; tags: string[]; text: string } {
+  const plain = { um: b.voxel, tags: [], text: '' };
+  const { voxel } = first;
+  if (b.how !== 'scene' || [...voxel, ...b.voxel].some((u) => u === null)) return plain;
+  const um = [0, 1, 2].map((k) => Math.hypot(...b.matrix.map((r, i) => r[k]! * voxel[i]!))) as Three;
+  const times = um.map((u, k) => u / b.voxel[k]!) as Three;
+  const other = times.some((t) => Math.abs(t - 1) > 0.05);
+  const evenly = times.every((t) => Math.abs(t / times[2] - 1) <= 0.05);
+  const n = (t: number) => String(+t.toPrecision(3));
+  // a file can say itself that its pixels run the other way
+  const way = (m?: Affine) => {
+    const [z, y, x] = (m ?? SAME) as [number[], number[], number[]];
+    const minor = (i: number, j: number) => y[i]! * x[j]! - y[j]! * x[i]!;
+    return Math.sign(z[0]! * minor(1, 2) - z[1]! * minor(0, 2) + z[2]! * minor(0, 1));
+  };
+  const mirrored = way(b.matrix) * way(b.system?.matrix) * way(first.system?.matrix) < 0;
+  const said = [
+    ...(!other
+      ? []
+      : evenly
+        ? [`${n(times[2])} times as large as the files say`]
+        : [`${n(times[2])} times as long in x, ${n(times[1])} in y and ${n(times[0])} in z as the files say`]),
+    ...(mirrored ? ['mirrored: check left and right'] : []),
+  ];
+  return {
+    um: other ? um : b.voxel,
+    tags: [...(other ? [evenly ? `other size: ${n(times[2])} times` : 'other shape'] : []), ...(mirrored ? ['mirrored'] : [])],
+    text: said.length ? `Next to "${short(to)}", shown ${said.join(', and ')}.` : '',
+  };
 }
 /** all files of an opened image: those of the first one, and of the images beside it */
 export const filesIn = (v: Pick<VolumeInfo, 'files' | 'beside'>): FileRef[] => [...v.files, ...(v.beside ?? []).map((b) => b.file)];

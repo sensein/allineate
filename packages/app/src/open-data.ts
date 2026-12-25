@@ -1,10 +1,31 @@
 // "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
 // images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
 // textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
-import { contentChange, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type VolumeInfo } from '@hwseg/core';
-import { archiveJson, openOmeZarrs, Reader, ReadError, type ImageHandle, type Input, type OpenedInfo } from '@hwseg/readers';
+import {
+  contentChange,
+  filesIn,
+  inverse,
+  reshaped,
+  zarrIdOf,
+  type Collection,
+  type CollectionItem,
+  type FileRef,
+  type Affine,
+  type PlaneInfo,
+  type VolumeInfo,
+} from '@hwseg/core';
+import {
+  archiveJson,
+  openOmeZarrs,
+  Reader,
+  ReadError,
+  type ImageHandle,
+  type Input,
+  type OpenedInfo,
+  type OpenedZarr,
+} from '@hwseg/readers';
 import { ordered } from './bids.js';
-import { DandiCollection, dandisetInfo, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
+import { DandiCollection, dandisetInfo, filesOfScene, getJson, openTarget, parseTarget, type DandiItem, type Get } from './dandi.js';
 import { inStackOrder, withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
@@ -34,11 +55,13 @@ import {
 import { factsIn, listedFacts, siteEntries } from './entries.js';
 import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
-import { leftText, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
+import { leftText as leftOfLink, ONLY_IMAGES, readLink, type PastedLink } from './pasted-link.js';
+import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
+import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
-export { filesIn } from '@hwseg/core';
-export { besideLayers, installLayerList } from './layer-list.js';
+export { filesIn };
+export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
@@ -51,6 +74,10 @@ export interface ShownImage {
   windows: [number, number][];
   /** the files themselves, when they are on the computer */
   local?: readonly File[];
+  /** the view that a scene file shows, put into the page's own first state of the image */
+  dress?: (state: Parameters<typeof dressed>[0]) => void;
+  /** the named places of the scene file, put into the view of a link or project file in place of those it holds; says what else it held there */
+  places?: (state: Parameters<typeof placesAgain>[0]) => string;
   /** what the person should know about a link or project file that names the image */
   say?: string;
 }
@@ -119,9 +146,11 @@ function refuseTooLarge(files: readonly FileRef[]): void {
 type Item = CollectionItem & { size?: number };
 /** an opened image, as the dialog uses it */
 type Opened = Pick<ImageHandle, 'info' | 'opened' | 'window' | 'close'> & {
-  /** what looking at it costs, in words, when that is much */
-  cost?: string;
-  heavy?: boolean;
+  /** what looking at it costs, in words, when that is much; throws when it is too much */
+  cost?: OpenedZarr['cost'];
+  /** where the first image lies in the scene */
+  inScene?: Affine;
+  spaces?: OpenedZarr['spaces'];
 };
 
 /** The answers of the panel about an image. */
@@ -141,13 +170,25 @@ export function installOpenData(o: OpenDataOptions) {
   let handle: Opened | null = null;
   const zarrJson = archiveJson(o.fetch);
   /** opens the files of the archive: images are read here, OME-Zarrs by the viewer (only their metadata are read here) */
-  async function openFiles(files: FileRef[], options: ImageSpec['options'] = {}, how?: 'together'): Promise<Opened> {
+  async function openFiles(
+    files: FileRef[],
+    options: ImageSpec['options'] = {},
+    how?: Parameters<typeof openOmeZarrs>[3],
+  ): Promise<Opened> {
     const zarrs = files.filter(isZarr).length;
     refuseTooLarge(files);
-    if (!zarrs) return reader.open(files.map(inputOf), { ...options, known: files });
+    if (!zarrs && typeof how !== 'object') return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
     const z = await openOmeZarrs(files, zarrJson, undefined, how);
-    return { info: z.opened.info, opened: z.opened, window: async () => [], close: () => {}, cost: z.cost, heavy: z.heavy };
+    const { info } = z.opened;
+    return {
+      info,
+      opened: z.opened,
+      window: async () => [],
+      close: () => {},
+      cost: z.cost,
+      ...(z.inScene ? { inScene: z.inScene, spaces: z.spaces } : {}),
+    };
   }
   // without the file the dialog works all the same: it asks for what the file would say
   const known: Promise<Known> = (o.known ?? (async () => (await fetch(new URL('open-data.json', import.meta.url))).json()))()
@@ -302,6 +343,8 @@ export function installOpenData(o: OpenDataOptions) {
   // ------------------------------------------------------------ the list of a dandiset's images
   let collection: DandiCollection | FolderCollection | null = null;
   let items: Item[] = [];
+  /** its scene files */
+  let scenes: DandiItem[] = [];
   let picked: Item[] = [];
   /** what the person said about an image, by its id; the rest comes from its name */
   let said = new Map<string, Facts>();
@@ -363,6 +406,7 @@ export function installOpenData(o: OpenDataOptions) {
     listBox.hidden = about.hidden = true;
     search.value = filter = '';
     items = [];
+    scenes = [];
     picked = [];
     said = new Map();
     listed = new Map();
@@ -423,10 +467,19 @@ export function installOpenData(o: OpenDataOptions) {
       if (r.item) {
         await examine([r.item]);
         if (link && say.className !== 'od-bad')
-          o.log([leftText(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(' '));
+          o.log([leftOfLink(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(' '));
         return;
       }
       if (!c || !(await list(c, mine))) return;
+      // a scene is made of OME-Zarrs; a list without them needs no question to the archive
+      let missing = '';
+      if (c.under || [...items, ...others].some((i) => i.kind === 'zarr'))
+        scenes = await c.scenes(mine.signal).catch((e: Error) => {
+          missing = `. Its scene files could not be listed: ${e.message}`;
+          return [];
+        });
+      if (mine.signal.aborted) return;
+      renderScenes();
       if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
         sort = 'position';
         renderList();
@@ -437,9 +490,12 @@ export function installOpenData(o: OpenDataOptions) {
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
-          (info.license ? `. License: ${info.license}` : ''),
+          (info.license ? `. License: ${info.license}` : '') +
+          missing,
       );
-      if (!items.length)
+      if (!items.length && scenes.length)
+        tell(`No images in ${c.under}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
+      else if (!items.length)
         tell(`Dandiset ${info.id} has no TIFF, PNG, JPEG or OME-Zarr images${c.under ? ` in ${c.under}` : ''}. NIfTI comes later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String((e as Error).message ?? e), true);
@@ -648,6 +704,20 @@ export function installOpenData(o: OpenDataOptions) {
       void keep();
     },
   });
+  const sceneBox = h('details', { id: 'od-scenes', hidden: true });
+  function renderScenes() {
+    sceneBox.hidden = !scenes.length;
+    sceneBox.replaceChildren(
+      h('summary', {}, `Scenes (${scenes.length}): images that the makers of the dataset put together`),
+      ...scenes.map((i) =>
+        h(
+          'button',
+          { type: 'button', className: 'od-link', title: i.path, onclick: () => void openScene(i) },
+          i.name.replace(/(_neuroglancer)?_scene\.json$/i, ''),
+        ),
+      ),
+    );
+  }
   const rows = h('ol', { id: 'od-rows' });
   const moreButton = h(
     'button',
@@ -657,6 +727,7 @@ export function installOpenData(o: OpenDataOptions) {
   listBox.append(
     h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
     h('p', { className: 'od-note' }, 'Pick one image, or several to open them together. Sections become a stack in the order of the list.'),
+    sceneBox,
     facts.element,
     rows,
     h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
@@ -834,7 +905,8 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost) tell('Loading…');
       const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
       if (late()) return im.close();
-      if (im.cost && !(await agreed(im.cost, 'Open anyway'))) return tell('');
+      const cost_ = im.cost?.();
+      if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');
       if (late()) return;
       const { voxel: v } = im.info;
       // images open together: what is asked, and what the lists say, is about the first of them
@@ -893,6 +965,77 @@ export function installOpenData(o: OpenDataOptions) {
     } catch (e) {
       const c = collection;
       if (!late()) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
+    }
+  }
+  async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
+    if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
+    // the archive may not state the size, or a wrong one
+    return readScene(await get(f.url!, signal, SCENE.bytes));
+  }
+  /** the opened images of a scene, with the places it names; `dress` shows them as it does; `say`: what is left out, with what `left` says */
+  function inScene(
+    im: Opened,
+    info: VolumeInfo,
+    s: Scene,
+    file: FileRef,
+    left: readonly string[],
+  ): { info: VolumeInfo; dress: NonNullable<ShownImage['dress']>; say: string } {
+    const back = im.inScene && inverse(im.inScene);
+    if (!back) throw new ReadError('the scene has fewer than two images that this page can show');
+    const all = { ...info, scene: sceneOf(s, back, file) };
+    const out = [...left, ...brightnessOf(s, all).left];
+    const nameOf = (zarr: string | undefined, name: string) => all.scene.names[zarr ?? ''] ?? name;
+    // when it is the first image that the scene changes, all others have the same to say
+    const shapes = new Map<string, string[]>();
+    for (const b of all.beside ?? []) {
+      const { text } = reshaped(b, all, nameOf(all.zarr?.[0]?.zarr, all.name));
+      if (text) shapes.set(text, [...(shapes.get(text) ?? []), `"${nameOf(b.zarr.zarr, b.name)}"`]);
+    }
+    const unclear = [...(im.spaces ?? [])].map(([zarr, names]) => `"${nameOf(zarr, all.name)}": ${spacesText(names)}`);
+    const say = [...[...shapes].map(([text, names]) => `${names.join(', ')}: ${text}`), ...unclear, leftText(out)]
+      .filter(Boolean)
+      .join(' ');
+    // the note is short, the log has all of it
+    if (leftText(out) !== leftText(out, Infinity)) o.log(leftText(out, Infinity));
+    return { info: all, dress: (state) => dressed(state, s, back, all), say };
+  }
+  /** opens the images of a scene file together, each where the scene puts it */
+  async function openScene(i: DandiItem, newest: () => boolean = o.turn?.() ?? (() => true)) {
+    const c = collection;
+    if (!(c instanceof DandiCollection)) return;
+    stop();
+    const mine = (busy = new AbortController());
+    const late = () => mine.signal.aborted || !newest();
+    tell(`Reading ${i.name}…`);
+    let left: string[] = [];
+    try {
+      const s = await sceneIn(i, mine.signal);
+      const of = new Map([...items, ...others].map((x) => [zarrIdOf((x as DandiItem).url ?? '') ?? '', x as DandiItem]));
+      left = [...s.left];
+      const leave = (name: string, why: string) => void left.push(`"${name}": ${why}`);
+      const names = new Map(s.images.map((q) => [q.zarr, q.name]));
+      const [files, own] = await Promise.all([filesOfScene(s.images, c, of, get, leave, mine.signal), c.resolve([i], mine.signal)]);
+      if (late()) return;
+      const im = await openFiles(
+        files,
+        {},
+        {
+          scene: placesOf(s),
+          leave: (f, why) => leave(names.get(zarrIdOf(f.url ?? '') ?? '') ?? f.name, why),
+        },
+      );
+      if (late()) return;
+      const cost = im.cost?.();
+      if (cost && !(await agreed(cost, 'Open anyway'))) return tell('');
+      if (late()) return;
+      const { info, dress, say } = inScene(im, describe(im.info, {}), s, own.files[0]!, left);
+      handle?.close();
+      handle = im;
+      dlg.close();
+      await o.show({ info, files: filesIn(info), windows: [], dress, ...(say ? { say } : {}) });
+    } catch (e) {
+      const why = left.length ? `. ${left.slice(0, 3).join('; ')}` : '';
+      if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}${why}`, true);
     }
   }
   async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
@@ -1087,11 +1230,17 @@ export function installOpenData(o: OpenDataOptions) {
     px.select();
   }
 
-  async function shownFrom(s: ImageSpec, all: FileRef[], local?: readonly File[], note = ''): Promise<ShownImage> {
+  /** `view`: the layers that the link or project file has */
+  async function shownFrom(s: ImageSpec, all: FileRef[], view?: unknown, local?: readonly File[], note = ''): Promise<ShownImage> {
     const files = s.beside ? all.slice(0, 1) : all;
+    const sceneFile = s.scene && !local ? (await filesOfSpec({ files: [s.scene] }, get))[0]! : null;
+    // a scene speaks for the images of its own dataset only: a link could name one of another
+    if (sceneFile && !(sceneFile.dandi?.dandiset && all.every((f) => f.dandi?.dandiset === sceneFile.dandi!.dandiset)))
+      throw new Error('the scene file is not of the same dataset as the images');
+    const scene = sceneFile && (await sceneIn(sceneFile));
     const im: Opened = await (local
       ? reader.open([...local], { ...s.options, known: files })
-      : openFiles(all, s.options, s.beside && 'together'));
+      : openFiles(all, s.options, scene ? { scene: placesOf(scene), first: 0 } : s.beside && 'together'));
     // an id from before ids were lasting: one that this image had
     const old = s.v === 1 && !!im.info.former?.includes(s.id);
     if (im.info.id !== s.id && !old) {
@@ -1103,19 +1252,27 @@ export function installOpenData(o: OpenDataOptions) {
         );
       throw new Error(`the ${local ? 'folder' : 'archive'} now holds other files than those the view was made with`);
     }
-    if (im.heavy && im.cost) {
-      const go = await agreed(im.cost, 'Open anyway');
-      dlg.close();
-      if (!go) throw new Error('you chose not to open it');
-    }
-    handle?.close();
-    handle = im;
-    const info = describe(im.info, {
+    let info = describe(im.info, {
       voxel: s.voxel,
       shape: s.shape,
       ...(s.planes ? { planes: s.planes } : {}),
       ...(s.hand ? { hand: s.hand } : {}),
     });
+    let left = '';
+    if (scene) {
+      const has = new Set(all.map((f) => zarrIdOf(f.url ?? '')));
+      const without = scene.images.filter((i) => !has.has(i.zarr)).map((i) => `"${i.name}": the view was saved without it`);
+      ({ info, say: left } = inScene(im, info, scene, sceneFile!, [...scene.left, ...without]));
+    }
+    // as the link has it: the size of a pixel, the places that a person marked, and which of the images are on
+    const cost = im.cost?.(info, seenIn(view, info)) ?? '';
+    if (cost) {
+      const go = await agreed(cost, 'Open anyway');
+      dlg.close();
+      if (!go) throw new Error('you chose not to open it');
+    }
+    handle?.close();
+    handle = im;
     const from = local ? 'project file' : 'link or file';
     let renamed = renamedPlanes(s, files);
     if (renamed.length && !local) {
@@ -1132,18 +1289,23 @@ export function installOpenData(o: OpenDataOptions) {
     const change = contentChange(s.content, im.info.content);
     const changed =
       change === 'same' ? '' : change === 'changed' ? changedText(all.length, !!s.beside) : unknownText(all.length, !!s.beside);
-    const text = [note, changed, other, sized, im.cost ?? ''].filter(Boolean).join(' ');
+    const moved =
+      sceneFile && s.scene!.digest && s.scene!.digest !== sceneFile.digest
+        ? 'The scene file has changed on DANDI since the view was saved. The images can lie in other places now.'
+        : '';
+    const text = [note, changed, moved, left, other, sized, cost].filter(Boolean).join(' ');
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
       files,
       windows,
       ...(local ? { local } : {}),
+      ...(info.scene ? { places: (state) => placesAgain(state, info.scene!.points, !moved) } : {}),
       ...(text ? { say: text } : {}),
     };
   }
   /** a project with images of a folder on the computer: asks for the folder and checks that they are the same files */
-  function askFolder(s: ImageSpec): Promise<ShownImage | null> {
+  function askFolder(s: ImageSpec, view?: unknown): Promise<ShownImage | null> {
     stop(); // an image on its way gives way to the question
     const want = localFiles(s)!;
     const name = s.folder ?? 'folder';
@@ -1166,7 +1328,7 @@ export function installOpenData(o: OpenDataOptions) {
             digest: w.digest,
             local: { folder: folder.name, path: found.paths[i]! },
           }));
-          const im = await shownFrom(s, files, local, renamedText(found.renamed));
+          const im = await shownFrom(s, files, view, local, renamedText(found.renamed));
           if (closed) end(im);
         } catch (e) {
           tell(goneText(e, folder.name) ?? `${(e as Error).message}. Choose another folder, or close this.`, true);
@@ -1227,15 +1389,15 @@ export function installOpenData(o: OpenDataOptions) {
     },
     /**
      * An image as a link or a project file names it, the same files again: from the archive, or (only for a project file) from the folder on
-     * the computer, which the person is asked for. Null when they close the dialog instead.
+     * the computer, which the person is asked for. Null when they close the dialog instead. `view`: the layers it is shown with.
      */
-    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link'): Promise<ShownImage | null> {
+    async fromSpec(x: unknown, from: 'link' | 'project file' = 'link', view?: unknown): Promise<ShownImage | null> {
       const s = readSpec(x);
       if (localFiles(s)) {
         if (from === 'link') throw new Error('it is on the computer of the person who made the link, and a link cannot carry it');
-        return askFolder(s);
+        return askFolder(s, view);
       }
-      return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get));
+      return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get), view);
     },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
@@ -1264,7 +1426,7 @@ export function installOpenData(o: OpenDataOptions) {
         if (!(await may(costText(r.files))) || late()) return;
         const im = await openFiles(r.files);
         if (late()) return im.close();
-        if (!(await may(im.cost, 'Open anyway')) || late()) return;
+        if (!(await may(im.cost?.(), 'Open anyway')) || late()) return;
         handle?.close();
         handle = im;
         const { voxel: v, beside } = im.info;
