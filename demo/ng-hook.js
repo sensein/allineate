@@ -45,6 +45,14 @@ const hashGate = window.__hwHashGate || null;
 let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
 if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
+// A text box keeps the keyboard while the mouse moves over the image (issue #363). Neuroglancer gives the keyboard to a view that the mouse
+// enters, and looks for a text box only in its own document, so one of the page around it lost it: the next Backspace was one for a shape, and the
+// letters of a comment were answers. Neuroglancer hears of the mouse once nobody types any more. A press on the image takes the keyboard at once.
+const typingAround = () => { try { const e = window.parent.document.activeElement; return !!e && (e.isContentEditable === true || /^textarea$/i.test(e.tagName) || (/^input$/i.test(e.tagName) && !/^(checkbox|radio|range|color|button|submit|reset|file|image)$/.test(e.type))); } catch (e) { return false; } };   // a page of another origin: no box of ours
+const entered = new Set();
+window.addEventListener('mouseenter', (ev) => { if (typingAround()) { ev.stopImmediatePropagation(); entered.add(ev.target); } }, true);
+window.addEventListener('mousemove', () => { if (!entered.size || typingAround()) return; const all = [...entered]; entered.clear(); for (const e of all) if (e.isConnected && e.matches && e.matches(':hover')) e.dispatchEvent(new MouseEvent('mouseenter')); }, true);
+
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
 const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`); return r.json(); })
