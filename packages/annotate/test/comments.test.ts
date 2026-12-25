@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest';
+import {
+  act,
+  COMMENT_LIMITS,
+  countComments,
+  isRec,
+  joinRecords,
+  limitFile,
+  newId,
+  NO_NAME,
+  readRecords,
+  threadsOf,
+  timeAfter,
+  withoutName,
+  type CommentAct,
+  type Rec,
+} from '../src/index.js';
+
+/** the same numbers every time */
+function dice(seed: number) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return { below: (n: number) => Math.floor(next() * n), pick: <T>(x: readonly T[]): T => x[Math.floor(next() * x.length)]! };
+}
+type Dice = ReturnType<typeof dice>;
+const T0 = Date.UTC(2026, 11, 25, 12);
+const SHAPE = 'trace-1';
+const id = (n: number) => `id-${String(n).padStart(6, '0')}`;
+const small = { text: 40, shape: 6, file: 10, others: 5 };
+
+/** one person writes on a copy: comments, replies, edits, deletions, resolved and opened again */
+function writes(d: Dice, start: Rec[], by: string, steps: number, ids: { n: number }): Rec[] {
+  let list = start;
+  for (let i = 0; i < steps; i++) {
+    const all = list.filter((r) => r.kind === 'comment.add').map((r) => r.id);
+    const of = d.pick(all);
+    const text = `text ${d.below(1000)}`;
+    const what = d.below(10);
+    const a: CommentAct =
+      !of || what < 4
+        ? { op: 'add', text, ...(of && what % 2 ? { to: of } : {}) }
+        : what < 6
+          ? { op: 'edit', of, text }
+          : { op: what < 7 ? 'delete' : what < 9 ? 'resolve' : 'open', of };
+    try {
+      // clocks that go back, stand still or are ahead
+      list = act(list, SHAPE, by, a, { now: T0 + (d.below(9) - 4) * 1000, id: id(ids.n++), lim: { ...small, shape: 50 } });
+    } catch {
+      // the comment was deleted
+    }
+  }
+  return list;
+}
+const say = (list: Rec[], a: CommentAct, by = 'Ana', now = T0) => act(list, SHAPE, by, a, { now });
+
+describe('joining two copies', () => {
+  it('gives the same in any order, however often, with and without names, also over the limits', () => {
+    for (let seed = 0; seed < 400; seed++) {
+      const d = dice(seed);
+      const ids = { n: 0 };
+      const base = writes(d, [], 'Ana', d.below(8), ids);
+      const copies = ['Ana', 'Ben', 'Chris', 'Ana'].map((by) => {
+        const c = writes(d, base, by, d.below(8), ids);
+        const saved = d.below(3) === 0 ? withoutName(c, d.below(2) ? by : undefined) : c;
+        return readRecords(JSON.parse(JSON.stringify(saved)), small).records; // through a file, cut to the limit
+      });
+      const [a, b, c, e] = copies as [Rec[], Rec[], Rec[], Rec[]];
+      const j = (x: Rec[], y: Rec[]) => joinRecords(x, y, small);
+      const all = j(j(j(a, b), c), e);
+      expect(j(a, b)).toEqual(j(b, a));
+      expect(j(e, j(c, j(b, a)))).toEqual(all);
+      expect(j(j(a, c), j(e, b))).toEqual(all);
+      expect(j(all, all)).toEqual(all);
+      expect(j(all, b)).toEqual(all);
+      expect(readRecords(all, small)).toEqual({ records: all, leftOut: 0 });
+      expect(JSON.stringify(j(j(b, e), j(a, c)))).toBe(JSON.stringify(j(j(b, e), j(a, c)))); // and the threads can be shown
+      expect(threadsOf(all).every((t) => t.replies.every((r) => r.text !== null))).toBe(true);
+    }
+  });
+
+  // not covered: both at once, a comment with the time of another copy changed by hand on a shape over the limit (comments.ts, `standing`)
+  it.each([
+    ['over the limit', small, false],
+    ['with other times for one comment', { ...small, shape: 99 }, true],
+  ])('also when records were made to disturb it, the same ids with other texts and targets: %s', (_, lim, times) => {
+    for (let seed = 0; seed < 600; seed++) {
+      const d = dice(seed + 10_000);
+      const odd = (): unknown => {
+        const n = d.below(d.pick([3, 9]));
+        const kind = d.pick([
+          'comment.add',
+          'comment.add',
+          'comment.add',
+          'comment.edit',
+          seed % 3 ? 'comment.edit' : 'comment.delete',
+          'thread.resolve',
+          'thread.open',
+          'shape.outline',
+          'x',
+          7,
+        ]);
+        const r: Record<string, unknown> = {
+          id: id(kind === 'comment.add' ? n : 100 + d.below(2)),
+          shape: d.pick(['trace-1', 'trace-2']),
+          by: d.pick(['Ana', 'Ben', NO_NAME]),
+          at: new Date(T0 + (kind === 'comment.add' && !times ? n % 4 : d.below(4))).toISOString(),
+          kind,
+        };
+        r.text = d.below(9) ? d.pick(['a', 'b', '\u{1f9e0}', '\uffee']) : d.pick(['x'.repeat(41), '', 5, undefined]);
+        if (kind === 'comment.add') r.to = d.below(9) ? d.pick([undefined, id(d.below(9))]) : 'no';
+        else r.of = d.below(9) ? id(d.below(3)) : d.pick(['no', undefined]);
+        return r;
+      };
+      const [a, b, c] = [0, 1, 2].map(() => readRecords(Array.from({ length: d.below(40) }, odd), lim).records) as [Rec[], Rec[], Rec[]];
+      const j = (x: Rec[], y: Rec[]) => joinRecords(x, y, lim);
+      const all = j(j(a, b), c);
+      for (const x of [j(j(c, b), a), j(j(a, c), b), j(b, j(c, a)), j(all, a), j(all, all)]) expect(x).toEqual(all);
+      expect(readRecords(all, lim).records).toEqual(all);
+      for (const t of threadsOf(all))
+        for (const x of [t.head, ...t.replies]) expect(x.text === null || typeof x.text === 'string').toBe(true);
+    }
+  });
+
+  it('of two copies the larger text stays, in the order that Python has too', () => {
+    const r = (text: string): Rec => ({
+      id: 'aaaaaaaa',
+      shape: SHAPE,
+      by: 'Ana',
+      at: '2026-12-25T12:00:00.000Z',
+      kind: 'comment.add',
+      text,
+    });
+    for (const [a, b] of [
+      ['a', 'b'],
+      ['a', 'ab'],
+      ['\uffee', '\u{1f9e0}'],
+      ['\u{1f9e0}', '\u{1f9e1}'],
+    ] as const)
+      expect([joinRecords([r(a)], [r(b)]), joinRecords([r(b)], [r(a)])]).toEqual([[r(b)], [r(b)]]);
+  });
+
+  it('the name comes back from a copy that has it, and a deleted text does not', () => {
+    const a = say([], { op: 'add', text: 'cut off?' });
+    const nameless = withoutName(a);
+    expect(nameless[0]!.by).toBe(NO_NAME);
+    expect(joinRecords(nameless, a)).toEqual(a);
+    expect(joinRecords(a, nameless)).toEqual(a);
+    const gone = say(a, { op: 'delete', of: a[0]!.id });
+    expect(joinRecords(a, gone)).toEqual(gone);
+    expect(JSON.stringify(joinRecords(a, gone))).not.toMatch(/cut off|Ana/);
+    // an edit on the other side does not bring it back, whatever its time
+    const later = say(a, { op: 'edit', of: a[0]!.id, text: 'new' }, 'Ana', T0 + 1e6);
+    expect(joinRecords(gone, later)).toEqual(gone);
+  });
+});
+
+describe('what a list keeps', () => {
+  it('an older text is gone after an edit, and the last edit counts', () => {
+    const a = say([], { op: 'add', text: 'first' });
+    const of = a[0]!.id;
+    const b = say(say(a, { op: 'edit', of, text: 'second' }, 'Ana', T0 + 5), { op: 'edit', of, text: 'third' }, 'Ana', T0 - 9999);
+    expect(b).toHaveLength(2);
+    expect(JSON.stringify(b)).not.toMatch(/first|second/);
+    expect(threadsOf(b)[0]!.head).toMatchObject({ text: 'third', by: 'Ana', edited: { by: 'Ana' } });
+  });
+  it('a later act counts as later, also when the clock is behind', () => {
+    const a = say([], { op: 'add', text: 'x' }, 'Ben', T0 + 3_600_000);
+    const b = say(a, { op: 'resolve', of: a[0]!.id }, 'Ana', T0);
+    const c = say(b, { op: 'open', of: a[0]!.id }, 'Ana', T0);
+    expect([a, b, c].map((l) => threadsOf(l)[0]!.resolved)).toEqual([null, { by: 'Ana', at: '2026-12-25T13:00:00.001Z' }, null]);
+    expect(timeAfter([{ ...a[0]!, at: '2099-12-31T23:59:59.999Z' }], T0)).toBe('2099-12-31T23:59:59.999Z');
+  });
+  it('kinds that are not known here stay, with every field', () => {
+    const r = {
+      id: newId(),
+      shape: SHAPE,
+      by: 'Ana',
+      at: '2026-12-25T12:00:00.000Z',
+      kind: 'shape.outline',
+      made: { name: 'm', version: 3 },
+    };
+    expect(readRecords([r])).toEqual({ records: [r], leftOut: 0 });
+    expect(say([r], { op: 'add', text: 'x' })).toContainEqual(r);
+  });
+});
+
+describe('threads', () => {
+  it('one level of replies; a deleted comment stays only with replies', () => {
+    let l = say([], { op: 'add', text: 'head' });
+    const head = l[0]!.id;
+    l = say(l, { op: 'add', text: 'reply', to: head }, 'Ben');
+    const reply = l.find((r) => r.to === head)!.id;
+    l = say(l, { op: 'add', text: 'to the reply', to: reply });
+    expect(threadsOf(l)).toHaveLength(1);
+    expect(threadsOf(l)[0]!.replies.map((c) => c.text)).toEqual(['reply', 'to the reply']);
+    l = say(l, { op: 'delete', of: head });
+    expect(threadsOf(l)[0]!.head).toMatchObject({ text: null, by: NO_NAME });
+    expect(countComments(l)).toEqual({ comments: 2, open: 1 });
+    l = say(l, { op: 'resolve', of: head });
+    expect(countComments(l)).toEqual({ comments: 2, open: 0 });
+    for (const t of threadsOf(l)[0]!.replies) l = say(l, { op: 'delete', of: t.id });
+    expect(threadsOf(l)).toEqual([]);
+    expect(countComments(l)).toEqual({ comments: 0, open: 0 });
+    expect(() => say(l, { op: 'edit', of: head, text: 'x' })).toThrow('no longer there');
+  });
+});
+
+describe('limits', () => {
+  it('a record that breaks a rule is left out whole, with what is about it', () => {
+    const [ok] = say([], { op: 'add', text: 'x' }) as [Rec];
+    expect(isRec(ok)).toBe(true);
+    const at = '2026-12-25T12:00:01.000Z';
+    const bad: unknown[] = [
+      null,
+      7,
+      'text',
+      [ok],
+      { ...ok, id: 'short' },
+      { ...ok, id: 'has a space in it' },
+      { ...ok, shape: '' },
+      { ...ok, by: 'x'.repeat(201) },
+      { ...ok, at: '2026-12-25T12:00:00Z' },
+      { ...ok, at: '2026-02-30T12:00:00.000Z' },
+      { ...ok, at: '9999-12-25T12:00:00.000Z' },
+      { ...ok, kind: 'comment' },
+      { ...ok, kind: '__proto__.x' },
+      { ...ok, text: '' },
+      { ...ok, text: 'x'.repeat(4001) },
+      { ...ok, text: 'half \ud83e' },
+      { ...ok, text: undefined }, // nothing took its text away
+      { ...ok, to: 'no' },
+      { ...ok, more: 0.5 },
+      { ...ok, more: [[[[[1]]]]] },
+      { ...ok, more: 'x'.repeat(10_001) },
+      { ...ok, id: newId(), kind: 'comment.edit', at, text: 'y', of: 'not-there-at-all' },
+      { ...ok, id: newId(), kind: 'thread.resolve', at },
+    ];
+    for (const b of bad) expect(readRecords([b]), JSON.stringify(b)?.slice(0, 80)).toEqual({ records: [], leftOut: 1 });
+    expect(readRecords([...bad.slice(0, 13), ok, ok])).toEqual({ records: [ok], leftOut: 13 });
+    expect(readRecords({ length: 1 })).toEqual({ records: [], leftOut: 1 });
+    expect(readRecords(undefined)).toEqual({ records: [], leftOut: 0 });
+  });
+  it('4,000 characters are counted as characters, and the page writes no more', () => {
+    const brain = '\u{1f9e0}'.repeat(COMMENT_LIMITS.text);
+    expect(readRecords(say([], { op: 'add', text: brain })).leftOut).toBe(0);
+    expect(() => say([], { op: 'add', text: `${brain}x` })).toThrow('up to 4,000 characters');
+    expect(() => say([], { op: 'add', text: ' \n ' })).toThrow('needs a text');
+    expect(say([], { op: 'add', text: ' a\r\nb ' })[0]!.text).toBe('a\nb');
+    expect(say([], { op: 'add', text: 'x' }, 'n'.repeat(999))[0]!.by).toHaveLength(200);
+    expect(say([], { op: 'add', text: 'x' }, '')[0]!.by).toBe(NO_NAME);
+  });
+  it('the earliest comments of a shape and of a file stay', () => {
+    let l: Rec[] = [];
+    for (let i = 0; i < 200; i++) l = act(l, SHAPE, 'Ana', { op: 'add', text: `n ${i}` }, { now: T0 + i });
+    expect(() => say(l, { op: 'add', text: 'one more' })).toThrow('200 comments');
+    const mine = act([], SHAPE, 'Ben', { op: 'add', text: 'early' }, { now: T0 - 1 });
+    const both = joinRecords(l, mine);
+    expect(both.filter((r) => r.kind === 'comment.add')).toHaveLength(200);
+    expect([both[0]!.text, both.at(-1)!.text]).toEqual(['early', 'n 198']);
+    const more = [...l, { ...mine[0]!, at: new Date(T0 + 999).toISOString() }];
+    expect(readRecords(more)).toEqual({ records: l, leftOut: 1 });
+    const cut = limitFile([l.slice(0, 5), mine, l.slice(5, 20)], small);
+    expect(cut.leftOut).toBe(11);
+    expect(cut.lists.map((x) => x.length)).toEqual([5, 1, 4]);
+  });
+});
