@@ -129,7 +129,7 @@ body[data-hw-mode="annotate"] #hw-side { display:flex; flex-direction:column; ga
 .hw-cls[aria-selected="true"] { background:color-mix(in srgb, var(--accent) 14%, transparent); border-color:var(--accent); }
 .hw-cls span { flex:1; } .hw-swatch { width:12px; height:12px; border-radius:3px; flex:none; }
 #hw-planenav { display:none; align-items:center; gap:6px; padding:5px 10px; } #hw-planenav.hw-panel { border-top:0; border-bottom:1px solid var(--line); } #hw-planenav select { width:auto; padding:4px 5px; } #hw-plane-z { white-space:nowrap; min-width:6.4em; }
-body[data-hw-mode="annotate"] #hw-planenav { display:flex; } body:not([data-hw-mode="annotate"]) #told { display:none; }   /* what it says is about drawing */
+body[data-hw-mode="annotate"] #hw-planenav { display:flex; }
 #hw-planenav button { width:auto; margin:0; padding:2px 9px; }
 #hw-planenav input[type=range] { flex:1; min-width:40px; }
 @media (max-width:1300px) { #hw-planenav.hw-panel { border-bottom:0; border-top:1px solid var(--line); } }
@@ -175,6 +175,7 @@ body[data-hw-mode="compare"] .hw-panel[data-area="above"] { display:grid; grid-t
 /* Review of labeled structures (#288): its own panels while a set is open */
 body[data-hw-review="set"] .hw-panel[data-for="review"]:not(.hw-set), body:not([data-hw-review="set"]) .hw-panel.hw-set { display:none !important; }
 body.hw-modes[data-hw-mode="review"][data-hw-review="set"] #app { grid-template-columns:270px minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"left main right" "left below right"; }
+body:not([data-hw-mode="annotate"]) #told { display:none; }   /* what it says is about drawing */
 .hw-set-entry { padding-bottom:8px; margin-bottom:10px; border-bottom:1px solid var(--line); }
 .hw-set-again, #hw-set-list li button { display:flex; align-items:center; gap:7px; text-align:left; }
 .hw-set-again { justify-content:space-between; }
