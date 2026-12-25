@@ -4735,6 +4735,7 @@ function installStructures(o) {
     maxLength: 4e3,
     placeholder: "For example: more likely the putamen, because ..."
   });
+  const commentLabel = h("label", { htmlFor: "hw-set-comment" });
   const back = h("button", { type: "button", id: "hw-set-prev", onclick: () => step2(-1) }, "‹ Back ", h("kbd", {}, "K"));
   const next = h("button", { type: "button", id: "hw-set-next", onclick: () => goNext() }, "Next › ", h("kbd", {}, "⏎"));
   const maker = h("p", { className: "note", id: "hw-set-maker" });
@@ -4762,7 +4763,7 @@ function installStructures(o) {
     rule,
     outlineRow,
     unsure,
-    h("label", { htmlFor: "hw-set-comment" }, "Comment (optional; Esc leaves it)"),
+    commentLabel,
     comment,
     h("div", { className: "hw-row" }, back, next),
     notes
@@ -5567,6 +5568,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const s = byIdOf(id);
     if (!s || !set) return;
     flush();
+    answered = null;
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
@@ -5673,6 +5675,7 @@ Cancel, and press "Save my answers" to keep them.`);
     nothing = false;
     picture = true;
     render2();
+    if (answered) setTimeout(() => me === goes && (answered = null), 1e3);
   }
   function frame(axis, at, center, field) {
     const c = o.core();
@@ -5868,6 +5871,7 @@ Cancel, and press "Save my answers" to keep them.`);
     }
     tickClock();
     const before = patch.comment === void 0 ? void 0 : commentWas;
+    answered = null;
     answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1e3, window: tab, typing, before });
     clock = 0;
     saved = false;
@@ -5912,7 +5916,9 @@ Cancel, and press "Save my answers" to keep them.`);
     const go = () => {
       if (chosen !== at) return;
       if (pressed) return void setTimeout(go, 50);
-      if (document.activeElement !== comment && document.activeElement !== search) goNext();
+      if (document.activeElement === comment || document.activeElement === search) return;
+      goNext();
+      if (chosen !== at) answered = at;
     };
     setTimeout(go, 260);
   }
@@ -5924,6 +5930,10 @@ Cancel, and press "Save my answers" to keep them.`);
   }
   let guest = false;
   const PAUSE = 2e3;
+  let answered = null;
+  comment.onfocus = () => {
+    if (answered && !nothing && !failed) void choose(answered);
+  };
   let commentFor = null;
   let commentWas;
   let pausing = 0;
@@ -6237,7 +6247,8 @@ Cancel, and press "Save my answers" to keep them.`);
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a2?.comment ?? "";
-    comment.disabled = !can && document.activeElement !== comment;
+    commentLabel.textContent = `Comment on "${s.label.text}"${twin ? `, ${twin}` : ""} (optional; Esc leaves it)`;
+    comment.disabled = !showing(im) && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     const hid = set.hidden[s.id];
     notes.hidden = !hid || !isDone(a2);
