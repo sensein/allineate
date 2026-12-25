@@ -2,9 +2,8 @@
 // report (of the retired ones only the programs named below), every gate view (registry.gates.coverage: zooms x positions on the
 // reference strips' real pyramids) is planned the way the hook plans it (planJob), tiled the way its backend tiles it (tilingFor)
 // on three device profiles, and run through the runner (guards, order, assembly) with a backend that labels every voxel it is
-// given. The result is then assembled
-// chunk by chunk over the field of view exactly as the segmentation volume serves it to Neuroglancer (core assembleLabels,
-// a grid of 64 x 64 blocks), and every voxel of the displayed plane must be labelled.
+// given. The result is then assembled chunk by chunk over the field of view exactly as the segmentation volume serves it to
+// Neuroglancer (core assembleLabels, a grid of 64 x 64 blocks), and every voxel of the displayed plane must be labelled.
 import fs from 'node:fs';
 import { assembleLabels } from '@hwseg/core';
 import { parseProgram, type Program } from '@legacy/engine.js';
