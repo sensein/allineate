@@ -2,6 +2,7 @@
 // whether it is known where it lies. The page (demo/shell.js) installs it; the list reads and changes the layers through the viewer core.
 import { apartName, applied, besideName, inverse, laidText, type BesideImage, type LayerSpec, type VolumeInfo } from '@hwseg/core';
 import { h } from './modes/dom.js';
+import { SETTINGS } from './scene.js';
 
 /** One layer of the opened images. */
 export interface LayerItem {
@@ -250,7 +251,7 @@ export function installLayerList(o: LayerListOptions) {
         h('p', { title: file?.dandi?.path ?? '' }, `Scene: ${title || file?.name || ''}`),
         ...points.map((p) => h('button', { type: 'button', title: 'Moves the view there', onclick: () => o.go?.(p.at) }, p.name)),
       );
-      note.textContent = `${laidText(v.beside, 'the first image')} Labels and outlines belong to ${names[0]}.`;
+      note.textContent = `${laidText(v.beside, 'the first image')} Labels and outlines belong to ${names[0]}.${v.scene ? ` ${SETTINGS}` : ''}`;
       refresh();
     },
     refresh,
