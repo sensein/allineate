@@ -482,12 +482,12 @@ describe('the images of a scene', () => {
       return { left, z: await openOmeZarrs(files, read, undefined, { scene, leave: (f, why) => void left.push(`${f.name}: ${why}`) }) };
     };
     const all = await open();
-    expect(all.left).toHaveLength(14);
+    expect(all.left).toHaveLength(11);
     expect(all.left[0]).toBe(
       's23: one view of all images would need 46,464 requests, 1,936 of them for this one. That is too much for this page',
     );
-    expect(all.z.opened.info.beside).toHaveLength(9);
-    expect(all.z.cost()).toBe('One view of these 10 images together can need 19,360 requests. They open slowly.');
+    expect(all.z.opened.info.beside).toHaveLength(12);
+    expect(all.z.cost()).toBe('One view of these 13 images together can need 25,168 requests. They open slowly.');
     // what is off is not loaded: all are there, and nothing is asked
     const one = await open((i) => i > 0);
     expect([one.left, one.z.cost()]).toEqual([[], '']);
@@ -502,15 +502,38 @@ describe('the images of a scene', () => {
     for (const x of [view(() => false), {}, null, { layers: 'x' }, { layers: [null] }])
       expect(() => seen(x)).toThrow(/one view of these 24 images together would need 46,464 requests.*open fewer of them/);
   });
-  it('a link that says where an image lies, by marked places, is asked about these places', async () => {
-    // planes that are stored each on its own
-    const planes = store('zyx', [6000, 4000, 4000], 1, [0, 0, 0]);
-    planes['0/zarr.json'] = {
-      ...arr([6000, 4000, 4000]),
-      chunk_grid: { name: 'regular', configuration: { chunk_shape: [1, 512, 512] } },
+  /** `c`: planes that are stored each on its own */
+  const withPlanes =
+    (n: number): GetJson =>
+    async (url) => {
+      const planes = store('zyx', [n, 4000, 4000], 1, [0, 0, 0]) as Record<string, object>;
+      planes['0/zarr.json'] = {
+        ...arr([n, 4000, 4000]),
+        chunk_grid: { name: 'regular', configuration: { chunk_shape: [1, 512, 512] } },
+      };
+      return url.includes(ID('c')) ? (planes[url.split(`${ID('c')}/`)[1]!] ?? null) : get(url);
     };
-    const read: GetJson = async (url) =>
-      url.includes(ID('c')) ? ((planes as Record<string, unknown>)[url.split(`${ID('c')}/`)[1]!] ?? null) : get(url);
+  it('an image that the scene hides, and that needs much when it is switched on, is asked about', async () => {
+    const upright = [[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0]]; // prettier-ignore
+    const open = async (n: number, visible: boolean) => {
+      const c = layer('c', { visible }, { matrix: upright, outputDimensions: dims(1e-6) });
+      const left: string[] = [];
+      const scene = placesOf(readScene({ layers: [layer('a'), layer('b'), c] }));
+      const z = await openOmeZarrs(['a', 'b', 'c'].map(file), withPlanes(n), undefined, {
+        scene,
+        first: 0,
+        leave: (_, why) => void left.push(why),
+      });
+      return [z.cost(), ...left];
+    };
+    expect(await open(300, false)).toEqual(['']);
+    expect(await open(400, true)).toEqual(['One view of these 3 images together can need 3,205 requests. They open slowly.']);
+    expect(await open(400, false)).toEqual(['A hidden image can need 3,200 requests when switched on.']);
+    // one that needs too much is not there at all
+    expect((await open(6000, false))[1]).toMatch(/one view of it, as it lies here, would need 48,000 requests/);
+  });
+  it('a link that says where an image lies, by marked places, is asked about these places', async () => {
+    const read = withPlanes(6000);
     const s = readScene({ layers: [layer('a'), layer('c')] });
     const z = await openOmeZarrs(['a', 'c'].map(file), read, undefined, { scene: placesOf(s), leave: () => {}, first: 0 });
     expect(z.cost()).toBe('');

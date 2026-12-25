@@ -728,7 +728,16 @@ export async function openOmeZarrs(
         throw new ReadError(`one view of ${which} would need ${thousands(p.parts)} requests. ${TOO_MUCH}: open fewer of them`);
       const needs = [p.parts > ask.parts ? `${thousands(p.parts)} requests` : '', p.bytes > ask.bytes ? `${gb(p.bytes)} of memory` : ''];
       const need = needs.filter(Boolean).join(' and ');
-      return need && `One view of ${which} can need ${need}. They open slowly.`;
+      // nobody is asked again when a hidden image is switched on
+      const hidden = p.alone.flatMap((c, i) => (!on(i) && c.parts > ask.parts ? [c.parts] : []));
+      return [
+        need && `One view of ${which} can need ${need}. They open slowly.`,
+        hidden.length &&
+          `${hidden.length === 1 ? 'A hidden image' : `${hidden.length} hidden images`} can need ${hidden.length === 1 ? '' : 'up to '}` +
+            `${thousands(Math.max(...hidden))} requests${hidden.length === 1 ? '' : ' each'} when switched on.`,
+      ]
+        .filter(Boolean)
+        .join(' ');
     },
   };
 }

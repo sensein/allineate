@@ -450,14 +450,14 @@ describe('slides', () => {
     expect(same.notes[0]).toMatch(/placed by the space "s{79}\u2026"/);
   });
   it('the memory of all images together is counted, and asked about', async () => {
-    // stored in one part of 1.6 GB
+    // stored in one part of 2 GB
     const big = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [
-      arr3([4, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [4, 10000, 10000] } } }),
+      arr3([5, 10000, 10000], { data_type: 'float32', chunk_grid: { name: 'regular', configuration: { chunk_shape: [5, 10000, 10000] } } }),
     ]);
     const get = from({ a: big, b: big });
     expect((await openOmeZarrs([file('a')], get)).cost()).toBe('');
     const two = await openOmeZarrs([file('a'), file('b')], get);
-    expect(two.cost()).toBe('One view of these 2 images together can need 3.2 GB of memory. They open slowly.');
+    expect(two.cost()).toBe('One view of these 2 images together can need 4 GB of memory. They open slowly.');
   });
   it('volumes and slides without a common space are open together, not aligned', async () => {
     const block = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([40, 50, 60])]);
@@ -513,20 +513,20 @@ describe('what a view costs', () => {
     );
   it('an ordinary pyramid costs nothing worth a word', async () => {
     const r = await read(plane(30000, 512, 7));
-    expect(r.cost.parts).toBeLessThan(20);
+    expect(r.cost.parts).toBeLessThan(30);
     expect(costOfView(r.cost)).toBe('');
   });
   it('small parts, or no small version: the person is asked', async () => {
-    const r = await read(plane(12000, 256));
-    expect(r.cost.parts).toBe(47 * 47);
-    expect(costOfView(r.cost)).toMatch(/can need 2,209 requests/);
-    expect((await openOmeZarrs([file('a')], from({ a: plane(12000, 256) }))).cost()).toMatch(/2,209/);
-    expect(costOfView({ parts: 10, bytes: 2.6e9 })).toMatch(/2\.6 GB of memory/);
+    const r = await read(plane(14000, 256));
+    expect(r.cost.parts).toBe(55 * 55);
+    expect(costOfView(r.cost)).toMatch(/can need 3,025 requests/);
+    expect((await openOmeZarrs([file('a')], from({ a: plane(14000, 256) }))).cost()).toMatch(/3,025/);
+    expect(costOfView({ parts: 10, bytes: 3.4e9 })).toMatch(/3\.4 GB of memory/);
   });
   it('what no page can load is refused', async () => {
     await expect(read(plane(30000, 64))).rejects.toThrow(/219,961 requests/);
     await expect(read(plane(9_999_999, 512))).rejects.toThrow(/too much for this page/);
-    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/3,600,000 requests/);
+    await expect(read(plane(3000, 1, 3))).rejects.toThrow(/4,725,000 requests/); // 2400 x 1500 parts, a quarter of it, and a sixteenth
     await expect(read(plane(90000, 90000))).rejects.toThrow(/8\.1 GB of memory/);
   });
   /** two levels of a plane, `step` apart */
@@ -536,11 +536,13 @@ describe('what a view costs', () => {
       arr3([Math.ceil(n / step), Math.ceil(n / step)], { data_type: 'uint8' }),
     ]);
   it('a large step between two levels keeps the fine one in use far too long', async () => {
-    await expect(read(gap(9_000_000, 100_000))).rejects.toThrow(/19,775,390,625 requests/);
+    // the coarse one adds four parts and one
+    await expect(read(gap(9_000_000, 100_000))).rejects.toThrow(/19,775,390,629 requests/);
     // the fine level is asked for until a pixel of the screen is about as large as 500 of its own
-    await expect(read(gap(100_000, 1000))).rejects.toThrow(/2,442,969 requests/);
-    expect((await read(gap(4000, 10))).cost.parts).toBe(63 * 63);
-    expect((await read(gap(4000, 2))).cost.parts).toBe(32 * 32); // the coarser one, 2,000 pixels wide, is the larger part here
+    await expect(read(gap(100_000, 1000))).rejects.toThrow(/2,442,973 requests/);
+    expect((await read(gap(4000, 10))).cost.parts).toBe(63 * 63 + 7 * 7);
+    // seen whole, the coarser one alone needs 32 x 32: a little nearer the two need more
+    expect((await read(gap(4000, 2))).cost.parts).toBe(38 * 24 + 19 * 12);
   });
   it('voxels that are far thicker than wide keep the fine level in use too, when the levels are coarser on z as well', () => {
     const L = (z: number) => [
@@ -549,8 +551,8 @@ describe('what a view costs', () => {
       { shape: [z === 1 ? 100 : 25, 500, 500], chunk: [64, 64, 64], pixel: [50 * z * z, 40, 40] },
     ];
     const cost = (z: number) => viewCost(L(z), ['z', 'y', 'x'], 1, 'uint8').parts;
-    expect(cost(2)).toBe(313 * 313);
-    expect(cost(1)).toBe(157 * 157); // here only the step from 2 to 40 counts
+    expect(cost(2)).toBe(313 * 313 + 157 * 157 + 8 * 8);
+    expect(cost(1)).toBe(157 * 157 + 8 * 8); // here only the step from 2 to 40 counts
   });
   it('planes in parts of their own: a word about the views across them', async () => {
     const s = v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [

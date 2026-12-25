@@ -1,5 +1,4 @@
-// What a view costs when images lie turned, pressed together or many at once in it (issue #242). What Neuroglancer really asks for was counted
-// in the browser: 82 requests for the straight stack here, 30,074 for the turned one (the largest level has 20,000 of them).
+// What a view costs when images lie turned, pressed together or many at once in it (issue #242).
 import { describe, expect, it } from 'vitest';
 import { applied, inverse, type Affine } from '@hwseg/core';
 import { costTogether, placedCost, viewCost, VIEW_COST, type Costly } from '../src/view-cost.js';
@@ -24,6 +23,8 @@ const STRAIGHT: Rows = [
 ];
 const whole = { image: image([400, 1000, 1000], [64, 128, 128], 20, 3), matrix: lay(STRAIGHT, 20) };
 const stack = image([6000, 20000, 20000], [1, 512, 512], 1, 6, [0, 1, 1]);
+/** a view of an ordinary image in parts of 64 voxels: the finest level, and the coarser ones that lie under it */
+const ORDINARY = 38 * 24 + 19 * 12 + 10 * 6 + 5 * 3 + 3 * 2 + 2 * 1;
 const cost = (...l: { image: Costly; matrix: Affine }[]) => costTogether(l).parts;
 
 describe('what a view of placed images costs', () => {
@@ -36,6 +37,47 @@ describe('what a view of placed images costs', () => {
       [0, 0, 1],
     ];
     expect(cost(whole, { image: stack, matrix: lay(upright, 1) })).toBeGreaterThan(VIEW_COST.refuse.parts);
+  });
+  describe('is what Neuroglancer asks for: every level in use, not only the largest', () => {
+    // the middle of each image is in the middle of `whole`
+    const middle = (q: Costly, rows: Rows) => {
+      const m = lay(rows, 1);
+      const [z, y, x] = applied(m, q.levels[0]!.shape.map((n) => n / 2)); // prettier-ignore
+      return { image: q, matrix: lay(rows, 1, [4000 - z, 10000 - y, 10000 - x]) };
+    };
+    const planes = (n: number, side: number, part: number, levels: number) => image([n, side, side], [1, part, part], 1, levels, [0, 1, 1]);
+    const upright = (p: number): Rows => [
+      [0, 1, 0],
+      [p, 0, 0],
+      [0, 0, 1],
+    ];
+    const turned = (a: number, b: number): Rows => {
+      const [s, c, u, v] = [Math.sin(a), Math.cos(a), Math.sin(b), Math.cos(b)];
+      return [[c, -s, 0], [s * v, c * v, -u], [s * u, c * u, v]]; // prettier-ignore
+    };
+    const cube = (n: number, part: number, levels: number) => image([n, n, n], [part, part, part], 1, levels);
+    // the last number: the different parts that the browser asked for, at the zoom where the count is the most
+    it.each<[string, { image: Costly; matrix: Affine }[], number]>([
+      ['1,900 upright planes, one level', [middle(planes(1900, 512, 512, 1), upright(0.05))], 1984],
+      ['1,900 upright planes, 3 levels', [middle(planes(1900, 512, 512, 3), upright(0.05))], 5712],
+      ['1,900 upright planes, 10 levels', [middle(planes(1900, 512, 512, 10), upright(0.05))], 19012],
+      ['1,500 small upright planes, 16 levels', [middle(planes(1500, 64, 64, 16), upright(0.05))], 24012],
+      ['1,300 upright planes of 4 x 4 parts, 6 levels', [middle(planes(1300, 2048, 512, 6), upright(1))], 13012],
+      ['1,500 planes turned by 30 degrees, 7 levels', [middle(planes(1500, 4000, 512, 7), turned(0.52, 0))], 14436],
+      ['an ordinary scan, straight', [middle(cube(3800, 64, 6), STRAIGHT)], 1161],
+      ['an ordinary scan, turned', [middle(cube(3800, 64, 6), turned(0.7, 0.6))], 1722],
+      ['small parts, turned', [middle(cube(2000, 32, 4), turned(0.3, 1.1))], 5084],
+      ['three scans in one place', [0.2, 0.5, 0.9].map((a) => middle(cube(2500, 64, 5), turned(a, a))), 4696],
+    ])('%s', (_, images, asked) => {
+      const n = cost(whole, ...images);
+      expect(n / asked, `counted ${n}, asked for ${asked}`).toBeGreaterThan(0.99);
+      expect(n / asked, `counted ${n}, asked for ${asked}`).toBeLessThan(1.1);
+    });
+    it('so many small planes with many levels are too much, and as many bytes as their parts have', () => {
+      const small = middle(planes(1900, 64, 64, 16), upright(0.05));
+      expect(cost(whole, small)).toBeGreaterThan(VIEW_COST.refuse.parts);
+      expect(placedCost(small.image, small.matrix)).toEqual({ parts: 1900 * 16, bytes: 1900 * 16 * 64 * 64 * 2 });
+    });
   });
   it('an image that is pressed together on one axis keeps its fine levels in use', () => {
     const huge = { image: image([64, 110000, 110000], [64, 256, 256], 20, 9), matrix: lay(STRAIGHT, 20) };
@@ -57,8 +99,8 @@ describe('what a view of placed images costs', () => {
     const scan = image([2000, 5000, 5000], [64, 64, 64], 1, 6);
     const at = (n: number, of: (i: number) => number[]) =>
       Array.from({ length: n }, (_, i) => ({ image: scan, matrix: lay(STRAIGHT, 1, of(i)) }));
-    expect(cost(...at(1, () => [0, 0, 0]))).toBe(38 * 24);
-    expect(cost(...at(3, () => [0, 0, 0]))).toBe(3 * 38 * 24);
+    expect(cost(...at(1, () => [0, 0, 0]))).toBe(ORDINARY);
+    expect(cost(...at(3, () => [0, 0, 0]))).toBe(3 * ORDINARY);
     expect(cost(...at(24, (i) => [0, 4800 * Math.floor(i / 6), 4800 * (i % 6)]))).toBeLessThan(VIEW_COST.ask.parts);
     expect(cost(...at(24, (i) => [2000 * i, 0, 0]))).toBeLessThan(VIEW_COST.ask.parts);
     // the same beside each other in three resolutions, each turned a little: from far away a few are in one view, never all 24
@@ -75,19 +117,19 @@ describe('what a view of placed images costs', () => {
       };
     });
     expect(some.reduce((n, q) => n + placedCost(q.image, q.matrix).parts, 0)).toBeGreaterThan(15000);
-    expect(cost(...some)).toBeLessThan(3000);
+    expect(cost(...some)).toBeLessThan(4000);
   });
   it('a place that only a corner of each image reaches is looked at too', () => {
     const scan = image([200, 20000, 20000], [64, 64, 64], 1, 6);
     const side = [-1, 1].flatMap((y) => [-1, 1].map((x) => [0, 8000 * y, 8000 * x]));
-    expect(cost(...side.map((s) => ({ image: scan, matrix: lay(STRAIGHT, 1, s) })))).toBe(4 * 38 * 24);
+    expect(cost(...side.map((s) => ({ image: scan, matrix: lay(STRAIGHT, 1, s) })))).toBe(4 * ORDINARY);
     // one of 38,000 and one of 20,000 voxels, which share 4,000 far from the middle of both
     const long = image([200, 20000, 38000], [64, 64, 64], 1, 6);
     const two = [
       { image: long, matrix: lay(STRAIGHT, 1, [0, 0, -36000]) },
       { image: scan, matrix: lay(STRAIGHT, 1, [0, 0, -2000]) },
     ];
-    expect(cost(...two)).toBe(2 * 38 * 24);
+    expect(cost(...two)).toBe(2 * ORDINARY);
   });
   it('is quick for many images that lie crosswise', () => {
     const scan = image([2000, 5000, 5000], [64, 64, 64], 1, 16);
