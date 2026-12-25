@@ -113,42 +113,6 @@ jobs:
           for f in scripts/model_gates/*.mjs; do node --check "$f"; done
           node demo/test/registry_test.mjs
 
-  previews:
-    # A deployment holds the production site and every live pull request preview (pages serves one artifact; pr-preview.yml,
-    # docs/dev/DEPLOY.md "PR previews"), so a deployment from main must carry the previews too. Runs on main only: our own
-    # script (Python standard library, no npm, no build) collects each open pull request's site from its latest successful CI
-    # run, checking sizes and paths, and hands them to the build job as an artifact. Read-only token. A failure here never
-    # stops a production deployment: build then goes on without previews, and pr-preview.yml adds them after the deploy.
-    # The job itself always runs (its steps only on main), and its steps cannot fail it (continue-on-error). build, e2e and
-    # deploy also go on when it fails or finds no previews (their conditions name the jobs they need).
-    name: Collect the pull request previews (main only)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions: { contents: read, actions: read, pull-requests: read }
-    outputs:
-      ok: ${{ steps.upload.outcome == 'success' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with: { persist-credentials: false }
-      - name: The sandbox under staging/ and each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
-        id: collect
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        continue-on-error: true
-        # a slow step ends before its job does: it only leaves out the previews
-        timeout-minutes: 10
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: |
-          python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
-          tar -cf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews" .   # as a tar, files that several previews hold are in it once
-      # the tar always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: upload
-        if: steps.collect.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 3
-        with: { name: pr-previews, path: "${{ runner.temp }}/pr-previews.tar", retention-days: 1, if-no-files-found: ignore }
-
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
     # their install scripts): read-only token, no secrets. The e2e shards and deploy take the site from this job's artifact, so the
@@ -156,8 +120,6 @@ jobs:
     # this fresh build is deployed without an e2e run of its own: the trade-off for not re-running the suites. The pin is in
     # scripts/build_neuroglancer.sh only.
     name: Build Neuroglancer and assemble the site
-    needs: previews   # does nothing outside main; a failure to collect leaves out the previews, never this job
-    if: ${{ !cancelled() && needs.previews.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read }
@@ -198,20 +160,6 @@ jobs:
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
       - name: The site holds exactly the pinned runtimes (Pyodide; onnxruntime-web 1.29.0 and 1.31.1, each JS/WASM pair with its license)
         run: node scripts/vendor_runtime.mjs --check "$RUNNER_TEMP/site"
-      # data only: built sites the previews job collected and checked; nothing in them runs here
-      - name: The live pull request previews (main only, from the previews job)
-        id: previews
-        if: needs.previews.outputs.ok == 'true'
-        continue-on-error: true   # without it the site deploys without previews; pr-preview.yml adds them after the deploy
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: pr-previews, path: "${{ runner.temp }}" }
-      # here, not in the previews job: a preview may only leave out a runtime that this very site has (scripts/pr_previews.py)
-      - name: The sandbox and the previews into the site, without the runtimes this site has too
-        if: steps.previews.outcome == 'success'
-        continue-on-error: true   # the script then leaves the site as it was, without previews
-        run: |
-          mkdir "$RUNNER_TEMP/previews" && tar -xf "$RUNNER_TEMP/pr-previews.tar" -C "$RUNNER_TEMP/previews"
-          python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
       # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
       # and main's latest site from these artifacts. Not under the name github-pages: GitHub seems to keep only about 50 of
       # those, whatever their days (issue #377). scripts/pr_previews.py looks for this name.
@@ -231,7 +179,7 @@ jobs:
     # names exactly one shard (tests/test_ci_workflows.py). The aggregate job `e2e` below keeps the one check name.
     name: End-to-end shard ${{ matrix.shard }}/8
     needs: [tree, build]
-    # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
+    # skipped on main when the tree job vouches for the tree; a failed tree job does not skip it
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30   # the longest shards (7 and 8) run ~18 min, up to 22 on a slow runner; a hang stops at E2E_TEST_MINUTES
@@ -575,14 +523,67 @@ jobs:
           fi
           echo "::error::the end-to-end shards did not all pass (result: $SHARDS)"; exit 1
 
+  previews:
+    # A deployment holds the production site and every live pull request preview (Pages serves one artifact; pr-preview.yml,
+    # docs/dev/DEPLOY.md "PR previews"), so a deployment from main must carry the previews too. They are collected here, after
+    # the tests and right before deploy: collected at the start of the run, those published meanwhile went offline (issue #443).
+    # Our own script (Python standard library, no npm, no build) collects each open pull request's site from its latest
+    # successful CI run, checks sizes and paths, compares them with the previews of the live site, and puts them into the site
+    # that was tested, as data. Read-only token; nothing is published here. A failure never stops a production deployment, nor
+    # fails the run: deploy then publishes the tested site alone, and pr-preview.yml, which runs after it, adds the previews.
+    name: Collect the pull request previews (main only)
+    needs: [python, js, build, e2e]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.e2e.result == 'success' }}
+    continue-on-error: true   # pr-preview.yml runs only after a run of CI that passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 30   # more than its steps may take together: a slow step fails, and only leaves out the previews
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      artifact: ${{ steps.upload.outcome == 'success' && format('site-with-previews-{0}', github.run_attempt) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+        with: { persist-credentials: false }
+      - name: The site from the build job, as it was tested
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with: { name: site, path: "${{ runner.temp }}/tested" }
+      - name: Unpack it, and print its digest (the same line as in the build and e2e shard jobs)
+        timeout-minutes: 2
+        run: |
+          sha256sum "$RUNNER_TEMP/tested/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
+          mkdir "$RUNNER_TEMP/site" && tar -xpf "$RUNNER_TEMP/tested/artifact.tar" -C "$RUNNER_TEMP/site"
+      - name: The sandbox under staging/ and each open pull request's site under pr-<n>/, compared with those online (scripts/pr_previews.py)
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LIVE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json" --live "$LIVE"
+      - name: The sandbox and the previews into the site, without the runtimes this site has too
+        timeout-minutes: 3
+        run: python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
+      - name: The site that was tested is in it, every file unchanged
+        timeout-minutes: 2
+        run: tar -df "$RUNNER_TEMP/tested/artifact.tar" -C "$RUNNER_TEMP/site"
+      # a name of its own for each attempt: deploy-pages stops when a run has two artifacts of the name it is given
+      - name: Upload the site with the previews (used by deploy only, at once)
+        id: upload
+        timeout-minutes: 3
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { name: "site-with-previews-${{ github.run_attempt }}", path: "${{ runner.temp }}/site", retention-days: 1 }
+      - name: Digest of the site artifact with the previews (deploy prints the same line)
+        timeout-minutes: 1
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed "s#  .*#  site artifact (site-with-previews-$GITHUB_RUN_ATTEMPT/artifact.tar)#"
+
   deploy:
-    # No checkout, no npm, no repository code: this job only publishes the build job's artifact. Needs the Pages source set to
+    # No checkout, no npm, no repository code: this job only publishes an artifact of this run, the site of the build job with the
+    # previews that the previews job added, or without them if that job has none to give. Needs the Pages source set to
     # "GitHub Actions" (Settings > Pages); the github-pages environment admits deployments from main only (docs/dev/DEPLOY.md).
     name: Deploy to GitHub Pages
-    needs: [tree, python, js, build, e2e]
-    # Every job it needs must have passed (named, because a failed previews job upstream must not skip a deployment). The one
-    # exception: python and js may be skipped, not failed, when the tree job vouched for the tree (the e2e aggregate passes
-    # then too). Each result is checked by name, so a failed or cancelled job never deploys.
+    needs: [tree, python, js, build, e2e, previews]
+    # Each result is checked by name, so a failed or cancelled job never deploys. python and js may be skipped, not failed, when
+    # the tree job vouched for the tree (the e2e aggregate passes then too). previews is waited for, whatever comes of it.
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       !cancelled() && needs.tree.result == 'success' && needs.build.result == 'success' && needs.e2e.result == 'success' &&
@@ -596,12 +597,14 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      ARTIFACT: ${{ needs.previews.outputs.artifact || 'site' }}
     steps:
-      - name: The site from the build job (only to print its digest; deploy-pages publishes the same artifact)
+      - name: The site (only to print its digest; deploy-pages publishes the same artifact)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: site, path: "${{ runner.temp }}/pages" }
-      - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
-        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (site/artifact.tar)#'
+        with: { name: "${{ env.ARTIFACT }}", path: "${{ runner.temp }}/pages" }
+      - name: Digest of the site artifact (the same line as in the previews job, or without previews as in the build job)
+        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed "s#  .*#  site artifact ($ARTIFACT/artifact.tar)#"
       # The same check as in pr-preview.yml's deploy job (issue #377). Runs on main go one at a time, so it only holds back an
       # older run that somebody runs again. If GitHub does not answer, main's site is published as before.
       - name: Is a newer live site online already? (then nothing is published)
@@ -628,9 +631,9 @@ jobs:
             fi
           done
           echo "no CI run on main after $RUN has published: this deployment is the newest"
-      # The step's name stays, although the artifact is `site`: the check above and pr_previews.py look for it in older runs, too
+      # The step's name stays, although the artifact has another one: the check above and pr_previews.py look for it
       - name: Deploy the github-pages artifact
         id: deployment
         if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        with: { artifact_name: site }
+        with: { artifact_name: "${{ env.ARTIFACT }}" }

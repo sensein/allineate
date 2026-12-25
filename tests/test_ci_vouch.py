@@ -20,7 +20,7 @@ SHARDS = 5
 def _jobs(**override):
     jobs = {name: "success" for name in cv.REQUIRED_JOBS}
     jobs |= {f"End-to-end shard {k}/{SHARDS}": "success" for k in range(1, SHARDS + 1)}
-    jobs |= {"Collect the pull request previews (main only)": "success", "Deploy to GitHub Pages": "skipped"}
+    jobs |= {"Collect the pull request previews (main only)": "skipped", "Deploy to GitHub Pages": "skipped"}
     jobs |= override
     return [{"name": n, "conclusion": c} for n, c in jobs.items() if c is not None]
 

@@ -47,14 +47,20 @@ on. The first script of the page (`packages/app/src/front/secure.ts`) does the s
   prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
   **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
   shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
+- **`previews`** (`contents: read`, `actions: read`, `pull-requests: read`): only on `main`, after the tests. It adds the PR
+  previews to the site that was tested ("PR previews" below) and uploads the result as `site-with-previews-<attempt>`, kept for
+  one day.
 - **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `tree`, `python`, `js`,
-  `build` and `e2e` pass, in the `github-pages` environment. It downloads the artifact to print the same SHA-256, then publishes
-  it with `actions/deploy-pages`. It checks nothing out and runs no repository code, npm or build.
+  `build` and `e2e` pass, in the `github-pages` environment. It publishes the artifact of `previews`, or `site` if that job has
+  none to give, with `actions/deploy-pages`, and prints its SHA-256 first. It checks nothing out and runs no repository code, npm
+  or build.
 
-So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the
-one the `build` job of the same run built: the line `<sha256>  site artifact (site/artifact.tar)` is the same in
-the build and deploy logs, and in the shard logs when the shards run. When the `tree` job vouched for the tree (below),
-the shards do not run: the deployed site is a fresh build of the tested tree that no e2e run has tested itself.
+So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the one the
+`build` job of the same run built. The line `<sha256>  site artifact (site/artifact.tar)` is the same in the logs of `build`,
+of the shards when they run, and of `previews`. That job then checks that every file of the tested site is still in the site
+with the previews, unchanged (`tar -d`), and prints the SHA-256 of that one, which is again in the log of `deploy`. When the
+`tree` job vouched for the tree (below), the shards do not run: the deployed site is a fresh build of the tested tree that no
+e2e run has tested itself.
 
 Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
 Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
@@ -88,8 +94,8 @@ pull request run. `build` and `deploy` still run: the production site is always 
 from a pull request's artifact. Otherwise, or on any doubt (no marker, an API error, a failed lookup), everything runs
 as before. Run workflow on `main` always runs everything. If the `tree` job itself fails (for example its checkout),
 every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: **Re-run failed jobs**
-(or Run workflow). After "Re-run all jobs" the run has two copies named `site`, and `deploy-pages` may stop at that; the live
-site then stays as it is.
+(or Run workflow). After "Re-run all jobs" the run has two copies named `site`, and `deploy-pages` may stop at that when there
+are no previews to add; the live site then stays as it is. The copy with the previews lasts a day: later, use Run workflow.
 
 The trade-off: on a vouched run, the deployed site is built afresh from `main` (production never takes a pull request's
 artifact), and that build is not e2e-tested itself. What was tested is the same tree, built in the pull request's run.
@@ -114,13 +120,6 @@ combination).
 to pass, then squash-merge. The squash commit then has the tested tree, and `main` only builds and deploys (about 2
 minutes instead of 8). Agents merging pull requests follow the same order. Merging a pull request that is behind `main`
 still works; `main` then runs the full suite.
-
-On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
-before `build` uploads the site, and `build` puts them in as data (`pr_previews.py place`), so a deployment from `main`
-keeps them. On pull requests that job does nothing. Its tar always holds `pr-previews.json`, so no previews is not an
-error. If collecting, uploading, downloading or placing fails, or collecting takes more than 10 minutes, `build` goes on
-without previews. `build`, the e2e jobs and `deploy` name the jobs they need in their conditions, so a failed `previews` job
-never skips them: a production deployment never waits on the previews.
 
 ## The sandbox
 
@@ -168,11 +167,20 @@ whole. So a preview never uses parts of two versions, and nothing from a pull re
 - **By itself.** The `site` artifact of a pull request's CI run is a whole site and runs alone. Only the copy in a
   deployment needs the live site above it.
 
-- **When.** The workflow runs when CI completes successfully for a pull request from this repository, for `main` or for `staging`.
-  After a `main` deployment it deploys again, because the previews in that deployment are as old as the start of `main`'s
-  run. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
-  A pull request closed without merging drops out at the next deployment of any kind, at the latest the daily run, which
-  also catches a missed event. It also runs by hand (Actions > PR previews > Run workflow on `main`).
+- **While `main` publishes.** A deployment from `main` replaces the whole site, so it must hold the previews too (#443). The job
+  `previews` of `ci.yml` collects them after the tests, right before `deploy`, and compares them with the `pr-previews.json` of the
+  live site. When one is missing there, or older than the live one, it collects all again, up to three times in all, and then goes on
+  with what it has and a warning. A preview that is gone on purpose is not missing: its pull request is closed, changes only
+  texts, or had no space.
+  - **The gap that stays.** A preview published after the comparison goes offline when `main` publishes. That takes about a
+    minute (it was the length of `main`'s tests before), and the workflow brings the preview back a few minutes later.
+  - **When it fails.** `main` is published without previews, its run stays green, and the workflow adds them. Collecting
+    stops after 10 minutes.
+- **When.** The workflow runs when CI completes successfully for a pull request from this repository, for `main` or for
+  `staging`. After a `main` deployment it deploys again, for the previews that were published in the gap or held back
+  meanwhile. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment. A pull request
+  closed without merging drops out at the next deployment of any kind, at the latest the daily run, which also catches a
+  missed event. It also runs by hand (Actions > PR previews > Run workflow on `main`).
 - **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
   extracting it. It extracts only regular files and directories with relative paths, no `..`, no name used twice and no name
 that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
