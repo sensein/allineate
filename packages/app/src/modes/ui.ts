@@ -2235,9 +2235,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const ng = byId('ng')?.getBoundingClientRect();
     const r = m.getBoundingClientRect();
     if (ng) m.style.setProperty('--hw-foot', `${Math.max(0, Math.round(r.bottom - ng.bottom))}px`);
-    // under the bars of the views, and under what an image that is no stain says about itself (how sure its place is, #306)
+    // under the bars of the views, a slab's (#306) or those of compared images (#472), and under what an image that is no stain says about
+    // itself (how sure its place is). They are in the page only while there are views; the bar of a single view is there, but has no height
     let head = 0;
-    const doc = shell.viewSetOn ? byId<HTMLIFrameElement>('ng')?.contentDocument : null;
+    const doc = byId<HTMLIFrameElement>('ng')?.contentDocument;
     for (const e of doc?.querySelectorAll<HTMLElement>('.hwv-head, .hwv-what:not(.ask)') ?? []) {
       const b = e.getBoundingClientRect();
       if (b.height && b.top < 60) head = Math.max(head, Math.ceil(b.bottom) - (e.className === 'hwv-head' ? 0 : 4));
