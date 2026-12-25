@@ -2,7 +2,7 @@
 // puts next to that page, before the page token's script and Neuroglancer's own): keeps the URL hash from Neuroglancer until the
 // hook has checked it (hash-gate.ts; issues #69, #120). Without this script nothing would check a link, so it lies in the directory
 // of Neuroglancer's scripts: an address that finds those finds this one too. When it fails, Neuroglancer does not start.
-import { installHashGate, openedByShell, plainAddress, type GateWindow } from './hash-gate.js';
+import { installHashGate, openedByShell, resolvedAddress, type GateWindow } from './hash-gate.js';
 
 const w = window as unknown as GateWindow;
 const failed = () => {
@@ -13,10 +13,10 @@ const failed = () => {
   const body = document.body ?? document.documentElement.appendChild(document.createElement('body'));
   body.replaceChildren(p);
 };
-const plain = plainAddress(location.href);
+const plain = resolvedAddress(location.href);
 const move = plain !== location.href && !openedByShell(w);
 installHashGate(w, failed);
 if (move) {
-  window.stop(); // the hook is not found from here (plainAddress): the page opens again at its plain address
+  window.stop(); // the hook is not found from here (resolvedAddress): the page opens again at its plain address
   location.replace(plain);
 }

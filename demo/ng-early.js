@@ -4,7 +4,7 @@
   // packages/core/src/hash-gate.ts
   var withoutHash = (href) => href.replace(/#.*$/s, "");
   var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
-  function plainAddress(href) {
+  function resolvedAddress(href) {
     const u = new URL(href);
     const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
     if (path !== u.pathname) u.pathname = path;
@@ -89,7 +89,7 @@
     const body = document.body ?? document.documentElement.appendChild(document.createElement("body"));
     body.replaceChildren(p);
   };
-  var plain = plainAddress(location.href);
+  var plain = resolvedAddress(location.href);
   var move = plain !== location.href && !openedByShell(w);
   installHashGate(w, failed);
   if (move) {

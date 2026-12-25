@@ -3724,7 +3724,7 @@ var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "
 // packages/core/src/hash-gate.ts
 var withoutHash = (href) => href.replace(/#.*$/s, "");
 var hashIn = (href) => /#.+$/s.exec(href)?.[0] ?? "";
-function plainAddress(href) {
+function resolvedAddress(href) {
   const u = new URL(href);
   const path = u.pathname.replace(/%2f/gi, "/").replace(/\/{2,}/g, "/");
   if (path !== u.pathname) u.pathname = path;
@@ -4026,7 +4026,6 @@ export {
   pickValues,
   pixelSize,
   pixelsIn,
-  plainAddress,
   planeLevels,
   planeOf,
   precisionsOf,
@@ -4040,6 +4039,7 @@ export {
   removeLayers,
   replaceLayers,
   replyText,
+  resolvedAddress,
   restampSegSources,
   runSource,
   runWaitText,

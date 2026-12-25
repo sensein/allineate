@@ -356,7 +356,7 @@ Where it runs:
   editor) is checked too. Share app links (`index.html#s=...`), which can ask the person. Tests: `hash-gate.test.ts`.
 - **When the gate cannot do its work, Neuroglancer does not start** (#120). `ng-early.js` lies next to `ng/index.html`, so every
   address that finds Neuroglancer's scripts finds it too; from an address with a doubled or encoded slash, where `../ng-hook.js`
-  is not found, it opens the plain address (`plainAddress`). An error in the gate, or an address bar that does not change,
+  is not found, it opens the plain address (`resolvedAddress`). An error in the gate, or an address bar that does not change,
   stops the page with a message. Neuroglancer's main script begins with a line, added by `scripts/assemble_pages.sh`, that
   throws unless the gate is there. And since a hash can be set while Neuroglancer's scripts load, the gate looks once more in
   the setter of `window.viewer`, which Neuroglancer sets right before it reads the address. After an update, a browser may

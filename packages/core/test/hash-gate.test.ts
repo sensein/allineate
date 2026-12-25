@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { installHashGate, openedByShell, plainAddress, reloadAddress, withoutHash, type GateWindow } from '../src/index.js';
+import { installHashGate, openedByShell, resolvedAddress, reloadAddress, withoutHash, type GateWindow } from '../src/index.js';
 
 const SITE = 'https://site.example/app/';
 const PAGE = `${SITE}ng/index.html`;
@@ -221,13 +221,13 @@ describe('the plain form of an address', () => {
       '/app/ng/.%2findex.html',
       '/app/ng/x/..%2F/index.html',
     ]) {
-      const plain = plainAddress(`https://site.example${p}?x=//1${LINK}`);
+      const plain = resolvedAddress(`https://site.example${p}?x=//1${LINK}`);
       expect(plain).toBe(`${PAGE}?x=//1${LINK}`);
-      expect(plainAddress(plain)).toBe(plain);
+      expect(resolvedAddress(plain)).toBe(plain);
     }
   });
   it('of a plain address is that address', () => {
-    for (const a of [PAGE, `${PAGE}#`, `${SITE}ng/?a=b%2Fc#!{"d":"//e%2F"}`]) expect(plainAddress(a)).toBe(new URL(a).href);
+    for (const a of [PAGE, `${PAGE}#`, `${SITE}ng/?a=b%2Fc#!{"d":"//e%2F"}`]) expect(resolvedAddress(a)).toBe(new URL(a).href);
   });
 });
 
