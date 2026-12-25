@@ -9,7 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
+import { ctl, runNamed } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 
 const ROOT = process.env.SITE, PREVIEW = process.env.PREVIEW_SITE || ROOT, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
@@ -103,14 +103,12 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   await hookReady(); await page.waitForTimeout(5000);
   return first ? `${want}, opened on a second pick (the first: ${JSON.stringify(first)})` : want;
 };
-const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
+const runModel = async () => {   // the hier_regions model on a small view, by name: it left the menu (#177)
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
   // the view was fitted to a wide window. Seen this close, the model takes level 5, which needs more than five minutes on a runner without a
   // graphics card: a little further out it takes level 6
   await page.evaluate(() => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= 1.5; }); await page.waitForTimeout(1000);
-  await ctl(page, '#showexp', true);
-  await ctl(page, '#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions');
   const done = (t) => page.evaluate((t_) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(); }, t);   // no hook while the frame reloads: not done yet
   let msg = null; const ts = Date.now();
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }

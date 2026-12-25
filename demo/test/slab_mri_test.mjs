@@ -9,7 +9,7 @@
 // - the stains do not wait for the places of the MRI, and an MRI that does not come is said.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
-import { ctl, freehand, press } from './controls.mjs';
+import { ctl, freehand, press, runNamed } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -139,8 +139,8 @@ try {
   await page.waitForFunction(() => document.getElementById('export-dialog')?.open, null, { timeout: 120000 });
   const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#export-dialog-named')]), J = JSON.parse(fs.readFileSync(await file.path(), 'utf8')), g = await page.evaluate(() => window.__shell.current);
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
-  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
   for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
   const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
   check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);

@@ -252,7 +252,7 @@ const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;backgroun
 const checkbox = (id, text, title) => { const l = el('label', '', Object.assign(el('input'), { type: 'checkbox', id }), text); if (title) l.title = title; return l; };
 box.append(el('b', '', 'allineate'), ' programmed model in the loop', el('br'), Object.assign(el('select'), { id: 'hw-m' }), ' ',
   checkbox('hw-exp', ' experimental', 'show models that have not passed the acceptance gates (failed one, or not yet run)'),
-  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
+  Object.assign(el('div', 'color:#e0a040', 'experimental models have not passed the acceptance gates (they were not run on them yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images'), { id: 'hw-expwarn', hidden: true }), ' ',
   Object.assign(el('select', '', ...[[1, '1 plane (2-D)'], [5, '5 planes'], [9, '9 planes'], [15, '15 planes'], [25, '25 planes']].map(([v, t]) => new Option(t, String(v), v === 9, v === 9))),
     { id: 'hw-nz', title: 'planes in z the detector runs on (3-D); 1 = displayed plane only' }), ' ',
   Object.assign(el('button', '', 'Detect in this view'), { id: 'hw-run' }), ' ', checkbox('hw-auto', ' auto'),
