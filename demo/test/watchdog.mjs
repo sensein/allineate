@@ -4,6 +4,8 @@
 // 0 turns the limit off) is stopped: one line names the test and the limit, and the process exits with status 124 (as
 // coreutils `timeout` does), so the step fails within minutes instead of using up the job. Playwright kills the browser it
 // launched when the process exits. The timer is unref'd: it never keeps a finished test alive.
+// E2E_JOB_ENDS (seconds since 1970; ci.yml sets it when a shard starts) shortens the limit: a test that hangs late in its shard is
+// stopped by name too, before the time limit of the whole job ends it without a word (issue #414).
 // A hang in an e2e test is an await on the browser (the event loop is idle), so the timer fires; a busy loop in the test's own
 // code would block it.
 // Two more things, once Playwright is there (guard.mjs, issue #184): every Playwright call gets a time limit of its own
@@ -27,8 +29,11 @@ if (test) {
   };
   if (guarding) process.once('SIGTERM', () => { stop(`${test[1]} was stopped by SIGTERM (an outer time limit)`, 124); });
   if (minutes > 0) {
+    const left = ((Number(process.env.E2E_JOB_ENDS) || Infinity) * 1000 - Date.now()) / 60000, late = left < minutes;
+    if (late) minutes = Math.max(left, 0);
     const timer = setTimeout(() => {
-      const msg = `${test[1]} did not finish within its time limit of ${minutes} min (E2E_TEST_MINUTES); stopping it`;
+      const msg = late ? `${test[1]} was still running when its job had to end (E2E_JOB_ENDS), after ${minutes.toFixed(1)} min; stopping it`
+        : `${test[1]} did not finish within its time limit of ${minutes} min (E2E_TEST_MINUTES); stopping it`;
       if (process.env.GITHUB_ACTIONS === 'true') process.stdout.write(`::error title=End-to-end test time limit::${msg}\n`);
       process.stderr.write(`TIMEOUT  ${msg}\n`);
       stop(msg, 124);
