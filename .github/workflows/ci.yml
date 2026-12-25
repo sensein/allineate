@@ -349,6 +349,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/unsaved_test.mjs
+      - name: The comment of a review, clicked just after the page went on (the picture is held back; no letter becomes an answer; issue #436; under a minute)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/review_comment_test.mjs
       - name: Images opened from files (TIFF stack in the worker, served as OME-Zarr with and without a pixel size, traced; about a minute)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
