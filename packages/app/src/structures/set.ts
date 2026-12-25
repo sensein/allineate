@@ -628,7 +628,8 @@ const steppedTo = (q: Answer, p: Answer): boolean =>
   p.comment_in === q.comment_in &&
   p.comment_from === q.comment_from &&
   p.commented > q.commented &&
-  (p.comment.includes(q.comment) || (!!p.comment_since && p.comment_since === q.comment_since));
+  // (words of before that stand in it count only when it is finished: while it is typed they can go again)
+  ((!p.comment_open && p.comment.includes(q.comment)) || (!!p.comment_since && p.comment_since === q.comment_since));
 /**
  * The answers with one structure changed. Only an answer about the name or the outline sets `at` and `view`: a comment written later says
  * nothing about what was on the screen at the answer. A judgment that is replaced is kept in `earlier`, so that it leaves a trace, and what
@@ -653,8 +654,11 @@ export function answer(
   const judges = patch.name !== undefined || patch.outline !== undefined || patch.correct_label !== undefined;
   const judged = judges ? after(at.now, was?.judged) : (was?.judged ?? '');
   const commented = patch.comment !== undefined ? after(at.now, was?.commented) : (was?.commented ?? '');
-  // letters that were typed and taken back: the comment is still that of the other window or person
-  const back = patch.comment !== undefined && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  // letters that were typed and taken back: the comment is still that of the other window or person, as it reads there by now
+  let back = patch.comment !== undefined && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  if (back && was)
+    for (const q of [was, ...(was.earlier ?? [])])
+      if (q.comment && q.comment_in === back.comment_in && q.comment_from === back.comment_from && q.commented > back.commented) back = q;
   const next: Answer = {
     structure: s.id,
     name: was?.name ?? null,
@@ -662,6 +666,7 @@ export function answer(
     correct_label: was?.correct_label ?? null,
     comment: was?.comment ?? '',
     ...patch,
+    ...(back ? { comment: back.comment } : {}),
     shown: { version: shownVersion(s).version, label: s.label },
     at: looked ? at.now : (was?.at ?? ''),
     judged,

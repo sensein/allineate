@@ -54,6 +54,8 @@ import {
   lastReview,
   reviewKey,
   setOf,
+  storeIsSlow,
+  StoreSlow,
   tidyReviews,
   type KeptReview,
 } from './store.js';
@@ -182,6 +184,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   let goes = 0; // only the latest choice may move the view
   let saved = true; // the answers are in a file
   let kept = true; // this browser keeps them
+  let slow = false; // if not: only because its store did not answer in time
   let outlinesOn = true;
   const switchedOff = new Set<string>();
   let others = true;
@@ -781,10 +784,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
+  const SLOW = 'This browser is slow to find the review. Load the page again in a moment, before you start over.';
   async function openKept(sum: string, who: string) {
     const text = await keptSet(sum);
     if (text === undefined)
-      return complain(['This browser does not hold the set any more. Open its file again: your answers are still here.']);
+      return complain([
+        storeIsSlow() ? SLOW : 'This browser does not hold the set any more. Open its file again: your answers are still here.',
+      ]);
     if (await openText(text, sum, who)) address(null);
   }
   async function openText(text: string, sum?: string, who?: string): Promise<boolean> {
@@ -978,6 +984,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         more_ = false;
         if (!same()) break;
         const goingIn = new Map<string, Answer | undefined>();
+        const written = () => {
+          if (goingIn.size) windows_?.postMessage(id);
+          for (const [q, a] of goingIn) if (same() && answers?.by[q] === a) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+        };
         try {
           await keepReview(who, (now_): KeptReview | null => {
             if (!same()) return null;
@@ -1000,11 +1011,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             return keptAs(id, of, all, saved, Date.now());
           });
           kept = true;
-          if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a] of goingIn) if (same() && answers?.by[q] === a) pendingIds.delete(q);
-          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
-        } catch {
+          written();
+        } catch (e) {
           kept = false;
+          slow = e instanceof StoreSlow;
+          const late = () => {
+            written();
+            if (!same() || pendingIds.size) return;
+            kept = true;
+            renderSaved();
+            startText(); // earlier answers may have come with it
+          };
+          if (e instanceof StoreSlow) e.done.then(late, () => {});
         }
       } while (more_);
       busy = false;
@@ -1856,7 +1874,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     'pointerdown',
     (e) => {
       const at = e.target as HTMLElement;
-      begunOn = { asked, on: at.closest('button'), till: Infinity };
+      const own = [left, right, below, card, sign].some((box) => box.contains(at));
+      begunOn = set && { asked, on: own ? at.closest('button') : null, till: Infinity };
       press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
     },
     true,
@@ -1895,7 +1914,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           ? 'Your answers are in the saved file, and in this browser.'
           : 'Your answers will be kept in this browser.'
         : 'Your answers are kept in this browser. Save the file to send them.'
-      : 'This browser keeps nothing. Save the file before you close the page.';
+      : slow
+        ? 'This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page.'
+        : 'This browser keeps nothing. Save the file before you close the page.';
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle('hw-warn', !kept);
   }
@@ -2246,8 +2267,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const text = again ? await keptSet(again) : undefined;
       if (text !== undefined) return void (await openText(text, again!));
       o.onChange(false); // the list of reviews, not an empty one
-      entrySay.textContent =
-        'This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.';
+      entrySay.textContent = storeIsSlow()
+        ? SLOW
+        : 'This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.';
     },
     openText,
     setActive(v) {

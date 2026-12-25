@@ -2907,14 +2907,19 @@ var commentOf = (q) => ({
 var commentKey = (q) => JSON.stringify([q.comment, q.comment_in ?? "", q.comment_from ?? ""]);
 var sameComment = (p, q) => commentKey(p) === commentKey(q);
 var ownComment = (q, window2) => q.comment_in === window2 && !q.comment_from;
-var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && (p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
+var steppedTo = (q, p) => !!q.comment_in && p.comment_in === q.comment_in && p.comment_from === q.comment_from && p.commented > q.commented && // (words of before that stand in it count only when it is finished: while it is typed they can go again)
+(!p.comment_open && p.comment.includes(q.comment) || !!p.comment_since && p.comment_since === q.comment_since);
 function answer(a2, s, patch, at) {
   const was = a2.by[s.id];
   const looked = patch.name !== void 0 && patch.name !== null || patch.outline !== void 0 && patch.outline !== null;
   const judges = patch.name !== void 0 || patch.outline !== void 0 || patch.correct_label !== void 0;
   const judged = judges ? after(at.now, was?.judged) : was?.judged ?? "";
   const commented = patch.comment !== void 0 ? after(at.now, was?.commented) : was?.commented ?? "";
-  const back = patch.comment !== void 0 && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  let back = patch.comment !== void 0 && at.before?.comment === patch.comment && !ownComment(at.before, at.window) ? at.before : null;
+  if (back && was) {
+    for (const q of [was, ...was.earlier ?? []])
+      if (q.comment && q.comment_in === back.comment_in && q.comment_from === back.comment_from && q.commented > back.commented) back = q;
+  }
   const next = {
     structure: s.id,
     name: was?.name ?? null,
@@ -2922,6 +2927,7 @@ function answer(a2, s, patch, at) {
     correct_label: was?.correct_label ?? null,
     comment: was?.comment ?? "",
     ...patch,
+    ...back ? { comment: back.comment } : {},
     shown: { version: shownVersion(s).version, label: s.label },
     at: looked ? at.now : was?.at ?? "",
     judged,
@@ -3473,6 +3479,14 @@ var open = () => new Promise((res, rej) => {
 });
 var PATIENCE = 20;
 var patience = PATIENCE;
+var storeIsSlow = () => patience < PATIENCE;
+var StoreSlow = class extends Error {
+  constructor(done) {
+    super("the store does not answer");
+    this.done = done;
+  }
+  done;
+};
 function run(mode, stores, f) {
   const work = transact(mode, stores, f).finally(() => patience = PATIENCE);
   return new Promise((res, rej) => {
@@ -3481,7 +3495,7 @@ function run(mode, stores, f) {
     const wait = () => {
       if (left--) return void (timer = window.setTimeout(wait, 250));
       patience = 2;
-      rej(new Error("the store does not answer"));
+      rej(new StoreSlow(work));
     };
     wait();
     work.then(res, rej).finally(() => clearTimeout(timer));
@@ -3741,6 +3755,7 @@ function installStructures(o) {
   let goes = 0;
   let saved = true;
   let kept2 = true;
+  let slow = false;
   let outlinesOn = true;
   const switchedOff = /* @__PURE__ */ new Set();
   let others = true;
@@ -4288,10 +4303,13 @@ Cancel, and press "Save my answers" to keep them.`);
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
+  const SLOW = "This browser is slow to find the review. Load the page again in a moment, before you start over.";
   async function openKept(sum, who) {
     const text3 = await keptSet(sum);
     if (text3 === void 0)
-      return complain(["This browser does not hold the set any more. Open its file again: your answers are still here."]);
+      return complain([
+        storeIsSlow() ? SLOW : "This browser does not hold the set any more. Open its file again: your answers are still here."
+      ]);
     if (await openText(text3, sum, who)) address(null);
   }
   async function openText(text3, sum, who) {
@@ -4469,6 +4487,11 @@ Cancel, and press "Save my answers" to keep them.`);
         more_ = false;
         if (!same()) break;
         const goingIn = /* @__PURE__ */ new Map();
+        const written = () => {
+          if (goingIn.size) windows_?.postMessage(id);
+          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+        };
         try {
           await keepReview(who, (now_) => {
             if (!same()) return null;
@@ -4490,11 +4513,19 @@ Cancel, and press "Save my answers" to keep them.`);
             return keptAs(id, of, all, saved, Date.now());
           });
           kept2 = true;
-          if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a2] of goingIn) if (same() && answers?.by[q] === a2) pendingIds.delete(q);
-          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
-        } catch {
+          written();
+        } catch (e) {
           kept2 = false;
+          slow = e instanceof StoreSlow;
+          const late2 = () => {
+            written();
+            if (!same() || pendingIds.size) return;
+            kept2 = true;
+            renderSaved();
+            startText();
+          };
+          if (e instanceof StoreSlow) e.done.then(late2, () => {
+          });
         }
       } while (more_);
       busy = false;
@@ -5246,7 +5277,8 @@ Cancel, and press "Save my answers" to keep them.`);
     "pointerdown",
     (e) => {
       const at = e.target;
-      begunOn = { asked, on: at.closest("button"), till: Infinity };
+      const own = [left, right, below, card, sign].some((box) => box.contains(at));
+      begunOn = set && { asked, on: own ? at.closest("button") : null, till: Infinity };
       press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
     },
     true
@@ -5277,7 +5309,7 @@ Cancel, and press "Save my answers" to keep them.`);
   function renderSaved() {
     if (!answers || held()) return;
     save.classList.toggle("hw-main", !saved);
-    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : "This browser keeps nothing. Save the file before you close the page.";
+    saveNote.textContent = kept2 ? saved ? Object.keys(answers.by).length ? "Your answers are in the saved file, and in this browser." : "Your answers will be kept in this browser." : "Your answers are kept in this browser. Save the file to send them." : slow ? "This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page." : "This browser keeps nothing. Save the file before you close the page.";
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle("hw-warn", !kept2);
   }
@@ -5598,7 +5630,7 @@ Cancel, and press "Save my answers" to keep them.`);
       const text3 = again ? await keptSet(again) : void 0;
       if (text3 !== void 0) return void await openText(text3, again);
       o.onChange(false);
-      entrySay.textContent = "This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.";
+      entrySay.textContent = storeIsSlow() ? SLOW : "This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.";
     },
     openText,
     setActive(v) {
