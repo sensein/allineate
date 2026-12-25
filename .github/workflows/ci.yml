@@ -30,10 +30,11 @@ jobs:
     permissions: { contents: read, actions: read }
     outputs:
       tested: ${{ steps.vouch.outcome == 'success' && steps.vouch.outputs.tested == 'true' }}
+      untouched: ${{ github.event_name == 'pull_request' && steps.changes.outcome == 'success' && steps.changes.outputs.untouched == 'true' }}
       run_url: ${{ steps.vouch.outputs.run_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 2 }   # with the base branch, which `changes` compares with
       - name: The tree of the commit this run checked out (a pull request run checks out the pull request merged into its base)
         id: tree
         run: |
@@ -41,9 +42,15 @@ jobs:
           echo "sha=$tree" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/tested-tree" && echo "$tree" > "$RUNNER_TEMP/tested-tree/tree.txt"
           echo "tree $tree"
+      # texts and Python that the site does not use: the e2e shards are then skipped, and this run marks no tree, so main runs all
+      - name: Does the pull request change anything the browser tests are about? (scripts/ci_browser_tests.py; any doubt runs them)
+        id: changes
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 scripts/ci_browser_tests.py changed
       # the marker says only which tree this run checked out; ci_vouch.py trusts it only for a run that passed in full
       - name: Mark the tree as tested by this pull request run
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.changes.outputs.untouched != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "tested-tree-${{ steps.tree.outputs.sha }}", path: "${{ runner.temp }}/tested-tree", retention-days: 30 }
       - name: Did a pull request run pass this exact tree? (scripts/ci_vouch.py; any doubt runs everything)
@@ -164,6 +171,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Without the files whose changes skip the browser tests, so that none of them can be needed (issue 414)
+        run: python3 scripts/ci_browser_tests.py take-away
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Neuroglancer source at the pinned commit (the script checks git rev-parse HEAD; the cache key needs its lock file)
@@ -232,7 +241,7 @@ jobs:
     name: End-to-end shard ${{ matrix.shard }}/8
     needs: [tree, build]
     # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' && needs.tree.outputs.untouched != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30   # a shard runs 13-20 min, up to 26 on a slow runner; a hang stops at E2E_TEST_MINUTES or E2E_JOB_ENDS
     strategy:
@@ -248,6 +257,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
         env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
+      - name: Without the files whose changes skip the browser tests, so that none of them can be needed (issue 414)
+        run: python3 scripts/ci_browser_tests.py take-away
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - name: The site from the build job (the artifact deploy publishes)
@@ -551,8 +562,9 @@ jobs:
         with: { name: "e2e-screenshots-${{ matrix.shard }}", path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
 
   e2e:
-    # The one end-to-end check (branch status and docs name it): passes when the build passed and every shard passed, or,
-    # on main, when the build passed, the tree job vouched for the tree and the shards were skipped. It fails otherwise: a
+    # The one end-to-end check (branch status and docs name it): passes when the build passed and every shard passed, or
+    # when the build passed and the shards were skipped for a reason: on main, the tree job vouched for the tree; in a pull
+    # request, it changes only files that the tests have nothing to do with. It fails otherwise: a
     # failed, cancelled or skipped shard, or a build that did not pass, vouched or not. always(), not !cancelled(): a run
     # cancelled during the shards must fail this check, not skip it (a skipped required check counts as passed).
     # deploy needs this job's success.
@@ -568,12 +580,16 @@ jobs:
           BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.e2e_shards.result }}
           TESTED: ${{ needs.tree.outputs.tested }}
+          UNTOUCHED: ${{ needs.tree.outputs.untouched }}
           RUN_URL: ${{ needs.tree.outputs.run_url }}
         run: |
           if [ "$BUILD" != success ]; then echo "::error::the site build did not pass (result: $BUILD)"; exit 1; fi
           if [ "$SHARDS" = success ]; then echo "every end-to-end shard passed"; exit 0; fi
           if [ "$TESTED" = true ] && [ "$SHARDS" = skipped ]; then
             echo "skipped: this tree passed every shard in pull request run $RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          if [ "$UNTOUCHED" = true ] && [ "$SHARDS" = skipped ]; then
+            echo "skipped: this pull request changes nothing that the browser tests are about"; exit 0
           fi
           echo "::error::the end-to-end shards did not all pass (result: $SHARDS)"; exit 1
 

@@ -47,7 +47,8 @@ r = await run(hangTest, { E2E_TEST_MINUTES: '12', E2E_JOB_ENDS: String(now() + 1
 check('a test that hangs when its job has to end is stopped by name, long before its own limit',
   !r.killed && r.code === 124 && r.ms >= 1000 && /^TIMEOUT {2}hang_test\.mjs was still running when its job had to end/m.test(r.err), brief(r));
 r = await run(hangTest, { E2E_JOB_ENDS: String(now() - 60) });
-check('   and at once when that time is over', !r.killed && r.code === 124 && r.ms < 3000 && /^TIMEOUT {2}hang_test\.mjs was still running/m.test(r.err), brief(r));
+check('   and at once when that time is over, which is the fault of the tests before it',
+  !r.killed && r.code === 124 && r.ms < 3000 && /^TIMEOUT {2}hang_test\.mjs started when its job already had to end .*: the tests before it took too long/m.test(r.err), brief(r));
 r = await run(hangTest, { E2E_TEST_MINUTES: '0.02', E2E_JOB_ENDS: String(now() + 600) });
 check('   the test\'s own limit counts when it comes first', !r.killed && r.code === 124 && /within its time limit of 0\.02 min/.test(r.err), brief(r));
 r = await run(quickTest, {});
