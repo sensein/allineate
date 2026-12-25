@@ -1,8 +1,9 @@
 // The memory of a page (issue #406): how much each store may hold on which device, and what happens when the device has no more.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHUNK_CACHE, freeChunks, outOfMemory, Zarr } from '@legacy/zarr.js';
+import { CHUNK_CACHE, freeChunks, LINE, outOfMemory, Slab, Zarr } from '@legacy/zarr.js';
 import { isTablet, MEMORY_LIMITS, memoryLimits, ViewerMemory, type ChunkQueueLike } from '../src/memory.js';
-import { VolumeHost } from '../src/host.js';
+import { slabProvider, VolumeHost, type PortLike, type WorkerMessage } from '../src/host.js';
+import { Wanted } from '../src/wanted.js';
 
 const page = (maxTouchPoints: number, platform: string, coarse: boolean) => ({
   navigator: { maxTouchPoints, platform },
@@ -166,5 +167,98 @@ describe('a read that fails for lack of memory', () => {
     const ask = async (which: string) => (await host.serve({ which, id: 'a', path: 'info' } as never)).status;
     expect([await ask('slab'), said]).toEqual([503, []]);
     expect([await ask('seg'), said.length]).toEqual([500, 1]); // the result of a model: it is not computed again and again
+  });
+
+  describe('while reads wait (#442)', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    /** what the page answers to the service worker: `ask(path)` sends one request, `got` has the status of each that was answered */
+    function served(pixel: () => number, send: (n: number) => void = () => {}) {
+      const s = new Slab(['a', 'b'].map((k) => `00000000-0000-0000-0000-00000000000${k}`));
+      s.members.forEach((m: Zarr, i: number) => {
+        const level = (sp: number, l: number) => ({ path: String(l), shape: [4, 64 / sp, 64 / sp], chunks: [4, 4, 4], sp: [sp, sp, sp] });
+        m.levels = [1, 2].map((sp, l) => ({ ...level(sp, l), tr: [0, 60 * i, 0] }));
+        m.top = 1;
+        m.init = async () => {};
+      });
+      const wanted = new Wanted(pixel);
+      const p = slabProvider(() => s.init().then(() => s));
+      const chunk: typeof p.chunk = (scale, box, info, signal) =>
+        wanted.read(scale.resolution[0]! / 1000, (q) => p.chunk(scale, box, info, q), signal);
+      const provider = { ...p, chunk };
+      const said: string[] = [];
+      const isShort = (e: unknown) => outOfMemory(e) && (freeChunks(), true);
+      const host = new VolumeHost({ provider: () => provider, claim: () => 3 }, { onError: (m) => said.push(m), short: isShort });
+      let handler!: (ev: WorkerMessage) => void;
+      host.listen({ addEventListener: (_t, cb) => void (handler = cb), removeEventListener: () => {} });
+      const got = new Map<string, number>();
+      let sent = 0;
+      const ask = (path: string) => {
+        const postMessage: PortLike['postMessage'] = (r) => (send(++sent), void got.set(path, (r as { status: number }).status));
+        handler({ data: { kind: 'virtual', which: 'slab', ids: 'x', path, rank: 3 }, ports: [{ postMessage }] });
+      };
+      return { ask, got, said };
+    }
+    const pieces = (level: number, n: number) =>
+      Array.from({ length: n }, (_, i) => [16 * (i % (4 >> level)), 16 * Math.floor(i / (4 >> level))] as const).map(
+        ([x, y]) => `${level}/${x}-${x + 16}_${y}-${y + 16}_0-4`,
+      );
+
+    it('each one is answered: under way, in the line, put aside, or asked for in between', async () => {
+      let px = 1;
+      const { ask, got, said } = served(() => px);
+      const slow = globalThis.fetch;
+      // the archive takes 100 ms for each chunk
+      vi.stubGlobal('fetch', (url: string, o: { signal: AbortSignal }) => new Promise((ok, no) => {
+        setTimeout(() => ok(slow(url, o)), 100);
+        o.signal.addEventListener('abort', () => no(new Error('stopped')));
+      })); // prettier-ignore
+      const [fine, coarse] = [pieces(0, 16), pieces(1, 4)];
+      fine.forEach(ask);
+      await vi.advanceTimersByTimeAsync(150);
+      expect([LINE.run, LINE.q.length > 100, got.size]).toEqual([8, true, 0]);
+      fails = 30; // no more memory
+      await vi.advanceTimersByTimeAsync(500);
+      expect(short).toHaveBeenCalled();
+      px = 1000; // the view goes to a coarser level: what is not there yet is put aside
+      coarse.forEach(ask);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(coarse.map((p) => got.get(p))).toEqual([200, 200, 200, 200]);
+      const aside = fine.filter((p) => !got.has(p));
+      expect(aside.length).toBeGreaterThan(8);
+      fails = 900; // again, with reads put aside: some are tried four times without success
+      freeChunks();
+      px = 1;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fine.filter((p) => !got.has(p))).toEqual([]);
+      expect(new Set(fine.map((p) => got.get(p)))).toEqual(new Set([200, 503])); // 503: Neuroglancer asks again
+      expect([LINE.run, LINE.q.length, said]).toEqual([0, 0, []]);
+    });
+    it('one that no view needs any more is answered too, before the service worker gives up', async () => {
+      let px = 1;
+      const { ask, got } = served(() => px);
+      const never = (o: { signal: AbortSignal }) =>
+        new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('stopped'))));
+      vi.stubGlobal('fetch', (_: string, o: { signal: AbortSignal }) => never(o));
+      pieces(0, 4).forEach(ask);
+      await vi.advanceTimersByTimeAsync(1000);
+      px = 1000;
+      await vi.advanceTimersByTimeAsync(1000);
+      freeChunks();
+      await vi.advanceTimersByTimeAsync(250_000);
+      expect([...got.values()]).toEqual([503, 503, 503, 503]);
+    });
+    it('an answer that finds no memory itself is sent as "not now"', async () => {
+      const { ask, got } = served(
+        () => 1,
+        (n) => {
+          if (n === 1) throw new RangeError('Out of memory');
+        },
+      );
+      pieces(0, 2).forEach(ask);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect([...got.values()].sort()).toEqual([200, 503]);
+      expect(short).toHaveBeenCalled();
+    });
   });
 });

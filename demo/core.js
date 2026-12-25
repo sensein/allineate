@@ -1103,13 +1103,17 @@ var VolumeHost = class {
         port.onmessage = (q) => {
           if (q.data?.kind === "hw-cancel") gone.abort();
         };
-        const r = await this.serve(
-          { which: m.which, id: m.ids, path: m.path, token: token2 },
-          isClaimRank(m.rank) ? m.rank : void 0,
-          gone.signal
-        );
-        port.onmessage = null;
-        port.postMessage(r, [r.body]);
+        const send = (r) => {
+          port.onmessage = null;
+          port.postMessage(r, [r.body]);
+        };
+        const rank = isClaimRank(m.rank) ? m.rank : void 0;
+        try {
+          send(await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, rank, gone.signal));
+        } catch (e) {
+          this.options.short?.(e);
+          send(errorReply(503, "the answer could not be sent"));
+        }
       } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
     };
     container.addEventListener("message", handler);

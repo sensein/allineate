@@ -42,8 +42,9 @@ export class Unpackers {
     while (!this.off && this.queue.length) {
       let w; try { w = this._pick(); } catch (e) { this._stop(e); break; }
       if (!w) return;
-      const { id, buf, n } = this.queue[0]; if (!w.jobs.size) w.ticks = 0;
-      w.jobs.set(id, this.queue.shift()); w.port.postMessage({ id, buf, n }, [buf.buffer]); this._watch(); this.onroom();
+      const j = this.queue.shift(), { id, buf, n } = j; if (!w.jobs.size) w.ticks = 0;
+      w.jobs.set(id, j); try { w.port.postMessage({ id, buf, n }, [buf.buffer]); this._watch(); } catch (e) { w.jobs.delete(id); j.reject(e); }   // no memory to send it: it is read again, and does not wait for a worker that never got it (#442)
+      this.onroom();
     }
     if (this.off) this._page();
   }
