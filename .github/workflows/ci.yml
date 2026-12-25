@@ -563,6 +563,30 @@ jobs:
         with: { name: github-pages, path: "${{ runner.temp }}/pages" }
       - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
         run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      # The same check as in pr-preview.yml's deploy job (issue #377). Runs on main go one at a time, so it only holds back an
+      # older run that somebody runs again. If GitHub does not answer, main's site is published as before.
+      - name: Is a newer live site online already? (then nothing is published)
+        id: newest
+        continue-on-error: true
+        shell: bash   # stops at a failed command in a pipe, too
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", RUN: "${{ github.run_id }}" }
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::no CI run on main is named for this deployment"; exit 1; }
+          get() { local out i; for i in 1 2 3; do if out="$(gh api "$@")"; then printf '%s\n' "$out"; return 0; fi; sleep 5; done; return 1; }
+          later="$(get "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
+            | select(.id > (env.RUN | tonumber) and (.event == "push" or .event == "workflow_dispatch")) | .id')"
+          for id in $later; do
+            online="$(get "repos/$GH_REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '[.jobs[] | select(.name == "Deploy to GitHub Pages")
+              | select(.status == "in_progress" or any(.steps[]?; .name == "Deploy the github-pages artifact" and .conclusion == "success"))] | length')"
+            if [ "$online" != 0 ]; then
+              echo "newer=$id" >> "$GITHUB_OUTPUT"
+              text="Not published: this deployment holds the live site of CI run $RUN, and CI run $id on main has put a newer one online. The next run of PR previews publishes the newest live site with every preview."
+              echo "::notice title=Not published::$text"; echo "$text" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "no CI run on main after $RUN has published: this deployment is the newest"
       - name: Deploy the github-pages artifact
         id: deployment
+        if: steps.newest.outputs.newer == ''
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
