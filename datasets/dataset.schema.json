@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sensein/allineate/datasets/dataset.schema.json",
+  "title": "A dataset of the site",
+  "description": "What allineate knows about one dataset: datasets/<id>.json. packages/app/test/datasets.test.ts checks each file.",
+  "type": "object",
+  "required": ["v", "id", "name", "license", "citation", "front"],
+  "anyOf": [
+    { "required": ["entries"] },
+    { "required": ["listing"] },
+    { "properties": { "front": { "type": "object", "required": ["hidden"] } } }
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "description": "version of this format", "const": 1 },
+    "id": { "description": "number of the dandiset, and the name of this file", "$ref": "#/$defs/dandiset" },
+    "name": { "description": "short name, shown to people", "type": "string", "minLength": 1, "maxLength": 120 },
+    "license": { "description": "SPDX name, as the archive gives it", "type": "string", "minLength": 1, "maxLength": 80 },
+    "citation": { "description": "as the archive gives it", "type": "string", "minLength": 1, "maxLength": 4000 },
+    "cite_also": { "description": "other datasets that its images come from", "$ref": "#/$defs/citations" },
+    "entries": {
+      "description": "a list of its images in demo/collections/ (packages/app/src/entries.ts says what it holds)",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*\\.json$"
+    },
+    "listing": {
+      "description": "a live list: the images are looked up on DANDI when the page needs them",
+      "type": "object",
+      "required": ["dandiset", "version", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "dandiset": { "$ref": "#/$defs/dandiset" },
+        "version": { "$ref": "#/$defs/version" },
+        "files": { "description": "which files are images; * stands for any text", "$ref": "#/$defs/glob" },
+        "sides": { "description": "the files that describe them (voxel size, region)", "$ref": "#/$defs/glob" },
+        "snapshot": { "description": "a stored list, shown until the live one is there or when it fails", "$ref": "#/$defs/file" }
+      }
+    },
+    "properties": {
+      "description": "what can be said of an image, in the order to show it; keys as in packages/core/src/collection.ts",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["key", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "maxLength": 40, "pattern": "^[a-z][a-z0-9_]*$" },
+          "label": { "description": "shown to people", "type": "string", "minLength": 1, "maxLength": 80 },
+          "type": { "description": "text when left out", "enum": ["text", "number", "date"] },
+          "first": { "description": "values that stand first, in this order; the others follow by name", "$ref": "#/$defs/values" }
+        }
+      }
+    },
+    "contrasts": {
+      "description": "what is known of its stains or contrasts. The order here says nothing: \"first\" of the property \"contrast\" does",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "description": "as the file names or the list of images say it", "$ref": "#/$defs/value" },
+          "meaning": { "description": "what it shows, for people", "$ref": "#/$defs/value" },
+          "also": { "description": "other words for it in a list of images; \"meaning\" counts too", "$ref": "#/$defs/values" },
+          "color": { "description": "where several lie over each other", "type": "string", "pattern": "^#[0-9a-f]{6}$" }
+        }
+      }
+    },
+    "first": {
+      "description": "the image to start with: by its properties, or by its path",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["subject", "sample"],
+          "additionalProperties": false,
+          "properties": {
+            "subject": { "$ref": "#/$defs/value" },
+            "sample": { "$ref": "#/$defs/value" },
+            "contrast": { "$ref": "#/$defs/value" }
+          }
+        },
+        { "type": "object", "required": ["path"], "additionalProperties": false, "properties": { "path": { "$ref": "#/$defs/path" } } }
+      ]
+    },
+    "features": {
+      "description": "data that only some datasets have, by the name of the feature, and where they are",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tiles": { "description": "the strips that make up a slab", "$ref": "#/$defs/data" }
+      }
+    },
+    "front": {
+      "description": "its card on the front page (packages/app/src/front/featured.ts), or \"hidden\", which says why it has none",
+      "type": "object",
+      "anyOf": [
+        { "required": ["hidden"] },
+        {
+          "required": ["text", "picture", "license_url", "archive", "facts_from"],
+          "anyOf": [{ "required": ["view"] }, { "required": ["open"] }]
+        }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hidden": { "description": "keeps it off the page, and says why", "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "picture": {
+          "type": "object",
+          "required": ["src", "alt", "made", "um"],
+          "additionalProperties": false,
+          "properties": {
+            "src": { "type": "string", "pattern": "^featured/[A-Za-z0-9_-]+\\.webp$" },
+            "alt": { "type": "string", "minLength": 1 },
+            "made": { "description": "how the picture was made", "type": "string", "minLength": 1 },
+            "um": { "description": "how many micrometers it is wide, for the scale bar", "type": "number", "minimum": 1 },
+            "marks": {
+              "description": "short texts at places in it, as parts of its width and height",
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "required": ["text", "x", "y"],
+                "additionalProperties": false,
+                "properties": {
+                  "text": { "type": "string", "minLength": 1, "maxLength": 40 },
+                  "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "y": { "type": "number", "minimum": 0, "maximum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "species": { "type": "string", "maxLength": 80 },
+        "modality": { "type": "string", "maxLength": 80 },
+        "stains": { "$ref": "#/$defs/values" },
+        "samples": { "description": "how many, in words", "type": "string", "maxLength": 80 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "voxel": { "description": "voxel size, in words", "type": "string", "maxLength": 80 },
+        "license_url": { "$ref": "#/$defs/web" },
+        "archive": {
+          "type": "object",
+          "required": ["name", "url"],
+          "additionalProperties": false,
+          "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 }, "url": { "$ref": "#/$defs/web" } }
+        },
+        "facts_from": {
+          "description": "where each fact was looked up, by the name of the field",
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "cite_also": { "$ref": "#/$defs/citations" },
+        "browse": { "description": "text of the link to all its images", "type": "string", "maxLength": 80 },
+        "note": { "description": "what a person should know about it", "type": "string", "maxLength": 1000 },
+        "open": {
+          "description": "a short address of the app, which the card opens instead of \"view\"",
+          "type": "string",
+          "pattern": "^\\?app=(explore|annotate)(&[A-Za-z0-9_]+=[A-Za-z0-9_.-]+)+$"
+        },
+        "view": {
+          "description": "what a link of the app holds after #s=",
+          "type": "object",
+          "required": ["v", "ui"],
+          "properties": { "v": { "const": 1 }, "ui": { "type": "object" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "dandiset": { "type": "string", "pattern": "^[0-9]{6}$" },
+    "version": { "type": "string", "pattern": "^(draft|[0-9]+\\.[0-9]+\\.[0-9]+)$" },
+    "file": {
+      "description": "a file of the site, from its root: no way out of it, and no other host",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+    },
+    "path": {
+      "description": "a path in a dandiset",
+      "type": "string",
+      "maxLength": 1000,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/]+(/(?!\\.{1,2}(/|$))[^/]+)*$"
+    },
+    "glob": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_*.+/-]+$" },
+    "web": { "description": "a link that a person clicks", "type": "string", "maxLength": 500, "pattern": "^https://[^\\s\"<>]+$" },
+    "value": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "values": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/value" } },
+    "citations": { "type": "array", "maxItems": 9, "items": { "type": "string", "minLength": 1, "maxLength": 4000 } },
+    "data": {
+      "description": "a file of the site, or a file or folder of a dandiset; never an address",
+      "oneOf": [
+        { "type": "object", "required": ["file"], "additionalProperties": false, "properties": { "file": { "$ref": "#/$defs/file" } } },
+        {
+          "type": "object",
+          "required": ["dandiset", "version", "path"],
+          "additionalProperties": false,
+          "properties": {
+            "dandiset": { "$ref": "#/$defs/dandiset" },
+            "version": { "$ref": "#/$defs/version" },
+            "path": { "$ref": "#/$defs/path" }
+          }
+        }
+      ]
+    }
+  }
+}
