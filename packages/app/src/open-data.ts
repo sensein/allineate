@@ -465,9 +465,8 @@ export function installOpenData(o: OpenDataOptions) {
       if (own.length) siteFacts = factsIn(own);
       if (r.item) lookIn([r.item]);
       if (r.item) {
-        await examine([r.item]);
-        if (link && say.className !== 'od-bad')
-          o.log([leftOfLink(link.zarrs.length - 1 + link.others), ONLY_IMAGES].filter(Boolean).join(' '));
+        await examine([r.item], undefined, link ? leftOfLink(link.zarrs.length - 1 + link.others) : '');
+        if (link && say.className !== 'od-bad') o.log(ONLY_IMAGES);
         return;
       }
       if (!c || !(await list(c, mine))) return;
@@ -879,7 +878,8 @@ export function installOpenData(o: OpenDataOptions) {
 
   // ------------------------------------------------------------ what the files say, and what the person is asked
   /** reads the headers of the picked images, asks what is missing, and shows the image */
-  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true)) {
+  /** `note`: said with the image once it is on screen */
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '') {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
@@ -957,10 +957,10 @@ export function installOpenData(o: OpenDataOptions) {
       handle?.close();
       handle = im;
       if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
-      if (complete) return void (await put(info, r.files, local, late));
+      if (complete) return void (await put(info, r.files, local, late, note));
       tell('');
       ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
-        await put(describe(info, answer), r.files, local, late);
+        await put(describe(info, answer), r.files, local, late, note);
       });
     } catch (e) {
       const c = collection;
@@ -1038,12 +1038,12 @@ export function installOpenData(o: OpenDataOptions) {
       if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}${why}`, true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean) {
+  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean, note = '') {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     if (late()) return;
     dlg.close();
-    await o.show({ info, files, windows, ...(local ? { local } : {}) });
+    await o.show({ info, files, windows, ...(local ? { local } : {}), ...(note ? { say: note } : {}) });
   }
 
   let answered: ((s: Said | null) => void) | null = null;

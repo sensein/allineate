@@ -78,6 +78,8 @@ async function archive(ctx) {
     if (p === '/dandisets/000001/') return json({ embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
     if (p === '/dandisets/000001/versions/0.1.2/') return json({ name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
     if (p.endsWith('/assets/paths/')) { const l = F.filter((q) => folder(q.path) === (u.searchParams.get('path_prefix') || '')); return json({ count: l.length, next: null, results: l.map((q) => ({ path: q.path, aggregate_size: q.size, asset: { asset_id: q.asset_id, url: q.zarr ? `https://dandiarchive.s3.amazonaws.com/zarr/${q.zarr}/` : blobAt(q.blob) } })) }); }
+    // where a Zarr of a pasted link belongs
+    if (p === `/zarr/${S[0].zarr}/`) return json({ dandiset: '000001', name: S[0].path });
     if (p === `/zarr/${OTHER}/`) return json({ dandiset: '000002', name: 'foreign.ome.zarr' });
     if (/^\/dandisets\/000002\/(versions\/draft\/)?$/.test(p)) return json({ embargo_status: 'OPEN', name: 'Other scans', draft_version: { version: 'draft' } });
     if (p === '/dandisets/000002/versions/draft/assets/') return json({ count: 1, next: null, results: [{ asset_id: OTHER.replace('b', 'a'), zarr: OTHER, blob: null, path: 'foreign.ome.zarr', size: 5 }] });
@@ -188,5 +190,9 @@ await A.selectOption('#hw-plane', { label: 'all' }); await sleep(2500); check('t
   { const [at, state] = link.split('#s='), s = JSON.parse(decodeURIComponent(state)); s.ng.layers.find((l) => l.name === 'image 2').visible = false; const P = await fresh(`${at}#s=${encodeURIComponent(JSON.stringify(s))}`), a = await cost(P); check('   and a hidden image is asked about as well', a === 'A hidden image can need 4,500 requests when switched on.', a); await P.context().close(); } }
 { const Q = await fresh(`${URL0}?app=annotate`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q); await Q.click('#od-scenes button:nth-of-type(7)'); const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote');
   check('an image that needs too much is left out, with the reason; the others open without a question', u.rows.length === 2 && /"planes": one view of it, as it lies here, would need 45,000 requests\. That is too much for this page/.test(t), `${t} // ${u.rows.join(' / ')}`); await shot(Q, 'left_out'); await Q.context().close(); }
+// a pasted link of Neuroglancer is no scene file: its first image opens alone, and the page says over it how many are left out
+{ const Q = await fresh(`${URL0}?app=explore`); await Q.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await look(Q);
+  await Q.fill('#od-input', `https://neuroglancer-demo.appspot.com/#!${encodeURIComponent(JSON.stringify({ layers: [0, 1].map((k) => ({ type: 'image', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${S[k].zarr}/` })) }))}`); await Q.click('#od-form button[type=submit]');
+  const u = await up(Q, 'whole'), t = await Q.textContent('#imagenote'); check('a pasted link opens its first image, and the page says that one more is not shown', !u.fail && !u.rows.length && /^The link has 1 image more, which is not shown here\./.test(t) && await Q.isVisible('#imagenote'), `${t} // ${JSON.stringify(u)}`); await shot(Q, 'link'); await Q.context().close(); }
 check('no other site was asked', !away.length, away.join());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
