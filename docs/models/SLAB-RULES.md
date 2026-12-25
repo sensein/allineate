@@ -14,11 +14,11 @@ We placed the MRI ([DANDI:000026](https://dandiarchive.org/dandiset/000026)) in 
 |---|---|---|---|
 | 164 | 0.24 / 0.65 / 0.44 | 0.43 / 0.56 / 0.45 | 0.46 / 0.56 / 0.48 |
 | 20 | 0.53 / 0.51 / 0.45 | 0.52 / 0.29 / 0.61 | 0.72 / 0.41 / 0.59 |
-| 23 | 0.60 / 0.49 / 0.53 | left out | 0.59 / 0.42 / 0.64 |
+| 23 | 0.60 / 0.49 / 0.53 | left out | 0.60 / 0.42 / 0.64 |
 | 24 | 0.68 / 0.57 / 0.57 | left out | 0.67 / 0.47 / 0.54 |
 | 28 | 0.27 / 0.63 / 0.48 | 0.61 / 0.51 / 0.55 | 0.47 / 0.48 / 0.53 |
-| 72 | 0.59 / 0.49 / 0.61 | 0.49 / 0.51 / 0.50 | 0.54 / 0.48 / 0.53 |
-| 100 | 0.69 / 0.49 / 0.57 | 0.50 / 0.51 / 0.49 | 0.48 / 0.51 / 0.49 |
+| 72 | 0.59 / 0.49 / 0.61 | 0.49 / 0.51 / 0.50 | 0.54 / 0.49 / 0.53 |
+| 100 | 0.69 / 0.49 / 0.57 | 0.50 / 0.51 / 0.49 | 0.49 / 0.51 / 0.49 |
 | 124 | 0.29 / 0.50 / 0.40 | 0.72 / 0.23 / 0.80 | 0.52 / 0.50 / 0.54 |
 | 127 | 0.43 / 0.57 / 0.45 | 0.60 / 0.41 / 0.61 | 0.53 / 0.45 / 0.56 |
 | 163 | 0.23 / 0.60 / 0.42 | 0.47 / 0.54 / 0.48 | 0.49 / 0.50 / 0.50 |
@@ -44,7 +44,7 @@ They say "cortex is darker" in all 28 images, also in slab 164, where white matt
 
 - The MRI is split by software, and no person has checked it. Voxels less than 1 mm from the border between its two classes are left out.
 - The places are off by 0.5 to 2 mm in most slabs, and by about 3 mm in slab 23. Slab 20 may be section 19.
-- The slabs were read with their strips at the measured places ([STRIPS.md](STRIPS.md)). In slabs 23, 24, 28 and 72 the files state some strips 2 to 45 mm from there. The bank was made at the stated places, and holds three of these images: NN 23, NN 72 and YO 28.
+- The slabs were read with their strips at the measured places ([STRIPS.md](STRIPS.md)). In slabs 23, 24, 28 and 72 the files state some strips 2 to 45 mm from there. The bank was made at the stated places, and holds three of these images: NN 23, NN 72 and YO 28. In LEC of slab 100 the file states strip 11 200 mm away; the bank holds this image without that strip.
 - Voxels are about 0.08 mm in the plane, as in the bank. The five images NN, YO and LEC of slab 100, and NN and YO of slab 72, were read at 0.16 mm, because the whole slab is too large otherwise.
 - YO of slabs 23 and 24 is left out: one and two of their nine strips cannot be read from the archive.
 - Only MITU01 has an MRI. The other donors were not checked.

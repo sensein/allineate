@@ -95,8 +95,8 @@ def fetch(key, out):
 
 
 def read_mri(copy, level=MRI_LEVEL):
-    """(volume, voxel size, origin; um, z y x). The level is one sharded Zarr v3 object of 466 MB, decoded here because zarr 2
-    cannot. It is read once and kept as ``copy``."""
+    """(volume, voxel size, origin; um, z y x). The level is one sharded Zarr v3 object of 466 MB. It is read in one
+    request and decoded here: with zarr 3, reading the whole level timed out. It is read once and kept as ``copy``."""
     from numcodecs import Blosc
     if os.path.exists(copy):
         with np.load(copy) as d:
