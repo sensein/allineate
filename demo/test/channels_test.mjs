@@ -619,14 +619,14 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
     im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
   const an = await mode('annotate');
-  check('Annotate: the panel waits under Stains in the bar', an.for === 'annotate' && an.open && !an.shown, JSON.stringify(an));
-  await M.page.click('#hw-stains'); await sleep(300); const up = await where();
-  check('Annotate: Stains opens it', up.shown && up.open, JSON.stringify(up));
+  check('Annotate: the panel waits under Brightness', an.slot === 'annotate' && an.open && !an.shown, JSON.stringify(an));
+  await M.page.click('#hw-bright'); await sleep(300); const up = await where();
+  check('Annotate: Brightness opens it', up.shown && up.open, JSON.stringify(up));
   const wb = await mode('workbench');
   check('Workbench: the panel is with the other controls, folded', wb.for === 'workbench' && !wb.open && wb.shown, JSON.stringify(wb));
   const an2 = await mode('annotate'), ex2 = await mode('explore');
-  check('back in Annotate and Explore the panel is open (in Annotate under Stains)',
-    an2.for === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
+  check('back in Annotate and Explore the panel is open (in Annotate under Brightness)',
+    an2.slot === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
   const cmp = await mode('compare');
   check('Compare: no channel manager on screen (its presets and pickers work on the layers)', !cmp.shown, JSON.stringify(cmp));
 }

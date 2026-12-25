@@ -406,6 +406,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/draw_plane_test.mjs
+      - name: Close and fill in Annotate (off by default, on, filled later, undo, label file, project; about two minutes)
+        if: matrix.shard == 7
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/close_fill_test.mjs
       - name: Images open together (made-up volumes and slides at the places their files state, or in the middle; on and off, a link; about two minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

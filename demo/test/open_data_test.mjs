@@ -10,7 +10,7 @@ import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { 
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { readProject } from '../project.js';
-import { freehand } from './controls.mjs';
+import { freehand, openData } from './controls.mjs';
 const PORT = +(process.env.PORT || 8451), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -98,7 +98,7 @@ async function drag(p, z) {
   const s = await n(); return s.length === was + 1 && s[s.length - 1].index === z && s[s.length - 1].axis === 'z';
 }
 const say = (p) => p.textContent('#od-say');
-async function lookUp(p, text) { await p.click('#open-data'); await p.fill('#od-input', text); await p.click('#od-form button[type=submit]'); await p.waitForFunction(() => /License/.test(document.getElementById('od-say').textContent), null, { timeout: 30000 }); }
+async function lookUp(p, text) { await openData(p); await p.fill('#od-input', text); await p.click('#od-form button[type=submit]'); await p.waitForFunction(() => /License/.test(document.getElementById('od-say').textContent), null, { timeout: 30000 }); }
 const pickRow = (p, name) => p.click(`#od-rows li:has-text("${name}") input`);
 const visible = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => e.id), sel);
 

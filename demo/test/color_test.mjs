@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8459), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -43,7 +44,7 @@ const frame = (p) => p.frames().find((q) => /\/ng\/index/.test(q.url())), shot =
 /** everything that is in view is there and drawn */
 async function still(p) { await sleep(500); for (let i = 0, n = 0; i < 100 && n < 3; i++) { await sleep(150); n = await frame(p).evaluate(() => window.viewer.display.isReady()) ? n + 1 : 0; } }
 async function open(p, ...names) {
-  await p.click('#open-data'); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
+  await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open'); if (await p.waitForSelector('#leave[open]', { timeout: 1500 }).catch(() => null)) await p.click('#leave-go');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); await up(p, names[0]);
 }
@@ -68,7 +69,7 @@ check('a bright-field slide opens as stored', ...same(await seen(A, PLACES), wan
 check('the panel shows the controls for color images and not those of the 000108 stains', await A.isVisible('#ci-black') && !(await A.isVisible('#ch-presets')) && !/Only one stain|Red-green|Fire/.test(await A.innerText('#chanpanel')), (await A.innerText('#chanpanel')).replace(/\s+/g, ' ').slice(0, 300)); check('no line about a dark image', (await note(A)) === '', await note(A));
 const now = await panel(A), PLAIN = 'void main() {\n  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));\n}'; await A.evaluate((s) => { const c = window.__shell.hook().core; window.__was = c.layers().find((l) => l.type === 'image').shader; c.patchLayer('image', { shader: s }); }, PLAIN); await still(A);
 const before = await panel(A), differ = now.filter((v, i) => v !== before[i]).length; check('as stored, every pixel is that of the plain shader the page had before', now.length === before.length && differ === 0 && new Set(now).size > 8, `${differ} of ${now.length} values differ`); await A.evaluate(() => window.__shell.hook().core.patchLayer('image', { shader: window.__was })); await still(A);
-{ const N = await fresh(`${URL0}?app=annotate`); await open(N, '_BF'); if (await N.evaluate(() => window.__modes.mode) !== 'annotate') await N.evaluate(() => window.__modes.setMode('annotate')); await N.click('#hw-stains'); check('in Annotate the same controls open under their button', await N.isVisible('#ci-black') && await N.isVisible('#bgrow') && !(await N.isVisible('#ch-presets')));
+{ const N = await fresh(`${URL0}?app=annotate`); await open(N, '_BF'); if (await N.evaluate(() => window.__modes.mode) !== 'annotate') await N.evaluate(() => window.__modes.setMode('annotate')); await N.click('#hw-bright'); check('in Annotate the same controls open under their button', await N.isVisible('#ci-black') && await N.isVisible('#bgrow') && !(await N.isVisible('#ch-presets')));
   await shot(N, 'annotate'); await N.click('#ci-auto'); await N.waitForFunction(() => +document.getElementById('ci-white').value < 1, null, { timeout: 20000 }).catch(() => {}); check('   and act on the image', (await val(N, 'ci-white')) < 1 && await N.isVisible('#ci-black'), `${await val(N, 'ci-white')}`); await N.context().close(); }
 // ---- the controls
 await A.click('#ci-auto'); await A.waitForFunction(() => +document.getElementById('ci-white').value < 1, null, { timeout: 20000 }).catch(() => {}); await still(A); let c = await seen(A, PLACES); await shot(A, 'bright_auto');

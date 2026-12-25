@@ -38,6 +38,7 @@ async function polygon(pts) {
   const n = (await shapes()).length; for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(60); } await page.keyboard.press('Enter');
   await page.waitForFunction((k) => window.__shell.hook().trace.shapes().length > k, n, { timeout: 60000 }).catch(() => {});
 }
+await page.click('#hw-more'); await page.click('#hw-ngown'); await page.keyboard.press('Escape');   // Neuroglancer's own buttons, the one in the corner too
 await ctl(page, '#trace-tool', 'polygon'); await ctl(page, '#trace-fill', false); await ctl(page, '#trace-simplify', '0');
 await page.waitForFunction(() => { const o = window.__shell.hook().trace.options(); return o.on && o.tool === 'polygon'; }); await page.waitForTimeout(1500);
 await polygon([[cx - 60, cy], [cx + 80, cy + 60], await corner()]); await page.waitForTimeout(400);
@@ -51,9 +52,9 @@ const off = s2 && s2.vertices.length === 4 ? Math.max(...s2.vertices.map((v, i) 
 check('the second shape in a row is where it was drawn', off < 2, `at most ${off.toFixed(2)} pixels off`);
 await page.mouse.click(...(await corner())); await page.waitForTimeout(500);
 check('with no shape begun, the corner button still changes the panels, and draws nothing', await layout() === '4panel-alt' && (await shapes()).length === 2, String(await layout()));
-await page.fill('#trace-label-q', 'claustrum'); await page.click('#hw-rail button[data-tool="line"]'); await page.waitForTimeout(500);
+await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.click('#hw-rail button[data-tool="edit"]'); await page.waitForTimeout(500);
 check('typed text that was not chosen is said not to be the label', /"claustrum" is typed but not chosen/.test(await page.textContent('#trace-label-current')), await page.textContent('#trace-label-current'));
-await page.fill('#trace-label-q', 'claustrum'); await page.press('#trace-label-q', 'Enter'); const picked = () => page.evaluate(() => window.__shell.hook().trace.options().label?.text);
+await page.click('#hw-label'); await page.fill('#trace-label-q', 'claustrum'); await page.press('#trace-label-q', 'Enter'); const picked = () => page.evaluate(() => window.__shell.hook().trace.options().label?.text);
 const chosen = await picked(); for (const t of ['polygon', 'freehand']) await page.click(`#hw-rail button[data-tool="${t}"]`); await page.keyboard.press('2'); await page.waitForTimeout(300);
 check('a chosen label stays when the tool and the class change', !!chosen && chosen === await picked(), `${chosen} -> ${await picked()}`);
 await done();
