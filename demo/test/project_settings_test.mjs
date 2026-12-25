@@ -9,7 +9,9 @@
 // rewritten as format 1.0.0, without these settings: it loads, with the label set, class, stroke and blind it had, and the
 // other settings keep their defaults. A fourth profile (D) opens a shared link that carries every setting: a link keeps only the
 // label set, class, stroke and blind, so the page applies those and leaves fill, outline, edit tolerance, ontologies, label and
-// hidden shapes at their defaults (they come from project files only). All of it under the site's Content Security Policy.
+// hidden shapes at their defaults (they come from project files only). A fifth profile (E) loads a file that hides 40 shapes and
+// names one that is not there: they are hidden in one pass, with one rebuild of the layers (counted, not timed), and the note
+// counts the 40. All of it under the site's Content Security Policy.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -129,6 +131,7 @@ const anA = saveA.p.manifest.view.ui.annotate;
 check('A: the file (format 1.1.0) keeps every Annotate setting and the hidden shape', saveA.p.manifest.schema_version === '1.1.0' && isDeepStrictEqual(anA, want)
   && saveA.p.warnings.length === 0, JSON.stringify(anA));
 check('A: no page errors', !A.errs.length, A.errs.slice(0, 3).join(' | '));
+await A.ctx.close(); // done with it: fewer viewers open at once, which a CI runner needs
 
 // ---------------------------------------------------------------- B: a fresh profile loads it: the settings and the hidden shape come back
 const B = await fresh('B');
@@ -137,6 +140,7 @@ const before = await shown(B.page);
 check('B: a fresh profile starts with the default settings', before.controls.task === 'regions' && !before.controls.blind,
   JSON.stringify(before.controls));
 const lb = await loadFile(B, saveA.file);
+const refreshes = (p) => p.evaluate(() => window.__shell.hook().trace.refreshes), rB = await refreshes(B.page);   // rebuilds of the layers in the loaded viewer
 check('B: "Load project" loads the file', lb.ok, lb.msg);
 await until(B.page, () => window.__shell.hook().trace.options().task === 'layers' && window.__shell.hook().trace.regions().length === 2, null, 30000);
 const sB = await shown(B.page);
@@ -155,6 +159,7 @@ check('B: the shape hidden in A is hidden again (list of annotations and tracing
 const saveB = await save(B, 'settings-again.allineate.zip');
 check('B: saving again keeps the same settings', isDeepStrictEqual(saveB.p.manifest.view.ui.annotate, want), JSON.stringify(saveB.p.manifest.view.ui.annotate));
 check('B: no page errors', !B.errs.length, B.errs.slice(0, 3).join(' | '));
+await B.ctx.close();
 
 // ---------------------------------------------------------------- C: the same file as format 1.0.0 (no tracing settings) still loads
 // A's project written again with only the 1.0.0 keys of view.ui.annotate, then marked 1.0.0: the page's writer stores entries
@@ -186,6 +191,7 @@ check('C: its label set, class, stroke and blind come back; the other settings k
   sC.controls.task === 'tissue' && sC.controls.cls === '4' && sC.controls.stroke === 'add' && !sC.controls.blind && sC.controls.tool === 'edit' && sC.controls.fill === before.controls.fill
   && sC.controls.simplify === '0.5' && sC.trace.label === null && stC.regions.length === 2 && stC.regions.every((r) => !r.hidden), JSON.stringify({ ...sC.controls, label: sC.trace.label }));
 check('C: no page errors', !C.errs.length, C.errs.slice(0, 3).join(' | '));
+await C.ctx.close();
 
 // ---------------------------------------------------------------- D: a shared link that carries every setting applies only a link's four
 const crafted = { task: 'layers', cls: 9, stroke: 'subtract', blind: false, tool: 'polygon', fill: false, simplify: 2, smooth: 2, edit_tol: 4, ontologies: 'cl',
@@ -200,4 +206,26 @@ check('D: the link\'s label set, class and stroke apply (a link carries them)', 
 check('D: the tool, fill, outline, edit tolerance, ontologies and label it also carries do not (project files only)', isDeepStrictEqual(restD, rest0)
   && sD.trace.label === null && sD.controls.tool === 'edit' && sD.trace.tool === 'edit' && sD.trace.fill === before.controls.fill && !/zq crafted label/.test(sD.labelLine), JSON.stringify({ restD, rest0, label: sD.trace.label, line: sD.labelLine }));
 check('D: no page errors', !D.errs.length, D.errs.slice(0, 3).join(' | '));
+await D.ctx.close();
+
+// ---------------------------------------------------------------- E: a file that hides many shapes: one pass, one rebuild of the layers
+// (issue #253: one rebuild per hidden shape grew with the square of their number). 40 copies of A's first shape, all hidden, and an
+// id that no shape has; the rebuilds are counted in the loaded viewer and compared with B's load, which hid one shape
+const K = 40, doc0 = JSON.parse(P0.labels.find((l) => l.name === 'trace').text), tmpl = doc0.annotations.find((a) => a.id === S1.id);
+const many = Array.from({ length: K }, (_, i) => ({ ...tmpl, id: `zqmany${i}`,
+  geometry: { ...tmpl.geometry, vertices_um: tmpl.geometry.vertices_um.map(([y, x]) => [y + 20 * i, x]) } }));
+const MANY = path.join(OUT, 'settings-many-hidden.allineate.zip');
+fs.writeFileSync(MANY, (await writeProject({ ng: resolveView(P0, `http://127.0.0.1:${PORT}/`, 'e').ng, created: P0.manifest.created,
+  ui: { ...P0.manifest.view.ui, annotate: { ...P0.manifest.view.ui.annotate, hidden: [...many.map((a) => a.id), 'zqgone'] } },
+  labels: [{ name: 'trace', text: JSON.stringify({ ...doc0, annotations: many }) }] })).bytes);
+const E = await fresh('E');
+if (!(await hookReady(E.page))) { check('E: the viewer starts', false); await finish(); }
+const le = await loadFile(E, MANY), rE = await refreshes(E.page);
+check('E: a file that hides 40 shapes loads, and the note counts the 40 that are there', le.ok && le.msg.includes(`${K} shape(s) hidden in the list of annotations, as saved`), le.msg);
+check('E: they are hidden with one rebuild of the layers, not one per shape (as many rebuilds as B\'s load, which hid one)',
+  Number.isInteger(rB) && Number.isInteger(rE) && rE <= rB + 2, JSON.stringify({ B: rB, E: rE }));
+await until(E.page, (k) => window.__shell.hook().trace.regions().length === k, K, 30000);
+const stE = await T(E.page);
+check('E: every one of them is hidden', stE.regions.length === K && stE.regions.every((r) => r.hidden), `${stE.regions.filter((r) => r.hidden).length} of ${stE.regions.length}`);
+check('E: no page errors', !E.errs.length, E.errs.slice(0, 3).join(' | '));
 await finish();
