@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkRegistry, loadRegistry, menuEntries, validate, type JsonSchema, type Registry } from '../src/index.js';
+import { checkRegistry, loadRegistry, menuEntries, validate, type JsonSchema, type ModelEntry, type Registry } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
 const reg = read<Registry>('demo/models/registry.json');
@@ -80,16 +80,28 @@ describe('menuEntries', () => {
   const withExp = menuEntries(reg, { experimental: true });
   it('lists only stable menu models by default: none yet, so the default menu is empty', () => {
     expect(base).toEqual([]);
-    expect(['hier_regions', 'hier_vessels', 'hier_cells'].every((k) => withExp.some((e) => e.key === k))).toBe(true);
+    expect(withExp.map((e) => e.key)).toEqual(expect.arrayContaining(['unet3d_tissue', 'unet3d_nuclei', 'synth_det3d', 'synth_det2d']));
     const promoted = structuredClone(reg);
-    (promoted.models.find((m) => m.id === 'hier_regions') as { status: string }).status = 'stable';
-    expect(menuEntries(promoted).map((e) => e.key)).toEqual(['hier_regions']);
+    (promoted.models.find((m) => m.id === 'unet3d_tissue') as { status: string }).status = 'stable';
+    expect(menuEntries(promoted).map((e) => e.key)).toEqual(['unet3d_tissue']);
     for (const e of menuEntries(promoted)) expect([byId[e.key]!.role]).toEqual(['menu']);
   });
   it('adds experimental models behind the toggle, flagged, and never retired ones', () => {
     expect(withExp.filter((e) => e.status === 'stable').map((e) => e.key)).toEqual(base.map((e) => e.key));
     for (const e of withExp) expect(byId[e.key]!.status).not.toBe('retired');
     for (const e of withExp.filter((x) => x.status === 'experimental')) expect(e.label).toMatch(/\[experimental\]$/);
+  });
+  it('offers no model with hand-written weights (issue #177)', () => {
+    const says = (m: ModelEntry) =>
+      [m.label, m.licence, m.training_data, m.author].some((v) => /hand-(written|programmed)/i.test(String(v ?? '')));
+    const offered = (r: Registry) => menuEntries(r, { experimental: true }).filter((e) => says(r.models.find((m) => m.id === e.key)!));
+    for (const k of ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions']) {
+      expect([k, byId[k]!.status, says(byId[k]!)]).toEqual([k, 'retired', true]);
+      const back = structuredClone(reg);
+      back.models.find((m) => m.id === k)!.status = 'experimental';
+      expect(offered(back).map((e) => e.key)).toEqual([k]); // the check sees an entry that comes back
+    }
+    expect(offered(reg)).toEqual([]);
   });
 });
 

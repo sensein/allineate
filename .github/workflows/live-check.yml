@@ -18,7 +18,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts && npx playwright install chromium
       # every test that supports a deployed site (demo/test/*_test.mjs reading LIVE): today the smoke test, i.e. page, service
-      # worker, Neuroglancer hook, Python self-test, the hello and blob demos, and the stable hier_regions model on a small view
+      # worker, Neuroglancer hook, Python self-test, the hello and blob demos, and the retired hier_regions model, named by a link, on a small view
       - name: Live checks against the deployed site (scripts/e2e.sh --live)
         id: live
         run: bash scripts/e2e.sh --live "https://sensein.github.io/allineate/" --out "$RUNNER_TEMP/live"
