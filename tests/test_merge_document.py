@@ -599,3 +599,48 @@ def test_pixels_and_micrometres_are_not_mixed():
     assert "pixel_axes" not in c.to_dict()
     with pytest.raises(M.MergeError, match="pixel size"):
         M.common_grid([a, c])
+
+
+def test_the_merge_reads_holes_and_pieces():
+    # a coverage region with a hole, and a piece beside it: the hole is not covered, the piece is; a crop keeps a shape for its piece
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]],
+         "rings_um": [[[3, 3], [3, 6], [6, 6], [6, 3]], [[14, 14], [14, 18], [18, 18], [18, 14]]]}
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True})]
+    at = np.array([[0, 1.5, 1.5], [0, 4.5, 4.5], [0, 16.5, 16.5], [0, 12.5, 12.5]])
+    assert M._in_region_um(at, a, vol).tolist() == [True, False, True, False]
+    m, region = L.annotation_mask(a, vol)
+    full = np.zeros(vol.shape, bool)
+    full[region] = m
+    assert [bool(full[0, int(y), int(x)]) for _, y, x in at] == [True, False, True, False]
+    view = L.VolumeRef((1, 6, 6), (1.0, 1.0, 1.0), origin_um=(0.0, 13.0, 13.0))
+    assert len(M.crop_to_view(doc, view).annotations) == 1
+
+
+def test_fill_means_nothing_on_a_box_in_the_merge():
+    # a box with fill false is still a coverage region and a merge object, as before 1.4.0
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    box = {"min_um": [0, 0, 0], "max_um": [1, 9, 9]}
+    cov = doc.annotations[doc.add_annotation("box", "background", p, box,
+                                             properties={"complete": True, "task": "regions", "fill": False})]
+    assert M.is_coverage_annotation(cov, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81
+    doc.add_annotation("box", "cortex", p, box, ann_id="bx", properties={"task": "regions", "fill": False})
+    assert [o.kind for o in M.objects_from_document(doc, "regions", "a") if o.id == "bx"] == ["box"]
+
+
+def test_an_outline_that_is_not_filled_is_no_coverage_region():
+    # an outline alone has no inside, so it says nothing about where its author looked (docs/labels/SCHEMA.md, traced shapes)
+    vol = L.VolumeRef((1, 20, 20), (1.0, 1.0, 1.0))
+    doc = L.LabelDocument(vol)
+    p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
+    g = {"plane": {"axis": "z", "position_um": 0.0}, "vertices_um": [[0, 0], [0, 9], [9, 9], [9, 0]]}
+    a = doc.annotations[doc.add_annotation("polygon", "background", p, g, properties={"complete": True, "task": "regions",
+                                                                                      "fill": False})]
+    assert not M.is_coverage_annotation(a, doc) and not M.coverage_mask(doc, "regions").any()
+    assert not M.author_coverage(doc, "regions").any()
+    a.properties["fill"] = True
+    assert M.is_coverage_annotation(a, doc) and int(M.coverage_mask(doc, "regions").sum()) == 81

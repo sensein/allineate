@@ -228,7 +228,7 @@
  ],
  "labels": {
   "schema": "hwseg.labels",
-  "schema_version": "1.3.0",
+  "schema_version": "1.4.0",
   "doc_id": "fixture1",
   "volume": {
    "shape": [
@@ -698,7 +698,7 @@
   ],
   "version": {
    "number": 1,
-   "content_hash": "2c334678c2f66cbfbb03f4c755d53d29234f5cf2da352b6d64fa6e49321abd43",
+   "content_hash": "64a93247711bdbb03f049d1804400b2f58033db51f2a35a7dc2b781c377913b8",
    "parent": null,
    "author": "annotator-a",
    "date": "2026-12-16T12:00:00Z",

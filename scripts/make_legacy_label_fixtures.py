@@ -17,8 +17,8 @@ not a CURIE (1.1), and in every one consensus records without an accepted status
 complete background box (1.3.0). Each has two commits, so it has a version chain.
 
 ``legacy-1.3.json`` is ``legacy-1.0.json`` read by hwseg.labels 1.3.0 and written back: it carries the version that
-reader records (author ``hwseg.labels``). It is written by the working tree's library, and only while that library
-writes 1.3.0; after a later bump the file stays as it is, an older document like the others.
+reader records (author ``hwseg.labels``). It was written while the library wrote 1.3.0; this script neither writes nor
+checks it, and it stays as it is, an older document like the others.
 
 The tests (tests/test_label_versions.py, packages/annotate/test/project.test.ts) check that the current library verifies
 these files as they are. Never regenerate them for a schema bump: that they keep verifying is the point.
@@ -110,28 +110,11 @@ def fixtures() -> dict[str, str]:
     return out
 
 
-def rewritten_1_3(legacy_1_0: str) -> str | None:
-    """legacy-1.0.json read and written back by the working tree's hwseg.labels, if it writes 1.3.0 (else None)."""
-    import json
-
-    sys.path.insert(0, str(ROOT / "src"))
-    from hwseg import labels as L
-
-    if L.SCHEMA_VERSION != "1.3.0":
-        return None
-    doc = L.LabelDocument.from_dict(json.loads(legacy_1_0))
-    assert L.verify_version(doc) and doc.version["author"] == L.REREAD_AUTHOR
-    return L.canonical_json(doc.to_dict())
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="compare with the committed files instead of writing them")
     args = ap.parse_args()
     files = fixtures()
-    again = rewritten_1_3(files["legacy-1.0.json"])
-    if again is not None:
-        files["legacy-1.3.json"] = again
     bad = []
     for name, text in files.items():
         f = OUT / name

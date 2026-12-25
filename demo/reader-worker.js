@@ -47,6 +47,28 @@ var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nos
 // packages/core/src/host.ts
 var VIRTUAL_VOLUME = new RegExp(`virtual(/|%2F)([0-9a-f]{32}(/|%2F))?(${KINDS})`, "i");
 
+// packages/core/src/answer.ts
+var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again, done };
+}
+
 // packages/core/src/chunkvalues.ts
 var VIEW_PIXELS = 512 * 512;
 
@@ -1307,28 +1329,53 @@ async function withSize(ref, get = (...a) => fetch(...a)) {
   return { ...ref, size: r?.ok ? Number(r.headers.get("content-length")) : 0 };
 }
 var RemoteFile = class {
-  constructor(ref, get = (...a) => fetch(...a), wait = WAIT) {
+  constructor(ref, get = (...a) => fetch(...a), wait = WAIT, stalled = STALLED) {
     this.get = get;
     this.wait = wait;
+    this.stalled = stalled;
     if (!DANDI_BLOB.test(ref.url)) throw new ReadError(`${ref.name}: only files of the DANDI archive are read`);
     if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
     ({ name: this.name, size: this.size, url: this.url } = ref);
   }
   get;
   wait;
+  stalled;
   name;
   size;
   url;
   blocks = /* @__PURE__ */ new Map();
+  /** of the requests that run. Any byte of this file starts them again: a large request, and one that waits behind others, may take longer */
+  limits = /* @__PURE__ */ new Set();
+  /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
+  async bytes(r, length) {
+    const b = new Uint8Array(length);
+    let n = 0;
+    const body = r.body?.getReader();
+    while (body) {
+      const { done, value: value2 } = await body.read();
+      if (done) break;
+      for (const l of this.limits) l.again();
+      if (n + value2.length > length) {
+        await body.cancel().catch(() => {
+        });
+        return `more than the ${length} bytes asked for`;
+      }
+      b.set(value2, n);
+      n += value2.length;
+    }
+    return n === length ? b : `${n} bytes instead of ${length}`;
+  }
   async request(from, to) {
     for (let t = 0; ; t++) {
       let why;
+      const limit = timeLimit(void 0, this.stalled);
+      this.limits.add(limit);
       try {
-        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
         if (r.status === 206 || r.status === 200 && from === 0 && to === this.size) {
-          const b = new Uint8Array(await r.arrayBuffer());
-          if (b.length === to - from) return b;
-          why = `${b.length} bytes instead of ${to - from}`;
+          const b = await this.bytes(r, to - from);
+          if (typeof b !== "string") return b;
+          why = b;
         } else {
           if (r.status === 404 || r.status === 200)
             throw new ReadError(
@@ -1339,6 +1386,9 @@ var RemoteFile = class {
       } catch (e) {
         if (e instanceof ReadError) throw e;
         why = e.message;
+      } finally {
+        limit.done();
+        this.limits.delete(limit);
       }
       if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
       await new Promise((r) => setTimeout(r, this.wait[t]));

@@ -46,7 +46,8 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 `demo/collections/index.json`, the list that Explore
 reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
-after `#s=`. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
+after `#s=`. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
+`view` is then what stands beside the list of the dataset. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
 width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by

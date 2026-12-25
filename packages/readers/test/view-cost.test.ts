@@ -1,4 +1,5 @@
 // What a view costs when images lie turned, pressed together or many at once in it (issue #242).
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { applied, inverse, type Affine } from '@hwseg/core';
 import { costTogether, placedCost, viewCost, VIEW_COST, type Costly } from '../src/view-cost.js';
@@ -216,5 +217,54 @@ describe('what a view of placed images costs', () => {
       const { parts } = placedCost(cube, m);
       expect(Math.abs(parts / cut.size - 1), `${a}, ${b}: ${parts} for ${cut.size}`).toBeLessThan(0.3);
     }
+  });
+});
+
+// The page draws the MRI and the photo of a section beside a slab without asking what they cost (demo/slab-places.json, photo-places.json).
+describe('the pictures beside a slab', () => {
+  type Rows = readonly (readonly number[])[];
+  type Fits = { slab_from_mri_um?: Rows; slab_from_px_um?: Rows; photo?: string };
+  type Slabs = Record<string, { stains: Record<string, Fits>; page?: Fits }>;
+  const read = <T>(name: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/${name}`, import.meta.url), 'utf8')) as T;
+  const fits = (slabs: Slabs) => Object.values(slabs).flatMap((s) => [...Object.values(s.stains), ...(s.page ? [s.page] : [])]);
+  const [mri, photos] = [
+    read<{ slabs: Slabs }>('slab-places.json'),
+    read<{ slabs: Slabs; photos: Record<string, { size: [number, number] }> }>('photo-places.json'),
+  ];
+  const half = (n: number, l: number) => Math.ceil(n / 2 ** l);
+  it('need far fewer requests than what the page asks about', () => {
+    // as the file in DANDI:000026 is stored: voxels of 120 um, five levels, parts of 64 x 64 x 64
+    const MRI: Costly = {
+      axes: ['z', 'y', 'x'],
+      channels: 1,
+      dtype: 'float32',
+      levels: [0, 1, 2, 3, 4].map((l) => ({
+        shape: [1400, 1600, 640].map((n) => half(n, l)),
+        chunk: [64, 64, 64],
+        pixel: [120, 120, 120].map((u) => u * 2 ** l),
+      })),
+    };
+    const ofMri = fits(mri.slabs).flatMap(({ slab_from_mri_um: m }) =>
+      m ? [placedCost(MRI, [2, 1, 0].map((r) => [...[2, 1, 0].map((c) => m[r]![c]! * 120), 0]) as unknown as Affine).parts] : [],
+    );
+    // a photo is served by the page in parts of 256 x 256, and stands through the depth of the slab
+    const ofPhotos = fits(photos.slabs).flatMap(({ slab_from_px_um: m, photo }) => {
+      if (!m) return [];
+      const [w, h] = photos.photos[photo!]!.size;
+      const levels = [0, 1, 2, 3].map((l) => ({
+        shape: [1, half(h, l), half(w, l), 3],
+        chunk: [1, 256, 256, 3],
+        pixel: [1, 2 ** l, 2 ** l, 1],
+      }));
+      const to = [
+        [1000, 0, 0, 0],
+        [0, m[1]![1]!, m[1]![0]!, 0],
+        [0, m[0]![1]!, m[0]![0]!, 0],
+      ] as unknown as Affine;
+      return [placedCost({ axes: ['z', 'y', 'x', 'c'], channels: 3, dtype: 'uint8', levels }, to).parts];
+    });
+    expect(ofMri.length).toBeGreaterThan(250);
+    expect(ofPhotos.length).toBeGreaterThan(250);
+    expect(Math.max(...ofMri) + Math.max(...ofPhotos)).toBeLessThan(VIEW_COST.ask.parts / 4);
   });
 });
