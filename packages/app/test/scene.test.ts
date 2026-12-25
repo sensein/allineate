@@ -1,5 +1,5 @@
 // Scene files (issue #242): what is taken from a made-up one, what is refused, and that the images lie where the viewer would put them.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applied, fileNgState, inverse, presetShader, type FileRef, type VolumeInfo } from '@hwseg/core';
 import { openOmeZarrs, type GetJson } from '@hwseg/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
@@ -637,6 +637,56 @@ describe('the images of a scene', () => {
     const stop = new AbortController();
     stop.abort();
     await expect(filesOfScene(images, c, listed, archive, () => {}, stop.signal)).rejects.toThrow();
+  });
+  describe('a request to the archive', () => {
+    const signals = AbortSignal as unknown as { any?: unknown };
+    const any = signals.any;
+    /** the first `mute` requests get no answer */
+    const archive = (mute: number) => {
+      const asked: AbortSignal[] = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, o) => {
+        if (asked.push(o!.signal!) > mute) return new Response('{"a": 1}');
+        return new Promise((_ok, no) => o!.signal!.addEventListener('abort', () => no(o!.signal!.reason as Error)));
+      });
+      return asked;
+    };
+    beforeEach(() => {
+      vi.useFakeTimers();
+      signals.any = undefined; // Safari before 17.4, Firefox before 124, Chrome before 116
+    });
+    afterEach(() => {
+      signals.any = any;
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+    it('is made again when no answer comes for a minute', async () => {
+      const asked = archive(1);
+      const got = getJson('https://api.dandiarchive.org/api/x', new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(59_900);
+      expect(asked).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(asked).toHaveLength(2);
+      expect(await got).toEqual({ a: 1 });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+    it('fails with the reason when none comes at all', async () => {
+      const asked = archive(9);
+      const got = expect(getJson('https://api.dandiarchive.org/api/x')).rejects.toThrow(/did not answer \(nothing came for 60 s\)/);
+      await vi.advanceTimersByTimeAsync(200_000);
+      await got;
+      expect(asked).toHaveLength(3);
+    });
+    it('ends when the caller stops it, and is not made again', async () => {
+      const asked = archive(9);
+      const stop = new AbortController();
+      const got = expect(getJson('https://api.dandiarchive.org/api/x', stop.signal)).rejects.toThrow('enough');
+      await vi.advanceTimersByTimeAsync(1000);
+      stop.abort(new Error('enough'));
+      await got;
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(asked).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
   it('the file is read up to its limit, whatever size is stated', async () => {
     let sent = 0;

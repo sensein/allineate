@@ -195,8 +195,28 @@ export function installSetViews(o: SetViewsOptions) {
       } as LayerSpec);
     }
     // not there before a view shows it: a hidden layer reads its description
-    for (const b of beside) if (on.has(other(b.role))) out.push({ ...b.layer, name: other(b.role) });
+    for (const b of beside)
+      if (on.has(other(b.role))) {
+        if (b.layer) out.push({ ...b.layer, name: other(b.role) });
+        else bringIn(b);
+      }
     return out;
+  }
+  /** makes the layer of a picture that is opened when a view first shows it */
+  function bringIn(b: Beside): void {
+    const { load } = b;
+    if (!load) return;
+    delete b.load;
+    const now = () => set && beside.includes(b) && changed();
+    load().then(
+      (l) => ((b.layer = l), now()),
+      (e: unknown) => {
+        // the page around this frame makes errors of its own kind
+        b.text = `The ${viewText([b.role])} cannot be shown: ${(e as Error | null)?.message ?? String(e)}.`;
+        b.lost = true;
+        now();
+      },
+    );
   }
   /** labels, results and shapes that view `i` draws over its image; another sample has none of them */
   function drawnIn(i: number, l: LayerLike): boolean {
@@ -226,6 +246,9 @@ export function installSetViews(o: SetViewsOptions) {
     // layers that no view shows are hidden, and stand in the first group: Neuroglancer drops a layer without one
     const no = new Set(hides(own));
     out[0]?.unshift(...names.filter((n) => no.has(n) || ((images.has(n) || mine.has(n)) && !used.has(n))));
+    // Neuroglancer closes a view without a layer: one that waits for its picture holds an image that is hidden meanwhile
+    const idle = own.find((l) => images.has(l.name))?.name;
+    for (const g of out) if (!g.length && idle) g.push(idle);
     return out;
   }
 
@@ -454,7 +477,7 @@ export function installSetViews(o: SetViewsOptions) {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i]!.show));
-    if (!names.size) return true; // it asks something first
+    if (!names.size || besideIn(set.views[i]!.show)?.lost) return true; // it asks something first, or cannot be shown
     const { managedLayers } = core.viewer.layerManager as unknown as {
       managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
     };
@@ -753,7 +776,7 @@ export function installSetViews(o: SetViewsOptions) {
   const askedAt = new Map<string, number>();
   function late(show_: readonly Role[]): 'soon' | 'long' | null {
     const b = besideIn(show_);
-    if (!b || asks(show_)) return null;
+    if (!b || b.lost || asks(show_)) return null; // one that is lost says so in its text
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
@@ -764,6 +787,8 @@ export function installSetViews(o: SetViewsOptions) {
   /** no part of an image has come yet */
   function empty(show_: readonly Role[]): boolean {
     const names = new Set(namesOf(show_));
+    const b = besideIn(show_);
+    if (b && names.size && !b.layer) return !b.lost;
     const { managedLayers } = core.viewer.layerManager as unknown as {
       managedLayers: { name: string; layer: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null }[];
     };
