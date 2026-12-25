@@ -552,7 +552,7 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button any more: open
+Both will move to Annotate ([#450](https://github.com/sensein/allineate/issues/450)). Until then they run in Workbench, which has no button anymore: open
 <https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
 
 **Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
