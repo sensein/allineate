@@ -452,7 +452,12 @@ export function installOpenData(o: OpenDataOptions) {
       if (r.item) return void (await examine([r.item]));
       if (!c || !(await list(c, mine))) return;
       // a scene is made of OME-Zarrs; a list without them needs no question to the archive
-      if (c.under || [...items, ...others].some((i) => i.kind === 'zarr')) scenes = await c.scenes(mine.signal).catch(() => []);
+      let missing = '';
+      if (c.under || [...items, ...others].some((i) => i.kind === 'zarr'))
+        scenes = await c.scenes(mine.signal).catch((e: Error) => {
+          missing = `. Its scene files could not be listed: ${e.message}`;
+          return [];
+        });
       if (mine.signal.aborted) return;
       renderScenes();
       if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
@@ -465,7 +470,8 @@ export function installOpenData(o: OpenDataOptions) {
       const { info } = c;
       tell(
         `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` +
-          (info.license ? `. License: ${info.license}` : ''),
+          (info.license ? `. License: ${info.license}` : '') +
+          missing,
       );
       if (!items.length && scenes.length)
         tell(`No images in ${c.under}, but ${scenes.length === 1 ? 'a scene' : 'scenes'} of dandiset ${info.id}.`);
