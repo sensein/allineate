@@ -171,13 +171,14 @@ try {
     // what the page got during a drag, and where the image went: printed when a check here fails
     await ng(page).evaluate(() => { const got = window.__got = [], at = window.__hwNg.core.viewer.navigationState.position; at.changed.add(() => got.push([...at.value].slice(0, 2).map(Math.round).join()));
       for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) window.addEventListener(t, (e) => got.push(t + (e.target.isConnected ? '' : ' (its view is gone)')), true); });
-    for (const how of ['mouse', 'finger']) for (const i of [0, 1, 2]) { const own = i === 2, at_ = ['MRI', 'photo'][i];
-      if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    const rest = async () => { for (let k = 0, was = ''; k < 40; k++) { const now = JSON.stringify(await Promise.all([0, 1, 2].map(box))); if (now === was && !/null/.test(now)) return; was = now; await page.waitForTimeout(700); } };
+    for (const how of ['mouse', 'finger']) for (const i of [0, 1, 2]) { const own = i === 2, at_ = ['MRI', 'photo'][i], d = i === 1 ? -1 : 1;   // the photo is dragged back, so the corner stays in the views
+      if (how === 'finger') { await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 }); await rest(); }   // with touch the bars are higher, and the views can move
       const [x, y] = await corner(i), was = await form(), before = await at(), failed = fails; await ng(page).evaluate(() => { window.__got.length = 0; });
-      if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, { steps: 8 }); await page.mouse.up(); } else { await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k, y + 4 * k]]); await page.waitForTimeout(20); } await touch('touchEnd', []); }
+      if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40 * d, y + 30 * d, { steps: 8 }); await page.mouse.up(); } else { await touch('touchStart', [[x, y]]); for (let k = 1; k < 9; k++) { await touch('touchMove', [[x + 5 * k * d, y + 4 * k * d]]); await page.waitForTimeout(20); } await touch('touchEnd', []); }
       if (own) await page.waitForFunction((v) => JSON.stringify(window.__shell.hook().trace.shapes()[0].vertices) !== v, was, { timeout: 30000 }).catch(() => {}); else await page.waitForTimeout(2500);
       check(own ? `but in the view of the stains it does (${how})` : `a corner dragged in the ${at_} stays, the image moves (${how})`, own ? (await form()) !== was && (await at()) === before : (await form()) === was && (await at()) !== before, `${before} to ${await at()}, ${(await form()) === was ? 'same shape' : 'changed'}`);
-      if (fails > failed) console.log('  the page got: ' + (await ng(page).evaluate(() => window.__got.join(', '))));
+      if (fails > failed) console.log('  the page got: ' + (await ng(page).evaluate(() => window.__got.join(', '))) + `; pressed at ${[x, y].map(Math.round)}, on ` + (await page.evaluate((q) => { const e = document.elementFromPoint(...q); return e && `${e.tagName}#${e.id || e.closest('[id]')?.id}`; }, [x, y])));
     }
     // the buttons for a finger do not lie where the next points go: the first point here is in the lower half
     await page.click('#hw-rail button[data-tool="polygon"]'); const m = await mid(2), h = (await page.locator('#ng').boundingBox()), low = [m[0], h.y + h.height * 0.75]; await touch('touchStart', [low]); await touch('touchEnd', []); await page.waitForSelector('#draft:not([hidden])', { timeout: 10000 }); const d = await page.locator('#draft').boundingBox();
