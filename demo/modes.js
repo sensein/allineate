@@ -7885,6 +7885,7 @@ async function installModes(o) {
   explore.show(first.explore);
   render2();
   renderDataLine();
+  new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
     get mode() {
