@@ -25,7 +25,7 @@ export function modeAfterLoad(savedUi) {
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
  * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;
- * `failed(text)` shows what went wrong on the image, '': no longer;
+ * `failed(text, close)` shows what went wrong on the image, '': no longer; `close()`: the person has read it;
  * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
  */
 export function installProject({ $, sources = () => [], hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, askName = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null }) {
@@ -37,12 +37,13 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     $('proj-status').textContent = msg; $('proj-status').style.color = ok ? '' : '#d33';
     banner.log('project: ' + msg, ok ? 'info' : 'error'); state.last = { ok, msg };
   };
-  // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar
-  const fail = (what, why) => { say(why, false); failed(`${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
+  // what went wrong is also said on the image: this panel is closed most of the time, and Save stands in the top bar. It stays until a save or load works
+  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened', wrong = new Map();
+  const fail = (what, why) => { say(why, false); wrong.set(what, `${what}: ${shownText(why, 300)}${/[.!?]$/.test(why) ? '' : '.'}`); };
   const guarded = (f, what) => async (...a) => {
     if (state.busy) { say('busy with the previous file; try again in a moment', false); return; }
     state.busy = true; $('proj-save').disabled = $('proj-load').disabled = true; failed('');
-    try { await f(...a); } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; }
+    try { await f(...a); } catch (e) { fail(what, e.message || String(e)); } finally { state.busy = false; $('proj-save').disabled = $('proj-load').disabled = false; failed([...wrong.values()].join(' '), () => wrong.clear()); }
   };
 
   /**
@@ -91,7 +92,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     });
     const name = `allineate-project-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${PROJECT_SUFFIX}`, a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    done();
+    done(); wrong.clear();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '';
     say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
     return { name, bytes, report };
@@ -120,7 +121,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (sniffProject(bytes) === 'labels-json') {                                   // a label file dropped here: same as "Load labels"
       const h = hook(); if (!h || !h.trace) throw new Error('the viewer is not ready yet');
-      say(await loadLabelText(h, new TextDecoder().decode(bytes), `loaded labels from ${file.name}`)); return;
+      say(await loadLabelText(h, new TextDecoder().decode(bytes), `loaded labels from ${file.name}`)); wrong.delete(NOT_OPENED); return;
     }
     const p = await readProject(bytes);                                            // validated; nothing in it has run
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
@@ -133,7 +134,7 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     // shows one plane, Explore and Workbench keep the file's)
     const m = modes();
     if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui)) m.setMode(modeAfterLoad(p.manifest.view.ui));
-    state.project = null;                                                          // the documents of an earlier project go with its view
+    state.project = null; wrong.clear();                                           // the documents of an earlier project go with its view
     let h = hook(), notes = [];
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
@@ -159,7 +160,6 @@ export function installProject({ $, sources = () => [], hook, uiState, restore, 
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
   }
 
-  const NOT_SAVED = 'The file was not saved', NOT_OPENED = 'The file was not opened';
   $('proj-save').onclick = guarded(save, NOT_SAVED);
   $('proj-load').onchange = guarded(async () => { const f = $('proj-load').files[0]; $('proj-load').value = ''; if (f) await load(f); }, NOT_OPENED);
   // a file dropped anywhere on the page outside the viewer (the Neuroglancer frame is its own document) loads it; a drop on a

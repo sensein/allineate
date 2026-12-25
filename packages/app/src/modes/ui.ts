@@ -851,6 +851,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     plusBtn,
   );
   const regions = annots.list;
+  // drawn as Annotate opens: on a page that is busy the timer can come many seconds later (#268)
+  new MutationObserver(() => regions.dataset.live === '1' && annots.render()).observe(regions, { attributeFilter: ['data-live'] });
   const refList = h('div', { id: 'hw-ref', role: 'group', 'aria-label': 'Reference overlay' });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
   const resultsSec = h(
@@ -2313,6 +2315,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     at.blur();
     at.focus({ preventScroll: true });
   }
+  byId('proj-save')?.addEventListener('click', finishName, true); // before it saves: the button of the top bar and Ctrl+S press it too
+  document.addEventListener('close', finishName, true); // a dialog answered with the mouse gives the box the focus back, but no caret: letters were lost
   /** Undo, redo and save, wherever the last click was. A text field keeps its own undo. */
   function onCommand(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
@@ -2330,7 +2334,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         if (!e.repeat) structures.save(); // the answers of the review, also while a comment is written
       } else if (!e.repeat && project.offsetParent) {
         // not where the page hides the project file
-        finishName();
         byId<HTMLButtonElement>('proj-save')?.click();
       }
     } else if (undo) t!.undo?.();

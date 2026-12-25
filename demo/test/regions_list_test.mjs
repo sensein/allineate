@@ -218,8 +218,9 @@ async function fresh(url = null) {
 let F = await fresh();
 if (F.fr) {
   await F.p.evaluate((t) => window.__shell.hook().trace.loadJson(t), text); const g = await T(F.p);
-  await F.p.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; });
-  await until(F.p, () => document.querySelectorAll('#regions-list li[data-id]').length === 2, null, 5000);
+  // counted before the page gets to do anything else: a page that is busy draws nothing on a timer for many seconds (#268)
+  const atOnce = await F.p.evaluate(async () => { document.getElementById('regionspanel').dataset.live = '1'; await null; return document.querySelectorAll('#regions-list li[data-id]').length; });
+  check('the list is drawn in the same turn as it comes on screen', atOnce === 2, `${atOnce} rows`);
   await ctl(F.p, '#trace-on', true); await press(F.p, '#regions-list .region-go'); await until(F.p, () => !document.getElementById('hw-shape').hidden, null, 5000);
   const disabled = await F.p.$$eval('#hw-name, #hw-shape-label, #hw-shape-color', (bs) => bs.length === 3 && bs.every((b) => b.disabled));
   check('reload (export + load): labels and colors intact; loaded rows cannot be edited yet', same(g.shapes, st.shapes) && disabled, `${g.shapes.length} shapes`);
