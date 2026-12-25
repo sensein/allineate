@@ -339,12 +339,13 @@ def link_same(folder: Path, seen: dict, room: int) -> int | None:
 def cmd_previews(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when there is no preview
-    found, skipped = [], []
+    found, skipped, built = [], [], 0
     for pr in open_prs():
         if only_texts(pr["number"]):
             skipped.append({"pr": int(pr["number"]), "reason": NO_SITE})
             continue
         run = latest_pr_run(pr)
+        built += bool(run)
         art = site_artifact(run["id"]) if run else None
         if not art:
             skipped.append({"pr": int(pr["number"]), "reason": MISSING})
@@ -366,6 +367,8 @@ def cmd_previews(a) -> int:
                 # one bad artifact (refused, malformed, a failed download) skips that pull request, never the others
                 shutil.rmtree(dest, ignore_errors=True)
                 print(f"pr-{n}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+                if not isinstance(e, PreviewError):  # none of the checks here: a damaged copy, or a fault of this script
+                    print(f"::warning title=Preview left out::pr-{n}: {type(e).__name__}, see the log", file=sys.stderr)
                 skipped.append({"pr": n, "reason": "artifact refused"})
                 continue
             finally:
@@ -377,6 +380,8 @@ def cmd_previews(a) -> int:
             used += added
             previews.append(preview_entry(pr, run, got))
             print(f"pr-{n}: CI run {run['id']} ({str(run.get('head_sha', ''))[:12]}), {got // MB} MB, {added // MB} MB of it new")
+    if built and not previews:
+        print(f"::warning title=No previews::none could be collected, although CI has passed for {built} of the pull requests", file=sys.stderr)
     write_manifest({"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}, out, a.manifest)
     print(f"{len(previews)} previews collected, {len(skipped)} skipped")
     return 0
