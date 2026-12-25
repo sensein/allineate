@@ -241,7 +241,8 @@ The page reads `id`, `name`, `entries`, `license`, `citation`, `cite_also` and `
 still says itself about DANDI:000108, one after the other (issue #375).
 
 The code of the app names no dataset, subject or stain. `packages/app/test/dataset-names.test.ts` fails when it does. The places that
-are left are listed there, and that list may only get shorter.
+are left are listed there, and that list may only get shorter. A stain that is a word of the field, such as Nissl or DAPI, can be in
+the code already: when the test names it for a new dataset, add it to `GENERAL` there.
 
 ## Working on ORCD
 
