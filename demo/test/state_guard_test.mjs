@@ -504,10 +504,12 @@ for (const [how, broken] of [['an error', () => { history.replaceState = () => {
     check('H: a merged state changes only what it names', !!p2 && JSON.stringify((p2.layers || []).map((l) => l.name)) === JSON.stringify(names),
       p2 ? `layers ${JSON.stringify((p2.layers || []).map((l) => l.name))}` : `position not changed (${JSON.stringify(pos)})`);
     // two changes at once, the second a clean link: each is checked by itself, the second one once, and it is what stays
-    const hits2 = otherHits.length, tried2 = t.refusedOther.length, req2 = t.requests.length, seq = await f.evaluate(() => window.__hwNg.seq);
+    const hits2 = otherHits.length, tried2 = t.refusedOther.length, req2 = t.requests.length;
+    // the page keeps its last 200 messages, and the requests of the layers that go can fill them: what it says of the link is noted here as it comes
+    await f.evaluate(() => { const ev = window.__hwNg.events, push = ev.push; window.__saidOfLink = []; ev.push = (...x) => { window.__saidOfLink.push(...x.map((e) => e.msg).filter((m) => /link changed/.test(m))); return push.apply(ev, x); }; });
     await f.evaluate(([a, b]) => { const own = location.hash; location.hash = a; location.hash = b; history.replaceState(null, '', own); },
       [tampered, clean].map((s) => '#!' + encodeURIComponent(JSON.stringify(s))));
-    const saidSince = () => f.evaluate((n) => window.__hwNg.events.filter((e) => e.n > n && /link changed/.test(e.msg)).map((e) => e.msg), seq);
+    const saidSince = () => f.evaluate(() => window.__saidOfLink);
     await until(async () => (await saidSince()).some((m) => /view restored/.test(m)), 90000);
     await sleep(3000);
     const m4 = await saidSince(), L4 = (await layers(f)).map((l) => l.name);
