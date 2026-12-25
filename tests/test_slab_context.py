@@ -1,5 +1,6 @@
 """The slab rules (hwseg.train.context) and the check against the MRI (scripts/slab_context.py), issue #80."""
 import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -123,6 +124,38 @@ def test_mri_split_follows_the_ribbon_through_shading(script):
     assert not script.mri_classes(np.zeros((50, 50)), (200.0, 200.0)).any()
     ref = script.clear(c, (200.0, 200.0), 1000.0)
     assert 0 < (ref > 0).sum() < (c > 0).sum() and np.all(ref[ref > 0] == c[ref > 0])
+
+
+def test_mri_is_decoded_once_and_kept(script, tmp_path, monkeypatch):
+    """Two of the four 64-voxel chunks of a shard are stored; the first connection breaks; the second call reads the copy."""
+    import io
+
+    from numcodecs import Blosc
+    chunks = {(0, 0, 0): np.full((64, 64, 64), 7, "<f4"), (0, 1, 1): np.arange(64 ** 3, dtype="<f4").reshape(64, 64, 64)}
+    body, index = b"", np.full((1, 2, 2, 2), 2 ** 64 - 1, "<u8")
+    for i, c in chunks.items():
+        raw = Blosc().encode(c.tobytes())
+        index[i] = len(body), len(raw)
+        body += raw
+    steps = [{"type": "scale", "scale": [1, 1, 240, 240, 240]}, {"type": "translation", "translation": [0, 0, 1, 2, 3]}]
+    data = {"coordinateTransformations": [{"transformations": steps}]}
+    files = {"1/zarr.json": {"shape": [1, 1, 60, 100, 128], "chunk_grid": {"configuration": {"chunk_shape": [1, 1, 64, 128, 128]}}},
+             "zarr.json": {"attributes": {"ome": {"multiscales": [{"datasets": [data, data]}]}}}}
+    files = {k: json.dumps(v).encode() for k, v in files.items()} | {"1/c/0/0/0/0/0": body + index.tobytes() + b"crc4"}
+    calls = []
+
+    def urlopen(url, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise TimeoutError
+        return io.BytesIO(files[next(k for k in sorted(files, key=len, reverse=True) if url.endswith("/" + k))])
+    monkeypatch.setattr(script.urllib.request, "urlopen", urlopen)
+    for _ in range(2):
+        v, size, origin = script.read_mri(str(tmp_path / "mri.cache"))
+        assert v.shape == (60, 100, 128) and size.tolist() == [240] * 3 and origin.tolist() == [1, 2, 3]
+        assert (v[:, :64, :64] == 7).all() and not v[:, 64:, :64].any()
+        assert np.array_equal(v[:, 64:, 64:], chunks[0, 1, 1][:60, :36])
+        assert len(calls) == 4
 
 
 def test_scores(script):

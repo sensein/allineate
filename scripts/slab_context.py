@@ -9,7 +9,8 @@ places (demo/joins.json, docs/models/STRIPS.md), and writes one .npz per slab: l
 ``check`` compares cortex and white matter with the MRI of the same brain (DANDI:000026), placed in each slab by
 demo/slab-places.json. In that MRI gray matter is bright and white matter dark, so it does not depend on how bright the
 slab is. The MRI is split by software too, and the places are good to 0.5 to 2 mm, so only voxels at least 1 mm from the
-border between the two MRI classes count. Only MITU01 has an MRI. Per slab:
+border between the two MRI classes count. Only MITU01 has an MRI. The first time, one level of it is read (466 MB) and kept
+in DIR. Per slab:
 
 - p_white: chance that a voxel of white matter is brighter than one of cortex. 0.5: no contrast; below: white matter is darker
 - agree: share of the MRI's cortex and white matter that a rule calls the same, mean of the two. 0.5: chance"""
@@ -88,14 +89,23 @@ def run(key, out):
 # -------------------------------------------------------------------------------------------------------- reference
 
 
-def read_mri(level=MRI_LEVEL):
-    """(volume, voxel size, origin; um, z y x). The level is one sharded Zarr v3 object, decoded here because zarr 2 cannot."""
+def read_mri(copy, level=MRI_LEVEL):
+    """(volume, voxel size, origin; um, z y x). The level is one sharded Zarr v3 object of 466 MB, decoded here because zarr 2
+    cannot. It is read once and kept as ``copy``."""
     from numcodecs import Blosc
+    if os.path.exists(copy):
+        with np.load(copy) as d:
+            return d["v"], d["scale"], d["tr"]
     url = table("slab-places.json")["mri"]["url"].split("|")[0]
 
-    def get(path):
-        with urllib.request.urlopen(url + path) as r:
-            return r.read()
+    def get(path, tries=3):
+        for i in range(tries):
+            try:
+                with urllib.request.urlopen(url + path, timeout=60) as r:
+                    return r.read()
+            except OSError:                                              # a connection that hangs or breaks
+                if i == tries - 1:
+                    raise
     m = json.loads(get(f"{level}/zarr.json"))
     shape, shard = m["shape"][2:], m["chunk_grid"]["configuration"]["chunk_shape"][2:]
     if any(a > b for a, b in zip(shape, shard)):
@@ -110,7 +120,11 @@ def read_mri(level=MRI_LEVEL):
             v[tuple(slice(64 * a, 64 * a + 64) for a in i)] = np.frombuffer(Blosc().decode(raw[at:at + size]), "<f4").reshape(64, 64, 64)
     data = json.loads(get("zarr.json"))["attributes"]["ome"]["multiscales"][0]["datasets"][level]
     scale, move = data["coordinateTransformations"][0]["transformations"]
-    return v[tuple(slice(0, s) for s in shape)], np.array(scale["scale"][2:]), np.array(move["translation"][2:])
+    v = v[tuple(slice(0, s) for s in shape)]
+    with open(copy + ".tmp", "wb") as f:
+        np.savez(f, v=v, scale=scale["scale"][2:], tr=move["translation"][2:])
+    os.replace(copy + ".tmp", copy)
+    return v, np.array(scale["scale"][2:]), np.array(move["translation"][2:])
 
 
 def mri_planes(mri, place, meta, shape, zs):
@@ -223,6 +237,7 @@ def figure(shown, path):
     import matplotlib.pyplot as plt
     from matplotlib.colors import ListedColormap
     from matplotlib.patches import Patch
+    seen = {k for _, (_, lab, *_) in shown for k in np.unique(lab)}
     names = {0: ("black", None), 1: ("#30304a", "outside"), 2: ("#3b8bd0", "sulcus or hole"), 3: ("#f0a030", "cortex"),
              4: ("#e8e8f0", "white matter"), 5: ("#60c080", "tissue without a class")}
     cmap = ListedColormap([c for c, _ in names.values()])
@@ -231,19 +246,19 @@ def figure(shown, path):
         t, a = lab >= X.CORTEX, sp[1] / sp[2]
         _, stain, sample, _ = row["key"].split("|")
         ax[i, 0].imshow(v, cmap="gray", vmin=np.percentile(v[t], 1), vmax=np.percentile(v[t], 99.5), aspect=a)
-        ax[i, 0].set_title(f"Slab {sample}, {stain}")
+        ax[i, 0].set_title(f"Slab {sample}, {stain}. White matter brighter: {row['p_white']:.2f}")
         ax[i, 1].imshow(lab, cmap=cmap, vmin=0, vmax=5, interpolation="nearest", aspect=a)
         ax[i, 1].set_title(f"The rules: cortex is {row['rules']}. Agreement {row['agree_rules']:.2f}")
         q = np.log(np.maximum(m - 15.9, 0.5))
         ax[i, 2].imshow(q, cmap="gray", vmin=1, vmax=np.percentile(q[c > 0], 99), aspect=a)
         ax[i, 2].set_title("MRI at the same place")
         ax[i, 3].imshow(np.where(c > 0, c + 2, 0), cmap=cmap, vmin=0, vmax=5, interpolation="nearest", aspect=a)
-        ax[i, 3].set_title(f"MRI split. White matter is brighter in the slab: {row['p_white']:.2f}")
+        ax[i, 3].set_title("The MRI, split")
     for x in ax.ravel():
         x.set_xticks([])
         x.set_yticks([])
-    fig.legend(handles=[Patch(facecolor=c, edgecolor="gray", label=n) for c, n in names.values() if n], loc="lower center",
-               ncol=5, frameon=False)
+    parts = [Patch(facecolor=c, edgecolor="gray", label=n) for k, (c, n) in names.items() if n and k in seen]
+    fig.legend(handles=parts, loc="lower center", ncol=5, frameon=False)
     fig.tight_layout(rect=(0, 0.4 / fig.get_figheight(), 1, 1))
     fig.savefig(path, dpi=70, **({"pil_kwargs": {"quality": 85}} if path.endswith((".jpg", ".jpeg")) else {}))
 
@@ -264,7 +279,7 @@ def main(argv=None):
         for key in a.key:
             run(key, a.out)
         return
-    mri, places, shown = read_mri(), table("slab-places.json")["slabs"], {}
+    mri, places, shown = read_mri(os.path.join(a.out, "mri.cache")), table("slab-places.json")["slabs"], {}
     for name in sorted(n for n in os.listdir(a.out) if n.endswith(".npz")):
         got = check(os.path.join(a.out, name), mri, places)
         if got is None:
