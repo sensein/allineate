@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import shutil
 import zipfile
 
 import numpy as np
@@ -113,20 +114,11 @@ UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20
                                       "label": {"source": "text", "text": "pial surface"}, "hidden": ["s0freehand1"]}}
 
 
-def upgrade_merged_names() -> None:
-    """merged-names.json is a copy of hwseg.merge's seeded merge (#63), which has two commits of one content. Rewrite it in
-    this hwseg.labels version's form (its schema_version is part of the content hash), with the hashes of that content, so
-    verify_version holds here and in the TypeScript tests. Idempotent."""
-    f = OUT / "merged-names.json"
-    d = json.loads(f.read_text())
-    doc = L.LabelDocument.from_dict(d)
-    chain = doc.history + [doc.version]
-    assert len({v["content_hash"] for v in chain}) == 1, "the chain must hold one content"
-    h = doc.content_hash()
-    for i, v in enumerate(chain):
-        v["content_hash"], v["parent"] = h, (h if i else None)
-    assert L.verify_version(doc)
-    f.write_text(L.canonical_json(doc.to_dict()))
+def copy_merged_names() -> None:
+    """merged-names.json is a copy of hwseg.merge's seeded merge (tests/fixtures/merge/merged-names.json, #63): names in
+    every field that can hold one, and two commits of one content. Its versions hold as written, and still do under a later
+    label schema, where reading it records the change as a version (issue #261), so it is copied as it is."""
+    shutil.copyfile(OUT.parent / "merge" / "merged-names.json", OUT / "merged-names.json")
 
 
 def main() -> None:
@@ -147,7 +139,7 @@ def main() -> None:
         for i in src.infolist():
             dst.writestr(i.filename, src.read(i), compress_type=zipfile.ZIP_DEFLATED)
     (OUT / "deflated.allineate.zip").write_bytes(buf.getvalue())
-    upgrade_merged_names()
+    copy_merged_names()
     print("\n".join(sorted(f"{p.name} {p.stat().st_size}" for p in OUT.iterdir())))
 
 
