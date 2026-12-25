@@ -7,6 +7,9 @@ test_ci_workflows.py."""
 import importlib.util
 import io
 import json
+import re
+import shutil
+import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
@@ -116,7 +119,7 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
     assert f"https://github.com/{REPO}/actions/runs/99" in live and "aaaaaaaaaaaa" in live and "#68" in live
     # a hash that is not a hash is left out
     assert "<img" not in pp.comment_body("live", url, {"pr": 7, "sha": "<img src=x>", "run_id": 99})
-    for s in ("budget", "missing", "refused", "removed"):
+    for s in ("budget", "missing", "refused", "removed", "texts"):
         assert pp.comment_body(s, url).startswith(pp.MARKER + "\n")
 
 
@@ -130,6 +133,7 @@ class FakeGitHub:
         self.closed = list(closed)
         self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
         self.published_at = ["2026-12-20T10:20:00Z"]   # when the others did, once for each attempt that published
+        self.files = {}   # what a pull request changes; else a file of the page
         self.writes = []
 
     def json(self, path, *, paginate=False, method="GET", body=None):
@@ -142,6 +146,8 @@ class FakeGitHub:
             return {"status": "ahead" if self.on_main is None or sha in self.on_main else "diverged"}
         if base == f"repos/{REPO}/pulls":
             return self.closed if "state=closed" in path else self.prs
+        if base.endswith("/files"):
+            return [{"filename": n} for n in self.files.get(int(base.split("/")[-2]), ["demo/shell.js"])]
         if base.endswith("/runs") and "/workflows/" in base:
             branch = path.split("branch=")[1].split("&")[0]
             return {"workflow_runs": [r for r in self.runs if r["head_branch"] == branch and ("event=pull_request" not in path or r["event"] == "pull_request")]}
@@ -164,8 +170,8 @@ class FakeGitHub:
         _zip(dest, _tar(SITE + [("./which.txt", str(art).encode())]))
 
 
-def _pr(n, branch, repo=REPO, bot=False):
-    return {"number": n, "head": {"ref": branch, "sha": f"{n:040x}", "repo": {"full_name": repo}},
+def _pr(n, branch, repo=REPO, bot=False, draft=False):
+    return {"number": n, "draft": draft, "head": {"ref": branch, "sha": f"{n:040x}", "repo": {"full_name": repo}},
             "user": {"type": "Bot" if bot else "User"}}
 
 
@@ -174,28 +180,51 @@ def _run(rid, branch, n, when, repo=REPO):
             "head_repository": {"full_name": repo}, "pull_requests": [{"number": n}]}
 
 
-def test_collects_same_repo_pull_requests_newest_first_within_the_budget(tmp_path, monkeypatch, capsys):
+def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tmp_path, monkeypatch):
+    """And a fork's, a bot's and one that changes only texts never get any."""
     monkeypatch.setenv("GH_REPO", REPO)
-    prs = [_pr(1, "a"), _pr(2, "b"), _pr(3, "fork", repo="someone/allineate"), _pr(4, "deps", bot=True), _pr(5, "c"), _pr(6, "none")]
+    prs = [_pr(1, "a"), _pr(2, "b"), _pr(3, "fork", repo="someone/allineate"), _pr(4, "deps", bot=True), _pr(5, "c"), _pr(6, "none"),
+           _pr(7, "draft", draft=True), _pr(8, "docs")]
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-03T00:00:00Z"), _run(13, "fork", 3, "2026-12-04T00:00:00Z", repo="someone/allineate"),
-            _run(14, "deps", 4, "2026-12-04T00:00:00Z"), _run(15, "c", 5, "2026-12-02T00:00:00Z")]
-    arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12, 13, 14, 15)}
+            _run(14, "deps", 4, "2026-12-04T00:00:00Z"), _run(15, "c", 5, "2026-12-02T00:00:00Z"), _run(17, "draft", 7, "2026-12-05T00:00:00Z"),
+            _run(18, "docs", 8, "2026-12-05T00:00:00Z")]
+    arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12, 13, 14, 15, 17, 18)}
     fake = FakeGitHub(tmp_path, prs, runs, arts)
+    fake.files = {8: ["docs/dev/A.md", "CONTRIBUTING.md"]}
     monkeypatch.setattr(pp, "gh_json", fake.json)
     monkeypatch.setattr(pp, "gh_download", fake.download)
-    per_site = len(_tar(SITE + [("./which.txt", b"112")]))   # the budget counts each site's tar
-    monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes: room for two sites
-    monkeypatch.setattr(pp, "RESERVE_MB", 0)
-    monkeypatch.setattr(pp, "MAX_ARTIFACT_MB", 10**6)
-    monkeypatch.setattr(pp, "TOTAL_MB", 2 * per_site + 1)
-    out, manifest = tmp_path / "site", tmp_path / "m.json"
-    assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
+    collected, manifest, site = tmp_path / "previews", tmp_path / "m.json", tmp_path / "site"
+    assert pp.main(["previews", "--out", str(collected), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
-    assert [p["pr"] for p in m["previews"]] == [2, 5], m   # the two most recently built; fork and bot pull requests never
-    assert {s["pr"]: s["reason"] for s in m["skipped"]} == {1: "budget", 6: pp.MISSING}
-    assert (out / "pr-2/which.txt").read_text() == "112" and (out / "pr-5/which.txt").read_text() == "115"
-    assert not (out / "pr-3").exists() and not (out / "pr-4").exists()
-    assert json.loads((out / "pr-previews.json").read_text()) == m
+    assert [p["pr"] for p in m["previews"]] == [2, 5, 1, 7], m   # the order in which they get the space
+    assert {s["pr"]: s["reason"] for s in m["skipped"]} == {6: pp.MISSING, 8: pp.NO_SITE}
+    site.mkdir()
+    monkeypatch.setattr(pp, "MB", 1)   # sizes in bytes: room for two
+    monkeypatch.setattr(pp, "RESERVE_MB", 0)
+    monkeypatch.setattr(pp, "TOTAL_MB", 2 * pp.tar_bytes(collected / "pr-2") + 1)
+    assert pp.main(["place", "--previews", str(collected), "--site", str(site), "--manifest", str(manifest)]) == 0
+    m = json.loads(manifest.read_text())
+    assert [p["pr"] for p in m["previews"]] == [2, 5], m
+    assert {s["pr"]: s["reason"] for s in m["skipped"]} == {1: "budget", 6: pp.MISSING, 7: "budget", 8: pp.NO_SITE}
+    assert (site / "pr-2/which.txt").read_text() == "112" and (site / "pr-5/which.txt").read_text() == "115"
+    assert (collected / "pr-1/index.html").samefile(collected / "pr-7/index.html")   # until then each common file is there once,
+    assert all(f.stat().st_nlink == 1 for f in site.rglob("*") if f.is_file())       # in the site it is not: Pages takes no links
+    assert sorted(x.name for x in site.iterdir()) == ["pr-2", "pr-5", "pr-previews.json"]
+    assert json.loads((site / "pr-previews.json").read_text()) == m
+
+
+@pytest.mark.parametrize("files, texts", [
+    ([{"filename": "docs/a.html"}, {"filename": "README.md"}], True),
+    ([{"filename": "docs/a.md"}, {"filename": "demo/a.md"}], False),
+    ([{"filename": "docs/a.md"}, {"filename": "package.json"}], False),
+    ([{"filename": "docs/a.js", "previous_filename": "demo/a.js"}], False),   # moved out of the site
+    ([{"filename": "docsite/a.md"}], False),
+    ([], False),
+])
+def test_only_texts(monkeypatch, files, texts):
+    monkeypatch.setenv("GH_REPO", REPO)
+    monkeypatch.setattr(pp, "gh_json", lambda path, paginate=False: files if paginate and "/pulls/7/files" in path else None)
+    assert pp.only_texts(7) is texts
 
 
 def _setup_collect(tmp_path, monkeypatch, prs, runs, arts, download=None):
@@ -269,6 +298,124 @@ def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tm
         ("PATCH", f"repos/{REPO}/issues/comments/2", {"body": pp.comment_body("live", url, live)}),   # ours, not the planted one
         ("PATCH", f"repos/{REPO}/issues/comments/8", {"body": pp.comment_body("removed", url)}),
     ]
+
+
+def _tree(root, files):
+    for name, data in files.items():
+        f = root / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+    return root
+
+
+def _files(root):
+    return {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+
+
+RUNTIME_JS = (ROOT / "demo/vendor/runtime.js").read_bytes()
+PY, ORT = "vendor/pyodide/314.0.8/", "vendor/onnxruntime-web/1.31.1/"
+LIVE = {"index.html": b"live", "vendor/runtime.js": RUNTIME_JS, "vendor/fzstd.js": b"small", PY + "a.wasm": b"python" * 99, PY + "LICENSE": b"terms",
+        ORT + "b.wasm": b"model" * 99}
+
+
+def _place(tmp_path, previews, site=LIVE, order=None):
+    """`previews`: pull request -> the files its site has. Returns (exit code, the site's folder, the manifest)."""
+    _tree(tmp_path / "site", site)
+    for n, files in previews.items():
+        _tree(tmp_path / f"previews/pr-{n}", files)
+    m = {"previews": [{"pr": n, "sha": "", "run_id": 1, "bytes": 1} for n in order or previews], "skipped": [], "total_mb": 950}
+    (tmp_path / "previews").mkdir(exist_ok=True)
+    (tmp_path / "previews" / pp.MANIFEST).write_text(json.dumps(m))
+    code = pp.main(["place", "--previews", str(tmp_path / "previews"), "--site", str(tmp_path / "site"), "--manifest", str(tmp_path / "m.json")])
+    return code, tmp_path / "site", json.loads((tmp_path / "m.json").read_text()) if code == 0 else None
+
+
+def test_a_preview_leaves_out_a_runtime_only_if_the_live_site_has_the_same_files(tmp_path):
+    changed = {
+        1: {},                                              # the same: both are shared
+        2: {PY + "a.wasm": b"pythoN" * 99},                 # one byte in one file: this runtime stays, whole
+        3: {ORT + "extra.mjs": b"x"},                       # a file more
+        4: {PY + "LICENSE": None},                          # a file less
+        5: {"vendor/pyodide/315.0.0/a.wasm": b"new"},       # a version the live site does not have, next to the old one
+        6: {"vendor/runtime.js": b"export const other = 1;\n"},   # its page cannot be told where to load from
+        7: {"vendor/runtime.own.js": b"taken"},
+    }
+    previews = {n: {k: v for k, v in (LIVE | {"index.html": b"preview %d" % n} | c).items() if v is not None} for n, c in changed.items()}
+    code, site, m = _place(tmp_path, previews)
+    assert code == 0
+    assert {p["pr"]: p["shared"] for p in m["previews"]} == {1: [ORT, PY], 2: [ORT], 3: [PY], 4: [ORT], 5: [ORT, PY], 6: [], 7: []}
+    for p in m["previews"]:
+        n, got, own = p["pr"], _files(site / f"pr-{p['pr']}"), dict(previews[p["pr"]])
+        for d in p["shared"]:
+            own = {k: v for k, v in own.items() if not k.startswith(d)}
+        if p["shared"]:   # its own runtime.js is kept, unchanged, behind the one that names what is shared
+            own["vendor/runtime.own.js"] = own.pop("vendor/runtime.js")
+            assert json.dumps(p["shared"]) in got.pop("vendor/runtime.js").decode()
+        assert got == own, n
+        assert p["bytes"] == pp.tar_bytes(site / f"pr-{n}")
+    # nothing of a pull request reaches the live site's own files
+    assert {k: v for k, v in _files(site).items() if not k.startswith("pr-")} == LIVE
+
+
+def test_a_live_site_with_a_new_runtime_shares_nothing_older(tmp_path):
+    """main moves to another version: a preview built before keeps its own files, in the very deployment that brings the new ones."""
+    new = {k.replace("314.0.8", "315.0.0"): v for k, v in LIVE.items()}
+    code, site, m = _place(tmp_path, {1: LIVE}, site=new)
+    assert code == 0 and m["previews"][0]["shared"] == [ORT]
+    assert (site / "pr-1" / PY / "a.wasm").read_bytes() == LIVE[PY + "a.wasm"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_preview_loads_what_is_shared_from_the_live_site_and_the_rest_from_itself(tmp_path):
+    """The repository's own runtime.js, as node runs it: the addresses the page and the model worker ask it for."""
+    code, site, m = _place(tmp_path, {1: LIVE | {PY + "a.wasm": b"its own"}})
+    assert code == 0 and m["previews"][0]["shared"] == [ORT]
+    js = """const rt = await import(process.argv[1]), pins = await import(process.argv[2]);
+      const at = (r) => [rt.runtimeUrl(r), new URL(rt.runtimeDir(r), new URL('../', process.argv[1])).href];
+      console.log(JSON.stringify({ ort: at(rt.ORT_ONNX), py: at(rt.PYODIDE), names: Object.keys(rt).sort().join() === Object.keys(pins).sort().join(),
+        pins: JSON.stringify(rt.RUNTIMES) === JSON.stringify(pins.RUNTIMES), sri: rt.sri('00') === pins.sri('00') }));"""
+    urls = [(p / "vendor/runtime.js").as_uri() for p in (site / "pr-1", ROOT / "demo")]
+    (site / "package.json").write_text('{"type": "module"}')   # for node; a browser needs none
+    out = subprocess.run(["node", "--input-type=module", "-e", js, *urls], capture_output=True, text=True)
+    got = json.loads(out.stdout or "null")
+    assert got, out.stderr
+    assert got["ort"] == [(site / ORT).as_uri() + "/"] * 2 and got["py"] == [(site / "pr-1" / PY).as_uri() + "/"] * 2, got
+    assert got["names"] and got["pins"] and got["sri"], got
+
+
+def test_no_page_file_names_a_runtime_folder_itself():
+    """A preview is told where its runtimes are through vendor/runtime.js only, so nothing else may write such an address."""
+    for f in [*(ROOT / "demo").rglob("*.js"), *(ROOT / "demo").rglob("*.html"), *(ROOT / "packages").glob("*/src/**/*.ts")]:
+        if "test" not in f.relative_to(ROOT).parts and f != ROOT / "demo/vendor/runtime.js":
+            assert not re.search(r"(['\"`]|\./)vendor/(pyodide|onnxruntime-web)/", f.read_text()), f
+
+
+@pytest.mark.parametrize("fails", ["rename", "write_manifest"])
+def test_a_failure_leaves_the_live_site_without_previews_and_unchanged(tmp_path, monkeypatch, fails):
+    real, calls = Path.rename, []
+
+    def rename(self, target):
+        calls.append(target)
+        if len(calls) > 3:   # after the first preview is in place
+            raise OSError("no space left on device")
+        return real(self, target)
+
+    def write_manifest(*a):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(*((Path, "rename", rename) if fails == "rename" else (pp, "write_manifest", write_manifest)))
+    with pytest.raises(OSError):
+        _place(tmp_path, {1: LIVE, 2: LIVE})
+    assert _files(tmp_path / "site") == LIVE
+
+
+def test_previews_hold_each_common_file_once_until_they_are_placed(tmp_path):
+    a, b = _tree(tmp_path / "a", {"x": b"1" * 50, "y": b"2"}), _tree(tmp_path / "b", {"x": b"1" * 50, "y": b"3"})
+    c = _tree(tmp_path / "c", {"x": b"1" * 50, "z": b"4" * 30})
+    seen = {}
+    assert pp.link_same(a, seen, 100) == 51 and pp.link_same(b, seen, 49) == 1
+    assert pp.link_same(c, seen, 29) is None and (c / "x").stat().st_nlink == 1   # does not fit: left as it was
+    assert (a / "x").samefile(b / "x") and _files(b) == {"x": b"1" * 50, "y": b"3"} and _files(a) == {"x": b"1" * 50, "y": b"2"}
 
 
 def test_comment_refuses_an_odd_page_url(tmp_path, monkeypatch):
