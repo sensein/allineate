@@ -121,7 +121,8 @@ try {
   { const cdp = await page.context().newCDPSession(page), T = (g) => page.evaluate(`(() => { const t = window.__shell.hook().trace; return ${g}; })()`), form = () => T('JSON.stringify(t.shapes()[0].vertices)'), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join());
     await page.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 90000 }); await page.click('#hw-rail button[data-tool="edit"]'); const box = (i) => f().locator('.hwv').nth(i).boundingBox(), mid = async (i) => { const b = await box(i); return [b.x + b.width / 2, b.y + b.height / 2]; };
     await page.mouse.click(...await mid(1)); await page.waitForTimeout(600);
-    const corner = async (i) => { const q = await f().locator('[data-trace-edit] circle').first().boundingBox(), [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
+    const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
+      const [a, b] = [await box(1), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
     const touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
     for (const how of ['mouse', 'finger']) for (const i of [0, 1]) {
       if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });

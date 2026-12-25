@@ -43,7 +43,7 @@ async function meta(url, later = false) {   // later: after the other reads that
   const d = Zarr.retryDelays;
   for (let t = 0, err; ; t++) {
     try {
-      const r = await fetch(url, later ? { priority: 'low' } : undefined);
+      const r = await fetch(url, { signal: AbortSignal.timeout(Zarr.metaLimit), ...(later ? { priority: 'low' } : {}) });   // a connection that stalls gives no error by itself: the slab would never open (#268)
       if (r.ok) return await r.json();
       if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
       err = `HTTP ${r.status}`;
@@ -80,6 +80,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export class Zarr {
   static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
+  static metaLimit = 60000;                // ms for one read of a metadata file, the wait for a free connection included
   constructor(id) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
     this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map();
