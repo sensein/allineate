@@ -117,6 +117,10 @@ export function nextImage(has: Has, show: readonly Role[], by: 1 | -1): Role[] {
   return all.length ? [all[i < 0 ? 0 : (i + by + all.length) % all.length]!] : [...show];
 }
 
+/** why this slab has neither the MRI nor the photo; empty: it has one, or nothing is known */
+export const noPicture = (has: Has | null) =>
+  has?.others?.length ? '' : [has?.missing?.mri, has?.missing?.photo].filter(Boolean).join(' ');
+
 const list = (words: string[], last: string) =>
   words.length > 1 ? `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)}` : words.join();
 /** The set as this sample can show it (null: one view, there is nothing to compare), and what is said when it is not as it was chosen. */
@@ -130,7 +134,7 @@ export function fitTo(chosen: ViewSet, has: Has, first?: string): { set: ViewSet
     return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why, what] = {
-      mri: [has.missing?.mri ?? has.missing?.photo ?? 'The place of this slab in the MRI is not known.', 'one of them'],
+      mri: [noPicture(has) || 'The place of this slab in the MRI is not known.', 'one of them'],
       samples: [has.missing?.next ?? 'There is no other sample in the list.', 'one beside it'],
       results: ['There is no model result on this image.', 'one'],
       flip: ['This slab has one stain here, so one view is shown.', 'more'],

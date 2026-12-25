@@ -1,6 +1,6 @@
 // A file of the DANDI archive read by range requests, with the parts of Blob the readers use. Blocks of 1 MB are kept while the file is
 // open, and neighboring blocks are asked for together. Only the archive's own storage is read (the page's policy says the same).
-import { STALLED } from '@hwseg/core';
+import { STALLED, timeLimit } from '@hwseg/core';
 import { ReadError, type Readable, type RemoteRef } from './types.js';
 
 const BLOCK = 1 << 20;
@@ -22,8 +22,8 @@ export class RemoteFile implements Readable {
   readonly size: number;
   private readonly url: string;
   private readonly blocks = new Map<number, Promise<Uint8Array>>();
-  /** when the last bytes came: a large request, and one that waits for a connection behind others of this file, may take longer */
-  private heard = 0;
+  /** of the requests that run. Any byte of this file starts them again: a large request, and one that waits behind others, may take longer */
+  private readonly limits = new Set<ReturnType<typeof timeLimit>>();
   constructor(
     ref: RemoteRef,
     private readonly get: typeof fetch = (...a) => fetch(...a),
@@ -34,33 +34,35 @@ export class RemoteFile implements Readable {
     if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
     ({ name: this.name, size: this.size, url: this.url } = ref);
   }
-  /** the bytes of an answer, `length` of them; it ends early when more come */
-  private async bytes(r: Response, length: number): Promise<{ b: Uint8Array; n: number }> {
+  /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
+  private async bytes(r: Response, length: number): Promise<Uint8Array | string> {
     const b = new Uint8Array(length);
     let n = 0;
-    const body = r.body!.getReader();
-    for (;;) {
+    const body = r.body?.getReader();
+    while (body) {
       const { done, value } = await body.read();
-      if (done) return { b, n };
-      this.heard = Date.now();
-      if (n + value.length <= length) b.set(value, n);
+      if (done) break;
+      for (const l of this.limits) l.again();
+      if (n + value.length > length) {
+        await body.cancel().catch(() => {});
+        return `more than the ${length} bytes asked for`;
+      }
+      b.set(value, n);
       n += value.length;
     }
+    return n === length ? b : `${n} bytes instead of ${length}`;
   }
   private async request(from: number, to: number): Promise<Uint8Array> {
     for (let t = 0; ; t++) {
       let why: string;
-      const give = new AbortController();
-      const start = Date.now();
-      const watch = setInterval(() => {
-        if (Date.now() - Math.max(start, this.heard) > this.stalled) give.abort(new Error('no answer'));
-      }, this.stalled / 12);
+      const limit = timeLimit(undefined, this.stalled);
+      this.limits.add(limit);
       try {
-        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: give.signal });
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
         if (r.status === 206 || (r.status === 200 && from === 0 && to === this.size)) {
-          const { b, n } = await this.bytes(r, to - from);
-          if (n === to - from) return b;
-          why = `${n} bytes instead of ${to - from}`;
+          const b = await this.bytes(r, to - from);
+          if (typeof b !== 'string') return b;
+          why = b;
         } else {
           if (r.status === 404 || r.status === 200)
             throw new ReadError(
@@ -72,7 +74,8 @@ export class RemoteFile implements Readable {
         if (e instanceof ReadError) throw e;
         why = (e as Error).message;
       } finally {
-        clearInterval(watch);
+        limit.done();
+        this.limits.delete(limit);
       }
       if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
       await new Promise((r) => setTimeout(r, this.wait[t]));

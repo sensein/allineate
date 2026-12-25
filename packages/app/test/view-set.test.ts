@@ -111,6 +111,8 @@ describe('the MRI and the photo beside the stains', () => {
     const r = fitTo(s, { ...three, others: ['mri'], missing: { photo: 'There is no photo of this slab.' } }, 'NN');
     expect([shows(r.set), r.note]).toEqual([['mri', 'stains'], 'There is no photo of this slab.']);
     expect(nextImage(both, ['mri'], 1)).toEqual(['photo']);
+    const none = { ...three, others: [], missing: { mri: 'No MRI.', photo: 'No photo.' } };
+    expect(fitTo(s, none, 'NN').note).toBe('No MRI. No photo. The set comes back with the next slab that has one of them.');
   });
 });
 

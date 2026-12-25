@@ -84,7 +84,7 @@ describe('the photo in the space of a slab', () => {
           no: 'The photo cannot be shown for this image: it seems to have been imaged turned over.',
         });
     const yo = (of('YO', true) as Beside).text; // the views can show all stains of the slab
-    expect(yo).toContain('Fit: good');
+    expect(yo).toContain('Fit: good, about 0.8 mm off in YO, found by software, not checked.');
     expect(yo).toContain('It does not fit LEC and NPY, which seem to have been imaged turned over.');
   });
   it('gives the error of the stain on screen, and asks first when that one does not fit', () => {

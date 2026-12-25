@@ -70,8 +70,8 @@ export function photoFor(
   const same = photo === at.sample;
   // how well it fits the stain on screen, also where that one stands at the places of another one
   const [{ fit, off_mm: off }, of] = own?.off_mm && own.photo === photo ? [own, at.stain] : [placed, by];
-  const place = `${offText(off!, of, by)}, found by software${by === at.stain ? '' : ` for ${by}`}, not checked`;
   const turned = Object.keys(all).filter((s) => isTurned(all[s]!.no));
+  const place = `${offText(off!, of, turned.length ? '' : by)}, found by software${by === at.stain ? '' : ` for ${by}`}, not checked`;
   // the MRI of such a slab is shown when a person asks for it, and so is the photo
   const inMri = mri?.slabs[`${at.sample} ${at.session}`];
   const warn = inMri && Object.values(inMri.stains).some((s) => s.slab_from_mri_um) ? inMri.warn : undefined;

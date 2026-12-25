@@ -1412,6 +1412,25 @@ var readsImage = (source, v) => !!v?.zarr?.length && zarrIdsOf(source)?.join() =
 
 // packages/core/src/answer.ts
 var STALLED = 6e4;
+function timeLimit(stop, ms = STALLED) {
+  const c = new AbortController();
+  let timer;
+  const again2 = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => c.abort(new Error(`nothing came for ${ms / 1e3} s`)), ms);
+  };
+  const given = () => c.abort(stop.reason);
+  if (stop?.aborted) given();
+  else {
+    stop?.addEventListener("abort", given);
+    again2();
+  }
+  const done = () => {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", given);
+  };
+  return { signal: c.signal, again: again2, done };
+}
 async function textUpTo(r, most) {
   const from = r.body?.getReader();
   if (!from) return "";
@@ -4349,6 +4368,7 @@ export {
   splitSegId,
   spreadChunks,
   textUpTo,
+  timeLimit,
   upsertLayer,
   urlSafeToJson,
   valueWindow,

@@ -1400,8 +1400,8 @@ export function installOpenData(o: OpenDataOptions) {
       return shownFrom(s, await filesOfSpec({ files: [...(s.files as SpecAsset[]), ...(s.beside ?? [])] }, get), view);
     },
     /** One image of the archive that the page draws beside another: read here, not shown. In pixels; the page says where it lies. */
-    async readAsset(a: SpecAsset): Promise<{ info: VolumeInfo; files: FileRef[] }> {
-      const files = await filesOfSpec({ files: [a] }, get);
+    async readAsset(a: SpecAsset, stop?: AbortSignal): Promise<{ info: VolumeInfo; files: FileRef[] }> {
+      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, stop, most));
       refuseTooLarge(files);
       const im = await openFiles(files);
       try {

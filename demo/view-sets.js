@@ -162,6 +162,7 @@ function nextImage(has, show, by) {
   const i = show.length === 1 ? all.indexOf(show[0]) : -1;
   return all.length ? [all[i < 0 ? 0 : (i + by + all.length) % all.length]] : [...show];
 }
+var noPicture = (has) => has?.others?.length ? "" : [has?.missing?.mri, has?.missing?.photo].filter(Boolean).join(" ");
 var list = (words, last) => words.length > 1 ? `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}` : words.join();
 function fitTo(chosen, has, first) {
   const offered = defaultSets(has, first);
@@ -172,7 +173,7 @@ function fitTo(chosen, has, first) {
     return { set: null, note: reason };
   if (!own && !(chosen.changed && chosen.views.some((v) => v.show.some((r) => has.near?.includes(r))))) {
     const [why2, what] = {
-      mri: [has.missing?.mri ?? has.missing?.photo ?? "The place of this slab in the MRI is not known.", "one of them"],
+      mri: [noPicture(has) || "The place of this slab in the MRI is not known.", "one of them"],
       samples: [has.missing?.next ?? "There is no other sample in the list.", "one beside it"],
       results: ["There is no model result on this image.", "one"],
       flip: ["This slab has one stain here, so one view is shown.", "more"],
@@ -362,8 +363,8 @@ function photoFor(p, at, depth, open, mri) {
   const { photo, slab_from_px_um: m } = placed;
   const same = photo === at.sample;
   const [{ fit, off_mm: off }, of] = own?.off_mm && own.photo === photo ? [own, at.stain] : [placed, by];
-  const place = `${offText(off, of, by)}, found by software${by === at.stain ? "" : ` for ${by}`}, not checked`;
   const turned = Object.keys(all).filter((s) => isTurned(all[s].no));
+  const place = `${offText(off, of, turned.length ? "" : by)}, found by software${by === at.stain ? "" : ` for ${by}`}, not checked`;
   const inMri = mri?.slabs[`${at.sample} ${at.session}`];
   const warn = inMri && Object.values(inMri.stains).some((s) => s.slab_from_mri_um) ? inMri.warn : void 0;
   const [top, whole] = [at.off[0] - at.sp[0] / 2, depth * at.sp[0]];
@@ -576,7 +577,7 @@ function installSetBar(o) {
     const i = api()?.info();
     const set2 = i?.set ?? null;
     const now = set2?.set ?? "";
-    const no = offered.some((s) => s.set === "mri") ? "" : has?.missing?.mri;
+    const no = offered.some((s) => s.set === "mri") ? "" : noPicture(has);
     o.bar.hidden = !offered.length && !text && !no;
     const wide = o.wide() && (o.bar.parentElement?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
@@ -588,7 +589,7 @@ function installSetBar(o) {
       wide,
       has?.stains,
       has?.others,
-      has?.missing?.mri
+      no
     ]);
     if (key === drawn) return;
     drawn = key;
