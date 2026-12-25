@@ -813,7 +813,7 @@ var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
 var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
 
 // packages/readers/src/view-cost.ts
-var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2e3, bytes: 25e8 }, refuse: { parts: 2e4, bytes: 6e9 } };
+var VIEW_COST = { screen: [1600, 1e3], ask: { parts: 2700, bytes: 33e8 }, refuse: { parts: 27e3, bytes: 8e9 } };
 var ZYX = ["z", "y", "x"];
 var AXES = [0, 1, 2];
 var PLANES = [[0, 1], [0, 2], [1, 2]];
@@ -901,11 +901,21 @@ function requests({ back, middle, reach }, L, pixel, at) {
   }
   return Math.round(parts) * L.times;
 }
+function needs(p, pixel, at = p.middle) {
+  const all = { parts: 0, bytes: 0 };
+  for (const L of p.levels) {
+    if (L.until < pixel) continue;
+    const parts = requests(p, L, pixel, at);
+    all.parts += parts;
+    all.bytes += parts * L.bytes;
+  }
+  return all;
+}
 function placedCost(q, m) {
   const p = placed(q, m);
   if (!p) return { parts: Infinity, bytes: Infinity };
-  const each = p.levels.map((L) => ({ parts: requests(p, L, L.until, p.middle), bytes: L.bytes }));
-  return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.parts * e.bytes)) };
+  const each = p.levels.map((L) => needs(p, L.until));
+  return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.bytes)) };
 }
 function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
   const rows = [ZYX.find((a) => !plane.includes(a)), plane[1], plane[0]];
@@ -916,12 +926,12 @@ function viewCost(levels, axes, channels, dtype, plane = ["x", "y"]) {
   );
 }
 var LOOKS = 2e5;
+var STEPS = 5e4;
 function costTogether(all) {
   const images = all.map((q) => placed(q.image, q.matrix));
   const sum = (l) => l.reduce((a, b) => a + b, 0);
-  const at = (p, pixel, spot) => p ? Math.max(...p.levels.map((L) => L.until >= pixel ? requests(p, L, pixel, spot ?? p.middle) : 0)) : Infinity;
   const zooms = [...new Set(images.flatMap((p) => p?.levels.map((L) => L.until) ?? []))].map((pixel) => {
-    const each = images.map((p) => at(p, pixel));
+    const each = images.map((p) => p ? needs(p, pixel).parts : Infinity);
     return { pixel, each, parts: sum(each) };
   }).sort((a, b) => b.parts - a.parts);
   const most = zooms[0] ?? { parts: 0, each: [] };
@@ -929,21 +939,31 @@ function costTogether(all) {
   const there = images;
   const spots = crowds(there);
   let worst = { parts: 0, each: [] };
-  let looks = LOOKS;
+  let [looks, steps] = [LOOKS, STEPS];
   for (const z of zooms) {
     if (z.parts <= worst.parts) break;
     const half = [0, VIEW_COST.screen[1] * z.pixel / 2, VIEW_COST.screen[0] * z.pixel / 2];
     const seen = (p, spot) => AXES.every((k) => p.low[k] <= spot[k] + half[k] && spot[k] - half[k] <= p.high[k]);
-    const views = spots.map((spot) => ({ spot, atMost: there.reduce((n, p, i) => seen(p, spot) ? n + z.each[i] : n, 0) })).filter((v) => v.atMost > worst.parts).sort((a, b) => b.atMost - a.atMost);
     const levels = there.map((p) => p.levels.filter((L) => L.until >= z.pixel).length);
+    let best = { parts: 0, spot: spots[0] };
+    const look = (spot, exact) => {
+      const on = there.map((p) => seen(p, spot));
+      const each = there.map((p, i) => !on[i] ? 0 : exact ? needs(p, z.pixel, spot).parts : z.each[i]);
+      const parts = sum(each);
+      if (exact && parts > best.parts) best = { parts, spot };
+      if (parts > worst.parts) worst = { parts, each };
+      return sum(levels.filter((_, i) => on[i]));
+    };
+    const views = spots.map((spot) => ({ spot, atMost: there.reduce((n, p, i) => seen(p, spot) ? n + z.each[i] : n, 0) })).filter((v) => v.atMost > worst.parts).sort((a, b) => b.atMost - a.atMost);
     for (const { spot, atMost } of views) {
       if (atMost <= worst.parts) break;
-      const each = there.map((p, i) => {
-        if (!seen(p, spot)) return 0;
-        looks -= levels[i];
-        return looks > 0 ? at(p, z.pixel, spot) : z.each[i];
-      });
-      if (sum(each) > worst.parts) worst = { parts: sum(each), each };
+      looks -= look(spot, looks > 0);
+    }
+    let step2 = Math.max(...there.map((p) => p.reach)) / 2;
+    for (let n = 0; n < 40 && best.parts && steps > 0; n++) {
+      const { parts, spot } = best;
+      for (const k of AXES) for (const side of [-step2, step2]) steps -= look(spot.map((v, a) => a === k ? v + side : v), true);
+      if (best.parts <= parts) step2 /= 2;
     }
   }
   return worst;
@@ -952,19 +972,22 @@ function crowds(images) {
   const out = /* @__PURE__ */ new Map();
   const add = (p) => void out.set(p.map((v) => v.toPrecision(6)).join(), p);
   const middle = (a, b) => a.map((v, k) => (v + b[k]) / 2);
-  images.forEach((p, i) => images.slice(i).forEach((q) => add(middle(p.middle, q.middle))));
+  const shared = (l) => middle(
+    AXES.map((k) => Math.max(...l.map((p) => p.low[k]))),
+    AXES.map((k) => Math.min(...l.map((p) => p.high[k])))
+  );
+  images.forEach(
+    (p, i) => images.slice(i).forEach((q) => {
+      add(middle(p.middle, q.middle));
+      if (p !== q && p.low[0] <= q.high[0] && q.low[0] <= p.high[0]) add(shared([p, q]));
+    })
+  );
   const lows = AXES.map((k) => [...new Set(images.map((p) => p.low[k]))]);
   for (const z of lows[0])
     for (const y of lows[1])
       for (const x of lows[2]) {
         const here = images.filter((p) => [z, y, x].every((v, k) => p.low[k] <= v && v < p.high[k]));
-        if (here.length > 1)
-          add(
-            middle(
-              AXES.map((k) => Math.max(...here.map((p) => p.low[k]))),
-              AXES.map((k) => Math.min(...here.map((p) => p.high[k])))
-            )
-          );
+        if (here.length > 1) add(shared(here));
       }
   return [...out.values()];
 }
@@ -1551,9 +1574,13 @@ async function openOmeZarrs(given, get, id = sha256, how) {
       });
       if (p.parts > refuse.parts)
         throw new ReadError(`one view of ${which} would need ${thousands(p.parts)} requests. ${TOO_MUCH}: open fewer of them`);
-      const needs = [p.parts > ask.parts ? `${thousands(p.parts)} requests` : "", p.bytes > ask.bytes ? `${gb(p.bytes)} of memory` : ""];
-      const need = needs.filter(Boolean).join(" and ");
-      return need && `One view of ${which} can need ${need}. They open slowly.`;
+      const needs2 = [p.parts > ask.parts ? `${thousands(p.parts)} requests` : "", p.bytes > ask.bytes ? `${gb(p.bytes)} of memory` : ""];
+      const need = needs2.filter(Boolean).join(" and ");
+      const hidden = p.alone.flatMap((c, i) => !on(i) && c.parts > ask.parts ? [c.parts] : []);
+      return [
+        need && `One view of ${which} can need ${need}. They open slowly.`,
+        hidden.length && `${hidden.length === 1 ? "A hidden image" : `${hidden.length} hidden images`} can need ${hidden.length === 1 ? "" : "up to "}${thousands(Math.max(...hidden))} requests${hidden.length === 1 ? "" : " each"} when switched on.`
+      ].filter(Boolean).join(" ");
     }
   };
 }

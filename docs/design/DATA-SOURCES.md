@@ -116,13 +116,18 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   others open. The matrix writes lengths over lengths and its shift in steps of the scene, and counts from the
   viewer's own zero of the file (`ZarrPart.shift`). `VolumeInfo.scene` names the file. Links and projects hold its asset and digest, not
   the matrices, so a link cannot claim a place that the dataset does not state. The layer with the named places is built again from the scene
-  file too; what a person added to it stands in a layer of its own. The page says what it leaves out (for a link and a project as well), and
-  when the scene shows an image mirrored, or more than 5 % larger or smaller than its file says.
-- **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts of the largest level that one view of 1600 x 1000
-  pixels needs: each is a request. For images together it counts them where they lie, turned and stretched, on the x and y of the first
-  one. It takes the zoom and the place where the images that are on need the most, so images beside each other or one behind the other are
-  not added up. Above 2,000 requests or 2.5 GB it asks, for a link and a project too. Above 20,000 it leaves the costliest images of a scene
-  out; a link, or images chosen one by one, do not open then. The coarser levels are not counted: they add about a third in an ordinary file.
+  file too; what a person added to it, moved or renamed stands in a layer of its own. The id of a mark ends with a short sum of its name and
+  place, so an old mark can be told from one that a person changed when the scene file has changed since. The page says what it leaves out (for
+  a link and a project as well), and when the scene shows an image mirrored, or more than 5 % larger or smaller than the files say, next to the
+  first image. Which of the two the scene changed is not said.
+- **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts that one view of 1600 x 1000 pixels needs: each is a
+  request. It counts every level in use, as Neuroglancer loads the coarser ones too. In an ordinary file they add about a third. Where planes
+  are stored each on its own and stand upright, each level needs as many as the largest one. For images together it counts them where they lie,
+  turned and stretched, on the x and y of the first one. It looks for the zoom and the place where the images that are on need the most, so
+  images beside each other or one behind the other are not added up. Above 2,700 requests or 3.3 GB it asks, for a link and a project too, and
+  also when an image that is off needs as many alone. Above 27,000 requests, or 8 GB for one image, it leaves the costliest images of a scene
+  out; a link, or images chosen one by one, do not open then. The memory is that of all images, also of those that are never in one view. The
+  views xz and yz are not counted for images together.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not

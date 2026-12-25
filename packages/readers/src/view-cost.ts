@@ -4,7 +4,7 @@
 import { applied, inverse, type Affine, type DataType, type ZarrAxis } from '@hwseg/core';
 
 /** above `ask` the page asks before it opens images, above `refuse` it does not open them */
-export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2000, bytes: 2.5e9 }, refuse: { parts: 20000, bytes: 6e9 } } as const;
+export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2700, bytes: 3.3e9 }, refuse: { parts: 27000, bytes: 8e9 } } as const;
 export interface ViewCost {
   parts: number;
   bytes: number;
@@ -147,13 +147,29 @@ function requests({ back, middle, reach }: Placed, L: Level, pixel: number, at: 
   return Math.round(parts) * L.times;
 }
 
+/**
+ * What an image needs when a pixel of the screen is `pixel` um wide: the parts of every level in use, because Neuroglancer loads the coarser ones
+ * first and keeps them under the finest one. In an ordinary file they add a third. Where planes are stored each on its own and stand upright,
+ * each level needs as many as the finest one.
+ */
+function needs(p: Placed, pixel: number, at: Three = p.middle): ViewCost {
+  const all = { parts: 0, bytes: 0 };
+  for (const L of p.levels) {
+    if (L.until < pixel) continue;
+    const parts = requests(p, L, pixel, at);
+    all.parts += parts;
+    all.bytes += parts * L.bytes;
+  }
+  return all;
+}
+
 /** What a view of one image costs at most, at the zoom and the place where it is the most. `m`: from its voxels to um in the view (z, y, x). */
 export function placedCost(q: Costly, m: Affine): ViewCost {
   const p = placed(q, m);
   // it lies in no volume: nothing is known about it
   if (!p) return { parts: Infinity, bytes: Infinity };
-  const each = p.levels.map((L) => ({ parts: requests(p, L, L.until, p.middle), bytes: L.bytes }));
-  return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.parts * e.bytes)) };
+  const each = p.levels.map((L) => needs(p, L.until));
+  return { parts: Math.max(...each.map((e) => e.parts)), bytes: Math.max(...each.map((e) => e.bytes)) };
 }
 /** The same for an image that is shown along its own axes. `plane`: the two across and down the screen. */
 export function viewCost(
@@ -173,6 +189,8 @@ export function viewCost(
 
 /** so many levels are counted where they lie. After that an image counts as if it lay in the middle of the screen, which is never less */
 const LOOKS = 200_000;
+/** so many more for the search around the worst places */
+const STEPS = 50_000;
 /**
  * The requests for one view of several images, at the zoom and the place where they are the most, and how many of them are for each image. Images
  * beside each other, or one behind the other, are not in one view, or only from far away.
@@ -180,12 +198,10 @@ const LOOKS = 200_000;
 export function costTogether(all: readonly { image: Costly; matrix: Affine }[]): { parts: number; each: number[] } {
   const images = all.map((q) => placed(q.image, q.matrix));
   const sum = (l: readonly number[]) => l.reduce((a, b) => a + b, 0);
-  const at = (p: Placed | null, pixel: number, spot?: Three) =>
-    p ? Math.max(...p.levels.map((L) => (L.until >= pixel ? requests(p, L, pixel, spot ?? p.middle) : 0))) : Infinity;
   // no view at a zoom can need more than all images need when each is in the middle
   const zooms = [...new Set(images.flatMap((p) => p?.levels.map((L) => L.until) ?? []))]
     .map((pixel) => {
-      const each = images.map((p) => at(p, pixel));
+      const each = images.map((p) => (p ? needs(p, pixel).parts : Infinity));
       return { pixel, each, parts: sum(each) };
     })
     .sort((a, b) => b.parts - a.parts);
@@ -194,26 +210,38 @@ export function costTogether(all: readonly { image: Costly; matrix: Affine }[]):
   const there = images as Placed[];
   const spots = crowds(there);
   let worst: { parts: number; each: number[] } = { parts: 0, each: [] };
-  let looks = LOOKS;
+  let [looks, steps] = [LOOKS, STEPS];
   for (const z of zooms) {
     if (z.parts <= worst.parts) break;
     // half of what the screen shows, along z, y and x
     const half = [0, (VIEW_COST.screen[1] * z.pixel) / 2, (VIEW_COST.screen[0] * z.pixel) / 2] as const;
     const seen = (p: Placed, spot: Three) => AXES.every((k) => p.low[k] <= spot[k] + half[k] && spot[k] - half[k] <= p.high[k]);
+    const levels = there.map((p) => p.levels.filter((L) => L.until >= z.pixel).length);
+    let best: { parts: number; spot: Three } = { parts: 0, spot: spots[0]! };
+    /** counts the images at a place; returns how many levels that were */
+    const look = (spot: Three, exact: boolean): number => {
+      const on = there.map((p) => seen(p, spot));
+      const each = there.map((p, i) => (!on[i] ? 0 : exact ? needs(p, z.pixel, spot).parts : z.each[i]!));
+      const parts = sum(each);
+      if (exact && parts > best.parts) best = { parts, spot };
+      if (parts > worst.parts) worst = { parts, each };
+      return sum(levels.filter((_, i) => on[i]));
+    };
     // the places where the most can be in view go first, so that most of the others need no look
     const views = spots
       .map((spot) => ({ spot, atMost: there.reduce((n, p, i) => (seen(p, spot) ? n + z.each[i]! : n), 0) }))
       .filter((v) => v.atMost > worst.parts)
       .sort((a, b) => b.atMost - a.atMost);
-    const levels = there.map((p) => p.levels.filter((L) => L.until >= z.pixel).length);
     for (const { spot, atMost } of views) {
       if (atMost <= worst.parts) break;
-      const each = there.map((p, i) => {
-        if (!seen(p, spot)) return 0;
-        looks -= levels[i]!;
-        return looks > 0 ? at(p, z.pixel, spot) : z.each[i]!;
-      });
-      if (sum(each) > worst.parts) worst = { parts: sum(each), each };
+      looks -= look(spot, looks > 0);
+    }
+    // turned images can need more a little beside the worst of these places: on in steps as long as they need more, then in smaller ones
+    let step = Math.max(...there.map((p) => p.reach)) / 2;
+    for (let n = 0; n < 40 && best.parts && steps > 0; n++) {
+      const { parts, spot } = best;
+      for (const k of AXES) for (const side of [-step, step]) steps -= look(spot.map((v, a) => (a === k ? v + side : v)) as Three, true);
+      if (best.parts <= parts) step /= 2;
     }
   }
   return worst;
@@ -223,20 +251,25 @@ function crowds(images: readonly Placed[]): Three[] {
   const out = new Map<string, Three>();
   const add = (p: Three) => void out.set(p.map((v) => v.toPrecision(6)).join(), p);
   const middle = (a: readonly number[], b: readonly number[]) => a.map((v, k) => (v + b[k]!) / 2) as Three;
-  images.forEach((p, i) => images.slice(i).forEach((q) => add(middle(p.middle, q.middle))));
+  const shared = (l: readonly Placed[]) =>
+    middle(
+      AXES.map((k) => Math.max(...l.map((p) => p.low[k]))),
+      AXES.map((k) => Math.min(...l.map((p) => p.high[k]))),
+    );
+  images.forEach((p, i) =>
+    images.slice(i).forEach((q) => {
+      add(middle(p.middle, q.middle));
+      // what they share, or else the gap between them
+      if (p !== q && p.low[0] <= q.high[0] && q.low[0] <= p.high[0]) add(shared([p, q]));
+    }),
+  );
   // where the most images share a place, there is one at a lowest corner of theirs
   const lows = AXES.map((k) => [...new Set(images.map((p) => p.low[k]))]);
   for (const z of lows[0]!)
     for (const y of lows[1]!)
       for (const x of lows[2]!) {
         const here = images.filter((p) => [z, y, x].every((v, k) => p.low[k]! <= v && v < p.high[k]!));
-        if (here.length > 1)
-          add(
-            middle(
-              AXES.map((k) => Math.max(...here.map((p) => p.low[k]))),
-              AXES.map((k) => Math.min(...here.map((p) => p.high[k]))),
-            ),
-          );
+        if (here.length > 1) add(shared(here));
       }
   return [...out.values()];
 }
