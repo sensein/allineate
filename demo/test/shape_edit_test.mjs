@@ -19,9 +19,9 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
 const page = await browser.newPage({ viewport: VIEW });
-const problems = [], checks = [];
+const problems = [], checks = [], BUSY = /^too many virtual volume requests/;
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
-  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
+  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) { const why = r.headers()['x-reason'] || ''; if (!BUSY.test(why)) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}${why && ` (${why})`}`); } }); };   // the worker takes 512 requests at a time; Neuroglancer asks again for the others (#279)
 watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'shape_edit.png') }).catch(() => {}); await browser.close(); srv.close();
@@ -59,8 +59,10 @@ const AX = { z: 0, y: 1, x: 2 }, IN = { z: ['y', 'x'], y: ['z', 'x'], x: ['z', '
 /** the painted layer through the service worker, as Neuroglancer gets it: class counts in a box (local level voxels z0,y0,x0,z1,y1,x1) */
 const fetchBox = (fr, b, task = 'regions') => fr.evaluate(async ([bb, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
-  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await fetch(base + '/info')).json(), vo = info.scales[0].voxel_offset;
-  const r = await fetch(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
+  // asks again as Neuroglancer does while the service worker has too many requests, as in shapes_page.mjs
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || !/^too many virtual volume requests/.test(r.headers.get('x-reason') || '') || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
+  const r = await get(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
   if (!r.ok) return { error: r.status };
   const v = new Uint32Array(await r.arrayBuffer()), cnt = {}; for (const q of v) if (q) cnt[q] = (cnt[q] || 0) + 1; return cnt;
 }, [b, task]);
