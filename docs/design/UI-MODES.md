@@ -1,5 +1,9 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
+> **Partly out of date (December 2026).** The page is going to three modes: Explore, Annotate and Review. Compare becomes view sets,
+> and Workbench becomes the Run tool in Annotate. What holds now is in [DECISIONS.md](DECISIONS.md), with the mockups to follow in
+> [`mockups/2026-12/`](mockups/2026-12/). Where this document says something else, DECISIONS.md is right.
+
 Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
 the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
 Every control the sidebar had is in one of the modes. What works and what is still planned per
