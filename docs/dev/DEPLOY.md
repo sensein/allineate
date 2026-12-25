@@ -212,7 +212,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 
 **The label.** Above the front page, and below the app in every mode, a preview says "Preview of pull request <n>", and the
 sandbox "Sandbox" with its commit (`version.json`), with a link to the live site (`packages/app/src/front/site-label.ts`). Both
-go by the address of the page, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
+go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
 checks the storage, the label, links and project files with one site at all three addresses.
 
 **Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits

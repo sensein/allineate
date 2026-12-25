@@ -40,15 +40,18 @@
 
   // packages/core/src/nested-site.ts
   var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+  function servedPath(href) {
+    const u = new URL(href);
+    u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+    return u.pathname;
+  }
   function nestedSite(href) {
-    let path = new URL(href).pathname;
-    try {
-      path = decodeURIComponent(path);
-    } catch {
+    for (const address of [href, new URL(".", href).href]) {
+      const root = servedPath(address).replace(/(?:\/ng)?\/[^/]*$/, "");
+      const name = root.slice(root.lastIndexOf("/") + 1);
+      if (NESTED_SITE.test(`${name}/`)) return name;
     }
-    const root = path.replace(/\/{2,}/g, "/").replace(/(?:\/ng)?\/[^/]*$/, "");
-    const name = root.slice(root.lastIndexOf("/") + 1);
-    return NESTED_SITE.test(`${name}/`) ? name : null;
+    return null;
   }
   function storageUnder(store, prefix) {
     const names = () => Object.keys(store).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));

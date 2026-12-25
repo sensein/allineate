@@ -111,6 +111,11 @@ describe('volume URLs and ids', () => {
     expect(scopedPath(`${sandbox}ng/index.html`, sandbox)).toBe('ng/index.html');
     expect(scopedPath('https://sensein.group/allineate/ng/index.html', sandbox)).toBeNull();
     expect(scopedPath('https://sensein.group/allineate/staging2/x', prod)).toBe('staging2/x');
+    // also at an oddly encoded address (nested-site.test.ts), of the page or of the scripts next to it
+    for (const odd of ['%70r-7/ng/index.html', 'x%2F..%2Fpr-7/', 'pr-7/..%2Fstart.js', '%FF/..%2Fstaging/'])
+      expect(scopedPath(`https://sensein.group/allineate/${odd}`, prod), odd).toBeNull();
+    expect(scopedPath('https://sensein.group/allineate/%70r-7/ng/', 'https://sensein.group/allineate/%70r-7/')).toBe('ng/');
+    expect(scopedPath('https://sensein.group/allineate/ng%2Findex.html', prod)).toBe('ng%2Findex.html');
     // only staging/ and pr-<digits>/ are nested sites; other origins, other sites of the origin and bad URLs are not ours
     expect(scopedPath('https://sensein.group/allineate/pr-notes/x', prod)).toBe('pr-notes/x');
     expect(scopedPath('https://sensein.group/other/ng/index.html', prod)).toBeNull();
