@@ -105,6 +105,11 @@ var levelFactor = (levels, l) => {
 
 // packages/core/src/nested-site.ts
 var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+function servedPath(href) {
+  const u = new URL(href);
+  u.pathname = u.pathname.replace(/%(?!25|5c)[2-7][0-9a-f]/gi, decodeURIComponent).replace(/\/{2,}/g, "/");
+  return u.pathname;
+}
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
@@ -119,7 +124,8 @@ function scopedPath(url, scope) {
   }
   if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
   const rel = u.pathname.slice(s.pathname.length);
-  return NESTED_SITE.test(rel) ? null : rel;
+  const served = servedPath(url).slice(servedPath(scope).length);
+  return NESTED_SITE.test(rel) || NESTED_SITE.test(served) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
 function newPageToken(random = (a) => crypto.getRandomValues(a)) {
