@@ -59,6 +59,8 @@ export interface FirstLayout {
   guest: boolean;
   /** Workbench's Python pane */
   py: 'open' | 'closed';
+  /** false: no image opens as the page starts (?data= lists a dandiset), so the top bar has no state of even illumination (#426) */
+  image?: false;
 }
 
 /** the layout an address opens in, with what this browser keeps (the list's width, the Python pane, the review set of this tab) */
@@ -70,8 +72,12 @@ export function firstLayout(
 ): FirstLayout {
   // the link as the shell reads it (#356): what cannot be read is left out, and the shell says so
   const s = hashValue(hash, 's');
-  const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
+  const ui: unknown = s ? readLinkedView(s).view?.ui : null;
+  const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
+  // as the shell starts: a review set opens its images, then a link's image, then ?data= lists a dandiset without one
+  const listed =
+    !review.pending && !(ui && typeof ui === 'object' && (ui as { image?: unknown }).image) && !!new URLSearchParams(search).get('data');
   // a link says how the list stands: beside a view as thumbnails when it is filtered, else as the full list. The person's own width stays kept.
   const viewLink = /(^|[#&])s=/.test(hash);
   const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has('explore');
@@ -82,6 +88,7 @@ export function firstLayout(
     review: review.pending ? 'set' : 'queue',
     guest: review.guest,
     py: parsePane(read(local, PANE_KEY)).open ? 'open' : 'closed',
+    ...(listed ? { image: false as const } : {}),
   };
 }
 
@@ -97,23 +104,74 @@ export function safeLayout(search: string, hash: string): FirstLayout {
   }
 }
 
+/** how long the page waits for the styles of the modes before it says that a part of it did not load (#426) */
+export const CSS_SLOW = 15000;
+/** what the page says then; it needs no styles of the modes (demo/index.html) */
+export const CSS_NOTE = 'A part of this page did not load. Check the connection, then try again.';
+
 /**
- * The styles of the modes, in the page's `<link id="hw-css">` (demo/index.html): it has no address on the front page, which loads
- * nothing of the app. Given one while the head is read, the page is not drawn before they are there: for `wait` ms at most. A
- * server that does not answer then leaves the page without them (the modes code asks for them again), and the page goes on (#426).
+ * The styles of the modes (demo/modes.css): one wait for the whole page (#426). start.js asks for them while the head is read, so
+ * the app's page is not drawn before they are there; the front page asks when it shows the app (its own link has no address
+ * until then); the modes code waits for the same file. Nothing of the app's page shows without them: demo/index.html hides it,
+ * and modes.css shows it. When they take longer than `slow` ms, or cannot be loaded, the page says so with a button that loads it
+ * again. They are still waited for, and when they come the page goes on by itself. The pages of one tab share the wait through
+ * the document: `data-hw-css` on <html> ("wait", "ok") and the event "hw-css" when they are there.
  */
-export function modesCss(wait = 3000): Promise<void> {
-  const link = document.getElementById('hw-css');
-  if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
-  return new Promise((done) => {
-    link.addEventListener('load', () => done(), { once: true });
-    link.addEventListener('error', () => done(), { once: true });
-    setTimeout(() => {
-      if (!link.sheet) link.remove(); // a link that is still loading keeps the page from being drawn
-      done();
-    }, wait);
-    link.href = 'modes.css';
-  });
+export function modesCss(slow = CSS_SLOW): Promise<void> {
+  const root = document.documentElement;
+  if (root.dataset.hwCss === 'ok') return Promise.resolve();
+  const there = new Promise<void>((done) => document.addEventListener('hw-css', () => done(), { once: true }));
+  if (root.dataset.hwCss) return there; // asked for already
+  root.dataset.hwCss = 'wait';
+  let link = document.getElementById('hw-css') as HTMLLinkElement | null;
+  const blocking = !document.body; // asked for in the head: the page is not drawn, and its scripts do not run, before they are there
+  const late = setTimeout(() => {
+    say();
+    if (blocking) ask(true);
+  }, slow);
+  ask(false);
+  return there;
+
+  function ask(again: boolean): void {
+    if (again || !link) {
+      // a new request; a link that keeps loading in the head would keep the page from being drawn, and from saying why
+      link?.remove();
+      link = Object.assign(document.createElement('link'), { rel: 'stylesheet', id: 'hw-css' });
+      document.head.append(link);
+    }
+    const mine = link;
+    mine.addEventListener(
+      'load',
+      () => {
+        clearTimeout(late);
+        document.getElementById('hw-css-note')?.remove();
+        root.dataset.hwCss = 'ok';
+        document.dispatchEvent(new Event('hw-css'));
+      },
+      { once: true },
+    );
+    mine.addEventListener(
+      'error',
+      () => {
+        if (link !== mine) return;
+        clearTimeout(late);
+        say();
+        setTimeout(() => ask(true), 5000); // the server may answer again
+      },
+      { once: true },
+    );
+    mine.href = 'modes.css';
+  }
+}
+
+/** say that a part of the page did not load, with a button that loads it again */
+function say(): void {
+  if (document.getElementById('hw-css-note')) return;
+  const note = Object.assign(document.createElement('div'), { id: 'hw-css-note', role: 'alert' });
+  const again = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Try again' });
+  again.addEventListener('click', () => location.reload());
+  note.append(Object.assign(document.createElement('p'), { textContent: CSS_NOTE }), again);
+  (document.body ?? document.documentElement).append(note);
 }
 
 /** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there */
@@ -121,4 +179,5 @@ export function drawFirst(body: HTMLElement, l: FirstLayout): void {
   body.classList.add('hw-modes');
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = '1';
+  if (l.image === false) body.dataset.hwImage = 'none';
 }

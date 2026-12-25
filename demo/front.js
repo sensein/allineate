@@ -258,8 +258,10 @@ function reviewAsked(search, hash, session = storage("sessionStorage")) {
 }
 function firstLayout(search, hash, local = storage("localStorage"), session = storage("sessionStorage")) {
   const s = hashValue(hash, "s");
-  const { mode, explore } = decodeModes(s ? readLinkedView(s).view?.ui : null, search).session;
+  const ui = s ? readLinkedView(s).view?.ui : null;
+  const { mode, explore } = decodeModes(ui, search).session;
   const review = reviewAsked(search, hash, session);
+  const listed = !review.pending && !(ui && typeof ui === "object" && ui.image) && !!new URLSearchParams(search).get("data");
   const viewLink = /(^|[#&])s=/.test(hash);
   const said = viewLink ? Object.keys(explore.filter).length > 0 : new URLSearchParams(search).has("explore");
   return {
@@ -268,7 +270,8 @@ function firstLayout(search, hash, local = storage("localStorage"), session = st
     list: said ? viewLink ? "thumbs" : "list" : parseListWidth(read(local, LIST_KEY)),
     review: review.pending ? "set" : "queue",
     guest: review.guest,
-    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed"
+    py: parsePane(read(local, PANE_KEY)).open ? "open" : "closed",
+    ...listed ? { image: false } : {}
   };
 }
 var PLAIN = { mode: "explore", explore: "browse", list: "list", review: "queue", guest: false, py: "open" };
@@ -279,23 +282,65 @@ function safeLayout(search, hash) {
     return { ...PLAIN };
   }
 }
-function modesCss(wait = 3e3) {
-  const link = document.getElementById("hw-css");
-  if (!(link instanceof HTMLLinkElement) || link.sheet) return Promise.resolve();
-  return new Promise((done) => {
-    link.addEventListener("load", () => done(), { once: true });
-    link.addEventListener("error", () => done(), { once: true });
-    setTimeout(() => {
-      if (!link.sheet) link.remove();
-      done();
-    }, wait);
-    link.href = "modes.css";
-  });
+var CSS_SLOW = 15e3;
+var CSS_NOTE = "A part of this page did not load. Check the connection, then try again.";
+function modesCss(slow = CSS_SLOW) {
+  const root = document.documentElement;
+  if (root.dataset.hwCss === "ok") return Promise.resolve();
+  const there = new Promise((done) => document.addEventListener("hw-css", () => done(), { once: true }));
+  if (root.dataset.hwCss) return there;
+  root.dataset.hwCss = "wait";
+  let link = document.getElementById("hw-css");
+  const blocking = !document.body;
+  const late = setTimeout(() => {
+    say();
+    if (blocking) ask(true);
+  }, slow);
+  ask(false);
+  return there;
+  function ask(again) {
+    if (again || !link) {
+      link?.remove();
+      link = Object.assign(document.createElement("link"), { rel: "stylesheet", id: "hw-css" });
+      document.head.append(link);
+    }
+    const mine = link;
+    mine.addEventListener(
+      "load",
+      () => {
+        clearTimeout(late);
+        document.getElementById("hw-css-note")?.remove();
+        root.dataset.hwCss = "ok";
+        document.dispatchEvent(new Event("hw-css"));
+      },
+      { once: true }
+    );
+    mine.addEventListener(
+      "error",
+      () => {
+        if (link !== mine) return;
+        clearTimeout(late);
+        say();
+        setTimeout(() => ask(true), 5e3);
+      },
+      { once: true }
+    );
+    mine.href = "modes.css";
+  }
+}
+function say() {
+  if (document.getElementById("hw-css-note")) return;
+  const note = Object.assign(document.createElement("div"), { id: "hw-css-note", role: "alert" });
+  const again = Object.assign(document.createElement("button"), { type: "button", textContent: "Try again" });
+  again.addEventListener("click", () => location.reload());
+  note.append(Object.assign(document.createElement("p"), { textContent: CSS_NOTE }), again);
+  (document.body ?? document.documentElement).append(note);
 }
 function drawFirst(body, l) {
   body.classList.add("hw-modes");
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review, hwPy: l.py });
   if (l.guest) body.dataset.hwGuest = "1";
+  if (l.image === false) body.dataset.hwImage = "none";
 }
 
 // packages/app/src/front/address.ts
