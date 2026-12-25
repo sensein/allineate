@@ -5,20 +5,22 @@
 // and not the production one, a stitched slab opens and a model runs on it in the preview, a shared Neuroglancer link of the
 // preview opened directly (production worker only) reloads once into the preview's worker, and afterwards the production
 // page still works in the same profile: its own worker, its slab, a model run. No virtual-volume request may cross sites.
-// Env: SITE=<assembled tree> (production and preview; PREVIEW_SITE=<another tree> for the preview), SHOT_DIR, PORT.
+// The preview is the one a deployment holds: without the runtimes the production site has too (placed.mjs, #378).
+// Env: SITE=<assembled tree> (production and preview; PREVIEW_SITE=<another tree> for the preview), SHOT_DIR, PORT, PYTHON.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { placed } from './placed.mjs';
 import { ctl, runNamed } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 
-const ROOT = process.env.SITE, PREVIEW = process.env.PREVIEW_SITE || ROOT, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
+const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
-const MOUNTS = [['/allineate/pr-1/', PREVIEW], ['/allineate/', ROOT]];   // longest prefix first, as Pages serves pr-1/ inside the site
+const site = placed(ROOT, { 1: { from: process.env.PREVIEW_SITE } });
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => {
-  const p = decodeURIComponent(q.url.split('?')[0].split('#')[0]), m = MOUNTS.find(([pre]) => p.startsWith(pre));
-  if (!m) { r.writeHead(404); return r.end(); }
-  const root = path.resolve(m[1]); let f = path.resolve(root, '.' + p.slice(m[0].length - 1)); if (p.endsWith('/')) f = path.join(f, 'index.html');
+  const p = decodeURIComponent(q.url.split('?')[0].split('#')[0]);
+  if (!p.startsWith('/allineate/')) { r.writeHead(404); return r.end(); }
+  const root = site.dir; let f = path.resolve(root, '.' + p.slice('/allineate'.length)); if (p.endsWith('/')) f = path.join(f, 'index.html');
   if (!f.startsWith(root + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
 }).listen(PORT);
@@ -208,7 +210,7 @@ check('no virtual-volume request crossed between the production site and the pre
 await Promise.all(closing);
 check('no Content Security Policy violations', csp.ok() && cspOthers.every((c) => c.ok()), [csp, ...cspOthers].map((c) => c.summary()).join(' ; '));
 check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
-await browser.close(); srv.close();
+await browser.close(); srv.close(); site.remove();
 const bad = checks.filter((c) => !c.ok).length;
 console.log(`preview_path: ${checks.length - bad}/${checks.length} passed in ${Math.round((Date.now() - t0) / 1000)} s`);
 process.exit(bad ? 1 : 0);
