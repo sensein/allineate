@@ -16,6 +16,7 @@ import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protoc
 import { ReadError, type Input, type Samples } from './types.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
+export { SlabPictures } from './slab-picture.js';
 export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
 
 export interface WorkerLike {
@@ -115,6 +116,9 @@ export class Reader {
       this.stop(`the image reader stopped: ${e.message || 'it could not start'}`);
     };
     return w;
+  }
+  get running(): boolean {
+    return !!this.worker;
   }
   /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
   stop(why = 'the image reader was closed'): void {

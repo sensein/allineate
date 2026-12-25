@@ -530,6 +530,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/align_points_test.mjs
+      - name: Thumbnails of the list (a worker makes them from the coarsest level alone, nothing of them stays, later when memory is short; issue #407; about a minute)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/thumbnails_test.mjs
       # -- the segmentation runtime test, in shard 5 (~6 min, up to 9 on a slow runner)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5

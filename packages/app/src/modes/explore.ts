@@ -4,7 +4,7 @@
 // metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
 // both are kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
-// coarsest pyramid level, its middle plane, rendered here.
+// coarsest pyramid level, its middle plane, made in a worker (packages/readers/src/slab-picture.ts, issue #407).
 // Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
 // opens from a link or in another mode), thumbnails are made one or two at a time when the page is idle, and they wait
 // while the list is hidden (another mode, or the viewing layout), so they never compete with the viewer or a model run.
@@ -13,6 +13,7 @@
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
 // DOM is built with createElement / textContent only (dom.ts): sample ids, stains and sidecar text are data.
+import { Reader, SlabPictures } from '@hwseg/readers';
 import { Slab } from '@legacy/zarr.js';
 import {
   blobUrl,
@@ -57,6 +58,7 @@ import { tellApart } from '../compare/together.js';
 import { isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
+import { PictureTurn } from '../picture-turn.js';
 import type { ListWidth } from './pane.js';
 import { EXPLORE_GROUPS, EXPLORE_ORDERS, type ExploreList } from './state.js';
 
@@ -203,9 +205,7 @@ function sidecar(id: string | null): Promise<unknown> {
 
 interface Thumb {
   url: string;
-  shape: number[];
 }
-/** the stain's slab ids for the shell's default acquisition (its first session), as the shell would open it */
 /** every asset matching `glob`, paged from the DANDI API: at most LISTING_MAX_PAGES pages, each checked; `signal` ends it */
 async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]> {
   const out: ListedAsset[] = [];
@@ -226,22 +226,10 @@ let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
-// They also wait while the image on screen loads (#329): the archive gives a browser six connections, and the image needs them.
+// They also wait for the image on screen, and for memory (picture-turn.ts).
 const THUMB_CONCURRENCY = 2;
-/** how long they wait at most: an image that never comes to an end must not leave the list without pictures */
-const THUMB_WAIT_MS = 60000;
-/** set by buildExplore: whether the image on screen is still loading */
-let imageLoading: () => boolean = () => false;
-let waitsSince = 0;
+const turn = new PictureTurn();
 let look: ReturnType<typeof setTimeout> | undefined;
-function imageFirst(): boolean {
-  if (!imageLoading()) {
-    waitsSince = 0;
-    return false;
-  }
-  waitsSince ||= Date.now();
-  return Date.now() - waitsSince < THUMB_WAIT_MS;
-}
 let running = 0;
 const queue: { key: string; run: () => Promise<void> }[] = [];
 const cardOf = new Map<string, HTMLElement>(); // the card that shows a thumbnail now
@@ -265,17 +253,17 @@ function inSight(key: string): boolean {
   );
 }
 function pump(): void {
-  if (listShown && queue.length && imageFirst()) {
+  if (listShown && queue.length && turn.waits()) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
   }
   // a slot takes its job once the page is idle: what is in sight may have changed by then
-  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+  for (let free = Math.min((turn.lacked ? 1 : THUMB_CONCURRENCY) - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle()
       .then(() => {
-        if (!listShown || !queue.length || imageFirst()) return undefined;
+        if (!listShown || !queue.length || turn.waits()) return undefined;
         return queue
           .splice(
             Math.max(
@@ -294,9 +282,37 @@ function pump(): void {
 }
 const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
-    queue.push({ key, run: () => f().then(resolve, reject) });
+    const job: (typeof queue)[number] = {
+      key,
+      run: () =>
+        f().then(resolve, (e: unknown) => {
+          if (turn.tryLater(e)) queue.push(job);
+          else reject(e);
+        }),
+    };
+    queue.push(job);
     pump();
   });
+const pictures = new SlabPictures(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })));
+/** the strips of a slab as the shell would open it (its first acquisition) that the archive holds, in their order */
+const stripsOf = (slab: CatalogSlab): string[] =>
+  (assets ?? [])
+    .filter(
+      (a) =>
+        a.sub === slab.sub &&
+        a.sample === slab.sample &&
+        a.stain === slab.stain &&
+        a.session === slab.sessions[0] &&
+        !slab.broken.includes(a.zarr),
+    )
+    .sort((a, b) => a.chunk - b.chunk)
+    .map((a) => a.zarr);
+/** the voxels of a slab at its finest level (z, y, x) */
+async function gridOf(slab: CatalogSlab): Promise<number[]> {
+  const s = new Slab(stripsOf(slab), false);
+  await s.init(true);
+  return s.levels[0]!.shape;
+}
 function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
   cardOf.set(key, card);
@@ -305,23 +321,10 @@ function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> 
   let p = thumbs.get(key);
   if (!p) {
     p = limited(key, async () => {
-      const ses = slab.sessions[0];
-      const ids = (assets ?? [])
-        .filter(
-          (a) =>
-            a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr),
-        )
-        .sort((a, b) => a.chunk - b.chunk)
-        .map((a) => a.zarr);
-      if (!ids.length) return null;
-      const src = new Slab(ids);
-      await src.init(true); // the finest and the coarsest level are enough
-      const L = src.levels[src.top]!;
-      const [nz, ny, nx] = L.shape as [number, number, number];
-      if (ny * nx > 4e6) return null; // the coarsest level is still large: no thumbnail rather than a big download
-      const z = Math.floor(nz / 2);
-      const v = await src.crop(src.top, z, z + 1, 0, ny, 0, nx);
-      const t = { url: render(v, nx, ny), shape: src.levels[0]!.shape.slice() };
+      const strips = stripsOf(slab);
+      const url = strips.length ? await pictures.of(strips) : null;
+      if (!url) return null;
+      const t = { url };
       kept.set('thumb:' + key, t);
       return t;
     }).catch(() => null);
@@ -332,28 +335,6 @@ function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> 
     });
   }
   return p;
-}
-/** log intensities -> a gray JPEG, windowed between the 2nd and the 99.7th percentile of the tissue */
-function render(v: Float32Array, nx: number, ny: number): string {
-  const sample: number[] = [];
-  const step = Math.max(1, Math.floor(v.length / 20000));
-  for (let i = 0; i < v.length; i += step) if (v[i]! > 0) sample.push(v[i]!);
-  sample.sort((a, b) => a - b);
-  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
-  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
-  const c = h('canvas', { width: nx, height: ny });
-  const g = c.getContext('2d')!;
-  const im = g.createImageData(nx, ny);
-  for (let i = 0; i < nx * ny; i++) {
-    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i]! - lo) / Math.max(hi - lo, 1e-6))));
-    im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = u;
-    im.data[4 * i + 3] = 255;
-  }
-  g.putImageData(im, 0, 0);
-  const w = Math.min(nx, 320);
-  const out = h('canvas', { width: w, height: Math.max(1, Math.round((ny * w) / nx)) });
-  out.getContext('2d')!.drawImage(c, 0, 0, out.width, out.height);
-  return out.toDataURL('image/jpeg', 0.8);
 }
 
 const select = (id: string, label: string, onchange: () => void) => {
@@ -380,7 +361,7 @@ const gapText = (g: Gap): string =>
     : `${g.missing} number${g.missing === 1 ? '' : 's'} missing`;
 
 export function buildExplore(d: ExploreDeps): ExploreApi {
-  imageLoading = d.loading;
+  turn.loading = d.loading;
   let samples: Sample[] = [];
   let shown: Sample[] = [];
   let opened: Sample | null = null;
@@ -785,6 +766,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(' · ');
         li.dataset.sidecar = j ? 'yes' : 'no';
       });
+    /** its size in voxels: the finest level is looked at for this only */
+    let grid = false;
+    const sayGrid = () => {
+      if (grid) return;
+      grid = true;
+      gridOf(primary).then(
+        (n) => meta.append(` · grid ${n.map((v) => v.toLocaleString('en-US')).join(' x ')} voxels`),
+        () => (grid = false), // asked again the next time
+      );
+    };
     const details = h(
       'button',
       {
@@ -799,6 +790,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
           if (more.hidden || entry) return;
           sayFile();
           sayParts();
+          sayGrid();
         },
       },
       '▾',
@@ -854,7 +846,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         }
         img.replaceChildren(h('img', { src: t.url, alt: '' }));
         li.dataset.thumb = 'yes';
-        meta.append(` · grid ${t.shape.map((n) => n.toLocaleString('en-US')).join(' x ')} voxels`);
       });
     };
     if (io) io.observe(li);
