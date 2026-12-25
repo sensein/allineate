@@ -291,6 +291,7 @@ def _with_review(edit):
     ("review.records[0].decision", lambda r: {**r, "records": [{**r["records"][0], "decision": "maybe"}]}),
     ("review.records[0].note", lambda r: {**r, "records": [{**r["records"][0], "note": "x" * 2001}]}),
     ("review.records[0].time", lambda r: {**r, "records": [{**r["records"][0], "time": "yesterday"}]}),
+    ("review.records[0].view.image", lambda r: {**r, "records": [{**r["records"][0], "view": {**r["records"][0]["view"], "image": "bright"}}]}),
 ])
 def test_a_broken_review_queue_is_left_out_with_a_warning(why, edit):
     p = P.read(_with_review(edit))

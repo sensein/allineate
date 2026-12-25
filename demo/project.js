@@ -958,6 +958,7 @@ var REVIEW_SCHEMA = "allineate.review/1";
 var REVIEW_LIMITS = { items: 1e3, strips: 200, reasons: 10, note: 2e3, reviewer: 200, layers: 200 };
 var REVIEW_DECISIONS = ["accept", "reject", "unsure"];
 var REVIEW_SLAB_NAMES = ["sub", "stain", "sample", "session"];
+var REVIEW_IMAGES = ["even", "stored", "seams", "mixed"];
 function reviewErrors(r) {
   if (!isObj(r)) return ["review: an object required"];
   const R = REVIEW_LIMITS;
@@ -1008,6 +1009,8 @@ function reviewErrors(r) {
       if (typeof x.time !== "string" || !DATE.test(x.time)) e.push(`${w}.time: an ISO 8601 date-time required`);
       if (!isObj(x.view) || !nums(x.view.position) || !scale(x.view.crossSectionScale))
         e.push(`${w}.view: {position, crossSectionScale?} required`);
+      else if (x.view.image !== void 0 && !REVIEW_IMAGES.includes(x.view.image))
+        e.push(`${w}.view.image: one of ${REVIEW_IMAGES.join(", ")} required`);
       if (!Array.isArray(x.layers) || x.layers.length > R.layers || !x.layers.every((v) => text(v, 200)))
         e.push(`${w}.layers: a list of at most ${R.layers} layer names required`);
     });

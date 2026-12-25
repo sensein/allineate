@@ -565,6 +565,10 @@ describe("project file: Review's queue and decisions (1.1.0, #253)", () => {
       ['review.records[0].decision', (r) => ({ ...r, records: [{ ...records[0], decision: 'maybe' }] })],
       ['review.records[0].note', (r) => ({ ...r, records: [{ ...records[0], note: 'x'.repeat(2001) }] })],
       ['review.records[0].time', (r) => ({ ...r, records: [{ ...records[0], time: 'yesterday' }] })],
+      [
+        'review.records[0].view.image',
+        (r) => ({ ...r, records: [{ ...records[0], view: { ...(records[0]!.view as object), image: 'bright' } }] }),
+      ],
     ];
     for (const [why, edit] of bad) {
       const p = await readProject(await withReview(edit));

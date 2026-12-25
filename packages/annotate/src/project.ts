@@ -623,6 +623,8 @@ export const REVIEW_SCHEMA = 'allineate.review/1';
 export const REVIEW_LIMITS = { items: 1000, strips: 200, reasons: 10, note: 2000, reviewer: 200, layers: 200 } as const;
 const REVIEW_DECISIONS: readonly unknown[] = ['accept', 'reject', 'unsure'];
 const REVIEW_SLAB_NAMES = ['sub', 'stain', 'sample', 'session'];
+/** the image a decision was made on (a record's `view.image`, #273) */
+const REVIEW_IMAGES: readonly unknown[] = ['even', 'stored', 'seams', 'mixed'];
 
 /**
  * The problems of the review queue of a project file (`review`, 1.1.0, issue #253; empty: none). It is Review's export
@@ -680,6 +682,8 @@ export function reviewErrors(r: unknown): string[] {
       if (typeof x.time !== 'string' || !DATE.test(x.time)) e.push(`${w}.time: an ISO 8601 date-time required`);
       if (!isObj(x.view) || !nums(x.view.position) || !scale(x.view.crossSectionScale))
         e.push(`${w}.view: {position, crossSectionScale?} required`);
+      else if (x.view.image !== undefined && !REVIEW_IMAGES.includes(x.view.image))
+        e.push(`${w}.view.image: one of ${REVIEW_IMAGES.join(', ')} required`);
       if (!Array.isArray(x.layers) || x.layers.length > R.layers || !x.layers.every((v) => text(v, 200)))
         e.push(`${w}.layers: a list of at most ${R.layers} layer names required`);
     });

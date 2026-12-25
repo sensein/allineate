@@ -150,6 +150,9 @@ export function readQueue(text: string, dims: number): { items: ReviewItem[]; sl
   return { items, slab };
 }
 
+/** The image a decision was made on (a record's `view.image`, #273): what `imageRecord` names. */
+const IMAGES = ['even', 'stored', 'seams', 'mixed'];
+
 /**
  * A review saved in a project file (#253): the `allineate.review/1` object exportReview writes, from a file (untrusted). Its
  * queue is checked as a queue file's (readQueue) and must name its slab; each record belongs to one item of the queue and has
@@ -181,6 +184,8 @@ export function readReview(x: unknown, dims: number): ReviewState {
     const scale = view.crossSectionScale;
     if (scale !== undefined && !(typeof scale === 'number' && scale > 0 && Number.isFinite(scale)))
       throw new Error(`${at}: view.crossSectionScale must be a positive number`);
+    const image = view.image;
+    if (image !== undefined && !IMAGES.includes(image as string)) throw new Error(`${at}: view.image must be one of ${IMAGES.join(', ')}`);
     if (!Array.isArray(r.layers) || r.layers.length > 200) throw new Error(`${at}: layers must be a list of at most 200 names`);
     records[r.item] = {
       item: r.item,
@@ -189,7 +194,11 @@ export function readReview(x: unknown, dims: number): ReviewState {
       note: text(r.note, 2000, `${at}: note`),
       reviewer: text(r.reviewer, 200, `${at}: reviewer`),
       time: text(r.time, 40, `${at}: time`),
-      view: { position: [...view.position], ...(scale !== undefined ? { crossSectionScale: scale as number } : {}) },
+      view: {
+        position: [...view.position],
+        ...(scale !== undefined ? { crossSectionScale: scale as number } : {}),
+        ...(image !== undefined ? { image: image as string } : {}),
+      },
       layers: r.layers.map((v, i) => text(v, 200, `${at}: layer ${i + 1}`)),
     };
   });
