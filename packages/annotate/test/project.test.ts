@@ -215,6 +215,23 @@ describe('project file: build', () => {
     expect(b.labels[0]!.doc.history).toEqual([]);
   });
 
+  it('says that names typed for single shapes are in the file, with names and without (#76)', async () => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const [first, second] = (d.annotations as { id: string; properties: Record<string, unknown> }[]).filter(isTracedShape as never);
+    first!.properties.name = 'Ann Smith did this';
+    second!.properties.name = 'Left edge';
+    const labels = [{ name: 'trace', text: JSON.stringify(d) }];
+    const on = await writeProject(input({ labels }));
+    expect(on.report.names).toBe(true);
+    expect(on.report.contains).toContain('names typed for 2 shapes');
+    const off = await writeProject(input({ labels, includeNames: false }));
+    expect(off.report.names).toBe(false);
+    expect(off.report.kept).toContain('"trace": names typed for 2 shapes');
+    expect(off.report.contains.filter((x) => /names typed for 2 shapes/.test(x))).toHaveLength(1);
+    expect(JSON.stringify((await readProject(off.bytes)).labels[0]!.doc.annotations)).toContain('Ann Smith did this'); // kept as written
+    expect((await writeProject(input())).report.contains.join()).not.toMatch(/typed for/);
+  });
+
   it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
     const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
     expect(

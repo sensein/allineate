@@ -19,13 +19,15 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
-     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
+     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the names typed for single shapes, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
      labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
      history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
-3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
+3. Click **Save project**. When you typed names for shapes, the page first says that they go into the file, once for each name:
+   they are free text, so do not name a shape after a person. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
    the file contains: the view, the number of model runs, painted labels and traced shapes, Python code (layers, editor),
-   names, and each label document with what happened to it (as loaded, with your changes, left out).
+   names, and each label document with what happened to it (as loaded, with your changes, left out). When a save fails, the page
+   says why on the image, and the number of changes that are not saved stays beside **Save**.
 
 What is saved:
 

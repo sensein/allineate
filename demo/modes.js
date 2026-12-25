@@ -286,6 +286,7 @@ function setControl(id, value) {
     el.checked = value;
   } else {
     if (el.value === String(value)) return;
+    if (el instanceof HTMLSelectElement && ![...el.options].some((o) => o.value === value)) return;
     el.value = String(value);
   }
   el.dispatchEvent(new Event("change"));
@@ -454,6 +455,10 @@ function labelKey(l) {
 
 // packages/app/src/modes/annotate-panel.ts
 var labelKey2 = (l) => labelKey(l);
+function inOrder(regions) {
+  const at = (r) => Date.parse(r.created ?? "") || 0;
+  return regions.map((r) => ({ r, t: at(r) })).sort((a2, b) => a2.t - b.t || (a2.r.id < b.r.id ? -1 : a2.r.id > b.r.id ? 1 : 0)).map((x) => x.r);
+}
 function nameShapes(regions) {
   const n = /* @__PURE__ */ new Map();
   const out = /* @__PURE__ */ new Map();
@@ -681,17 +686,17 @@ function annotatePanel(d, addButton) {
     if (now === boxSig) return;
     const at = document.activeElement;
     const typing = at instanceof HTMLInputElement && at.id === "hw-name" && box.contains(at);
-    if (typing && box.dataset.id === r.id) return;
+    if ((typing || document.querySelector("dialog[open]")) && box.dataset.id === r.id) return;
     if (typing) commitName();
     const held = box.dataset.id === r.id && at && box.contains(at) ? at.id : "";
     boxSig = now;
     box.dataset.id = r.id;
     const edit = (op) => {
-      d.edit(r.id, op).then(
-        () => render2(true),
-        () => render2(true)
-        // the page says what went wrong; the box shows what is
-      );
+      const after2 = () => {
+        boxSig = "";
+        render2(true);
+      };
+      d.edit(r.id, op).then(after2, after2);
     };
     const input = h("input", {
       type: "text",
@@ -703,20 +708,20 @@ function annotatePanel(d, addButton) {
       "aria-label": "Name",
       title: "The name of this shape. Leave it empty to name it after its label"
     });
-    let sent = false;
+    let last = name;
     const done = () => {
       const v = input.value.trim();
-      if (sent || v === name) {
+      if (v === last) {
         boxSig = "";
         return;
       }
-      sent = true;
+      last = v;
       edit({ op: "name", name: v || null });
     };
     input.addEventListener("blur", done);
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== "Escape") return;
-      if (e.key === "Escape") input.value = name;
+      if (e.key === "Escape") input.value = last;
       e.stopPropagation();
       input.blur();
       render2(true);
@@ -775,7 +780,7 @@ function annotatePanel(d, addButton) {
   function render2(force = false) {
     const found = d.regions();
     if (!found) known = null;
-    const all = found ?? [];
+    const all = inOrder(found ?? []);
     const names = nameShapes(all);
     const shown = groupShapes({
       regions: all,
@@ -855,7 +860,7 @@ function annotatePanel(d, addButton) {
       render2(true);
     },
     colorOf,
-    nameOf: (id) => nameShapes(d.regions() ?? []).get(id),
+    nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
     dispose: () => resized.disconnect()
   };
 }
@@ -1278,7 +1283,7 @@ function withAssumedPositions(items) {
     return { ...t, facts: { ...t.facts, position: a2[1] + (n - a2[0]) / (b[0] - a2[0]) * (b[1] - a2[1]), from: "assumed" } };
   });
 }
-function inOrder(items, key, compare = {}) {
+function inOrder2(items, key, compare = {}) {
   const blocks = [...by(items, blockOf)].sort(([, a2], [, b]) => blockOrder(a2[0], b[0], compare));
   return blocks.flatMap(([, list2]) => {
     const full = list2.map((t) => ({
@@ -1306,7 +1311,7 @@ function arrange(items, a2, compare = {}) {
     if (not.length) groups.push({ key, value: void 0, items: not, groups: split(not, rest) });
     return groups;
   };
-  const all = inOrder(items, a2.order, compare);
+  const all = inOrder2(items, a2.order, compare);
   const keys = [...new Set(a2.group)].slice(0, 2);
   return keys.length ? split(all, keys) : [{ key: "", value: "", items: all, groups: [] }];
 }
@@ -1315,7 +1320,7 @@ var sectionKey = (t) => {
   return s === void 0 ? `?${t.id}` : `${blockOf(t)}/${s}`;
 };
 function sectionsOf(items, compare = {}) {
-  return [...by(inOrder(items, "position", compare), sectionKey)].map(([key, list2]) => {
+  return [...by(inOrder2(items, "position", compare), sectionKey)].map(([key, list2]) => {
     const at = list2.find((t) => valueOf(t, "position") !== void 0);
     return {
       key,
@@ -1432,7 +1437,7 @@ function unpackFiles(x) {
 }
 var COLUMNS = ["section", "contrast", "position", "from", "error", "pixel", "align"];
 var fromName = (key, path) => path === void 0 ? void 0 : key === "section" ? bidsProperties(path).sample : key === "contrast" ? bidsProperties(path).contrast : void 0;
-var inOrder2 = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
+var inOrder3 = (files, n, reverse) => files.length !== n ? [] : (reverse ? [...files].reverse() : files).map((f) => f.path);
 function unpackColumn(key, x, n, paths) {
   if (x === "name") return paths.map((p) => fromName(key, p));
   if (Array.isArray(x)) return x;
@@ -1451,7 +1456,7 @@ function lengthen(x) {
   let planes = p;
   if (isObj(p)) {
     const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
-    const paths = Array.isArray(files) ? inOrder2(files, n, isObj(x.options) && x.options.reverse === true) : [];
+    const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
   }
@@ -7862,6 +7867,12 @@ async function installModes(o) {
       })
     );
   }
+  function finishName() {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !at.matches("#hw-name, #trace-annotator")) return;
+    at.blur();
+    at.focus({ preventScroll: true });
+  }
   function onCommand(e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
@@ -7876,7 +7887,10 @@ async function installModes(o) {
     if (save2) {
       if (session.mode === "review" && structures.open) {
         if (!e.repeat) structures.save();
-      } else if (!e.repeat && project.offsetParent) byId("proj-save")?.click();
+      } else if (!e.repeat && project.offsetParent) {
+        finishName();
+        byId("proj-save")?.click();
+      }
     } else if (undo) t.undo?.();
     else t.redo?.();
   }

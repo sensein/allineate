@@ -38,8 +38,8 @@ export interface LinkContents {
   pyAnnotations: { name: string; points: number }[];
   /** traced outlines (the `trace outlines` layer) */
   outlines: number;
-  /** traced outlines with a name that a person typed */
-  named: number;
+  /** the names that a person typed for the shapes of these outlines */
+  names: string[];
   /** other layers (annotation layers of other tools, sources this page does not know) */
   other: string[];
 }
@@ -87,7 +87,7 @@ export function pythonLines(code: string): number {
  * (the viewer's approval check); layers it says no for are marked, and copied links leave them out unless asked.
  */
 export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean = () => true): LinkContents {
-  const c: LinkContents = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, named: 0, other: [] };
+  const c: LinkContents = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, names: [], other: [] };
   for (const l of ng.layers ?? []) {
     const run = runOf(l);
     if (l.type === 'image') c.images.push(l.name);
@@ -101,7 +101,7 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
       if (l.name === 'trace outlines') {
         c.outlines += n;
-        c.named += ((l.annotations as unknown[] | undefined) ?? []).filter(hasOwnName).length;
+        c.names.push(...((l.annotations as unknown[] | undefined) ?? []).map(nameOfOutline).filter((x) => x !== null));
       } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
       else c.other.push(l.name);
     } else c.other.push(l.name);
@@ -109,16 +109,20 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
   return c;
 }
 
-/** whether an outline of a link carries a name for its shape (the description that shapeMeta wrote) */
-function hasOwnName(a: unknown): boolean {
+/** the name that an outline of a link carries for its shape (in the description that shapeMeta wrote), or null */
+function nameOfOutline(a: unknown): string | null {
   try {
-    return typeof (JSON.parse(String((a as { description?: unknown }).description)) as { name?: unknown }).name === 'string';
+    const { name } = JSON.parse(String((a as { description?: unknown }).description)) as { name?: unknown };
+    return typeof name === 'string' ? name : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/** What is said of names that a person typed for shapes, before they leave the page in a link, a project file or a label file. */
+export const namesLine = (names: readonly string[]): string => `names typed for ${plural(names.length, 'shape')}: free text, as written`;
 
 /** Plain-language lines: what a link with these contents carries (besides the view itself: position, zoom, layout, sidebar). */
 export function describeLink(c: LinkContents): string[] {
@@ -132,7 +136,7 @@ export function describeLink(c: LinkContents): string[] {
     out.push(`Python code of "${k.name}": ${plural(k.lines, 'line')}${k.approved ? '' : ' (not approved on this page)'}`);
   for (const a of c.pyAnnotations) out.push(`Python annotation layer "${a.name}": ${plural(a.points, 'point')}`);
   if (c.outlines) out.push(`${plural(c.outlines, 'traced outline')} (the labels are filled again from them)`);
-  if (c.named) out.push(`names typed for ${plural(c.named, 'shape')}: free text, as written`);
+  if (c.names.length) out.push(namesLine(c.names));
   if (c.other.length) out.push(`other layers: ${c.other.join(', ')}`);
   return out;
 }
@@ -230,7 +234,7 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
   }).length;
   if (open) out.push(`${plural(open, 'shape')} ${open === 1 ? 'is' : 'are'} not filled: outlines only, no area`);
   const own = typedNames(doc);
-  if (own) out.push(`names typed for ${plural(own, 'shape')}: free text, which goes with the file as written`);
+  if (own.length) out.push(namesLine(own));
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(', ')}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(', ')}`);
@@ -291,15 +295,17 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
 
+/** The names that a person typed for the shapes of a label document: one may be the name of a person. */
+export const typedNames = (doc: LabelDocLike): string[] =>
+  (doc.annotations ?? [])
+    .map((a) => (a as { properties?: { name?: unknown } } | null)?.properties?.name)
+    .filter((x): x is string => typeof x === 'string');
+
 /**
  * Other things in a label document that may identify someone and that no export changes (the same list as a project saved
  * without names keeps, #59): version and history messages, the pseudonymous author ids in merged label set names
  * (`<task>__<id>`), and signing records (provenance params key, sig, log, head).
  */
-/** shapes with a name that a person typed: it may be the name of a person */
-const typedNames = (doc: LabelDocLike): number =>
-  (doc.annotations ?? []).filter((a) => typeof (a as { properties?: { name?: unknown } } | null)?.properties?.name === 'string').length;
-
 export function otherIdentifiers(doc: LabelDocLike): string[] {
   const said = (m: unknown) => typeof m === 'string' && m !== '' && m !== NAMES_REMOVED_MESSAGE;
   const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
@@ -310,7 +316,7 @@ export function otherIdentifiers(doc: LabelDocLike): string[] {
   );
   const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params!)).length;
   const out: string[] = [];
-  if (typedNames(doc)) out.push(`names typed for shapes (${typedNames(doc)})`);
+  if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
   if (messages) out.push(`version messages (${messages})`);
   if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);

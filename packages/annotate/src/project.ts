@@ -711,11 +711,15 @@ export function hasNames(doc: LabelDocJson): boolean {
   );
 }
 
+/** How many shapes of a label document have a name that a person typed. It is free text, and stays also without names. */
+const shapeNames = (doc: LabelDocJson): number =>
+  annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === 'string').length;
+
 /**
  * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
  * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
- * history messages, labels typed as free text) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
- * (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
+ * history messages, labels typed as free text, names typed for single shapes) is kept as written; pseudonymous author ids
+ * (merge label sets `<task>__<id>`) and signing records (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
  */
 export function keptIdentifiers(doc: LabelDocJson): string[] {
   const prov = doc.provenance ?? [];
@@ -734,6 +738,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   if (notes) out.push(`free-text notes (${s(notes, 'provenance record')})`);
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, 'annotation')})`);
+  if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), 'shape')}`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
@@ -852,6 +857,7 @@ export async function buildProject(
   const summaries: LabelSummary[] = [];
   const kept: string[] = [];
   let namedDocs = false;
+  let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = 'text' in item ? item.text : JSON.stringify(item.doc);
@@ -879,6 +885,7 @@ export async function buildProject(
     const saved = JSON.parse(out) as LabelDocJson;
     summaries.push(summarizeLabels(name, saved));
     namedDocs = namedDocs || hasNames(saved);
+    namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, 'editor') : null;
@@ -917,6 +924,7 @@ export async function buildProject(
         ? ['no names (file author, annotators, display names)']
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
+    ...(names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? '' : 's'}`] : []),
     ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];

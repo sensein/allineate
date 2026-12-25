@@ -15,6 +15,10 @@ export function installProject(opts: {
   hook: () => ProjectUiHook | null;
   uiState: () => Record<string, unknown>;
   restore: (saved: { ui: Record<string, unknown>; ng: unknown }, source?: string) => Promise<void>;
+  /** says that names typed for the shapes of these label documents go into the file; false: do not save */
+  sayNames?: (texts: string[]) => Promise<boolean>;
+  /** what went wrong, for the image; '': no longer */
+  failed?: (text: string) => void;
   banner: { log: (msg: string, level?: string) => void };
   assets: { zarr: string }[];
   /** code for the Python editor from the file: waits in the review panel (shell.js, issue #67) */

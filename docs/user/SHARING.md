@@ -20,7 +20,8 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);
 - Python annotation layers with every point;
-- traced outlines with their label set, class and mode (the labels are filled again from them).
+- traced outlines with their label set, class and mode (the labels are filled again from them), and the **names that somebody typed** for
+  single shapes. They are free text: **Share** says so first, once for each name, and you can cancel.
 
 It does not carry your name, the time, labels loaded from a file, or the hidden `hwseg detections` layer.
 
