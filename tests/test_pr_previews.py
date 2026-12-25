@@ -190,7 +190,7 @@ def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tm
             _run(18, "docs", 8, "2026-12-05T00:00:00Z")]
     arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12, 13, 14, 15, 17, 18)}
     fake = FakeGitHub(tmp_path, prs, runs, arts)
-    fake.files = {8: ["docs/dev/A.md", "CONTRIBUTING.md"]}
+    fake.files = {8: ["docs/dev/DEPLOY.md", "CONTRIBUTING.md"]}
     monkeypatch.setattr(pp, "gh_json", fake.json)
     monkeypatch.setattr(pp, "gh_download", fake.download)
     collected, manifest, site = tmp_path / "previews", tmp_path / "m.json", tmp_path / "site"
@@ -214,10 +214,10 @@ def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tm
 
 
 @pytest.mark.parametrize("files, texts", [
-    ([{"filename": "docs/a.html"}, {"filename": "README.md"}], True),
-    ([{"filename": "docs/a.md"}, {"filename": "demo/a.md"}], False),
-    ([{"filename": "docs/a.md"}, {"filename": "package.json"}], False),
-    ([{"filename": "docs/a.js", "previous_filename": "demo/a.js"}], False),   # moved out of the site
+    ([{"filename": "docs/design/img/mode-annotate.jpg"}, {"filename": "README.md"}], True),
+    ([{"filename": "docs/dev/DEPLOY.md"}, {"filename": "bank-manifests/v1/README.md"}], False),
+    ([{"filename": "docs/dev/DEPLOY.md"}, {"filename": "package.json"}], False),
+    ([{"filename": "docs/dev/DEPLOY.md", "previous_filename": "demo/shell.js"}], False),   # moved out of the site
     ([{"filename": "docsite/a.md"}], False),
     ([], False),
 ])
