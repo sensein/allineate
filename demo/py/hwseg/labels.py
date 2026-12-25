@@ -37,6 +37,7 @@ import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import product
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -1351,9 +1352,11 @@ def _diff_ids(a: dict, b: dict) -> dict:
 # --------------------------------------------------------------------------------------------- directory store
 
 
-def _empty_array(path: str, arr: SparseLabelArray) -> str:
+def _empty_array(path: str, arr: SparseLabelArray) -> Path:
     """Make ``path`` a zarr v2 array without chunks, and return ``path``. ``.zarray`` is written here, not by zarr, so it
-    is the same, byte for byte, whichever version of zarr writes the chunks: what zarr 2.18 wrote."""
+    is the same, byte for byte, whichever version of zarr writes the chunks: what zarr 2.18 wrote.
+
+    A ``Path``, not a text: zarr 3.4 reads a text as an address, and cuts it at a "#" or "?" in a folder's name."""
     shutil.rmtree(path, ignore_errors=True)
     os.makedirs(path)
     meta = {"zarr_format": 2, "shape": list(arr.shape), "chunks": list(arr.chunks), "dtype": arr.dtype.str, "order": "C",
@@ -1361,7 +1364,7 @@ def _empty_array(path: str, arr: SparseLabelArray) -> str:
             "compressor": {"id": "blosc", "cname": "lz4", "clevel": 5, "shuffle": 1, "blocksize": 0}}
     with open(os.path.join(path, ".zarray"), "w") as f:
         json.dump(meta, f, indent=4, sort_keys=True)
-    return path
+    return Path(path)
 
 
 def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
@@ -1415,7 +1418,7 @@ def read_store(path: str | os.PathLike) -> LabelDocument:
         s = {"task": entry["task"], "kind": entry["kind"]}
         for an, meta in entry["arrays"].items():
             arr = SparseLabelArray(meta["shape"], meta["chunks"], meta["dtype"])
-            z = zarr.open_array(os.path.join(path, meta["path"]), mode="r")
+            z = zarr.open_array(Path(path, meta["path"]), mode="r")
             if list(z.shape) != meta["shape"] or list(z.chunks) != meta["chunks"] or z.dtype.name != meta["dtype"]:
                 raise SchemaError(f"{meta['path']}: zarr metadata disagrees with labels.json")
             stored = {k for k in os.listdir(os.path.join(path, meta["path"])) if re.match(r"^\d+(\.\d+)*$", k)}

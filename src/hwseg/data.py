@@ -9,6 +9,7 @@ import os
 import re
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -79,7 +80,8 @@ class StreamedZarr:
     def __init__(self, url: str, cache_dir: str | None = None, cache_mb: int = 512):
         import zarr
 
-        self.url = store = url
+        self.url = url
+        store = url if "://" in str(url) else Path(url)     # a folder's name may have a "#" or "?" in it
         if cache_dir and url.startswith(("http://", "https://")):
             os.makedirs(cache_dir, exist_ok=True)
             self._cache_dir, self._cache_mb = cache_dir, cache_mb

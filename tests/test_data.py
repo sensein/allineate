@@ -62,6 +62,12 @@ def test_a_missing_chunk_reads_as_zeros_and_is_known(strip, end):
     assert z.has_chunk(0, (1, 1, 0)) and not z.has_chunk(0, (1, 1, 1))
 
 
+def test_a_folder_with_any_name_opens(strip, tmp_path):
+    folder = tmp_path / "zarr" / "a#1?"
+    (tmp_path / "zarr" / "a").rename(folder)
+    assert np.array_equal(StreamedZarr(str(folder)).crop(*CROP), strip[1])
+
+
 @pytest.mark.parametrize("status", [403, 500, 503])
 def test_an_error_of_the_server_is_not_read_as_zeros(strip, status):
     url, _, server = strip
