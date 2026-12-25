@@ -132,7 +132,7 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
     assert f"https://github.com/{REPO}/actions/runs/99" in live and "aaaaaaaaaaaa" in live and "#68" in live
     # a hash that is not a hash is left out
     assert "<img" not in pp.comment_body("live", url, {"pr": 7, "sha": "<img src=x>", "run_id": 99})
-    for s in ("budget", "missing", "refused", "removed", "texts"):
+    for s in ("budget", "missing", "refused", "removed", "texts", "unfetched"):
         assert pp.comment_body(s, url).startswith(pp.MARKER + "\n")
 
 
@@ -295,6 +295,7 @@ UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplemente
 
 @pytest.mark.parametrize("kind", ["not a zip", "corrupt tar", "clash", "download fails", "os error", *UNREADABLE])
 def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, capsys, kind):
+    why = pp.UNFETCHED if kind in ("download fails", "os error") else pp.REFUSED   # both while the copy is fetched: not its fault
     prs = [_pr(1, "a"), _pr(2, "b")]
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
     arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
@@ -304,14 +305,14 @@ def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, cap
     out, manifest = tmp_path / "site", tmp_path / "m.json"
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
-    assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
+    assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": why}], m
     log = capsys.readouterr().err
-    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in log
+    assert not (out / "pr-2").exists() and f"pr-2: {why}: {UNREADABLE.get(kind, '')}" in log
     assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
     # a warning on the run's page, unless it is one of the script's own checks that refused the copy
-    kinds = re.findall(r"^::warning title=(.+?)::pr-2: (\w+), see the log$", log, re.MULTILINE)
-    assert log.count("::warning") == len(kinds) == ("refused: PreviewError" not in log), log
-    assert not kinds or (kinds[0][0] == "Preview left out" and f"refused: {kinds[0][1]}: " in log)
+    kinds = re.findall(rf"^::warning title=Preview left out::pr-2: {why}, (\w+), see the log$", log, re.MULTILINE)
+    assert log.count("::warning") == len(kinds) == (f"{pp.REFUSED}: PreviewError" not in log), log
+    assert not kinds or f"{why}: {kinds[0]}: " in log
 
 
 def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, monkeypatch, capsys):
@@ -330,7 +331,7 @@ def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, mon
     shutil.rmtree(tmp_path / "site")
     with monkeypatch.context() as m:
         m.setattr(pp, "link_same", lambda folder, seen: None)   # called with one argument too many: a TypeError for each
-        assert warnings() == ["Preview left out::pr-2: TypeError, see the log", "Preview left out::pr-1: TypeError, see the log", none]
+        assert warnings() == [f"Preview left out::pr-{n}: artifact refused, TypeError, see the log" for n in (2, 1)] + [none]
     fake.artifacts = {}
     assert warnings() == [none]
     fake.runs = []
@@ -410,6 +411,17 @@ def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tm
         ("PATCH", f"repos/{REPO}/issues/comments/2", {"body": pp.comment_body("live", url, live)}),   # ours, not the planted one
         ("PATCH", f"repos/{REPO}/issues/comments/8", {"body": pp.comment_body("removed", url)}),
     ]
+
+
+@pytest.mark.parametrize("why, says", [(pp.REFUSED, "was refused"), (pp.UNFETCHED, "could not be fetched")])
+def test_the_comment_says_whose_fault_it_is_that_there_is_no_preview(tmp_path, monkeypatch, why, says):
+    monkeypatch.setenv("GH_REPO", REPO)
+    fake = FakeGitHub(tmp_path, [], [], {})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    monkeypatch.setattr(pp, "recently_closed", lambda: [])
+    (tmp_path / "m.json").write_text(json.dumps({"previews": [], "skipped": [{"pr": 5, "reason": why}]}))
+    assert pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "https://sensein.github.io/allineate/"]) == 0
+    assert [w[0] for w in fake.writes] == ["POST"] and says in fake.writes[0][2]["body"]
 
 
 def _tree(root, files):

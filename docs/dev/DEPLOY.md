@@ -75,7 +75,9 @@ If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate chec
 pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken
 from a pull request's artifact. Otherwise, or on any doubt (no marker, an API error, a failed lookup), everything runs
 as before. Run workflow on `main` always runs everything. If the `tree` job itself fails (for example its checkout),
-every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: re-run it (or Run workflow).
+every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: **Re-run failed jobs**
+(or Run workflow). After "Re-run all jobs" the run has two copies named `site`, and `deploy-pages` may stop at that; the live
+site then stays as it is.
 
 The trade-off: on a vouched run, the deployed site is built afresh from `main` (production never takes a pull request's
 artifact), and that build is not e2e-tested itself. What was tested is the same tree, built in the pull request's run.
