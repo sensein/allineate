@@ -173,6 +173,31 @@ try {
   check('a model runs on the stain, not on the MRI', /hierarchical regions/.test(ran || '') && !!run?.regions && run.counts.slice(1).some((v) => v > 0) && (await active()) === 0, `${ran} ${JSON.stringify(run?.counts)}`);
   await page.context().close();
 
+  // four stains, and during a drag the bars get so high that only one view fits (or so low that all four do), and a view gets another image: the grid
+  // waits for the end of the drag too
+  { const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), ev = (fn, a) => page.evaluate(fn, a), bars = (px) => ev((v) => { document.getElementById('hw-top').style.paddingBottom = `${v}px`; }, px);
+    await press(page, '#set-stains'); await on(page, 4); await ev(() => window.__modes.setMode('annotate')); await page.setViewportSize({ width: 1440, height: 1100 }); await page.waitForTimeout(600); await on(page, 4); await ev(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
+    const panels = () => ng(page).evaluate(() => [...window.__hwNg.core.viewer.display.panels].filter((q) => q.sliceView && q.element.isConnected).map((q) => { const b = q.element.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); }));
+    const rest = async () => { for (let k = 0, was = ''; k < 60; k++) { const p = await panels(), now = JSON.stringify(p); if (now === was && p.length && p.every((b) => b[2])) return p; was = now; await page.waitForTimeout(700); } throw new Error('the views do not come to rest'); };
+    let one = 440; do { one += 40; await bars(one); await page.waitForTimeout(700); } while (one < 900 && (await rest()).length > 1); const four = one - 100; one += 40;   // well away from the border: a tool changes the bars a little too
+    const cdp = await page.context().newCDPSession(page), touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) }), view = () => ev(() => { const n = window.__shell.hook().core.viewer.navigationState; return [n.position.value[0], n.zoomFactor.value]; });
+    // the page as it is before the drag, and the middle of the first view
+    const ready = async (px) => { await bars(px); await page.waitForTimeout(1500); const p = await rest(), o = await page.locator('#ng').boundingBox(); return { n: p.length, x: o.x + p[0][0] + p[0][2] / 2, y: o.y + p[0][1] + p[0][3] / 2 }; };
+    const higher = async (px) => { await bars(px); await page.waitForTimeout(1800); return (await panels()).length; };
+    for (const [how, first, then, want] of [['mouse', four, one, '4,4/4,1'], ['finger', one, four, '1,1/1,4']]) {
+      if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+      const { n, x, y } = await ready(first), [from, zoom] = await view(), to = (d) => (how === 'mouse' ? page.mouse.move(x + d, y) : touch('touchMove', [[x + d, y]])); if (how === 'mouse') { await page.mouse.move(x, y); await page.mouse.down(); } else await touch('touchStart', [[x, y]]);
+      await to(10); await to(20); let during = await higher(then); await ev((k) => { const v = window.__shell.hook().sets; void v.show(v.info().set.active, [k]); }, how === 'mouse' ? 'stain:NN' : 'stain:LEC'); await page.waitForTimeout(600); during = [during, (await panels()).length].join('/'); for (const d of [30, 40, 50, 60]) await to(d); if (how === 'mouse') await page.mouse.up(); else await touch('touchEnd', []);
+      await page.waitForTimeout(1200); const after = (await rest()).length, moved = (from - (await view())[0]) / zoom; check(`and from four views to one, or back, after the drag (${how})`, [n, during, after].join() === want && Math.abs(moved - 60) < 2, `views: ${[n, during, after]}; moved ${moved.toFixed(1)} of 60 px`);
+    }
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    // an outline of 160 px, and its width in the image: the same whether the bars change meanwhile or not
+    const wide = async (first, then) => { const { n, x, y } = await ready(first), [, zoom] = await view(), count = () => ev(() => window.__shell.hook().trace.shapes().length), was = await count(), at = async (l) => { for (const [u, v] of l) await page.mouse.move(x + u, y + v, { steps: 5 }); };
+      await page.mouse.move(x - 80, y - 20); await page.mouse.down(); await at([[-40, -30], [0, -30]]); const during = await higher(then); await at([[80, -20], [80, 30], [-70, 30], [-80, -15]]); await page.mouse.up(); for (let i = 0; i < 40 && (await count()) === was; i++) await page.waitForTimeout(500);
+      return [n, during, await ev((k) => { const s = window.__shell.hook().trace.shapes(), x = s.length > k ? s.at(-1).vertices.map((v) => v[1]) : [0, 0]; return Math.max(...x) - Math.min(...x); }, was) / zoom]; };
+    await freehand(page); const [plain, more, fewer] = [await wide(four, four), await wide(four, one), await wide(one, four)], same = (w) => plain[2] > 0 && Math.abs(w[2] / plain[2] - 1) < 0.05;
+    check('an outline keeps its width when the number of views changes while it is drawn', same(more) && same(fewer) && [plain, more, fewer].map((w) => w.slice(0, 2)).join('|') === '4,4|4,4|1,1', JSON.stringify([plain, more, fewer])); await page.context().close(); }
+
   const other = await start(url.replace(/^.*index\.html/, BASE)); await on(other, 2); check('a link brings the MRI back', await loaded(other) && await names(other) === 'MRI | YO,NN,LEC'); await other.context().close();
 
   // what does not come is said, and holds up nothing else
