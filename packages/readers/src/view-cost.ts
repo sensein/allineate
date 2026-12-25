@@ -31,18 +31,22 @@ const PLANES = [[0, 1], [0, 2], [1, 2]] as const; // prettier-ignore
 /** the corners of the screen from its middle, across and down */
 const SCREEN = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const; // prettier-ignore
 const WIDTH: Partial<Record<DataType, number>> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint64: 8 };
-/** an image where it lies in the view; places and lengths in um, along z, y and x: into the screen, down and across */
-interface Placed {
-  levels: Level[];
-  /** from a place to the voxels of the finest level */
-  back: Affine;
+/** where something lies in the view: places and lengths in um, along z, y and x: into the screen, down and across */
+interface Box {
   middle: Three;
   /** no part of it is farther from its middle */
   reach: number;
   low: Three;
   high: Three;
 }
-interface Level {
+/** an image: its box holds those of all its levels, and its middle is that of the finest one */
+interface Placed extends Box {
+  levels: Level[];
+  /** from a place to the voxels of the finest level */
+  back: Affine;
+}
+interface Level extends Box {
+  /** up to the end of its last part: the viewer loads whole parts, also what lies past the edge of the image */
   shape: Three;
   chunk: Three;
   /** the size of its voxels in those of the finest level */
@@ -53,16 +57,32 @@ interface Level {
   times: number;
   bytes: number;
 }
-/** `m`: from the voxels of the image (z, y, x) to the view */
-function placed({ levels: all, axes, channels, dtype }: Costly, m: Affine): Placed | null {
+/**
+ * `m`: from the voxels of the image (z, y, x) to the view. `flat`: the view has two dimensions, because the first image has one plane. The viewer
+ * does not look at the length of a voxel into the screen then. In a view of three it does: a thickness that grows from level to level keeps the
+ * fine ones in use.
+ */
+function placed({ levels: all, axes, channels, dtype }: Costly, m: Affine, flat: boolean): Placed | null {
   const back = inverse(m);
   if (!back) return null;
   const dims = ZYX.map((a) => axes.indexOf(a));
   const three = (of: (d: number) => number) => dims.map((d) => (d < 0 ? 1 : of(d))) as Three;
   const top = all[0]!;
-  const size = three((d) => top.shape[d]!);
-  const long = AXES.map((k) => Math.hypot(...m.map((r) => r[k]!)));
+  const long = AXES.map((k) => Math.hypot(...m.slice(flat ? 1 : 0).map((r) => r[k]!)));
   const c = axes.indexOf('c');
+  const box = (size: readonly number[]): Box => {
+    const middle = applied(
+      m,
+      size.map((n) => n / 2),
+    ) as Three;
+    const half = m.map((r) => AXES.reduce<number>((s, k) => s + Math.abs(r[k]! * size[k]!) / 2, 0));
+    return {
+      middle,
+      reach: Math.hypot(...half),
+      low: middle.map((v, k) => v - half[k]!) as Three,
+      high: middle.map((v, k) => v + half[k]!) as Three,
+    };
+  };
   const levels: Level[] = [];
   // from the coarsest level on: how large a pixel of the screen can be while the level is in use. Neuroglancer keeps a level until a pixel is
   // nearer in size to the next coarser one, on any axis that this one makes coarser (filterVisibleSources in its src/sliceview/base.ts, at the
@@ -72,10 +92,12 @@ function placed({ levels: all, axes, channels, dtype }: Costly, m: Affine): Plac
   for (const L of [...all].reverse()) {
     const factor = three((d) => L.pixel[d]! / top.pixel[d]!);
     const next = levels[0]?.factor;
-    const coarser = next ? AXES.filter((k) => (k > 0 || size[0] > 1) && next[k] > 1.01 * factor[k]) : [];
+    const coarser = next ? AXES.filter((k) => next[k] > 1.01 * factor[k]) : [];
     if (coarser.length) until = Math.min(until, Math.max(...coarser.map((k) => (long[k]! * (factor[k] + next![k])) / 2)));
+    const shape = three((d) => Math.ceil(L.shape[d]! / L.chunk[d]!) * L.chunk[d]!);
     levels.unshift({
-      shape: three((d) => L.shape[d]!),
+      ...box(shape.map((n, k) => n * factor[k]!)),
+      shape,
       chunk: three((d) => L.chunk[d]!),
       factor,
       until,
@@ -83,19 +105,9 @@ function placed({ levels: all, axes, channels, dtype }: Costly, m: Affine): Plac
       bytes: L.chunk.reduce((a, b) => a * b, WIDTH[dtype] ?? 4),
     });
   }
-  const middle = applied(
-    m,
-    size.map((n) => n / 2),
-  );
-  const half = m.map((r) => AXES.reduce<number>((s, k) => s + Math.abs(r[k]! * size[k]) / 2, 0));
-  return {
-    levels,
-    back,
-    middle,
-    reach: Math.hypot(...half),
-    low: middle.map((v, k) => v - half[k]!) as Three,
-    high: middle.map((v, k) => v + half[k]!) as Three,
-  };
+  const low = AXES.map((k) => Math.min(...levels.map((L) => L.low[k]))) as Three;
+  const high = AXES.map((k) => Math.max(...levels.map((L) => L.high[k]))) as Three;
+  return { levels, back, low, high, middle: levels[0]!.middle, reach: Math.max(...levels.map((L) => L.reach)) };
 }
 
 /** what is left of a flat shape on one side of `at`, along axis `k` */
@@ -111,7 +123,8 @@ function cutOff(shape: Three[], k: number, at: number, side: 1 | -1): Three[] {
   return out;
 }
 /** the requests for a level when a pixel of the screen is `pixel` um wide and the middle of the screen is at `at` */
-function requests({ back, middle, reach }: Placed, L: Level, pixel: number, at: Three): number {
+function requests({ back }: Placed, L: Level, pixel: number, at: Three): number {
+  const { middle, reach } = L;
   const from = applied(back, at);
   const far = reach + Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]);
   const [across, down] = [Math.min((VIEW_COST.screen[0] * pixel) / 2, 2 * far), Math.min((VIEW_COST.screen[1] * pixel) / 2, 2 * far)];
@@ -152,11 +165,11 @@ function requests({ back, middle, reach }: Placed, L: Level, pixel: number, at: 
  * first and keeps them under the finest one. In an ordinary file they add a third. Where planes are stored each on its own and stand upright,
  * each level needs as many as the finest one.
  */
-function needs(p: Placed, pixel: number, at: Three = p.middle): ViewCost {
+function needs(p: Placed, pixel: number, at?: Three): ViewCost {
   const all = { parts: 0, bytes: 0 };
   for (const L of p.levels) {
     if (L.until < pixel) continue;
-    const parts = requests(p, L, pixel, at);
+    const parts = requests(p, L, pixel, at ?? L.middle);
     all.parts += parts;
     all.bytes += parts * L.bytes;
   }
@@ -164,8 +177,8 @@ function needs(p: Placed, pixel: number, at: Three = p.middle): ViewCost {
 }
 
 /** What a view of one image costs at most, at the zoom and the place where it is the most. `m`: from its voxels to um in the view (z, y, x). */
-export function placedCost(q: Costly, m: Affine): ViewCost {
-  const p = placed(q, m);
+export function placedCost(q: Costly, m: Affine, flat = false): ViewCost {
+  const p = placed(q, m, flat);
   // it lies in no volume: nothing is known about it
   if (!p) return { parts: Infinity, bytes: Infinity };
   const each = p.levels.map((L) => needs(p, L.until));
@@ -184,6 +197,7 @@ export function viewCost(
   return placedCost(
     { levels, axes, channels, dtype },
     rows.map((a) => [...ZYX.map((b) => (a === b ? um(a) : 0)), 0]),
+    levels[0]!.shape[axes.indexOf('z')] === 1,
   );
 }
 
@@ -195,8 +209,8 @@ const STEPS = 50_000;
  * The requests for one view of several images, at the zoom and the place where they are the most, and how many of them are for each image. Images
  * beside each other, or one behind the other, are not in one view, or only from far away.
  */
-export function costTogether(all: readonly { image: Costly; matrix: Affine }[]): { parts: number; each: number[] } {
-  const images = all.map((q) => placed(q.image, q.matrix));
+export function costTogether(all: readonly { image: Costly; matrix: Affine }[], flat = false): { parts: number; each: number[] } {
+  const images = all.map((q) => placed(q.image, q.matrix, flat));
   const sum = (l: readonly number[]) => l.reduce((a, b) => a + b, 0);
   // no view at a zoom can need more than all images need when each is in the middle
   const zooms = [...new Set(images.flatMap((p) => p?.levels.map((L) => L.until) ?? []))]

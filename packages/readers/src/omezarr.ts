@@ -558,13 +558,18 @@ function sceneMatrix(q: One, p: ScenePlace | undefined, name: string): Affine {
     return [...(['z', 'y', 'x'] as const).map((a) => per[axes.indexOf(a)]!), row[3]! - per.reduce((s, v, j) => s + v * shift[j]!, 0)];
   });
 }
-/** What one view needs when the images lie at these places on the first one. Only those that are `on` are asked for together. */
-function priceOf(all: readonly One[], at: readonly Affine[], voxel: VolumeInfo['voxel'], on: (i: number) => boolean) {
+/** What one view needs when the images lie at these places on the `first` one. Only those that are `on` are asked for together. */
+function priceOf(all: readonly One[], at: readonly Affine[], voxel: VolumeInfo['voxel'], on: (i: number) => boolean, first = all[0]!) {
+  // one plane is shown in two dimensions, with all that lies on it
+  const flat = first.size[0] === 1;
   // the viewer takes an axis without a unit for meters
   const lain = all.map((q, i) => ({ image: q.image, matrix: at[i]!.map((r, k) => r.map((v) => v * (voxel[k] ?? 1e6))) }));
-  const alone = lain.map((q) => placedCost(q.image, q.matrix));
+  const alone = lain.map((q) => placedCost(q.image, q.matrix, flat));
   const seen = [...all.keys()].filter(on);
-  const { parts, each } = costTogether(seen.map((i) => lain[i]!));
+  const { parts, each } = costTogether(
+    seen.map((i) => lain[i]!),
+    flat,
+  );
   // each is in memory at the same time
   return { parts, bytes: alone.reduce((n, c) => n + c.bytes, 0), alone, each: all.map((_, i) => each[seen.indexOf(i)] ?? 0) };
 }
@@ -655,11 +660,11 @@ export async function openOmeZarrs(
       scene.leave!(files[i]!, reason);
     };
     const on = (i: number) => !gone.has(i) && !scene.scene.get(all[i]!.part.zarr)?.off;
-    priceOf(all, places, voxel, () => false).alone.forEach((c, i) => {
+    priceOf(all, places, voxel, () => false, all[first]).alone.forEach((c, i) => {
       if (i !== first && refusal(c)) leave(i, refusal(c));
     });
     for (;;) {
-      const { parts, each } = priceOf(all, places, voxel, on);
+      const { parts, each } = priceOf(all, places, voxel, on, all[first]);
       if (parts <= VIEW_COST.refuse.parts) break;
       // those that need the most go first, and of equal ones the last
       let over = parts;

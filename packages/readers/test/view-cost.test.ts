@@ -73,6 +73,37 @@ describe('what a view of placed images costs', () => {
       expect(n / asked, `counted ${n}, asked for ${asked}`).toBeGreaterThan(0.99);
       expect(n / asked, `counted ${n}, asked for ${asked}`).toBeLessThan(1.1);
     });
+    const thick: Rows = [[4, 0, 0], [0, 1, 0], [0, 0, 1]]; // prettier-ignore
+    const slide = (grows: number) => image([1, 16000, 16000], [1, 128, 128], 1, 7, [grows, 1, 1]);
+    const tilted: Rows = [[Math.cos(0.0524), -Math.sin(0.0524), 0], [Math.sin(0.0524), Math.cos(0.0524), 0], [0, 0, 1]]; // prettier-ignore
+    const thin = (n: number, part: number, levels: number) => image([8, n, n], [512, part, part], 1, levels, [0, 1, 1]);
+    const larger = image([64, 512, 512], [64, 64, 64], 1, 2);
+    const odd = { ...larger, levels: [larger.levels[0]!, { ...larger.levels[1]!, shape: [64, 8000, 8000] }] };
+    // the count takes a zoom that is up to 1.1 times farther out than the one where the viewer changes the level
+    it.each<[string, { image: Costly; matrix: Affine }[], number]>([
+      ['one plane whose thickness doubles from level to level', [middle(slide(1), thick)], 4246],
+      ['a thin image in deep parts, tilted by 3 degrees', [middle(thin(6000, 32, 6), tilted)], 4231],
+      [
+        'ten thin images in deep parts, one behind the other',
+        Array.from({ length: 10 }, (_, i) => {
+          const { image: q, matrix } = middle(thin(2600, 64, 5), STRAIGHT);
+          return { image: q, matrix: matrix.map((row, k) => row.map((v, j) => (!k && j === 3 ? v + 10 * i : v))) };
+        }),
+        11212,
+      ],
+      ['a coarser level that is far larger than the finest one', [middle(odd, STRAIGHT)], 15709],
+    ])('%s', (_, images, asked) => {
+      const n = cost(whole, ...images);
+      expect(n / asked, `counted ${n}, asked for ${asked}`).toBeGreaterThan(0.99);
+      expect(n / asked, `counted ${n}, asked for ${asked}`).toBeLessThan(1.15);
+    });
+    it('the thickness of one plane does not count in a view of two dimensions, alone or on another slide', () => {
+      const [grows, same] = [slide(1), slide(0)];
+      expect(viewCost(grows.levels, grows.axes, 1, 'uint16')).toEqual(viewCost(same.levels, same.axes, 1, 'uint16'));
+      const on = (q: Costly) => costTogether([middle(same, thick), middle(q, thick)], true).parts;
+      expect(on(grows)).toBe(on(same));
+      expect(on(grows)).toBeLessThan(VIEW_COST.ask.parts);
+    });
     it('so many small planes with many levels are too much, and as many bytes as their parts have', () => {
       const small = middle(planes(1900, 64, 64, 16), upright(0.05));
       expect(cost(whole, small)).toBeGreaterThan(VIEW_COST.refuse.parts);
