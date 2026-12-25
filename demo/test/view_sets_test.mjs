@@ -76,7 +76,7 @@ const single = [...stainsAt].find(([k, v]) => v.size === 1 && v.has('YO') && ![.
 
 const lacks = [...stainsAt].find(([k, v]) => v.size === 2 && v.has('YO') && v.has('NN') && ![...stainsAt.keys()].some((q) => q !== k && q.split('|')[0] === k.split('|')[0]))?.[0].split('|')[0];
 try {
-  const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), f = () => page.frameLocator('#ng');
+  const page = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), f = () => page.frameLocator('#ng');
   await page.waitForSelector('#set-stains', { timeout: 30000 }); await page.waitForFunction(() => [...window.__shell.hook().core.viewer.display.panels].filter((p) => p.sliceView).every((p) => p.sliceView.isReady()), null, { timeout: 90000 }).catch(() => {});
   const all = await page.evaluate(() => ({ n: window.__shell.hook().core.viewer.layerManager.managedLayers.length, on: window.__shell.hook().sets.on, bar: !document.getElementById('setbar').hidden, own: window.__shell.hook().core.layers() }));
   check('a slab opens with its own image alone, and the row of views', all.n === 1 && !all.on && all.bar, JSON.stringify([all.n, all.on]));
@@ -173,7 +173,7 @@ try {
   check('Review has one view', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
   await mode(page, 'explore'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
   // a set that begins in one mode and ends in the other: the scale bar and the lines over the image are those of the mode on screen
-  { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };
+  { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99&even=0`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };
     const bars = async () => { await o.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await quiet(); return o.evaluate(() => { const v = window.__shell.hook().core.viewer; return [v.showScaleBar.value, v.showAxisLines.value, !!document.getElementById('hw-scale').getClientRects().length].join(); }); };
     await o.click('#set-stains'); await on(o, 4); await mode(o, 'annotate'); await on(o, 4); await quiet(); await pick('Channels'); let b = await bars(); check('begun in Explore, ended in Annotate: one scale bar, no lines', b === 'false,false,true', b);
     await mode(o, 'explore'); await quiet(); await mode(o, 'annotate'); await quiet(); await pick('Stains'); await on(o, 4); await mode(o, 'explore'); await on(o, 4); await quiet(); await o.click('#set-channels'); b = await bars(); check('begun in Annotate, ended in Explore: the bar and the lines of the viewer', b === 'true,true,false', b);
@@ -181,13 +181,14 @@ try {
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
-  for (let i = 0; i < 4; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !right(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(right(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
-  check('F steps through the stains and the MRI and round', new Set(seen).size === 4 && seen[0] === seen[4], seen.join(' > ')); await page.context().close();
+  const good = (w) => right(w) || names(w) === 'photo';   // the archive is a stand-in here, which has no photo: slab_mri_test looks at it
+  for (let i = 0; i < 5; i++) { await page.keyboard.press('f'); await on(page, 1); let w = await views(page); for (let k = 0; k < 10 && !good(w); k++) w = await views(page); /* the name follows with the next frame */ seen.push(good(w) ? names(w) : `wrong image (${names(w)}: ${w.map((x) => x.drawn)})`); }
+  check('F steps through the stains, the MRI and the photo, and round', new Set(seen).size === 5 && seen[0] === seen[5], seen.join(' > ')); await page.context().close();
 
-  const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`, { width: 700, height: 600 });
+  const small = await start(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`, { width: 700, height: 600 });
   await small.waitForSelector('#set-menu'); await small.click('#set-menu'); await small.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(small, 1); let w = await views(small); const a = names(w);
   await small.keyboard.press('f'); await on(small, 1); w = await views(small); check('a small screen has one view at a time', a === 'YO' && names(w) === 'NN' && right(w), `${a} > ${names(w)}`);
-  { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
+  { const o = await (await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true, isMobile: true })).newPage(); await o.goto(`${BASE}?app=explore&sub=MITU01&stain=YO&sample=99&even=0`); await ready(o); await o.evaluate(() => document.querySelector('#set-stains, #set-menu').click()); if (await o.locator('.vs-pop').isVisible()) await o.locator('.vs-pop button', { hasText: /^Stains$/ }).click(); await on(o); await o.waitForTimeout(800);
     const h = await ng(o).evaluate(() => [...document.querySelectorAll('.hwv-head button')].map((b) => b.getBoundingClientRect()).map((r) => Math.min(r.width, r.height))); check('buttons on the views are large enough for a finger', h.length > 1 && h.every((q) => q >= 44), h.join()); await o.screenshot({ path: path.join(OUT, 'view_sets_touch.png') }); await o.context().close(); }
   await small.screenshot({ path: path.join(OUT, 'view_sets_small.png') });
 } catch (e) { check('the test ran to its end', false, e.stack); for (const c of browser.contexts()) for (const p of c.pages()) { await p.screenshot({ path: path.join(OUT, 'view_sets_fail.png') }).catch(() => {}); console.log(await info(p).catch((x) => x.message)); } }

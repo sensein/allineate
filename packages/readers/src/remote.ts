@@ -1,5 +1,6 @@
 // A file of the DANDI archive read by range requests, with the parts of Blob the readers use. Blocks of 1 MB are kept while the file is
 // open, and neighboring blocks are asked for together. Only the archive's own storage is read (the page's policy says the same).
+import { STALLED, timeLimit } from '@hwseg/core';
 import { ReadError, type Readable, type RemoteRef } from './types.js';
 
 const BLOCK = 1 << 20;
@@ -21,24 +22,47 @@ export class RemoteFile implements Readable {
   readonly size: number;
   private readonly url: string;
   private readonly blocks = new Map<number, Promise<Uint8Array>>();
+  /** of the requests that run. Any byte of this file starts them again: a large request, and one that waits behind others, may take longer */
+  private readonly limits = new Set<ReturnType<typeof timeLimit>>();
   constructor(
     ref: RemoteRef,
     private readonly get: typeof fetch = (...a) => fetch(...a),
     private readonly wait: readonly number[] = WAIT,
+    private readonly stalled = STALLED,
   ) {
     if (!DANDI_BLOB.test(ref.url)) throw new ReadError(`${ref.name}: only files of the DANDI archive are read`);
     if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
     ({ name: this.name, size: this.size, url: this.url } = ref);
   }
+  /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
+  private async bytes(r: Response, length: number): Promise<Uint8Array | string> {
+    const b = new Uint8Array(length);
+    let n = 0;
+    const body = r.body?.getReader();
+    while (body) {
+      const { done, value } = await body.read();
+      if (done) break;
+      for (const l of this.limits) l.again();
+      if (n + value.length > length) {
+        await body.cancel().catch(() => {});
+        return `more than the ${length} bytes asked for`;
+      }
+      b.set(value, n);
+      n += value.length;
+    }
+    return n === length ? b : `${n} bytes instead of ${length}`;
+  }
   private async request(from: number, to: number): Promise<Uint8Array> {
     for (let t = 0; ; t++) {
       let why: string;
+      const limit = timeLimit(undefined, this.stalled);
+      this.limits.add(limit);
       try {
-        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
         if (r.status === 206 || (r.status === 200 && from === 0 && to === this.size)) {
-          const b = new Uint8Array(await r.arrayBuffer());
-          if (b.length === to - from) return b;
-          why = `${b.length} bytes instead of ${to - from}`;
+          const b = await this.bytes(r, to - from);
+          if (typeof b !== 'string') return b;
+          why = b;
         } else {
           if (r.status === 404 || r.status === 200)
             throw new ReadError(
@@ -49,6 +73,9 @@ export class RemoteFile implements Readable {
       } catch (e) {
         if (e instanceof ReadError) throw e;
         why = (e as Error).message;
+      } finally {
+        limit.done();
+        this.limits.delete(limit);
       }
       if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
       await new Promise((r) => setTimeout(r, this.wait[t]));
