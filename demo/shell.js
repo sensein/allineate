@@ -1031,7 +1031,7 @@ function regionRow(r) {
   }, 'Type a name of your own');
   const del = btn('×', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }), 'Delete it (Ctrl or Cmd + Z brings it back)'); del.setAttribute('aria-label', `Delete ${r.label.text}`);
   if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'Loaded from a file: cannot be edited yet'; }
-  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
+  const more = node('span', 'region-more'); more.append(node('span', 'label-badge', sourceBadge(r.label)), ` ${r.label.term ? r.label.term + ' · ' : ''}${r.mode === 'subtract' && (r.fill || r.filling) ? 'erases · ' : ''}${r.kind} · ${AXIS_PLANE[r.axis]} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`);
   const state = node('span', 'region-saved', r.saved ? '' : '●', { title: r.saved ? 'Saved' : 'Not saved yet' }); state.setAttribute('role', 'img'); state.setAttribute('aria-label', state.title); state.dataset.saved = r.saved ? '1' : '0';
   if (r.filling) { li.dataset.filling = '1'; go.lastChild.textContent = `${r.axis} ${r.plane} · being filled …`; for (const b of [go, shown, color, relabel, rename, del]) b.disabled = true; }
   tools.append(more, relabel, rename); li.append(color, go, state, shown, del, tools);
