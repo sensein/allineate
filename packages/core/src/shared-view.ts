@@ -21,6 +21,55 @@ export function deeperThan(value: unknown, max: number): boolean {
   }
 }
 
+const isSingle = (x: unknown) => typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean';
+const hasViews = (x: unknown) => isRecord(x) && Array.isArray(x.views);
+const hasChannels = (x: unknown) => isRecord(x) && Array.isArray(x.channels);
+/**
+ * The choices of a view (`ui`), in words for the person, and the form of each: one value, or what its reader starts from. The
+ * readers of the last six check every value inside: readViewSet and readArrangement (`views`), parseChannelState (`ch`) and
+ * decodeModes. Not here: `image`, because an image that is none is refused by its reader (image-spec.ts) with a message, and no
+ * other image opens in its place.
+ */
+const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown) => boolean])[] = [
+  ['sub', 'subject', isSingle],
+  ['stain', 'stain', isSingle],
+  ['sample', 'sample', isSingle],
+  ['session', 'acquisition', isSingle],
+  ['mode', 'slab or strip', isSingle],
+  ['strip', 'strip', isSingle],
+  ['imageId', 'image', isSingle],
+  ['name', 'name of the image', isSingle],
+  ['local', 'image of this computer', isSingle],
+  ['app', 'mode of the page', isSingle],
+  ['model', 'model', isSingle],
+  ['exp', 'experimental models', isSingle],
+  ['depth', 'depth', isSingle],
+  ['diam', 'object diameter', isSingle],
+  ['auto', 'run the model again', isSingle],
+  ['alpha', 'opacity', isSingle],
+  ['even', 'even illumination', isSingle],
+  ['seams', 'seams', isSingle],
+  ['places', 'places of the strips', isSingle],
+  ['views', 'views side by side', hasViews],
+  ['ch', 'channels', hasChannels],
+  ['annotate', 'Annotate', isRecord],
+  ['compare', 'Compare', isRecord],
+  ['review', 'Review', isRecord],
+  ['explore', 'list of Explore', isRecord],
+];
+
+/** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */
+function readableChoices(ui: Obj): { ui: Obj; lost: string[] } {
+  const out = { ...ui };
+  const lost: string[] = [];
+  for (const [key, words, form] of CHOICES) {
+    if (out[key] === undefined || form(out[key])) continue;
+    if (out[key] !== null) lost.push(words);
+    delete out[key];
+  }
+  return { ui: out, lost };
+}
+
 /** A view as a link or project file holds it: the choices of the page, and Neuroglancer's state when there is one. */
 export interface SharedView {
   ui: Obj;
@@ -41,7 +90,8 @@ export function readableView(saved: unknown): { view: SharedView | null; problem
     else return v;
     return undefined;
   };
-  const ui = part('ui', 'the choices of its view') ?? {};
+  const { ui, lost } = readableChoices(part('ui', 'the choices of its view') ?? {});
+  if (lost.length) problems.push(`these choices of its view cannot be read: ${lost.join(', ')}`);
   let ng = part('ng', 'the state of its viewer');
   if (ng && ng.layers !== undefined && ng.layers !== null) {
     const list = Array.isArray(ng.layers) ? (ng.layers as unknown[]) : null;
