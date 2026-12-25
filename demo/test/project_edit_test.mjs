@@ -88,9 +88,13 @@ const fA = A.page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
 await fA.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const fb = await (await A.page.$('#ng')).boundingBox(), cx = fb.x + panel.x + panel.w * 0.5, cy = fb.y + panel.y + panel.h * 0.5;
-await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
+await press(A.page, '#hw-palette .hw-cls[data-cls="5"]');
 await press(A.page, '#hw-rail button[data-tool="polygon"]');
 await until(A.page, () => window.__shell.hook().trace.options().on && window.__shell.hook().trace.options().tool === 'polygon', null, 5000);
+// Close and fill starts off, so turn it on: each polygon is then closed and filled
+if ((await A.page.getAttribute('#hw-fill', 'aria-pressed')) !== 'true') await press(A.page, '#hw-fill');
+await press(A.page, '#hw-add');
+await until(A.page, () => document.getElementById('hw-fill').getAttribute('aria-pressed') === 'true' && window.__shell.hook().trace.options().mode === 'add', null, 5000);
 async function polygon(dx, s = 25) {
   const r = (await T(A.page)).rev;
   for (const [a, b] of [[-s, -s], [s, -s], [s, s], [-s, s]]) await A.page.mouse.click(cx + dx + a, cy + b);
