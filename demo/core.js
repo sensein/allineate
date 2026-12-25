@@ -103,10 +103,12 @@ var levelFactor = (levels, l) => {
   return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
 };
 
+// packages/core/src/nested-site.ts
+var NESTED_SITE = /^(?:pr-\d+|staging)\//;
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
-var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
   try {
