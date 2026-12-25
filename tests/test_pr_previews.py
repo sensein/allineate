@@ -123,11 +123,12 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
 class FakeGitHub:
     """Stands in for `gh api`: open pull requests, their CI runs and artifacts, and the comments written."""
 
-    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=(), on_main=None):
+    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=(), on_main=None, unpublished=()):
         self.tmp, self.prs, self.runs, self.artifacts = tmp, prs, runs, artifacts
         self.on_main = on_main   # commits whose compare with main says "behind" or "identical"; None: every commit
         self.comments = comments or {}
         self.closed = list(closed)
+        self.unpublished = unpublished   # CI runs on main whose deploy job did not publish
         self.writes = []
 
     def json(self, path, *, paginate=False, method="GET", body=None):
@@ -143,6 +144,11 @@ class FakeGitHub:
         if base.endswith("/runs") and "/workflows/" in base:
             branch = path.split("branch=")[1].split("&")[0]
             return {"workflow_runs": [r for r in self.runs if r["head_branch"] == branch and ("event=pull_request" not in path or r["event"] == "pull_request")]}
+        if base.endswith("/jobs"):
+            assert "filter=all" in path, "every attempt counts"
+            done = "skipped" if int(base.split("/")[-2]) in self.unpublished else "success"
+            return {"jobs": [{"name": "Python tests", "conclusion": "success", "steps": [{"name": pp.DEPLOY_STEP, "conclusion": "success"}]},
+                             {"name": pp.DEPLOY_JOB, "conclusion": "success", "steps": [{"name": pp.DEPLOY_STEP, "conclusion": done}]}]}
         if base.endswith("/artifacts"):
             run_id = int(base.split("/")[-2])
             return {"artifacts": self.artifacts.get(run_id, [])}
@@ -280,8 +286,10 @@ def test_comment_links_an_http_page_url_over_https(tmp_path, monkeypatch):
     assert seen and all(u == "https://example.org/allineate/" for u in seen)
 
 
-def test_production_is_the_latest_successful_main_run_without_its_previews(tmp_path, monkeypatch):
+def test_production_is_the_newest_main_run_that_published_without_its_previews(tmp_path, monkeypatch):
+    """And its number goes to the deploy job (step output main_run), which looks for a newer one right before it publishes."""
     monkeypatch.setenv("GH_REPO", REPO)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     runs = [
         {"id": 31, "head_branch": "main", "event": "pull_request", "head_sha": "c" * 40, "head_repository": {"full_name": REPO}},
         {"id": 30, "head_branch": "main", "event": "push", "head_sha": "d" * 40, "head_repository": {"full_name": "someone/allineate"}},
@@ -293,8 +301,23 @@ def test_production_is_the_latest_successful_main_run_without_its_previews(tmp_p
                                                                                     ("./pr-4", None), ("./pr-4/index.html", b"old")])))
     assert pp.main(["production", "--out", str(tmp_path / "site")]) == 0
     assert (tmp_path / "site/which.txt").read_text() == "129" and not (tmp_path / "site/pr-4").exists()
+    assert (tmp_path / "output").read_text() == "main_run=29\n"
     fake.artifacts = {}
     assert pp.main(["production", "--out", str(tmp_path / "again")]) == 1   # expired: fails and says so
+
+
+def test_production_asks_what_published_not_what_ended_green(tmp_path, monkeypatch):
+    """A run that is run again is not `success` until it ends, but its site is online; a green run whose deploy step was held
+    back is not. The list's order does not matter."""
+    monkeypatch.setenv("GH_REPO", REPO)
+    runs = [{"id": i, "head_branch": "main", "event": "push", "head_sha": "a" * 40, "head_repository": {"full_name": REPO},
+             "conclusion": c} for i, c in ((50, "success"), (52, None), (53, "success"), (51, "success"))]
+    fake = FakeGitHub(tmp_path, [], runs, {}, unpublished={53})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    assert pp.latest_main_run()["id"] == 52
+    fake.unpublished = {50, 51, 52, 53}
+    with pytest.raises(pp.PreviewError, match="no CI run on main has published"):
+        pp.latest_main_run()
 
 
 def test_production_run_must_be_on_mains_history(tmp_path, monkeypatch):
