@@ -28,7 +28,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its page glue is the pilot module `project-ui.js` |
-| `review.js` (new: review panel for Python code from links and files; issue #67) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
+| `review.js` (new: review panel for Python code from links and files, issue #67, and for layers that need consent, issue #119) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/consent.ts` (pure: consent per layer) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `share.js` (new: what copied links and label files carry, and the dialog that says so; issue #76) | `app/src/share.ts` (pure) + `app/src/share-dialog.ts` (DOM) | new (generated); used by `shell.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
@@ -334,10 +334,21 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
 Where it runs:
 
 - **Links and project files, in the app page** (`demo/state-guard.js`, `shell.js`): the state is checked before the
-  Neuroglancer frame is created. Refused parts are named in the banner; one prompt lists the other hosts and custom
-  shaders ("Cancel" leaves them out). Allowing a host keeps its layer in the view, but the site's Content Security Policy
-  (#71, `csp.ts`) still lets the browser connect only to the hosts it lists, so data from any other host does not load. Run boxes are checked against the pyramid of the volume the page just opened.
+  Neuroglancer frame is created. Refused parts are named in the log. The view opens without the parts that need consent, and
+  the review panel (`review-panel.ts`, #119) lists them. The decisions are in `app/src/consent.ts` (pure): one entry per layer
+  with all it asks for, and `ConsentRecord.items()`, the validator's keys of what the person allowed. A key holds the layer's
+  place, its name and the whole URL or shader, so an answer covers nothing else. `guard.decide()` checks the state again with
+  those keys and adds the allowed layers to the view on screen (`addAllowed`), so what the person did meanwhile stays.
+  The panel's entries have keys of their own that also hold a number of the view, so an answer in a panel that was open while
+  another view opened allows nothing there. An allowed layer loads from the address the panel showed: only this site's own
+  volumes get the page token (`layersWithPageToken`).
+  `clearView` drops the record: an answer for one view changes nothing in the next. `guard.last` holds the last decision
+  (`waiting`, `allowed`, `declined`: layer names). Allowing a host adds its layer to the view, but the site's Content Security Policy
+  (#71, `csp.ts`) still lets the browser connect only to the hosts it lists, so data from any other host does not load; the panel
+  says so for each such host (`mayConnect`). Run boxes are checked against the pyramid of the volume the page just opened.
   Project files no longer use their own allow list (`unknownSources`, removed).
+  A view of opened images (#269, #242) goes the same way: `ui.image` names files on DANDI only (`readSpec`), `ownImage` first leaves
+  out every image layer that is not one of them, and what remains is checked once, here (`open_together_test.mjs`).
 - **At request time, in the hook** (`ng-hook.js`): every segmentation request is checked again against the schema and
   the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
   example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
@@ -385,15 +396,15 @@ round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.p
 **Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
 link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
 downloads model weights unless this page already loaded them (reference models, and exported networks at the precision
-the run names: `runWeights()`; the prompt names the model, the precision, the size, the file's URL as the runtime fetches
+the run names: `runWeights()`; the panel names the model, the precision, the size, the file's URL as the runtime fetches
 it (`models/weights/` on the site, or the page's `?weights=` base) and, for fp16, the fp32 size it takes instead on a
 device without fp16 support), and redraws a link's traced
 outlines only up to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
-`window.__hwNg.pendingRuns`, the app page asks once per layer (`watchRunConsent`), and "Regenerate segmentations" asks
-for all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
+`window.__hwNg.pendingRuns`, the app page lists it in the review panel (`runEntries` in `app/src/consent.ts`), and "Regenerate
+segmentations" starts all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
 outline redraw is tried again at most 3 times. Redrawing outlines loads Python first: a link with up to 20 traced
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
-address) without asking. Over 20, the prompt says that drawing loads Python.
+address) without asking. Over 20, the panel says that drawing loads Python.
 
 Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before):
 `CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
@@ -417,7 +428,7 @@ Layer names are not checked: the app's result layers are `allineate ...`, and li
 name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
 Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
-still pass), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
+still pass), `packages/app/test/consent.test.ts` (one answer per layer, and how an allowed layer joins the view), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
 project's view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
 
 ## What stays as it is

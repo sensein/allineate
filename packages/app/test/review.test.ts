@@ -11,6 +11,7 @@ import {
   displayName,
   foreignAncestors,
   linePieces,
+  MARK_STAND_IN,
   withoutUnapproved,
   markNotApproved,
   pythonCodeOf,
@@ -133,6 +134,19 @@ describe('linePieces', () => {
     const rebuilt = pieces.map((p) => ('text' in p ? p.text : String.fromCodePoint(p.mark.cp))).join('');
     expect(rebuilt).toBe(code);
     expect(pieces.filter((p) => 'text' in p && /[\u202e\u200b]/.test(p.text))).toEqual([]);
+  });
+  it('after a number of markers, shows the rest as one text with a stand-in for each hidden character', () => {
+    const s = scanCode('a\u200bb\u202ec\u200dd \u00e9 e');
+    expect(linePieces(s.lines[0]!, s.marks, 1)).toEqual([
+      { text: 'a' },
+      { mark: expect.objectContaining({ short: 'ZWSP' }) },
+      { text: `b${MARK_STAND_IN}c${MARK_STAND_IN}d \u00e9 e` },
+    ]);
+    expect(linePieces(s.lines[0]!, s.marks, 0)).toEqual([{ text: `a${MARK_STAND_IN}b${MARK_STAND_IN}c${MARK_STAND_IN}d \u00e9 e` }]);
+    const many = scanCode('\u200b'.repeat(100_000));
+    expect(linePieces(many.lines[0]!, many.marks, 3000)).toHaveLength(3001);
+    // the stand-in is a character that is seen, not one that is marked itself
+    expect(classifyChar(MARK_STAND_IN.codePointAt(0)!)).toBeNull();
   });
   it('puts the marker of a lone carriage return at the end of its line', () => {
     const s = scanCode('ab\rcd');
