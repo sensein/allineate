@@ -8,12 +8,14 @@ the live site of the same deployment has the same files, the preview loads them 
 
     pr_previews.py production --out SITE
         The newest CI run on main (push or Run workflow) that published: its `site` artifact, extracted into SITE
-        without the staging/ and pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
-    pr_previews.py previews --out FOLDER --manifest FILE
+        without staging/, pr-<n>/ and pr-previews.json (one from before #443 has them). Writes the run's number as the step output `main_run`.
+    pr_previews.py previews --out FOLDER --manifest FILE [--live PAGE_URL]
         For each open pull request from a branch of this repository (not a fork, not a bot's) that changes more than
         texts (docs/, README.md): the newest successful CI run for it, its `site` artifact extracted into FOLDER/pr-<n>/. Those
         marked ready come first, then drafts, each the newest first. Before them the sandbox, into FOLDER/staging/: the newest
         successful CI run on the branch `staging` that has its copy. Writes the manifest, also as FOLDER/pr-previews.json.
+        With --live (main, right before it publishes; #443) they are compared with those that the live site lists: when one that
+        should be there is missing, all are collected again, up to three times in all.
     pr_previews.py place --previews FOLDER --site SITE --manifest FILE
         Moves the sandbox and these previews into the finished SITE, in that order, while the whole site stays within the size budget (Pages
         publishes at most 1 GB). A runtime of which SITE holds the same files is left out, and the preview's vendor/runtime.js
@@ -43,7 +45,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -62,11 +66,13 @@ MB = 1 << 20
 TOTAL_MB = int(os.environ.get("PR_PREVIEW_TOTAL_MB", "950"))  # the whole deployment; Pages publishes at most 1 GB
 RESERVE_MB = int(os.environ.get("PR_PREVIEW_RESERVE_MB", "200"))  # kept for the production site (62 MB in Dec 2026)
 MAX_ARTIFACT_MB = 400  # one site, zipped or as a tar
+LIST_BYTES = 1 << 20  # the live site's pr-previews.json
 MAX_FILES = 20000  # members of one site's tar
 CLOSED_DAYS = 14  # how far back "removed" comments are written
 MISSING = "no successful CI run with a site artifact"
 REFUSED, UNFETCHED = "artifact refused", "could not be fetched"  # by the checks here; from GitHub
 NO_SITE = "changes only texts that are not on the site"
+TRIES, WAIT_S, LAST_TRY_S = 3, 10, 200  # collecting again for a missing preview (#443); none starts later than this
 TEXTS = re.compile(r"^(docs/.+|[^/]+\.md)$")
 
 
@@ -262,7 +268,7 @@ def cmd_production(a) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         z = Path(tmp) / "site.zip"
         gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
-        # main's artifact also carries the previews of its day (ci.yml, previews job): the whole deployment's limit applies
+        # one from before #443 also carries the previews of its day: the whole deployment's limit applies
         n = extract_site(z, out, skip_previews=True, max_bytes=(TOTAL_MB + 50) * MB)
     if not (out / "index.html").is_file():
         raise PreviewError("the production artifact has no index.html")
@@ -327,8 +333,8 @@ def tar_bytes(folder: Path, at: str = ".", linked=()) -> int:
 
 def link_same(folder: Path, seen: dict, room: int) -> int | None:
     """Every file that an earlier preview holds too (`seen`: size and SHA-256 -> file) becomes a hard link to that one, so a
-    runtime all previews carry is on disk, and in the tar ci.yml hands to its build job, once. Returns what the preview adds to
-    that tar, or None, with nothing changed, if it is more than `room`."""
+    runtime all previews carry is on disk once. Returns what the preview adds to a tar of them all, or None, with nothing
+    changed, if it is more than `room`."""
     at = f"./{folder.name}"
     # not those with a long name: a tar repeats it for each link
     short = [f for f, name in tar_names(folder, at).items() if f.is_file() and len(os.fsencode(name)) <= SHORT_NAME]
@@ -361,12 +367,16 @@ def fetch_copy(art: dict, dest: Path, seen: dict, room: int) -> tuple[int, int |
             return why
 
 
+def sandbox_exists() -> bool:
+    refs = gh_json(f"repos/{repo()}/git/matching-refs/heads/{SANDBOX}")  # an empty list, not an error, when there is none
+    return f"refs/heads/{SANDBOX}" in [r["ref"] for r in refs]
+
+
 def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
     """The sandbox into `out`/staging/: the newest successful CI run on the branch whose commit is still on it. If its copy is
     missing or cannot be used, the one before, up to five. Returns its entry in the manifest and what it adds; None without the
     branch."""
-    refs = gh_json(f"repos/{repo()}/git/matching-refs/heads/{SANDBOX}")  # an empty list, not an error, when there is none
-    if f"refs/heads/{SANDBOX}" not in [r["ref"] for r in refs]:
+    if not sandbox_exists():
         return None
     found = False
     for run in branch_runs(SANDBOX, "&status=success")[:5]:
@@ -385,9 +395,9 @@ def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
     return None
 
 
-def cmd_previews(a) -> int:
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when there is no preview
+def collect(out: Path) -> dict:
+    """The sandbox and the previews into `out`, which then always holds the manifest, even when there is no preview. Returns it."""
+    out.mkdir(parents=True, exist_ok=True)
     found, skipped, built, seen = [], [], 0, {}
     sandbox, used = collect_sandbox(out, seen) or (None, 0)
     for pr in open_prs():
@@ -421,8 +431,85 @@ def cmd_previews(a) -> int:
     if built and not previews:
         print(f"::warning title=No previews::none could be collected, although CI has passed for {built} of the pull requests", file=sys.stderr)
     manifest = {"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}
-    write_manifest(manifest | ({SANDBOX: sandbox} if sandbox else {}), out, a.manifest)
+    manifest |= {SANDBOX: sandbox} if sandbox else {}
+    write_manifest(manifest, out)
     print(f"{len(previews)} previews collected, {len(skipped)} skipped")
+    return manifest
+
+
+def live_list(url: str) -> dict[str, int]:
+    """What the live site says it holds (its pr-previews.json): folder -> the CI run it is from. A public page, asked without
+    a token; seconds after a deployment GitHub already serves the new one. Empty if it cannot be read: then nothing is compared."""
+    try:
+        with urllib.request.urlopen(url + MANIFEST, timeout=20) as f:  # noqa: S310  an https address from the workflow
+            live = json.loads(f.read(LIST_BYTES))
+        runs = {f"pr-{int(p['pr'])}": int(p["run_id"]) for p in live["previews"]}
+        return runs | ({SANDBOX: int(live[SANDBOX]["run_id"])} if SANDBOX in live else {})
+    except Exception as e:  # noqa: BLE001  whatever the network or the text make it raise
+        why = " ".join(f"{type(e).__name__}: {str(e)[:200]}".split())
+        print(f"::warning title=Previews not compared::the live site's list cannot be read, nothing is compared: {why}", file=sys.stderr)
+        return {}
+
+
+def still_open(pr: int) -> bool:
+    """Asked for one pull request, because GitHub's list of the open ones can lack it. Without an answer it counts as open."""
+    try:
+        return gh_json(f"repos/{repo()}/pulls/{pr}")["state"] != "closed"
+    except Exception as e:  # noqa: BLE001  whatever the network or the answer make it raise
+        print(f"pr-{pr}: open or closed? {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+        return True
+
+
+def missing(live: dict[str, int], manifest: dict) -> list[str]:
+    """What the live site holds and a deployment with `manifest` would take away or set back to an older run. Not what is gone
+    on purpose: the pull request is closed, or skipped because it has no space or only texts, or the sandbox has no branch."""
+    got = {f"pr-{p['pr']}": p["run_id"] for p in manifest["previews"]}
+    got |= {f"pr-{s['pr']}": 0 for s in manifest["skipped"] if s["reason"] not in ("budget", NO_SITE)}
+    listed = {f"pr-{p['pr']}" for p in manifest["previews"] + manifest["skipped"]}
+    got |= {name: 0 for name in live if name != SANDBOX and name not in listed and still_open(int(name[3:]))}
+    if SANDBOX in live and sandbox_exists():
+        got[SANDBOX] = manifest.get(SANDBOX, {}).get("run_id", 0)
+    return [name for name, run in live.items() if name in got and got[name] < run]
+
+
+def collect_all_live(out: Path, url: str) -> dict:
+    """collect(), and again while one that the live site holds is missing (GitHub's lists can be behind, a download can fail).
+    The try with the fewest missing counts. In the end main goes on without them, and pr-preview.yml brings them back."""
+    start, best = time.monotonic(), None
+    for i in range(TRIES):
+        if i:
+            if time.monotonic() - start > LAST_TRY_S:
+                break
+            time.sleep(WAIT_S)
+        folder = out.with_name(f"{out.name}-{i + 1}")
+        try:
+            manifest = collect(folder)
+            lost = missing(live_list(url), manifest)  # asked last: what was published while this collected is on it
+        except Exception as e:  # noqa: BLE001  one answer of GitHub that is missing must not cost every preview
+            print(f"try {i + 1}: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr)
+            shutil.rmtree(folder, ignore_errors=True)
+            continue
+        print(f"try {i + 1}: " + (f"on the live site, but missing here: {', '.join(lost)}" if lost else "nothing of the live site is missing"))
+        if best is None or len(lost) < len(best[2]):
+            if best:
+                shutil.rmtree(best[0])
+            best = folder, manifest, lost
+        else:
+            shutil.rmtree(folder)
+        if not lost:
+            break
+    if best is None:
+        raise PreviewError("the previews could not be collected")
+    folder, manifest, lost = best
+    if lost:
+        print(f"::warning title=Previews missing::{', '.join(lost)}: on the live site, but not collected again. The next run of PR previews brings them back", file=sys.stderr)
+    folder.rename(out)
+    return manifest
+
+
+def cmd_previews(a) -> int:
+    out = Path(a.out)
+    write_manifest(collect_all_live(out, page_url(a.live)) if a.live else collect(out), out, a.manifest)
     return 0
 
 
@@ -593,15 +680,20 @@ def recently_closed(now: dt.datetime | None = None) -> list[int]:
     return out
 
 
-def cmd_comment(a) -> int:
-    manifest = json.loads(Path(a.manifest).read_text())
-    url = a.url if a.url.endswith("/") else a.url + "/"
+def page_url(url: str) -> str:
+    """The address of the live site, with a slash at the end."""
+    url = url if url.endswith("/") else url + "/"
     # Pages reports http:// for a custom domain inherited from the owner's site while "Enforce HTTPS" is off; the site is
     # still served over https, and the comments link there
     if url.startswith("http://"):
         url = "https://" + url[len("http://"):]
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]*", url):
         raise PreviewError(f"unexpected page URL {url!r}")
+    return url
+
+
+def cmd_comment(a) -> int:
+    manifest, url = json.loads(Path(a.manifest).read_text()), page_url(a.url)
     for e in manifest.get("previews", []):
         print(f"pr-{e['pr']}: live, comment {upsert_comment(e['pr'], comment_body('live', url, e), create=True)}")
     reasons = {"budget": ("budget", True), REFUSED: ("refused", True), UNFETCHED: ("unfetched", True), MISSING: ("missing", False), NO_SITE: ("texts", False)}
@@ -622,6 +714,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("previews")
     s.add_argument("--out", required=True)
     s.add_argument("--manifest", required=True)
+    s.add_argument("--live", help="the live site's address: collect again when a preview it holds is missing")
     s = sub.add_parser("place")
     s.add_argument("--previews", required=True)
     s.add_argument("--site", required=True)

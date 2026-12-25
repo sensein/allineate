@@ -57,7 +57,7 @@ jobs:
         id: production
         run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
       # After a deployment from main this deploys again, although main's site already carries the previews (ci.yml, previews
-      # job): those are as old as the start of main's run, and a preview deployment may have been held back meanwhile (deploy job).
+      # job): one may have been published right before main's site, or held back (deploy job).
       - name: The sandbox, and every open pull request's preview, as its CI run built it
         timeout-minutes: 10
         run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
