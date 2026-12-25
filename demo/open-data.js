@@ -554,6 +554,131 @@ function hintFromUm(um, why) {
   return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
 }
 
+// packages/readers/src/remote.ts
+var BLOCK = 1 << 20;
+var KEEP = 256;
+var DANDI_BLOB = /^https:\/\/dandiarchive\.s3\.amazonaws\.com\/blobs\/[0-9a-f]{3}\/[0-9a-f]{3}\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var WAIT = [300, 1e3, 3e3];
+var RemoteFile = class {
+  constructor(ref, get = (...a) => fetch(...a), wait = WAIT, stalled = STALLED, more = {}) {
+    this.get = get;
+    this.wait = wait;
+    this.stalled = stalled;
+    this.more = more;
+    if (!DANDI_BLOB.test(ref.url)) throw new ReadError(`${ref.name}: only files of the DANDI archive are read`);
+    if (!Number.isSafeInteger(ref.size) || ref.size <= 0) throw new ReadError(`${ref.name}: the size of the file is not known`);
+    ({ name: this.name, size: this.size, url: this.url } = ref);
+  }
+  get;
+  wait;
+  stalled;
+  more;
+  name;
+  size;
+  url;
+  blocks = /* @__PURE__ */ new Map();
+  /** of the requests that run. Any byte of this file starts them again: a large request, and one that waits behind others, may take longer */
+  limits = /* @__PURE__ */ new Set();
+  /** the bytes of an answer when there are `length` of them, else what is wrong. It is not read further when more come */
+  async bytes(r, from, length2) {
+    const b = new Uint8Array(length2);
+    let n = 0;
+    const body = r.body?.getReader();
+    while (body) {
+      const { done, value } = await body.read();
+      if (done) break;
+      for (const l of this.limits) l.again();
+      if (n + value.length > length2) {
+        await body.cancel().catch(() => {
+        });
+        return `more than the ${length2} bytes asked for`;
+      }
+      b.set(value, n);
+      n += value.length;
+      this.more.part?.((from + n) / this.size);
+    }
+    return n === length2 ? b : `${n} bytes instead of ${length2}`;
+  }
+  async request(from, to) {
+    for (let t = 0; ; t++) {
+      let why;
+      const limit = timeLimit(this.more.stop, this.stalled);
+      this.limits.add(limit);
+      try {
+        const r = await this.get(this.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: limit.signal });
+        if (r.status === 206 || r.status === 200 && from === 0 && to === this.size) {
+          const b = await this.bytes(r, from, to - from);
+          if (typeof b !== "string") return b;
+          why = b;
+        } else {
+          if (r.status === 404 || r.status === 200)
+            throw new ReadError(
+              `${this.name}: ${r.status === 404 ? "the archive does not hold this file" : "the archive did not send a part of the file"}`
+            );
+          why = `HTTP ${r.status}`;
+        }
+      } catch (e) {
+        if (e instanceof ReadError || this.more.stop?.aborted) throw e;
+        why = e.message;
+      } finally {
+        limit.done();
+        this.limits.delete(limit);
+      }
+      if (t >= this.wait.length) throw Object.assign(new Error(`${this.name} could not be read (${why})`), { transient: true });
+      await new Promise((r) => setTimeout(r, this.wait[t]));
+    }
+  }
+  async range(from, to) {
+    const a = Math.max(0, from);
+    const b = Math.min(this.size, to);
+    if (b <= a) return new ArrayBuffer(0);
+    const i0 = Math.floor(a / BLOCK);
+    const i1 = Math.floor((b - 1) / BLOCK);
+    for (let i = i0; i <= i1; i++) {
+      if (this.blocks.has(i)) continue;
+      let j = i;
+      while (j < i1 && !this.blocks.has(j + 1) && j - i < 31) j++;
+      const start = i * BLOCK;
+      const all = this.request(start, Math.min(this.size, (j + 1) * BLOCK));
+      for (let k = i; k <= j; k++) {
+        const p = all.then((d) => d.subarray(k * BLOCK - start, (k + 1) * BLOCK - start));
+        p.catch(() => this.blocks.delete(k));
+        this.blocks.set(k, p);
+      }
+      i = j;
+    }
+    const parts = [];
+    for (let i = i0; i <= i1; i++) {
+      const p = this.blocks.get(i);
+      this.blocks.delete(i);
+      this.blocks.set(i, p);
+      parts.push(p);
+    }
+    for (const k of this.blocks.keys()) {
+      if (this.blocks.size <= Math.max(KEEP, i1 - i0 + 1)) break;
+      this.blocks.delete(k);
+    }
+    const out = new Uint8Array(b - a);
+    (await Promise.all(parts)).forEach((d, n) => {
+      const at = (i0 + n) * BLOCK;
+      const lo = Math.max(a, at);
+      const hi = Math.min(b, at + d.length);
+      out.set(d.subarray(lo - at, hi - at), lo - a);
+    });
+    return out.buffer;
+  }
+  slice(from = 0, to = this.size) {
+    return { arrayBuffer: () => this.range(from, to) };
+  }
+  arrayBuffer() {
+    return this.range(0, this.size);
+  }
+};
+async function wholeFile(ref, more = {}) {
+  const f = new RemoteFile(ref, void 0, void 0, void 0, more);
+  return new File([await f.arrayBuffer()], ref.name);
+}
+
 // packages/readers/src/blocks.ts
 var Collect = class {
   constructor(limit) {
@@ -784,11 +909,57 @@ function exifOrientation(a) {
   return null;
 }
 var pngPlane = async (f, h2) => decodePng(await bytes(f), f.name, h2.channels);
-async function jpegPlane(f, h2) {
+function plainJpeg(b) {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 255 && b[i + 1] !== 218) {
+    if (b[i + 1] === 255) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+    if (b[i + 1] !== 225 && b[i + 1] !== 226) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+async function byBrowser(data, w, h2, channels) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  let m = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+    const rows = Math.min(h2, 256);
+    const on = new OffscreenCanvas(w, rows).getContext("2d", { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h2) return null;
+    const out = new Uint8Array(w * h2 * channels);
+    for (let y = 0; y < h2; y += rows) {
+      const n = Math.min(rows, h2 - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h2 + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i];
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f, h2, quick) {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
+  const fast = quick && await byBrowser(data, ...stored, h2.channels);
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h2.orientation, h2.channels);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -798,7 +969,6 @@ async function jpegPlane(f, h2) {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
   }
-  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h2.channels);
@@ -806,7 +976,7 @@ async function jpegPlane(f, h2) {
   return turned({ width: p.width, height: p.height, data: out }, h2.orientation, h2.channels);
 }
 var UNEVEN = "The planes have different sizes: each stands at the upper left, with 0 around it.";
-var opener = (format, head, headBytes, plane) => async (files) => {
+var opener = (format, head, headBytes, plane) => async (files, _, quick) => {
   const f = files[0];
   const h2 = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
   checkSize(h2.width, h2.height, 1, h2.channels, h2.dtype);
@@ -827,7 +997,7 @@ var opener = (format, head, headBytes, plane) => async (files) => {
       ...turn ? { planes: [{ name: f.name, orientation: h2.orientation }] } : {},
       ...h2.hint ? { hint: h2.hint } : {}
     },
-    plane: () => plane(f, h2)
+    plane: () => plane(f, h2, quick)
   };
 };
 var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
@@ -2021,7 +2191,7 @@ var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID}$`);
 var DandiError = class extends Error {
 };
-var WAIT = [400, 1500];
+var WAIT2 = [400, 1500];
 async function jsonUpTo(r, most) {
   const s = await textUpTo(r, most);
   if (s === null) throw new DandiError(`it is larger than ${+(most / 1e6).toPrecision(2)} MB`);
@@ -2047,8 +2217,8 @@ var getJson = async (url, signal, most) => {
     } finally {
       limit.done();
     }
-    if (t >= WAIT.length) throw new DandiError(`the DANDI archive did not answer (${why}); try again`);
-    await new Promise((r) => setTimeout(r, WAIT[t]));
+    if (t >= WAIT2.length) throw new DandiError(`the DANDI archive did not answer (${why}); try again`);
+    await new Promise((r) => setTimeout(r, WAIT2[t]));
   }
 };
 var inZarr = (path) => path.replace(/(\.zarr)\/.*$/i, "$1");
@@ -5331,13 +5501,17 @@ function installOpenData(o) {
       }
       return shownFrom(s, await filesOfSpec({ files: [...s.files, ...s.beside ?? []] }, get), view);
     },
-    /** One image of the archive that the page draws beside another: read here, not shown. In pixels; the page says where it lies. */
-    async readAsset(a, stop2) {
-      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, stop2, most));
+    /**
+     * One image of the archive that the page draws beside another, read whole and not shown: the page hands the file to the viewer. In
+     * pixels; the page says where it lies. `part` hears how much of it has come (0 to 1).
+     */
+    async readAsset(a, more2 = {}) {
+      const files = await filesOfSpec({ files: [a] }, (url, _, most) => get(url, more2.stop, most));
       refuseTooLarge(files);
-      const im = await openFiles(files);
+      const file = await wholeFile(inputOf(files[0]), more2);
+      const im = await reader.open([file], { known: files });
       try {
-        return { info: describe(im.info, { voxel: [1, 1, 1] }), files };
+        return { info: describe(im.info, { voxel: [1, 1, 1] }), file };
       } finally {
         im.close();
       }

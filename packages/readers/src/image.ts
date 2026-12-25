@@ -190,6 +190,8 @@ export function halve(p: Plane, channels: number): Plane {
 export interface OpenOptions extends ReadOptions {
   /** the files as they are named (in the order given), when that is known: from the archive's listing, or made before. Else each file is hashed. */
   known?: FileRef[];
+  /** a picture that one only looks at: a JPEG is unpacked by the browser, whose values are close to those of the file but not the same everywhere */
+  quick?: boolean;
 }
 export interface OpenedInfo {
   info: VolumeInfo;
@@ -238,7 +240,9 @@ export class OpenedImage {
       ...(options.series ? { series: options.series } : {}),
       ...(options.time ? { time: options.time } : {}),
     };
-    const source = await read(files, opts).catch((e) => unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name));
+    const source = await read(files, opts, options.quick).catch((e) =>
+      unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name),
+    );
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;

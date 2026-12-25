@@ -371,6 +371,7 @@ function photoFor(p, at, depth, open, mri) {
   const { asset, size } = p.photos[photo];
   return {
     role: "photo",
+    asset,
     text: [
       `Photo of ${same ? "the cut face" : `section ${photo}, not confirmed to be this one`}: one plane, it does not follow the depth.`,
       `Fit: ${FITS[fit]}, ${place}.`,

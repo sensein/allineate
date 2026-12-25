@@ -14,6 +14,7 @@ import {
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protocol.js';
 import { ReadError, type Input, type Samples } from './types.js';
+export { wholeFile } from './remote.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
 export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
@@ -141,6 +142,8 @@ export class Reader {
 export interface OpenImage {
   files: readonly Input[];
   info: VolumeInfo;
+  /** as in OpenOptions */
+  quick?: boolean;
 }
 
 /** The images opened from files that this page can show, by id. The provider opens the files on the first request. */
@@ -169,7 +172,7 @@ export class FileVolumes {
     if (!FILE_VOLUME_ID.test(id) || !o) return Promise.reject(new ReadError('the image is not open in this page'));
     let p = this.open.get(id);
     if (!p) {
-      p = this.reader.open(o.files, { ...o.info.options, known: o.info.files }).then((h) => {
+      p = this.reader.open(o.files, { ...o.info.options, known: o.info.files, ...(o.quick ? { quick: true } : {}) }).then((h) => {
         if (h.info.id !== id) throw new ReadError('the files are not those of the image');
         const z = this.looked.get(id);
         if (z !== undefined) h.look(z);

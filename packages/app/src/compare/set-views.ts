@@ -743,12 +743,19 @@ export function installSetViews(o: SetViewsOptions) {
           (slow === 'long'
             ? `${theName(set!.views[i]!.show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.`
             : wait || slow
-              ? `Loading ${name}…`
+              ? loading(set!.views[i]!.show, name)
               : '');
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h.cross.style.display = at ? '' : 'none';
       if (at) h.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  /** what a view says until its image comes, with how much of a file is there */
+  function loading(show_: readonly Role[], name: string): string {
+    const b = besideIn(show_);
+    if (!b?.part) return `Loading ${name}…`;
+    const part = b.part();
+    return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ''}`;
   }
   function words(h: Over, show_: readonly Role[]): void {
     const b = besideIn(show_);
@@ -774,14 +781,17 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** a picture beside the stains that has not come: since when; the archive is asked again and again, without a word */
   const askedAt = new Map<string, number>();
+  const parts = new Map<string, number>();
   function late(show_: readonly Role[]): 'soon' | 'long' | null {
     const b = besideIn(show_);
     if (!b || b.lost || asks(show_)) return null; // one that is lost says so in its text
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
-    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    else if (!askedAt.has(b.role) || (part !== undefined && part !== parts.get(b.role))) askedAt.set(b.role, performance.now()); // more of it came
+    if (part !== undefined) parts.set(b.role, part);
     return drawn ? null : performance.now() - askedAt.get(b.role)! > LONG ? 'long' : 'soon';
   }
   /** no part of an image has come yet */

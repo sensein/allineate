@@ -108,11 +108,66 @@ function exifOrientation(a: Uint8Array): Orientation | null {
 }
 
 const pngPlane = async (f: Readable, h: Head): Promise<Plane> => decodePng(await bytes(f), f.name, h.channels);
-async function jpegPlane(f: Readable, h: Head): Promise<Plane> {
+/**
+ * A JPEG without its color profile and its note about turning: a browser that shows an image follows them, and not every one can be told
+ * not to. In one piece: Firefox does not unpack an image from a Blob of several parts.
+ */
+export function plainJpeg(b: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(b.length);
+  let n = 0;
+  const add = (part: Uint8Array) => {
+    out.set(part, n);
+    n += part.length;
+  };
+  add(b.subarray(0, 2));
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 0xff && b[i + 1] !== 0xda) {
+    if (b[i + 1] === 0xff) {
+      i++;
+      continue;
+    }
+    const end = i + 2 + ((b[i + 2]! << 8) | b[i + 3]!);
+    if (b[i + 1] !== 0xe1 && b[i + 1] !== 0xe2) add(b.subarray(i, end));
+    i = end;
+  }
+  add(b.subarray(i));
+  return out.subarray(0, n);
+}
+/**
+ * The pixels of a JPEG by the browser's own decoder, which is much faster than the one in JavaScript; null where it is missing or fails.
+ * Its colors differ a little from browser to browser, so it is only for pictures that one looks at. They are taken over in stripes: a
+ * second whole copy would need 48 MB for a photo of 12 million pixels, and Safari limits the size of a canvas.
+ */
+async function byBrowser(data: Uint8Array, w: number, h: number, channels: number): Promise<Uint8Array | null> {
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return null;
+  let m: ImageBitmap | null = null;
+  try {
+    m = await createImageBitmap(new Blob([plainJpeg(data)], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' });
+    const rows = Math.min(h, 256);
+    const on = new OffscreenCanvas(w, rows).getContext('2d', { alpha: false, willReadFrequently: true });
+    if (!on || m.width !== w || m.height !== h) return null;
+    const out = new Uint8Array(w * h * channels);
+    for (let y = 0; y < h; y += rows) {
+      const n = Math.min(rows, h - y);
+      on.drawImage(m, 0, -y);
+      const rgba = on.getImageData(0, 0, w, n).data;
+      for (let c = 0; c < channels; c++) for (let i = c, o = (c * h + y) * w, end = o + w * n; o < end; i += 4, o++) out[o] = rgba[i]!;
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    m?.close();
+  }
+}
+async function jpegPlane(f: Readable, h: Head, quick?: boolean): Promise<Plane> {
   const data = await bytes(f);
   let scans = 0;
   for (let i = data.indexOf(0xff); i >= 0; i = data.indexOf(0xff, i + 1)) if (data[i + 1] === 0xda) scans++;
   if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const stored: [number, number] = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  const fast = quick && (await byBrowser(data, ...stored, h.channels));
+  if (fast) return turned({ width: stored[0], height: stored[1], data: fast }, h.orientation, h.channels);
   const m = await import('jpeg-js');
   const decode = m.decode ?? (m as unknown as { default: typeof m }).default.decode;
   const mp = READ_LIMITS.jpegPixels / 1e6;
@@ -122,7 +177,6 @@ async function jpegPlane(f: Readable, h: Head): Promise<Plane> {
   } catch (e) {
     throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${(e as Error).message})`);
   }
-  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
   if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
@@ -140,9 +194,9 @@ const opener =
     format: string,
     head: (b: Uint8Array, name: string) => Head,
     headBytes: number,
-    plane: (f: Readable, h: Head) => Promise<Plane>,
+    plane: (f: Readable, h: Head, quick?: boolean) => Promise<Plane>,
   ): OpenFiles =>
-  async (files) => {
+  async (files, _, quick) => {
     const f = files[0]!;
     const h = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
     checkSize(h.width, h.height, 1, h.channels, h.dtype);
@@ -163,7 +217,7 @@ const opener =
         ...(turn ? { planes: [{ name: f.name, orientation: h.orientation }] } : {}),
         ...(h.hint ? { hint: h.hint } : {}),
       },
-      plane: () => plane(f, h),
+      plane: () => plane(f, h, quick),
     };
   };
 export const openPng = opener('PNG', pngHead, 1 << 16, pngPlane);

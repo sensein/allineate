@@ -2761,11 +2761,17 @@ function installSetViews(o) {
       const slow = late(set.views[i].show);
       const name = nameOf2(set.views[i].show);
       h2.say.style.display = wait || here || lost || slow ? "" : "none";
-      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? `Loading ${name}…` : "");
+      h2.say.textContent = here ? isNear(here.role) ? "Draw in a view of the open sample" : "Draw in a view of a stain" : lost || (slow === "long" ? `${theName(set.views[i].show)} has not come yet: the archive does not answer, or is slow. The page keeps asking.` : wait || slow ? loading(set.views[i].show, name) : "");
       const at = sp && mouse && mouse.view !== k && panels[mouse.view] ? seenAt(mouse, k, sp) : null;
       h2.cross.style.display = at ? "" : "none";
       if (at) h2.cross.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
     });
+  }
+  function loading(show_, name) {
+    const b = besideIn(show_);
+    if (!b?.part) return `Loading ${name}…`;
+    const part = b.part();
+    return `${theName(show_)} is loading…${part ? ` ${Math.floor(100 * part)} %` : ""}`;
   }
   function words(h2, show_) {
     const b = besideIn(show_);
@@ -2788,13 +2794,16 @@ function installSetViews(o) {
     return l?.layer?.dataSources?.some((d) => d.loadState?.error) ? `${theName(show_)} cannot be read now. Try again later.` : "";
   }
   const askedAt = /* @__PURE__ */ new Map();
+  const parts = /* @__PURE__ */ new Map();
   function late(show_) {
     const b = besideIn(show_);
     if (!b || b.lost || asks(show_)) return null;
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role));
     const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
-    else if (!askedAt.has(b.role)) askedAt.set(b.role, performance.now());
+    else if (!askedAt.has(b.role) || part !== void 0 && part !== parts.get(b.role)) askedAt.set(b.role, performance.now());
+    if (part !== void 0) parts.set(b.role, part);
     return drawn ? null : performance.now() - askedAt.get(b.role) > LONG ? "long" : "soon";
   }
   function empty(show_) {
