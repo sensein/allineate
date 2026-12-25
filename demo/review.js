@@ -403,15 +403,21 @@ function scanCode(code) {
     gapLines
   };
 }
-function linePieces(text, marks) {
+var MARK_STAND_IN = "▯";
+function linePieces(text, marks, max = Infinity) {
   const out = [];
+  const rest = [];
   let at = 0;
-  for (const m of marks) {
-    if (m.col > at) out.push({ text: text.slice(at, m.col) });
-    out.push({ mark: m });
+  marks.forEach((m, i) => {
+    const before = m.col > at ? text.slice(at, m.col) : "";
+    if (i < max) {
+      if (before) out.push({ text: before });
+      out.push({ mark: m });
+    } else rest.push(before, m.kind === "nonascii" ? m.short : MARK_STAND_IN);
     at = m.col + (m.cp === 13 && m.col >= text.length ? 0 : String.fromCodePoint(m.cp).length);
-  }
-  if (at < text.length) out.push({ text: text.slice(at) });
+  });
+  if (at < text.length) rest.push(text.slice(at));
+  if (rest.length) out.push({ text: rest.join("") });
   return out;
 }
 function scanWarnings(s) {
@@ -633,10 +639,12 @@ var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var has = (e, what) => e.parts.some((p) => p.what === what);
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 var fetched = (source) => source.replace(/^[a-z][a-z\d+.-]*:\/\/(?=[a-z][a-z\d+.-]*:\/\/)/i, "");
-function uniqueLayerNames(state) {
+function uniqueLayerNames(state, limit) {
   if (!isObj(state) || !Array.isArray(state.layers)) return state;
-  const list = state.layers;
+  const all = state.layers;
+  const list = all.slice(0, limit);
   const taken = new Set(list.map((l) => isObj(l) ? l.name : void 0));
+  const next = /* @__PURE__ */ new Map();
   const seen = /* @__PURE__ */ new Set();
   let changed = false;
   const layers = list.map((l) => {
@@ -645,22 +653,27 @@ function uniqueLayerNames(state) {
       return l;
     }
     changed = true;
-    const name = freeName(l.name, taken);
+    const name = freeName(l.name, taken, next);
     taken.add(name);
     return { ...l, name };
   });
-  return changed ? { ...state, layers } : state;
+  return changed ? { ...state, layers: [...layers, ...all.slice(limit)] } : state;
 }
-function freeName(name, taken) {
+function freeName(name, taken, next = /* @__PURE__ */ new Map()) {
   if (!taken.has(name)) return name;
-  let n = 1;
-  while (taken.has(name.slice(0, 190) + n)) n++;
-  return name.slice(0, 190) + n;
+  const start = name.slice(0, 190);
+  let n = next.get(start) ?? 1;
+  while (taken.has(start + n)) n++;
+  next.set(start, n + 1);
+  return start + n;
 }
 var ConsentRecord = class {
   list = [];
-  /** `reaches`: whether the viewer's page may connect to an address at all (its Content Security Policy) */
-  constructor(ask, reaches = () => true) {
+  /**
+   * `reaches`: whether the viewer's page may connect to an address at all (its Content Security Policy). `view`: a number of this
+   * view's own, so that an answer given for the view before it is none for this one, also when both ask for the same.
+   */
+  constructor(ask, reaches = () => true, view = 0) {
     const byLayer = /* @__PURE__ */ new Map();
     for (const a of ask) byLayer.set(a.layer, [...byLayer.get(a.layer) ?? [], a]);
     for (const [layer, items] of byLayer) {
@@ -668,7 +681,7 @@ var ConsentRecord = class {
       const parts = items.map(
         (a) => a.what === "host" ? { what: "host", host: a.host ?? "", text: a.text, ...a.note ? { note: a.note } : {}, reached: reaches(fetched(a.text)) } : { what: "shader", where: a.where ?? "shader", text: a.text }
       );
-      this.list.push({ entry: { key: sha256Hex(JSON.stringify(keys)), layer, parts, decision: "pending" }, items: keys });
+      this.list.push({ entry: { key: sha256Hex(JSON.stringify([view, ...keys])), layer, parts, decision: "pending" }, items: keys });
     }
   }
   /** the layers, as they stand now (copies) */
@@ -686,13 +699,13 @@ var ConsentRecord = class {
     return new Set(this.list.filter(({ entry }) => entry.decision === "approved").flatMap(({ items }) => items));
   }
 };
-var runEntries = (runs, left) => runs.map((r) => ({
-  key: `run:${r.id}`,
+var runEntries = (runs, left, frame = 0) => runs.map((r) => ({
+  key: `run:${frame}:${r.id}`,
   layer: String(r.name),
   parts: [{ what: "compute", text: String(r.text) }],
   decision: left.has(r.id) ? "declined" : "pending"
 }));
-var runOfKey = (key) => key.startsWith("run:") ? key.slice(4) : null;
+var runsOfKeys = (keys, frame = 0) => keys.filter((k) => k.startsWith(`run:${frame}:`)).map((k) => k.slice(`run:${frame}:`.length));
 var SHADER_KEYS = ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"];
 function addAllowed(now, checked, order, allowed) {
   const layers = [...now];
@@ -758,6 +771,7 @@ function leftText(es) {
 var STYLE = `
 #rv-bar { display:flex; align-items:center; gap:10px; padding:6px 12px; font-size:13px; flex:none; border-bottom:1px solid var(--line,#d9d9d3);
   background:#fff4d6; color:#3a2a00; }
+#rv-bar[hidden] { display:none; }
 #rv-bar.rv-floating { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:10000; max-width:90vw; border:1px solid #b88a00;
   border-radius:8px; box-shadow:0 2px 10px rgba(0,0,0,.35); font:13px/1.4 system-ui,sans-serif; }
 #rv-bar[data-state="declined"] { background:var(--panel,#fff); color:var(--muted,#6b6b66); }
@@ -802,6 +816,7 @@ var STYLE = `
 #rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
 `;
 var RUN_HOLD_MS = 1e3;
+var DRAW_LIMIT = 3e3;
 var ALLOW_LABEL = "Allow on this data until reload";
 var plural2 = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var hexCp = (cp) => "U+" + cp.toString(16).toUpperCase().padStart(4, "0");
@@ -826,6 +841,7 @@ function installReviewPanel(o) {
   bar.hidden = true;
   if (o.floating) bar.classList.add("rv-floating");
   const barText = el("span");
+  barText.setAttribute("role", "status");
   const barReview = el("button", "", "Review");
   barReview.id = "rv-bar-review";
   const barClose = el("button", "", "×");
@@ -845,6 +861,7 @@ function installReviewPanel(o) {
   };
   let heldUntil = 0;
   let dismissed = "";
+  let room = { lines: DRAW_LIMIT, marks: DRAW_LIMIT };
   const source = () => displayName(o.source(), 200);
   const scans = /* @__PURE__ */ new Map();
   const consents = () => o.consents?.() ?? [];
@@ -867,6 +884,10 @@ function installReviewPanel(o) {
     es.filter((e) => e.kind === "layers" && e.decision === "declined"),
     cs.filter((c) => c.decision === "declined")
   ];
+  function say(text) {
+    bar.hidden = false;
+    if (barText.textContent !== text) barText.textContent = text;
+  }
   function renderBar(es, cs) {
     const pending = es.filter((e) => e.decision === "pending");
     const waiting = cs.filter((c) => c.decision === "pending");
@@ -875,32 +896,37 @@ function installReviewPanel(o) {
       const n = layerCount(pending);
       const editor = pending.some((e) => e.kind === "editor");
       const what = [n ? `for ${plural2(n, "layer")}` : "", editor ? `${n ? "and " : ""}for the Python editor` : ""].filter(Boolean).join(" ");
-      barText.textContent = [
-        pending.length ? `${source()} carries Python ${what}. Nothing has run.` : "",
-        waiting.length ? waitingText(waiting, pending.length ? "" : source()) : ""
-      ].filter(Boolean).join(" ");
+      say(
+        [
+          pending.length ? `${source()} carries Python ${what}. Nothing has run.` : "",
+          waiting.length ? waitingText(waiting, pending.length ? "" : source()) : ""
+        ].filter(Boolean).join(" ")
+      );
       bar.dataset.state = "pending";
       barReview.textContent = "Review";
       barClose.hidden = true;
-      bar.hidden = false;
     } else if ((declined.length || left.length) && dismissed !== signature(declined, left)) {
       const n = layerCount(declined);
       const [stays, them] = n === 1 ? ["that layer stays", "it"] : ["those layers stay", "them"];
-      barText.textContent = [
-        n ? `Python for ${plural2(n, "layer")} was not approved: ${stays} empty and copied links leave ${them} out.` : "",
-        left.length ? leftText(left) : ""
-      ].filter(Boolean).join(" ");
+      say(
+        [
+          n ? `Python for ${plural2(n, "layer")} was not approved: ${stays} empty and copied links leave ${them} out.` : "",
+          left.length ? leftText(left) : ""
+        ].filter(Boolean).join(" ")
+      );
       bar.dataset.state = "declined";
       barReview.textContent = "Review again";
       barClose.hidden = false;
-      bar.hidden = false;
     } else {
       bar.hidden = true;
+      barText.textContent = "";
       bar.dataset.state = "none";
     }
   }
   function renderText(into, text, marks) {
-    for (const p of linePieces(text, marks)) {
+    const max = room.marks;
+    room.marks -= Math.min(max, marks.length);
+    for (const p of linePieces(text, marks, max)) {
       if ("text" in p) into.append(doc.createTextNode(p.text));
       else if (p.mark.kind === "nonascii") {
         const u = el("span", "rv-na", p.mark.short);
@@ -922,6 +948,13 @@ function installReviewPanel(o) {
     for (const w of warn) ul.append(el("li", "", w));
     return ul;
   }
+  function renderPast(marks, lines) {
+    const text = [
+      marks ? `${marks.toLocaleString("en-US")} marked characters are shown without a marker of their own: each hidden one as ${MARK_STAND_IN}` : "",
+      lines ? `the last ${lines.toLocaleString("en-US")} lines are shown without numbers` : ""
+    ];
+    return marks || lines ? [el("p", "rv-ok rv-past", `This is more than the panel can draw one by one: ${text.filter(Boolean).join("; ")}.`)] : [];
+  }
   const NO_MARKS = "No invisible, bidirectional or control characters, and no long lines.";
   const sizeOf = (s) => {
     const meta = el("p", "rv-meta", `${plural2(s.lines.length, "line")} · ${s.bytes.toLocaleString("en-US")} bytes · SHA-256 `);
@@ -941,17 +974,34 @@ function installReviewPanel(o) {
     }
     const long = new Set(s.longLines);
     const gap = new Set(s.gapLines);
-    s.lines.forEach((text, i) => {
+    let marksPast = 0;
+    const rows = Math.min(s.lines.length, Math.max(1, room.lines));
+    room.lines = Math.max(0, room.lines - rows);
+    s.lines.slice(0, rows).forEach((text, i) => {
       const n = i + 1;
       const row = el("div", "rv-line");
       const flag = el("span", "rv-flag", long.has(n) ? "↔" : gap.has(n) ? "…" : "");
       if (long.has(n)) flag.title = `long line: ${[...text].length} characters`;
       else if (gap.has(n)) flag.title = "a wide run of spaces in this line";
-      const tx = renderText(el("span", "rv-tx"), text, byLine.get(n) ?? []);
+      const marks = byLine.get(n) ?? [];
+      marksPast += Math.max(0, marks.length - room.marks);
+      const tx = renderText(el("span", "rv-tx"), text, marks);
       row.append(el("span", "rv-no", String(n)), flag, tx);
       box.append(row);
     });
-    return box;
+    if (rows < s.lines.length) {
+      const row = el("div", "rv-line rv-rest");
+      const tx = el("span", "rv-tx");
+      const parts = s.lines.slice(rows).map((text, i) => {
+        const marks = byLine.get(rows + 1 + i) ?? [];
+        marksPast += marks.length;
+        return linePieces(text, marks, 0).map((p) => "text" in p ? p.text : MARK_STAND_IN).join("");
+      });
+      tx.textContent = parts.join("\n");
+      row.append(el("span", "rv-no", `${rows + 1}–${s.lines.length}`), el("span", "rv-flag"), tx);
+      box.append(row);
+    }
+    return [box, ...renderPast(marksPast, s.lines.length - rows)];
   }
   function renderConsents(cs) {
     const has2 = (what) => cs.some((c) => c.parts.some((p) => p.what === what));
@@ -1016,9 +1066,11 @@ function installReviewPanel(o) {
       for (const p of c.parts) {
         const s = scanCode(p.text);
         if (p.what === "host") {
+          const past = Math.max(0, s.marks.length - room.marks);
           sec.append(
             el("p", "rv-part rv-host", `Loads data from ${displayName(p.host)}${p.note ? ` (${displayName(p.note)})` : ""}:`),
-            renderText(el("p", "rv-url"), p.text, s.marks)
+            renderText(el("p", "rv-url"), p.text, s.marks),
+            ...renderPast(past, 0)
           );
           if (s.marks.length) sec.append(renderWarnings(s, ""));
           if (!p.reached)
@@ -1034,7 +1086,7 @@ function installReviewPanel(o) {
             el("p", "rv-part", `Custom ${p.where}:`),
             sizeOf(s),
             renderWarnings(s, NO_MARKS),
-            renderCode(s, `Custom ${p.where} of layer ${displayName(c.layer)}, read-only`)
+            ...renderCode(s, `Custom ${p.where} of layer ${displayName(c.layer)}, read-only`)
           );
         } else sec.append(el("p", "rv-part", `Waits to be computed: ${displayName(p.text, 400)}`));
       }
@@ -1051,6 +1103,7 @@ function installReviewPanel(o) {
     return out;
   }
   function renderPanel(es, cs) {
+    room = { lines: DRAW_LIMIT, marks: DRAW_LIMIT };
     const framed = o.framedBy();
     const body = el("div", "rv-body");
     const h = el("h2", "", cs.length ? "Review this view" : "Review Python code");
@@ -1102,7 +1155,7 @@ function installReviewPanel(o) {
       sec.append(meta);
       if (e.kind === "layers") sec.append(el("p", "rv-scope", describeScope(e.scope ?? null)));
       sec.append(renderWarnings(s, NO_MARKS));
-      sec.append(renderCode(s, `${es.length > 1 ? `Code ${i + 1}` : "Code"}, read-only`));
+      sec.append(...renderCode(s, `${es.length > 1 ? `Code ${i + 1}` : "Code"}, read-only`));
       if (e.kind === "editor" && e.decision === "pending") {
         const put = el("button", "rv-editor", "Put in the editor (does not run it)");
         put.disabled = framed.length > 0;
@@ -1252,8 +1305,10 @@ export {
   ALLOW_LABEL,
   ApprovalRecord,
   ConsentRecord,
+  DRAW_LIMIT,
   GAP,
   LONG_LINE,
+  MARK_STAND_IN,
   NOT_APPROVED,
   RUN_HOLD_MS,
   addAllowed,
@@ -1269,7 +1324,7 @@ export {
   markNotApproved,
   pythonCodeOf,
   runEntries,
-  runOfKey,
+  runsOfKeys,
   scanCode,
   scanWarnings,
   scopeCovers,

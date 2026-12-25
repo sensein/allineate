@@ -23,6 +23,7 @@ import {
   type CodeScan,
   type DataScope,
   type Decision,
+  MARK_STAND_IN,
 } from './review.js';
 import { leftText, waitingText, type ConsentEntry } from './consent.js';
 
@@ -83,6 +84,7 @@ export interface ReviewPanel {
 const STYLE = `
 #rv-bar { display:flex; align-items:center; gap:10px; padding:6px 12px; font-size:13px; flex:none; border-bottom:1px solid var(--line,#d9d9d3);
   background:#fff4d6; color:#3a2a00; }
+#rv-bar[hidden] { display:none; }
 #rv-bar.rv-floating { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:10000; max-width:90vw; border:1px solid #b88a00;
   border-radius:8px; box-shadow:0 2px 10px rgba(0,0,0,.35); font:13px/1.4 system-ui,sans-serif; }
 #rv-bar[data-state="declined"] { background:var(--panel,#fff); color:var(--muted,#6b6b66); }
@@ -129,6 +131,11 @@ const STYLE = `
 
 /** After the panel opens or shows an update, the allow button takes no click for this long (ms): a click meant for what was there lands on nothing. */
 export const RUN_HOLD_MS = 1000;
+/**
+ * How many lines, and how many marked characters, one opening of the panel draws as elements of their own. A link can hold a hundred
+ * shaders made of nothing else, which took seconds to draw; what is beyond is shown too, as plain text without numbers and markers.
+ */
+export const DRAW_LIMIT = 3000;
 /** The allow button: what it approves (this code on this data) and for how long (until the page is reloaded). */
 export const ALLOW_LABEL = 'Allow on this data until reload';
 
@@ -157,6 +164,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   bar.hidden = true;
   if (o.floating) bar.classList.add('rv-floating');
   const barText = el('span');
+  barText.setAttribute('role', 'status'); // read out by a screen reader when it changes; the banner takes no focus
   const barReview = el('button', '', 'Review');
   barReview.id = 'rv-bar-review';
   const barClose = el('button', '', '×');
@@ -177,6 +185,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   let syncAllow = () => {}; // brings the button for the ticked layers up to date
   let heldUntil = 0; // the allow button takes no click before this time (after the panel opens or shows an update)
   let dismissed = ''; // signature of the declined notice the person hid
+  let room = { lines: DRAW_LIMIT, marks: DRAW_LIMIT }; // how many more the panel draws as elements of their own
   /** what carries the code, with hidden and reordering characters of a file name shown as "?" */
   const source = () => displayName(o.source(), 200);
   const scans = new Map<string, CodeScan>();
@@ -204,6 +213,12 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     cs.filter((c) => c.decision === 'declined'),
   ];
 
+  /** show the banner with this text; the banner is there first, since a screen reader reads out only what changes in a visible one */
+  function say(text: string) {
+    bar.hidden = false;
+    if (barText.textContent !== text) barText.textContent = text;
+  }
+
   function renderBar(es: ReviewEntry[], cs: ConsentEntry[]) {
     const pending = es.filter((e) => e.decision === 'pending');
     const waiting = cs.filter((c) => c.decision === 'pending');
@@ -214,38 +229,43 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       const what = [n ? `for ${plural(n, 'layer')}` : '', editor ? `${n ? 'and ' : ''}for the Python editor` : '']
         .filter(Boolean)
         .join(' ');
-      barText.textContent = [
-        pending.length ? `${source()} carries Python ${what}. Nothing has run.` : '',
-        waiting.length ? waitingText(waiting, pending.length ? '' : source()) : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
+      say(
+        [
+          pending.length ? `${source()} carries Python ${what}. Nothing has run.` : '',
+          waiting.length ? waitingText(waiting, pending.length ? '' : source()) : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
       bar.dataset.state = 'pending';
       barReview.textContent = 'Review';
       barClose.hidden = true;
-      bar.hidden = false;
     } else if ((declined.length || left.length) && dismissed !== signature(declined, left)) {
       const n = layerCount(declined);
       const [stays, them] = n === 1 ? ['that layer stays', 'it'] : ['those layers stay', 'them'];
-      barText.textContent = [
-        n ? `Python for ${plural(n, 'layer')} was not approved: ${stays} empty and copied links leave ${them} out.` : '',
-        left.length ? leftText(left) : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
+      say(
+        [
+          n ? `Python for ${plural(n, 'layer')} was not approved: ${stays} empty and copied links leave ${them} out.` : '',
+          left.length ? leftText(left) : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
       bar.dataset.state = 'declined';
       barReview.textContent = 'Review again';
       barClose.hidden = false;
-      bar.hidden = false;
     } else {
       bar.hidden = true;
+      barText.textContent = '';
       bar.dataset.state = 'none';
     }
   }
 
   /** one line of text from outside: its marked characters as markers, never as they are */
   function renderText(into: HTMLElement, text: string, marks: readonly CodeMark[]): HTMLElement {
-    for (const p of linePieces(text, marks)) {
+    const max = room.marks;
+    room.marks -= Math.min(max, marks.length);
+    for (const p of linePieces(text, marks, max)) {
       if ('text' in p) into.append(doc.createTextNode(p.text));
       else if (p.mark.kind === 'nonascii') {
         const u = el('span', 'rv-na', p.mark.short);
@@ -267,6 +287,18 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     for (const w of warn) ul.append(el('li', '', w));
     return ul;
   }
+  /** says what stands for the characters and lines that are past DRAW_LIMIT, when there are any */
+  function renderPast(marks: number, lines: number): HTMLElement[] {
+    const text = [
+      marks
+        ? `${marks.toLocaleString('en-US')} marked characters are shown without a marker of their own: each hidden one as ${MARK_STAND_IN}`
+        : '',
+      lines ? `the last ${lines.toLocaleString('en-US')} lines are shown without numbers` : '',
+    ];
+    return marks || lines
+      ? [el('p', 'rv-ok rv-past', `This is more than the panel can draw one by one: ${text.filter(Boolean).join('; ')}.`)]
+      : [];
+  }
   const NO_MARKS = 'No invisible, bidirectional or control characters, and no long lines.';
   const sizeOf = (s: CodeScan) => {
     const meta = el('p', 'rv-meta', `${plural(s.lines.length, 'line')} · ${s.bytes.toLocaleString('en-US')} bytes · SHA-256 `);
@@ -274,7 +306,8 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     return meta;
   };
 
-  function renderCode(s: CodeScan, label: string): HTMLElement {
+  /** the code in full: its box, and a note when a part of it is drawn as plain text */
+  function renderCode(s: CodeScan, label: string): HTMLElement[] {
     const box = el('div', 'rv-code');
     box.setAttribute('role', 'region');
     box.setAttribute('aria-label', label);
@@ -287,17 +320,36 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     }
     const long = new Set(s.longLines);
     const gap = new Set(s.gapLines);
-    s.lines.forEach((text, i) => {
+    let marksPast = 0;
+    const rows = Math.min(s.lines.length, Math.max(1, room.lines));
+    room.lines = Math.max(0, room.lines - rows);
+    s.lines.slice(0, rows).forEach((text, i) => {
       const n = i + 1;
       const row = el('div', 'rv-line');
       const flag = el('span', 'rv-flag', long.has(n) ? '↔' : gap.has(n) ? '…' : '');
       if (long.has(n)) flag.title = `long line: ${[...text].length} characters`;
       else if (gap.has(n)) flag.title = 'a wide run of spaces in this line';
-      const tx = renderText(el('span', 'rv-tx'), text, byLine.get(n) ?? []);
+      const marks = byLine.get(n) ?? [];
+      marksPast += Math.max(0, marks.length - room.marks);
+      const tx = renderText(el('span', 'rv-tx'), text, marks);
       row.append(el('span', 'rv-no', String(n)), flag, tx);
       box.append(row);
     });
-    return box;
+    if (rows < s.lines.length) {
+      const row = el('div', 'rv-line rv-rest');
+      const tx = el('span', 'rv-tx');
+      const parts = s.lines.slice(rows).map((text, i) => {
+        const marks = byLine.get(rows + 1 + i) ?? [];
+        marksPast += marks.length;
+        return linePieces(text, marks, 0)
+          .map((p) => ('text' in p ? p.text : MARK_STAND_IN))
+          .join('');
+      });
+      tx.textContent = parts.join('\n');
+      row.append(el('span', 'rv-no', `${rows + 1}–${s.lines.length}`), el('span', 'rv-flag'), tx);
+      box.append(row);
+    }
+    return [box, ...renderPast(marksPast, s.lines.length - rows)];
   }
 
   /** the layers that need consent: one section each, with a box to tick, and all of what it asks for */
@@ -371,9 +423,11 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       for (const p of c.parts) {
         const s = scanCode(p.text);
         if (p.what === 'host') {
+          const past = Math.max(0, s.marks.length - room.marks);
           sec.append(
             el('p', 'rv-part rv-host', `Loads data from ${displayName(p.host)}${p.note ? ` (${displayName(p.note)})` : ''}:`),
             renderText(el('p', 'rv-url'), p.text, s.marks),
+            ...renderPast(past, 0),
           );
           if (s.marks.length) sec.append(renderWarnings(s, ''));
           if (!p.reached)
@@ -389,7 +443,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
             el('p', 'rv-part', `Custom ${p.where}:`),
             sizeOf(s),
             renderWarnings(s, NO_MARKS),
-            renderCode(s, `Custom ${p.where} of layer ${displayName(c.layer)}, read-only`),
+            ...renderCode(s, `Custom ${p.where} of layer ${displayName(c.layer)}, read-only`),
           );
         } else sec.append(el('p', 'rv-part', `Waits to be computed: ${displayName(p.text, 400)}`));
       }
@@ -409,6 +463,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   }
 
   function renderPanel(es: ReviewEntry[], cs: ConsentEntry[]) {
+    room = { lines: DRAW_LIMIT, marks: DRAW_LIMIT };
     const framed = o.framedBy();
     const body = el('div', 'rv-body');
     const h = el('h2', '', cs.length ? 'Review this view' : 'Review Python code');
@@ -474,7 +529,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       sec.append(meta);
       if (e.kind === 'layers') sec.append(el('p', 'rv-scope', describeScope(e.scope ?? null)));
       sec.append(renderWarnings(s, NO_MARKS));
-      sec.append(renderCode(s, `${es.length > 1 ? `Code ${i + 1}` : 'Code'}, read-only`));
+      sec.append(...renderCode(s, `${es.length > 1 ? `Code ${i + 1}` : 'Code'}, read-only`));
       if (e.kind === 'editor' && e.decision === 'pending') {
         const put = el('button', 'rv-editor', 'Put in the editor (does not run it)');
         put.disabled = framed.length > 0;

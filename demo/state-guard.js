@@ -5,8 +5,8 @@
 // review panel (issue #119, review-panel.ts): what the person allows there is added to the view on screen. The frame's hook
 // regenerates at most a few layers of a link without asking (RunBudget); the layers beyond that, model weights to download and
 // many traced outlines wait in the same panel. What is asked and what an answer covers: packages/app/src/consent.ts.
-import { NG, mayConnect, registryMap, sanitizeState, withPageToken } from './core.js';
-import { ConsentRecord, addAllowed, displayName, runEntries, runOfKey, uniqueLayerNames, waitingText } from './review.js';
+import { NG, STATE_LIMITS, layersWithPageToken, mayConnect, registryMap, sanitizeState } from './core.js';
+import { ConsentRecord, addAllowed, displayName, runEntries, runsOfKeys, uniqueLayerNames, waitingText } from './review.js';
 
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const named = (list) => list.map((n) => `"${displayName(n)}"`).join(', ');
@@ -28,10 +28,10 @@ export async function createStateGuard({ assets, registry, banner, hook = () => 
     refKinds: new Set(models.filter((m) => /^nd_/.test(m.id)).map((m) => m.id)),     // the reference models (nd/nd-seg.js REF) are the registry's nd_* entries
     registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
   };
-  let view = null;                                                               // the view on screen that came from outside: { what, ng, base, record }
-  let runs = { hook: null, left: new Set() };                                    // layers of this frame the person left uncomputed
+  let view = null, views = 0;                                                    // the view on screen that came from outside: { what, ng, base, record }; how many there were
+  let runs = { hook: null, n: 0, left: new Set() };                              // the viewer's frame, its number, and the layers the person left uncomputed in it
   const waitingRuns = () => { const h = hook(); return h && h.pendingRuns && h.approveRuns ? h.pendingRuns : []; };
-  const leftRuns = () => { const h = hook(); if (runs.hook !== h) runs = { hook: h, left: new Set() }; return runs.left; };
+  const thisFrame = () => { const h = hook(); if (runs.hook !== h) runs = { hook: h, n: runs.n + 1, left: new Set() }; return runs; };
   const ready = async (mine) => { for (;;) { if (view !== mine) return null; const h = hook(); if (h && h.ready) return h; await new Promise((r) => setTimeout(r, 200)); } };
   /** the last decision (tests, and the note of a loaded project file) */
   const note = () => {
@@ -45,7 +45,7 @@ export async function createStateGuard({ assets, registry, banner, hook = () => 
   }
   function put(mine, h, allowed) {
     const r = sanitizeState(mine.ng, { ...mine.base, consent: { items: mine.record.items() } });
-    const checked = JSON.parse(withPageToken(JSON.stringify(layersOf(r.state)), ctx.site, h.volumes.token));   // as a link's volumes at start (#73)
+    const checked = layersWithPageToken(layersOf(r.state), ctx.site, h.volumes.token);   // this site's own volumes, as a link's at start (#73)
     let missing = [];
     h.core.setLayers((now) => { const a = addAllowed(now, checked, layersOf(mine.ng).map((l) => l && l.name), allowed); missing = a.missing; return a.layers; });
     const done = allowed.map((e) => e.layer).filter((n) => !missing.includes(n));
@@ -56,8 +56,8 @@ export async function createStateGuard({ assets, registry, banner, hook = () => 
     ctx, last: null,
     /** `what`: 'link' or 'project file'; `levelsOf(src)`: the pyramid of an image source the page has open (run boxes are checked against it) */
     admit(given, { what = 'link', levelsOf = null } = {}) {
-      const ng = uniqueLayerNames(given), base = { ...ctx, origin: what === 'link' ? 'link' : 'project', ...(levelsOf ? { levelsOf } : {}) };
-      const r = sanitizeState(ng, base), record = new ConsentRecord(r.ask, (url) => mayConnect(NG, url, ctx.site));
+      const ng = uniqueLayerNames(given, STATE_LIMITS.layers), base = { ...ctx, origin: what === 'link' ? 'link' : 'project', ...(levelsOf ? { levelsOf } : {}) };
+      const r = sanitizeState(ng, base), record = new ConsentRecord(r.ask, (url) => mayConnect(NG, url, ctx.site), ++views);
       view = { what, ng, base, record };
       if (r.ask.length) banner.log(`${what}: ${waitingText(record.entries())} Review them in the notice at the top`);
       for (const f of r.refused) banner.log(`${what}: left out ${f.layer ? `layer "${f.layer}"` : 'part of the view'}: ${f.reason}`, 'error');
@@ -66,12 +66,12 @@ export async function createStateGuard({ assets, registry, banner, hook = () => 
     },
     /** another view opens: what the last one asked for is not asked, and cannot be allowed, any more */
     clear() { view = null; },
-    entries: () => [...(view ? view.record.entries() : []), ...runEntries(waitingRuns(), leftRuns())],
+    entries: () => { const f = thisFrame(); return [...(view ? view.record.entries() : []), ...runEntries(waitingRuns(), f.left, f.n)]; },
     /** the person's answer in the review panel, by key */
     async decide(allow, leave) {
-      const start = allow.map(runOfKey).filter((id) => id !== null && waitingRuns().some((p) => p.id === id)), left = leftRuns();
-      for (const id of leave.map(runOfKey)) if (id !== null) left.add(id);
-      const kept = [...waitingRuns().filter((p) => leave.includes(`run:${p.id}`)).map((p) => p.name), ...(view ? view.record.decide(leave, 'declined').map((e) => e.layer) : [])];
+      const f = thisFrame(), start = runsOfKeys(allow, f.n).filter((id) => waitingRuns().some((p) => p.id === id)), stay = runsOfKeys(leave, f.n);
+      for (const id of stay) f.left.add(id);
+      const kept = [...waitingRuns().filter((p) => stay.includes(p.id)).map((p) => p.name), ...(view ? view.record.decide(leave, 'declined').map((e) => e.layer) : [])];
       const allowed = view ? view.record.decide(allow, 'approved') : [];
       if (guard.last) note();
       if (kept.length) banner.log(`not allowed: ${named(kept)}`, 'error');

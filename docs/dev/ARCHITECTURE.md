@@ -339,6 +339,9 @@ Where it runs:
   with all it asks for, and `ConsentRecord.items()`, the validator's keys of what the person allowed. A key holds the layer's
   place, its name and the whole URL or shader, so an answer covers nothing else. `guard.decide()` checks the state again with
   those keys and adds the allowed layers to the view on screen (`addAllowed`), so what the person did meanwhile stays.
+  The panel's entries have keys of their own that also hold a number of the view, so an answer in a panel that was open while
+  another view opened allows nothing there. An allowed layer loads from the address the panel showed: only this site's own
+  volumes get the page token (`layersWithPageToken`).
   `clearView` drops the record: an answer for one view changes nothing in the next. `guard.last` holds the last decision
   (`waiting`, `allowed`, `declined`: layer names). Allowing a host adds its layer to the view, but the site's Content Security Policy
   (#71, `csp.ts`) still lets the browser connect only to the hosts it lists, so data from any other host does not load; the panel
