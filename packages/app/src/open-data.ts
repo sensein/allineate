@@ -57,7 +57,7 @@ import { knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
-import { brightnessOf, dressed, leftText, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
+import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
 export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
@@ -74,6 +74,8 @@ export interface ShownImage {
   local?: readonly File[];
   /** the view that a scene file shows, put into the page's own first state of the image */
   dress?: (state: Parameters<typeof dressed>[0]) => void;
+  /** the named places of the scene file, put into the view of a link or project file in place of those it holds; says what else it held there */
+  places?: (state: Parameters<typeof placesAgain>[0]) => string;
   /** what the person should know about a link or project file that names the image */
   say?: string;
 }
@@ -1266,6 +1268,7 @@ export function installOpenData(o: OpenDataOptions) {
       files,
       windows,
       ...(local ? { local } : {}),
+      ...(info.scene ? { places: (state) => placesAgain(state, info.scene!.points, !moved) } : {}),
       ...(text ? { say: text } : {}),
     };
   }

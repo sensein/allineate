@@ -5,7 +5,7 @@ import { openOmeZarrs, type GetJson } from '@hwseg/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
 import { besideLayers, pixelsAt, seenIn } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';
-import { brightnessOf, dressed, leftText, PLACES, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
+import { ADDED, brightnessOf, dressed, leftText, PLACES, placesAgain, placesOf, readScene, SCENE, sceneOf } from '../src/scene.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
 const BASE = 'https://dandiarchive.s3.amazonaws.com/zarr/';
@@ -377,6 +377,66 @@ describe('the images of a scene', () => {
     expect(readSpec(JSON.parse(JSON.stringify(s))).scene).toEqual(s.scene);
     expect(() => readSpec({ ...s, beside: undefined })).toThrow(/the scene/);
     expect(() => readSpec({ ...s, scene: { asset: 'https://example.org' } })).toThrow(/an asset id/);
+  });
+  it('the named places in a link are those of the scene file, not its own', async () => {
+    const { v, back, s } = await opened();
+    type Mark = { id: string; type: string; point: number[]; description?: string };
+    type Layer = { name: string; type: string; visible?: boolean; source?: object; annotations: Mark[] };
+    const view = (change: (l: Layer) => unknown = () => {}) => {
+      const state = fileNgState(v, '', { width: 1000, height: 800 });
+      dressed(state, s, back, v);
+      // as a link has it
+      const l = JSON.parse(JSON.stringify(state)) as typeof state;
+      change((l.layers as unknown as Layer[]).find((q) => q.name === PLACES)!);
+      return l;
+    };
+    const { points } = v.scene!;
+    const names = (l: ReturnType<typeof view>) =>
+      (l.layers as unknown as Layer[])
+        .filter((q) => q.type === 'annotation')
+        .map((q) => [q.name, ...q.annotations.map((a) => a.description)]);
+    const plain = view();
+    expect([placesAgain(plain, points, true), plain]).toEqual(['', view()]);
+    // another text, another place: not in the scene's layer, whatever its id is
+    for (const forge of [
+      (l: Layer) => (l.annotations[0]!.description = 'forged'),
+      (l: Layer) => (l.annotations[0] = { ...l.annotations[0]!, description: 'forged', id: 'x' }),
+      (l: Layer) => (l.annotations[0] = { ...l.annotations[0]!, description: 'forged', point: [1, 2, 3] }),
+    ]) {
+      const l = view(forge);
+      expect(placesAgain(l, points, true)).toBe('One mark that is not in the scene file is in the layer "added places".');
+      expect(names(l)).toEqual([
+        [PLACES, 'first target'],
+        [ADDED, 'forged'],
+      ]);
+      expect((l.layers as unknown as Layer[]).find((q) => q.name === ADDED)!.annotations[0]!.id).not.toMatch(/^scene/);
+    }
+    // the scene file has changed: its old places go
+    const other = [{ name: 'moved', at: [1, 2, 3] as [number, number, number] }];
+    const old = view((l) => l.annotations.push({ id: 'mine', type: 'point', point: [4, 5, 6], description: 'my own' }));
+    expect(placesAgain(old, other, false)).toMatch(/^One mark/);
+    expect(names(old)).toEqual([
+      [PLACES, 'moved'],
+      [ADDED, 'my own'],
+    ]);
+    // opened, added to and saved again: one layer for all that was added
+    (old.layers as unknown as Layer[])
+      .find((q) => q.name === PLACES)!
+      .annotations.push({ id: 'mine', type: 'point', point: [7, 8, 9], description: 'more' });
+    expect(placesAgain(old, other, true)).toMatch(/^One mark/);
+    expect(names(old)).toEqual([
+      [PLACES, 'moved'],
+      [ADDED, 'my own', 'more'],
+    ]);
+    const ids = (old.layers as unknown as Layer[]).find((q) => q.name === ADDED)!.annotations.map((a) => a.id);
+    expect(new Set(ids).size).toBe(2);
+    // hidden stays hidden; a scene without places has no such layer; a layer that the person removed stays away
+    const hidden = view((l) => (l.visible = false));
+    placesAgain(hidden, points, true);
+    expect((hidden.layers as unknown as Layer[]).find((q) => q.name === PLACES)!.visible).toBe(false);
+    const none = view();
+    expect([placesAgain(none, [], false), names(none)]).toEqual(['', []]);
+    expect([placesAgain(none, points, true), names(none)]).toEqual(['', []]);
   });
   it('one that cannot be shown is left out, and said; a link needs all of its images', async () => {
     const s = readScene(made({}, [layer('c'), layer('d'), layer('e'), layer('f')]));
