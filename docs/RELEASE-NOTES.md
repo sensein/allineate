@@ -12,6 +12,13 @@ before this (label format older than 1.4.0), and project files that hold one, ar
 before, so they are not converted. The page and `hwseg` say why and do not change the file. Shapes you draw, links and
 review sets are not affected: no label file is kept in the browser. See [SCHEMA.md](labels/SCHEMA.md#compatibility).
 
+### The programs with hand-written weights left the model menu (issue #177)
+
+The menu no longer offers `fable_blobs_v2`, `fable_vessels_v2`, `hier_cells`, `hier_vessels` and `hier_regions`. A trained model is
+to replace them. Behind "show experimental models" there are drafts for tissue and nuclei; there is no model for vessels or cortical
+regions until then. Links and project files that name one of the five still open: the page says that the model is retired, computes
+the saved result layers as before, and runs the model only when you press Run.
+
 ### Strips of a slab are joined where they fit together (issue #295)
 
 With even illumination on, a slab shows its strips at measured places, and the sharper of two strips where they overlap. The overlaps
