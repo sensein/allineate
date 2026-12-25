@@ -8,12 +8,12 @@ toggle (with a warning); **retired** ones never. Today no model is stable: the m
 
 | model | status | coverage | detects | empty views | intensity | levels | time | reason |
 |---|---|---|---|---|---|---|---|---|
-| [`fable_blobs_v2`](cards/fable_blobs_v2.md) | experimental | pass | pass | **fail** | pass | **fail** | pass | gates not passed: empty (fail), levels (fail) |
-| [`fable_vessels_v2`](cards/fable_vessels_v2.md) | experimental | pass | pass | **fail** | pass | pass | pass | gates not passed: empty (fail) |
+| [`fable_blobs_v2`](cards/fable_blobs_v2.md) | retired | pass | pass | **fail** | pass | **fail** | pass | hand-written weights; a trained model is to replace it, issue #177 |
+| [`fable_vessels_v2`](cards/fable_vessels_v2.md) | retired | pass | pass | **fail** | pass | pass | pass | hand-written weights; a trained model is to replace it, issue #177 |
 | [`regions`](cards/regions.md) | retired | pass | not run | not run | not run | not run | pass | contour-only regions entry (retired by issue #6) |
-| [`hier_cells`](cards/hier_cells.md) | experimental | pass | pass | pass | pass | **fail** | pass | gates not passed: levels (fail) |
-| [`hier_vessels`](cards/hier_vessels.md) | experimental | pass | pass | pass | pass | pass | pass | gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157) |
-| [`hier_regions`](cards/hier_regions.md) | experimental | pass | pass | pass | pass | pass | pass | gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157) |
+| [`hier_cells`](cards/hier_cells.md) | retired | pass | pass | pass | pass | **fail** | pass | hand-written weights; a trained model is to replace it, issue #177 |
+| [`hier_vessels`](cards/hier_vessels.md) | retired | pass | pass | pass | pass | pass | pass | hand-written weights; a trained model is to replace it, issue #177 |
+| [`hier_regions`](cards/hier_regions.md) | retired | pass | pass | pass | pass | pass | pass | hand-written weights; a trained model is to replace it, issue #177 |
 | [`nd_cellpose`](cards/nd_cellpose.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run |
 | [`nd_stardist`](cards/nd_stardist.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run |
 | [`nd_cellfinder`](cards/nd_cellfinder.md) | retired | **fail** | not run | not run | not run | not run | not run | fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 286 tiles are run |
@@ -58,7 +58,7 @@ Components (never listed; used inside other models): `exposure` (experimental), 
 - The intensity gate is nearly automatic for the hierarchical programs: they rank-normalise their input, so monotone intensity changes only matter through uint16 quantisation. The flat programs re-derive their window from the exposure program, so the gate tests that path, not a fixed window.
 - Content gates run the Python executors on single crops (no browser tiling, no halo trimming); coverage runs no model at all (planning only). Browser-vs-Python agreement is covered by the existing engine parity tests, not re-measured here.
 - Time excludes streaming chunks from S3, the exposure program and labelling, and was measured on one data-centre GPU. Laptop GPUs are slower and may grant smaller buffers: with WebGPU default limits (128 MiB) the coverage plans of the cell and vessel programs fail (`low_limits` in `coverage.json`).
-- Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs fail coverage (only the region models pass), so on such a device even the stable hier_vessels would show partial results.
+- Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs fail coverage (only the region models pass).
 - Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run. The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference models pass coverage (checked with coverage.mjs).
 - For region models the levels and intensity densities use the tissue fraction; white matter is in the IoU but not in the density ratio, and the cortical depth bands are not gated at all. For cells, density is 2-D objects per mm^2 on one plane.
 - Stains other than the reference strips (YO / NN / LEC of sub-MITU01) and other subjects were not tested.

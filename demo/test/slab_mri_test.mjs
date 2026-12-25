@@ -12,7 +12,7 @@
 // - an address that names a slab opens with even illumination on, and the MRI and the photo are there. The other checks ask for `even=0`.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
-import { ctl, freehand, press } from './controls.mjs';
+import { ctl, freehand, press, runNamed } from './controls.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -155,18 +155,22 @@ try {
 
   await page.evaluate(() => window.__modes.setMode('annotate')); await page.waitForTimeout(600); await on(page, 3); await page.evaluate(() => { const t = document.getElementById('trace-on'); if (t && !t.checked) t.click(); window.__shell.hook().core.viewer.navigationState.zoomFactor.value /= 4; });
   const n = () => page.evaluate(() => { const l = window.__shell.hook().core.layers().find((q) => q.name === 'trace outlines'); return l && l.annotations ? l.annotations.length : 0; });
-  const drag = async (i) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
+  const drag = async (i, down = 0) => { const b = await f().locator('.hwv').nth(i).boundingBox(), c = [b.x + b.width / 2, b.y + b.height / 2 + down]; await page.mouse.move(c[0] - 60, c[1] - 40); await page.mouse.down(); for (const [x, y] of [[60, -40], [60, 40], [-60, 40], [-60, -38]]) await page.mouse.move(c[0] + x, c[1] + y, { steps: 6 }); await page.mouse.up(); };
   { const at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), was = await at(); await drag(0); check('Select moves the image, in the MRI too', (await at()) !== was, `${was} to ${await at()}`); } await freehand(page);
-  await drag(0); await page.waitForTimeout(500); const said = await ng(page).evaluate(() => [...document.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none').map((e) => e.textContent).join()); await page.waitForTimeout(3000);
+  // the note about thick planes lies over the middle of the first view, in a small window over most of it: the press is made below it, and the answer stands beside it
+  { const big = page.viewportSize(); await page.setViewportSize({ width: 1280, height: 720 }); await page.waitForSelector('#hw-coarse:not([hidden])', { timeout: 60000 }); await page.waitForTimeout(1500); await drag(0, 75);
+    const said = () => page.evaluate(() => { const b = document.getElementById('hw-coarse').getBoundingClientRect(), g = document.getElementById('ng'), o = g.getBoundingClientRect(), l = [...g.contentDocument.querySelectorAll('.hwv-none')].filter((e) => e.style.display !== 'none'), q = l[0]?.getBoundingClientRect(); return { text: l.map((e) => e.textContent).join(), free: !!q && q.y + o.y >= b.bottom }; });
+    let s = await said(); for (let k = 0; k < 15 && !/^Draw in/.test(s.text); k++) { await page.waitForTimeout(100); s = await said(); }
+    check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(s.text), `${await n()} ${s.text}`); check('the note about thick planes does not cover the answer', s.free); await page.screenshot({ path: path.join(OUT, 'slab_mri_said.png') });
+    await page.waitForTimeout(3000); check('and nothing is drawn after it', (await n()) === 0); await page.setViewportSize(big); await page.waitForTimeout(1500); }
   { const w = await f().locator('.hwv-what').first().boundingBox(), c = await page.locator('#hw-chip').boundingBox(); check('the line about the tool leaves what the MRI says about its place free', !!w && !!c && c.y >= w.y + w.height && c.y < w.y + w.height + 30, JSON.stringify([w, c])); }
-  check('one cannot draw in the MRI, and is told where', (await n()) === 0 && /^Draw in a view of a stain\b/.test(said), `${await n()} ${said}`);
   await drag(1); await page.waitForTimeout(2500); check('nor in the photo', (await n()) === 0); await drag(2); for (let i = 0; i < 40 && !(await n()); i++) await page.waitForTimeout(500); check('but in the view of the stains', (await n()) > 0); await page.screenshot({ path: path.join(OUT, 'slab_mri_annotate.png') }); 
   // a shape is changed in the views of stains only: in the MRI and in the photo a drag on its corner moves the image, with the mouse and with a finger
   { const cdp = await page.context().newCDPSession(page), T = (g) => page.evaluate(`(() => { const t = window.__shell.hook().trace; return ${g}; })()`), form = () => T('JSON.stringify(t.shapes()[0].vertices)'), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join());
     await page.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 90000 }); await page.click('#hw-rail button[data-tool="edit"]'); const box = (i) => f().locator('.hwv').nth(i).boundingBox(), mid = async (i) => { const b = await box(i); return [b.x + b.width / 2, b.y + b.height / 2]; };
     await page.mouse.click(...await mid(2)); await page.waitForTimeout(600);
     const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
-      const [a, b] = [await box(2), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; };
+      const [a, b] = [await mid(2), await mid(i)]; return [q.x + q.width / 2 - a[0] + b[0], q.y + q.height / 2 - a[1] + b[1]]; };   // from the middle: the views differ in size
     const touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
     // what the page got during a drag, and where the image went: printed when a check here fails
     await ng(page).evaluate(() => { const got = window.__got = [], at = window.__hwNg.core.viewer.navigationState.position; at.changed.add(() => got.push([...at.value].slice(0, 2).map(Math.round).join()));
@@ -192,8 +196,8 @@ try {
   check('exported labels are on the grid of the slab', J.annotations.length === 1 && J.volume.voxel_size_um.every((v, i) => Math.abs(v / g.sp[i] / 2 ** J.volume.level - 1) < 1e-6) && !/mri/i.test(JSON.stringify(J.volume)), JSON.stringify(J.volume).slice(0, 400));
   // the model's work is the image in the viewer (one pass, in software here), so the viewer has one small size whatever the bars leave: about 320 x 10 px under the
   // bar of the view, some 9,000 voxels. A window of 640 x 480 left 640 x 4 px at first and 640 x 56 px with other bars, eleven times the work (as in smoke_test.mjs)
-  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000); await ctl(page, '#showexp', true); await ctl(page, '#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await press(page, '#run'); let ran = null;
+  await page.evaluate(() => { document.getElementById('ng').style.cssText += ';flex:none;width:320px;height:40px'; }); await page.waitForTimeout(3000);
+  const since = await page.evaluate(() => Date.now()); await runNamed(page, 'hier_regions'); let ran = null;   // by name: it left the menu (#177)
   for (let i = 0; i < 300 && !ran; i++) { await page.waitForTimeout(1000); ran = await page.evaluate((t) => (window.__shell.hook()?.events || []).filter((e) => e.t >= t && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), since); }
   const run = await page.evaluate(() => { const l = window.__shell.hook().last; return l && { counts: l.counts, regions: !!l.hregions }; });
   // no result: was it started, how much image does it work on, and can one press Run

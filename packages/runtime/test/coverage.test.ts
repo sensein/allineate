@@ -1,9 +1,9 @@
-// Acceptance (issue #4): a full-view run covers the whole field of view for every stable model. For each non-retired menu
-// model, every gate view (registry.gates.coverage: zooms x positions on the reference strips' real pyramids) is planned the
-// way the hook plans it (planJob), tiled the way its backend tiles it (tilingFor) on three device profiles, and run through
-// the runner (guards, order, assembly) with a backend that labels every voxel it is given. The result is then assembled
-// chunk by chunk over the field of view exactly as the segmentation volume serves it to Neuroglancer (core assembleLabels,
-// a grid of 64 x 64 blocks), and every voxel of the displayed plane must be labelled.
+// Acceptance (issue #4): a full-view run covers the whole field of view for every stable model. For each menu model with a gate
+// report (of the retired ones only the programs named below), every gate view (registry.gates.coverage: zooms x positions on the
+// reference strips' real pyramids) is planned the way the hook plans it (planJob), tiled the way its backend tiles it (tilingFor)
+// on three device profiles, and run through the runner (guards, order, assembly) with a backend that labels every voxel it is
+// given. The result is then assembled chunk by chunk over the field of view exactly as the segmentation volume serves it to
+// Neuroglancer (core assembleLabels, a grid of 64 x 64 blocks), and every voxel of the displayed plane must be labelled.
 import fs from 'node:fs';
 import { assembleLabels } from '@hwseg/core';
 import { parseProgram, type Program } from '@legacy/engine.js';
@@ -84,9 +84,11 @@ function labelAll(levels: Level[], limits: DeviceLimits): Backend {
   };
 }
 
-const models = reg.models.filter((m) => m.role === 'menu' && m.status !== 'retired' && m.gate_report);
-// Coverage is enforced for stable models and for the two hierarchical programs held at experimental by hand (they pass every gate).
-// Keep in step with DIRECTIVE_EXPERIMENTAL in scripts/model_gates/report.py.
+// The programs with hand-written weights left the menu (#177), but links and the code that runs them stay, and no model that is offered
+// has a gate report yet: they are run here by name until a trained model takes their place.
+const BY_HAND = ['fable_blobs_v2', 'fable_vessels_v2', 'hier_cells', 'hier_vessels', 'hier_regions'];
+const models = reg.models.filter((m) => m.role === 'menu' && m.gate_report && (m.status !== 'retired' || BY_HAND.includes(m.id)));
+// Coverage is enforced for stable models and for the two of these programs that pass every gate.
 const held = new Set(['hier_regions', 'hier_vessels']);
 const stable = new Set(models.filter((m) => m.status === 'stable' || held.has(m.id)).map((m) => m.id));
 
@@ -157,7 +159,7 @@ describe('full-view coverage', () => {
         expect(runs).toBeGreaterThan(0);
         if (stable.has(m.id)) expect(bad).toEqual([]);
         else if (bad.length)
-          console.log(`INFO experimental ${m.id} on ${profile}: ${bad.length} view(s) not fully covered: ${bad.slice(0, 2).join('; ')}`);
+          console.log(`INFO ${m.status} ${m.id} on ${profile}: ${bad.length} view(s) not fully covered: ${bad.slice(0, 2).join('; ')}`);
       }, 120000);
     }
   }
