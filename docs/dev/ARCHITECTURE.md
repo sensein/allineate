@@ -237,8 +237,9 @@ How the hook uses it:
   backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
   lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Work already on the
   GPU cannot be interrupted and the worker is never terminated during it (#141), so programs submit a tile's GPU work in
-  steps: hier programs of about one input plane (`HierGPU.run` in `demo/hier.js`), the others up to 16 of equal work, fewer on a fast GPU
-  (`GPUEngine.run` in `demo/engine.js`). The values are the same as in one step. Between two steps the worker reports the device idle
+  steps: hier programs of about one input plane (`HierGPU.run` in `demo/hier.js`), the others up to 16 of equal work, as many
+  at once as fit in 250 ms, so a short tile goes out whole and without a wait (`GPUEngine.run` in `demo/engine.js`; times:
+  `scripts/bench_steps.mjs`). The values are the same as in one step. Between two steps the worker reports the device idle
   and a cancelled tile stops there, so a cancel waits for one step, not the whole tile (#163). Messages between
   page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
   waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
