@@ -76,12 +76,7 @@ function decodeModes(ui, search) {
     else
       notice = `This link names an unknown mode${typeof raw === "string" ? ` (${JSON.stringify(raw.slice(0, 40))})` : ""}; opened in Explore.`;
   }
-  const an = obj(u.annotate);
-  if (typeof an.task === "string" && an.task.length <= 40) session.annotate.task = an.task;
-  const cls = int(an.cls, 0, 255);
-  if (cls !== null) session.annotate.cls = cls;
-  if (an.stroke === "add" || an.stroke === "subtract") session.annotate.stroke = an.stroke;
-  if (typeof an.blind === "boolean") session.annotate.blind = an.blind;
+  session.annotate = decodeAnnotate(u.annotate);
   const cm = obj(u.compare);
   session.compare.a = strings(cm.a);
   session.compare.b = strings(cm.b);
@@ -98,6 +93,16 @@ function decodeModes(ui, search) {
     if (typeof v === "string" && v.trim() && v.length <= 80) session.explore.filter[k] = v.trim();
   }
   return { session, notice };
+}
+function decodeAnnotate(x, base = DEFAULT_ANNOTATE) {
+  const an = obj(x);
+  const out2 = { ...base };
+  if (typeof an.task === "string" && an.task.length <= 40) out2.task = an.task;
+  const cls = int(an.cls, 0, 255);
+  if (cls !== null) out2.cls = cls;
+  if (an.stroke === "add" || an.stroke === "subtract") out2.stroke = an.stroke;
+  if (typeof an.blind === "boolean") out2.blind = an.blind;
+  return out2;
 }
 var TOOLS = [
   { name: "Select", id: "edit", key: "v", how: "drag to move the image, click a shape to select it, drag its points" },
