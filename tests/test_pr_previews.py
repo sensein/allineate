@@ -159,8 +159,8 @@ class FakeGitHub:
             return [{"name": "Python tests", "conclusion": "success", "steps": [step("success", "2026-12-31T00:00:00Z")]},
                     *({"name": pp.DEPLOY_JOB, "conclusion": "success", "steps": [step(done, at)]} for at in self.published_at)]
         if base.endswith("/artifacts"):
-            run_id = int(base.split("/")[-2])
-            return {"artifacts": self.artifacts.get(run_id, [])}
+            run_id, name = int(base.split("/")[-2]), path.split("?name=")[1].split("&")[0]
+            return {"artifacts": [a for a in self.artifacts.get(run_id, []) if a["name"] == name]}
         if base.endswith("/comments"):
             return self.comments.get(int(base.split("/")[-2]), [])
         raise AssertionError(path)
@@ -188,7 +188,7 @@ def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tm
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-03T00:00:00Z"), _run(13, "fork", 3, "2026-12-04T00:00:00Z", repo="someone/allineate"),
             _run(14, "deps", 4, "2026-12-04T00:00:00Z"), _run(15, "c", 5, "2026-12-02T00:00:00Z"), _run(17, "draft", 7, "2026-12-05T00:00:00Z"),
             _run(18, "docs", 8, "2026-12-05T00:00:00Z")]
-    arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12, 13, 14, 15, 17, 18)}
+    arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12, 13, 14, 15, 17, 18)}
     fake = FakeGitHub(tmp_path, prs, runs, arts)
     fake.files = {8: ["docs/dev/DEPLOY.md", "CONTRIBUTING.md"]}
     monkeypatch.setattr(pp, "gh_json", fake.json)
@@ -279,7 +279,7 @@ UNREADABLE = {"encrypted": "RuntimeError", "unknown compression": "NotImplemente
 def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, capsys, kind):
     prs = [_pr(1, "a"), _pr(2, "b")]
     runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
-    arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
+    arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
     fake = _setup_collect(tmp_path, monkeypatch, prs, runs, arts)
     good = fake.download
     monkeypatch.setattr(pp, "gh_download", lambda path, dest: (_broken(kind) if "/112/" in path else good)(path, dest))
@@ -287,8 +287,36 @@ def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, cap
     assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
     m = json.loads(manifest.read_text())
     assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
-    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in capsys.readouterr().err
+    log = capsys.readouterr().err
+    assert not (out / "pr-2").exists() and f"pr-2: refused: {UNREADABLE.get(kind, '')}" in log
     assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
+    # a warning on the run's page, unless it is one of the script's own checks that refused the copy
+    kinds = re.findall(r"^::warning title=(.+?)::pr-2: (\w+), see the log$", log, re.MULTILINE)
+    assert log.count("::warning") == len(kinds) == ("refused: PreviewError" not in log), log
+    assert not kinds or (kinds[0][0] == "Preview left out" and f"refused: {kinds[0][1]}: " in log)
+
+
+def test_a_run_without_any_preview_says_so_if_there_should_be_some(tmp_path, monkeypatch, capsys):
+    """It ends green, and publishes the live site, whatever left them out: a fault of this script or copies that are gone."""
+    prs = [_pr(1, "a"), _pr(2, "b"), _pr(3, "new")]   # no CI run has passed for the last one yet
+    runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
+    arts = {i: [{"id": 100 + i, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
+    fake = _setup_collect(tmp_path, monkeypatch, prs, runs, arts)
+
+    def warnings():
+        assert pp.main(["previews", "--out", str(tmp_path / "site"), "--manifest", str(tmp_path / "m.json")]) == 0
+        return [line.split("title=")[1] for line in capsys.readouterr().err.splitlines() if line.startswith("::warning ")]
+
+    none = "No previews::none could be collected, although CI has passed for 2 of the pull requests"
+    assert warnings() == []
+    shutil.rmtree(tmp_path / "site")
+    with monkeypatch.context() as m:
+        m.setattr(pp, "link_same", lambda folder, seen: None)   # called with one argument too many: a TypeError for each
+        assert warnings() == ["Preview left out::pr-2: TypeError, see the log", "Preview left out::pr-1: TypeError, see the log", none]
+    fake.artifacts = {}
+    assert warnings() == [none]
+    fake.runs = []
+    assert warnings() == [], "nothing to show yet"
 
 
 def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tmp_path, monkeypatch):
@@ -501,7 +529,7 @@ def test_production_is_the_newest_main_run_that_published_without_its_previews(t
         {"id": 30, "head_branch": "main", "event": "push", "head_sha": "d" * 40, "head_repository": {"full_name": "someone/allineate"}},
         {"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}},
     ]
-    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": "github-pages", "expired": False, "size_in_bytes": 1, "created_at": "2026-12-20T10:00:00Z"}]})
+    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": pp.ARTIFACT, "expired": False, "size_in_bytes": 1, "created_at": "2026-12-20T10:00:00Z"}]})
     monkeypatch.setattr(pp, "gh_json", fake.json)
     monkeypatch.setattr(pp, "gh_download", lambda path, dest: _zip(dest, _tar(SITE + [("./which.txt", path.split("/")[-2].encode()),
                                                                                     ("./pr-4", None), ("./pr-4/index.html", b"old")])))
@@ -516,7 +544,7 @@ def test_a_main_run_that_is_run_again_gives_its_new_copy_only_once_it_has_publis
     """"Re-run all jobs" on the newest run: it counts as published from its first attempt, but the copy it uploads now has not
     passed its tests yet, and may never pass them."""
     monkeypatch.setenv("GH_REPO", REPO)
-    art = lambda aid, when, expired=False: {"id": aid, "name": "github-pages", "expired": expired, "created_at": when}   # noqa: E731
+    art = lambda aid, when, expired=False: {"id": aid, "name": pp.ARTIFACT, "expired": expired, "created_at": when}   # noqa: E731
     first, again = art(1, "2026-12-20T10:00:00Z"), art(2, "2026-12-21T09:00:00Z")
     runs = [{"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}}]
     fake = FakeGitHub(tmp_path, [], runs, {})
@@ -529,9 +557,30 @@ def test_a_main_run_that_is_run_again_gives_its_new_copy_only_once_it_has_publis
 
     assert production("a", again, first) == "1"          # the published copy is still there
     assert production("b", again) is None                # it is gone: nothing is published, rather than an untested build
-    assert "no github-pages artifact left that it published" in capsys.readouterr().err
+    assert "no site artifact left that it published" in capsys.readouterr().err
     fake.published_at.append("2026-12-21T09:30:00Z")     # the second attempt has passed its tests and published
     assert production("c", first, again) == "2"
+
+
+def test_a_copy_with_the_old_name_is_taken_only_where_there_is_none_with_the_new_one(tmp_path, monkeypatch):
+    """CI runs from before December 25, 2026 called it github-pages. The same rules hold for both names."""
+    monkeypatch.setenv("GH_REPO", REPO)
+
+    def art(aid, name, when="2026-12-20T10:00:00Z", expired=False):
+        return {"id": aid, "name": name, "expired": expired, "created_at": when}
+
+    new, old = "site", "github-pages"
+    fake = FakeGitHub(tmp_path, [], [], {
+        1: [art(11, old, "2026-12-21T10:00:00Z"), art(12, new)],
+        2: [art(21, old), art(22, old, "2026-12-20T11:00:00Z"), art(23, "e2e-screenshots-1")],
+        3: [art(31, old), art(32, new, expired=True)],
+        4: [art(41, old, expired=True), art(42, "upstream-site")],
+        5: [art(51, old, "2026-12-21T10:00:00Z"), art(52, new, "2026-12-21T10:00:00Z")]})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    taken = {run: (pp.site_artifact(run) or {}).get("id") for run in fake.artifacts}
+    assert taken == {1: 12, 2: 22, 3: 31, 4: None, 5: 52}
+    assert pp.site_artifact(5, "2026-12-20T10:20:00Z") is None, "uploaded after the run published"
+    assert pp.site_artifact(2, "2026-12-20T10:20:00Z")["id"] == 21
 
 
 @pytest.mark.parametrize("kind", UNREADABLE)
@@ -540,7 +589,7 @@ def test_a_live_site_that_cannot_be_read_stops_the_run(tmp_path, monkeypatch, ki
     monkeypatch.setenv("GH_REPO", REPO)
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     runs = [{"id": 29, "head_branch": "main", "event": "push", "head_sha": "e" * 40, "head_repository": {"full_name": REPO}}]
-    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": "github-pages", "expired": False, "created_at": "2026-12-20T10:00:00Z"}]})
+    fake = FakeGitHub(tmp_path, [], runs, {29: [{"id": 129, "name": pp.ARTIFACT, "expired": False, "created_at": "2026-12-20T10:00:00Z"}]})
     monkeypatch.setattr(pp, "gh_json", fake.json)
     monkeypatch.setattr(pp, "gh_download", _broken(kind))
     with pytest.raises(Exception) as e:
