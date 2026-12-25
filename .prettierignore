@@ -20,6 +20,7 @@
 !scripts/check_ng_index.d.mts
 !scripts/check_ng_eval.mjs
 !scripts/check_ng_eval.d.mts
+!scripts/check_syntax.mjs
 !scripts/neuroglancer/
 !scripts/neuroglancer/no_eval_test.mjs
 !eslint.config.js
