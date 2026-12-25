@@ -3,9 +3,9 @@
 // idle there and stops a cancelled request. So a cancel waits for one plane's share of the work, not the whole slab. A fake
 // WebGPU device records what is submitted: every thread of every dispatch still runs exactly once, in order.
 import fs from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HierGPU, parseHier, planSteps, type HierDispatch, type HierProgram } from '@legacy/hier.js';
-import type { GPUEngine } from '@legacy/engine.js';
+import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { onDevice } from '../src/backends/local.js';
 import { WorkerClient, type WorkerLike } from '../src/client.js';
 import { CancelledError } from '../src/index.js';
@@ -78,7 +78,7 @@ function fakeDevice() {
     },
     queue: {
       writeBuffer: (b: Buf, _off: number, data: ArrayBufferView | ArrayBuffer) => {
-        if (b.size === 64) b.data = new Uint32Array(ArrayBuffer.isView(data) ? data.buffer.slice(0) : data.slice(0));
+        if (b.size === 64 || b.size === 80) b.data = new Uint32Array(ArrayBuffer.isView(data) ? data.buffer.slice(0) : data.slice(0));
       },
       submit: (cmds: Pass[][]) => {
         log.push('submit');
@@ -206,7 +206,153 @@ describe('hier GPU work in steps of about one plane (#163)', () => {
       for (const d of ds) expect(seen.get(d)).toBe(d.n);
     }
   });
+});
 
+describe('plain programs in steps: a tile was one step of up to a minute with software drawing (#163)', () => {
+  const read = (key: string): Program => {
+    const idx = JSON.parse(fs.readFileSync(new URL('index.json', MODELS), 'utf8')) as Record<string, { file: string }>;
+    return parseProgram(fs.readFileSync(new URL(idx[key]!.file, MODELS), 'utf8'));
+  };
+  const engine = (dev: unknown) =>
+    new (GPUEngine as unknown as new (d: unknown, l: { maxStorageBufferBindingSize: number; maxBufferSize: number }) => GPUEngine)(dev, {
+      maxStorageBufferBindingSize: 2 ** 30,
+      maxBufferSize: 2 ** 30,
+    });
+  /** the tokens each dispatch works on, with the passes that continue one put together */
+  const runs = (passes: Pass[]) => {
+    const out: { name: string; u: string; from: number; to: number }[] = [];
+    for (const p of passes) {
+      const u = p.u.filter((_, i) => i !== 17 && i !== 18).join();
+      const [from, to, one] = [p.u[17]!, p.u[18]!, p.name === 'gsum' || p.name === 'gfin'];
+      if (!one) expect(p.groups).toEqual([Math.min(65535, Math.ceil((to - from) / 64)), Math.ceil(Math.ceil((to - from) / 64) / 65535)]);
+      const prev = out[out.length - 1];
+      if (prev && !one && prev.name === p.name && prev.u === u && prev.to === from) prev.to = to;
+      else out.push({ name: p.name, u, from, to });
+    }
+    return out;
+  };
+
+  for (const key of ['fable_blobs_v2', 'fable_exposure']) {
+    it(`${key}: every token once and in order, whatever the number of steps`, async () => {
+      const prog = read(key);
+      const dims = key === 'fable_exposure' ? [1, 96, 128] : [5, 90, 130];
+      const vol = new Float32Array(dims[0]! * dims[1]! * dims[2]!).fill(1);
+      const one = fakeDevice();
+      const many = fakeDevice();
+      const zc = dims[0]! >> 1;
+      await engine(one.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc, { steps: 1 });
+      await engine(many.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc, { between: () => {}, longest: 0 });
+      expect(one.submits).toHaveLength(1);
+      expect(many.submits.length).toBeGreaterThan(10);
+      expect(many.submits.length).toBeLessThanOrEqual(16);
+      expect(runs(many.submits.flat())).toEqual(runs(one.submits.flat()));
+      // nobody asks between the steps: no reason to have any
+      const plain = fakeDevice();
+      await engine(plain.dev).run(prog, vol, dims, [2.5, 1.2, 1.2], zc);
+      expect(plain.log).toEqual(['submit']);
+      expect(plain.submits).toEqual(one.submits);
+    });
+  }
+
+  it('a tile larger than one row of a dispatch goes out in two rows of one pass, and ends at its last token', async () => {
+    const f = fakeDevice();
+    const n = 2100 * 2100;
+    await engine(f.dev).run(read('fable_exposure'), new Float32Array(n), [1, 2100, 2100], [2.5, 1.2, 1.2], 0, { steps: 1 });
+    const embed = f.submits.flat().filter((p) => p.name === 'embed');
+    expect(embed.map((p) => [p.u[17], p.u[18], p.groups])).toEqual([[0, n, [65535, 2]]]);
+  });
+
+  describe('a wait costs time on a fast device: a tile goes out in as few steps as its time allows', () => {
+    const vol = new Float32Array(5 * 90 * 130);
+    /** tiles of one program, one after the other, on a device that takes `ms` for a whole tile */
+    const tiles = async (ms: number[], opts: object = {}) => {
+      const now = vi.spyOn(performance, 'now');
+      try {
+        const f = fakeDevice();
+        const prog = read('fable_blobs_v2');
+        const eng = engine(f.dev);
+        const whole = fakeDevice();
+        await engine(whole.dev).run(read('fable_blobs_v2'), vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { steps: 1 });
+        const work = (ps: Pass[]) => ps.filter((p) => p.name === 'mlp' || p.name === 'attn').reduce((a, p) => a + (p.u[18]! - p.u[17]!), 0);
+        const total = work(whole.submits.flat());
+        let t = 0;
+        let per = 0;
+        now.mockImplementation(() => t);
+        const submit = f.dev.queue.submit;
+        f.dev.queue.submit = (cmds: Pass[][]) => {
+          submit(cmds);
+          t += (per * work(cmds.flat())) / total;
+        };
+        const out = [];
+        for (const one of ms) {
+          const from = f.submits.length;
+          let waits = 0;
+          per = one;
+          await eng.run(prog, vol, [5, 90, 130], [2.5, 1.2, 1.2], 2, { between: () => void waits++, ...opts });
+          out.push({ waits, submits: f.submits.slice(from) });
+        }
+        return { out, whole: whole.submits };
+      } finally {
+        now.mockRestore();
+      }
+    };
+
+    it('the first tile of a program starts with a single step, and the rest goes out whole', async () => {
+      const { out, whole } = await tiles([60]);
+      expect(out[0]!.waits).toBe(1);
+      expect(runs(out[0]!.submits.flat())).toEqual(runs(whole.flat()));
+      // the parts of a dispatch are together again: at most one dispatch is in two parts
+      expect(out[0]!.submits.flat().length).toBeLessThanOrEqual(whole.flat().length + 1);
+    });
+
+    it('the next tile goes out as before there were steps: one submit, no wait', async () => {
+      const { out, whole } = await tiles([60, 60, 200]);
+      for (const one of out.slice(1)) {
+        expect(one.waits).toBe(0);
+        expect(one.submits).toEqual(whole);
+      }
+    });
+
+    it('on a slow device each step stays short, so that a cancel does not wait for the tile', async () => {
+      const { out, whole } = await tiles([40000, 40000]);
+      for (const one of out) {
+        expect(one.waits).toBe(one.submits.length - 1);
+        expect(one.submits.length).toBeGreaterThan(10);
+        expect(runs(one.submits.flat())).toEqual(runs(whole.flat()));
+      }
+    });
+
+    it('a tile that becomes slow is in steps again from the next one on', async () => {
+      const { out } = await tiles([60, 60, 1000, 1000]);
+      expect(out.map((o) => o.waits).slice(1, 3)).toEqual([0, 0]);
+      expect(out[3]!.waits).toBeGreaterThanOrEqual(2); // 1 s in steps of about 250 ms
+    });
+  });
+
+  it('a throw between two steps submits nothing more and frees the buffers of the tile', async () => {
+    const f = fakeDevice();
+    const asked: number[] = [];
+    const eng = engine(f.dev);
+    const before = f.bufs.length;
+    const run = eng.run(read('fable_blobs_v2'), new Float32Array(5 * 90 * 130), [5, 90, 130], [2.5, 1.2, 1.2], 2, {
+      longest: 0,
+      between: (k) => {
+        asked.push(k);
+        if (k === 3) throw new CancelledError('the view moved');
+      },
+    });
+    await expect(run).rejects.toThrow('the view moved');
+    expect(asked).toEqual([1, 2, 3]);
+    expect(f.submits).toHaveLength(3);
+    expect(f.log).toEqual(['submit', 'done', 'submit', 'done', 'submit', 'done']);
+    // the weights stay on the device for the next tile
+    const kept = f.bufs.slice(before).filter((b) => !b.destroyed).length;
+    const prog = read('fable_blobs_v2') as unknown as { layers: { heads: unknown[]; mlp: unknown }[] };
+    expect(kept).toBe(prog.layers.reduce((n, L) => n + L.heads.length + (L.mlp ? 1 : 0), 0));
+  });
+});
+
+describe('the worker and its client', () => {
   it('onDevice: between two steps the GPU hold is released, a cancelled request stops there, and the hold is taken again', async () => {
     const gpu: boolean[] = [];
     const c = new AbortController();
