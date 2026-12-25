@@ -173,11 +173,12 @@ def test_a_run_on_main_builds_neuroglancer_afresh():
     assert order == sorted(order) and assembly and assembly[0] > order[-1], (order, assembly)
 
 
-def test_a_run_on_main_is_never_cancelled():
-    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82)."""
+def test_a_run_on_main_or_staging_is_never_cancelled():
+    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82), nor
+    one on staging: with many merges no run would end, and the sandbox would stay as it is (#377)."""
     conc = _load(CI)["concurrency"]
     assert conc["group"] == "ci-${{ github.ref }}", conc
-    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}", conc
+    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging' }}", conc
 
 
 def test_build_job_assembles_and_uploads_the_site():
@@ -365,6 +366,9 @@ def test_preview_deploys_only_successful_ci_runs_of_this_repository_from_main():
     assert cond.startswith("github.ref == 'refs/heads/main' && "), cond
     assert FORK_CHECK in cond and "github.event.workflow_run.conclusion == 'success'" in cond, cond
     assert "github.actor != 'dependabot[bot]'" in cond, cond
+    # of the runs that are not a pull request's, those on main and on staging (the sandbox, #377)
+    run = "github.event.workflow_run"
+    assert cond.endswith(f"({run}.event == 'pull_request' || {run}.head_branch == 'main' || {run}.head_branch == 'staging')))"), cond
     for job_id in ("deploy", "comment"):
         assert "github.ref == 'refs/heads/main'" in jobs[job_id]["if"], job_id
         needs = jobs[job_id]["needs"]
@@ -665,6 +669,19 @@ def test_deploy_never_follows_a_failure_and_skips_only_for_a_vouched_tree():
     assert deployed == 4 + 2   # vouched: python and js each passed or skipped (4); not vouched ("false" or ""): all passed (2)
 
 
+def test_nothing_from_staging_goes_live_by_itself():
+    """Everything in ci.yml that leads to the live site asks for main: the deployment, the skipped suites, the collected previews
+    and a build without the cache. The branch is named only where its runs start and are not cancelled."""
+    jobs = _jobs()
+    assert "staging" not in yaml.safe_dump({j: {k: v for k, v in job.items() if k != "steps"} for j, job in jobs.items()})
+    results = {n: "success" for n in jobs["deploy"]["needs"]}
+    for ref in ("refs/heads/staging", "refs/tags/main"):
+        for event in ("push", "workflow_dispatch"):
+            assert not _expr(jobs["deploy"]["if"], results, "false", ref=ref, event=event), (ref, event)
+    for path in WORKFLOWS:
+        assert "refs/heads/staging" not in yaml.safe_dump(_load(path)["jobs"]), path.name
+
+
 def test_docs_say_rebase_right_before_merging():
     for doc in ("docs/dev/DEPLOY.md", "README.md"):
         assert "rebase" in (ROOT / doc).read_text().lower() and "right before merging" in (ROOT / doc).read_text(), doc
@@ -676,5 +693,5 @@ def test_ci_runs_on_pull_requests_into_any_branch_but_vouches_for_main_only():
     job names and markers is in ci_vouch.py, which trusts only runs of pull requests based on main."""
     on = _on(_load(CI))
     assert on["pull_request"] in (None, {}), on["pull_request"]
-    assert on["push"] == {"branches": ["main"]}, on["push"]
+    assert on["push"] == {"branches": ["main", "staging"]}, on["push"]
     assert 'base.get("ref") == "main"' in (ROOT / "scripts/ci_vouch.py").read_text()

@@ -1,20 +1,21 @@
 """Pull request previews on GitHub Pages (.github/workflows/pr-preview.yml, ci.yml; docs/dev/DEPLOY.md, "PR previews").
 
-Pages serves one artifact per deployment, so every deployment holds the production site at the root and every live preview
-under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``site`` artifacts that
+Pages serves one artifact per deployment, so every deployment holds the production site at the root, the sandbox (the branch
+``staging``, if there is one; #377) under ``staging/`` and every live preview under ``pr-<n>/``. Nothing stores the previews: each deployment collects them again from the ``site`` artifacts that
 CI uploaded, so a closed pull request drops out at the next deployment and no workflow writes to the repository. The runtimes
 (Pyodide, ONNX Runtime) are most of a preview. Where the live site of the same deployment has the same files, the preview
 loads them from there and holds no copy (#378).
 
     pr_previews.py production --out SITE
         The newest CI run on main (push or Run workflow) that published: its `site` artifact, extracted into SITE
-        without the pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
+        without the staging/ and pr-<n>/ folders and pr-previews.json it carried. Writes the run's number as the step output `main_run`.
     pr_previews.py previews --out FOLDER --manifest FILE
         For each open pull request from a branch of this repository (not a fork, not a bot's) that changes more than
         texts (docs/, README.md): the newest successful CI run for it, its `site` artifact extracted into FOLDER/pr-<n>/. Those
-        marked ready come first, then drafts, each the newest first. Writes the manifest, also as FOLDER/pr-previews.json.
+        marked ready come first, then drafts, each the newest first. Before them the sandbox, into FOLDER/staging/: the newest
+        successful CI run on the branch `staging` that has its copy. Writes the manifest, also as FOLDER/pr-previews.json.
     pr_previews.py place --previews FOLDER --site SITE --manifest FILE
-        Moves these previews into the finished SITE, in that order, while the whole site stays within the size budget (Pages
+        Moves the sandbox and these previews into the finished SITE, in that order, while the whole site stays within the size budget (Pages
         publishes at most 1 GB). A runtime of which SITE holds the same files is left out, and the preview's vendor/runtime.js
         then points to SITE's copy. Writes the manifest (also as SITE/pr-previews.json, and as the step output `manifest`).
         If anything goes wrong, SITE is left without previews.
@@ -53,7 +54,8 @@ DEPLOY_JOB, DEPLOY_STEP = "Deploy to GitHub Pages", "Deploy the github-pages art
 MANIFEST = "pr-previews.json"  # kept at the site root: which previews a deployment holds
 MARKER = "<!-- allineate-pr-preview -->"  # the first line of the one comment this script keeps per pull request
 COMMENTER = "github-actions[bot]"
-PREVIEW_DIR = re.compile(r"^pr-(\d+)$")
+SANDBOX = "staging"  # a branch, and the folder its site has in a deployment
+NESTED_DIR = re.compile(rf"^(?:pr-\d+|{SANDBOX})$")  # the sites under the live one, as in packages/core/src/nested-site.ts
 RUNTIME_DIR = re.compile(r"^vendor/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MB = 1 << 20
@@ -138,7 +140,7 @@ def extract_site(zip_path: Path, out: Path, *, skip_previews: bool, max_bytes: i
 
     Checks before writing anything: the zip holds artifact.tar only, and at most max_bytes; every member of the tar is a
     regular file or directory with a relative path without '..', at most MAX_FILES of them and max_bytes in all.
-    skip_previews: leave out the top-level pr-<n>/ folders and pr-previews.json (the production site's copy of them)."""
+    skip_previews: leave out the top-level staging/ and pr-<n>/ folders and pr-previews.json (the production site's copy of them)."""
     with zipfile.ZipFile(zip_path) as z:
         infos = z.infolist()
         if [i.filename for i in infos] != ["artifact.tar"]:
@@ -167,9 +169,9 @@ def _extract_tar(tar_path: Path, out: Path, *, skip_previews: bool, max_bytes: i
             if not (m.isfile() or m.isdir()):
                 raise PreviewError(f"not a regular file or directory in the artifact: {rel[:120]!r}")
             top = rel.split("/")[0]
-            if rel and (top == MANIFEST or (PREVIEW_DIR.match(top) and skip_previews)):
+            if rel and (top == MANIFEST or (NESTED_DIR.match(top) and skip_previews)):
                 continue
-            if rel and PREVIEW_DIR.match(top):
+            if rel and NESTED_DIR.match(top):
                 raise PreviewError(f"a preview's artifact holds {top}/")
             total += m.size
             members.append((m, rel))
@@ -215,11 +217,18 @@ def _check_names(members) -> None:
 # ---- production
 
 
-def on_main(sha: str) -> bool:
-    """The commit is on main: main is the commit itself or ahead of it (a tag or branch named main elsewhere is not)."""
+def on_branch(sha: str, branch: str) -> bool:
+    """The commit is on the branch: the branch is the commit itself or ahead of it (a tag of that name elsewhere is not)."""
     if not SHA.match(str(sha)):
         return False
-    return gh_json(f"repos/{repo()}/compare/{sha}...main").get("status") in ("identical", "ahead")
+    return gh_json(f"repos/{repo()}/compare/{sha}...{branch}").get("status") in ("identical", "ahead")
+
+
+def branch_runs(branch: str, only: str = "") -> list[dict]:
+    """The CI runs on a branch of this repository (push or Run workflow, never a pull request's), the newest first."""
+    runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch={branch}{only}&per_page=100")["workflow_runs"]
+    runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == branch and same_repo(r.get("head_repository"))]
+    return sorted(runs, key=lambda r: int(r["id"]), reverse=True)
 
 
 def published(run_id: int) -> str | None:
@@ -232,13 +241,11 @@ def published(run_id: int) -> str | None:
 def latest_main_run() -> dict:
     """The newest CI run on main (push or Run workflow) that published and whose commit is on main's history. The deploy jobs
     of pr-preview.yml and ci.yml ask by the same rule whether a newer one is online by now."""
-    runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
-    runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == "main" and same_repo(r.get("head_repository"))]
-    for r in sorted(runs, key=lambda r: int(r["id"]), reverse=True):  # newest first
+    for r in branch_runs("main"):
         when = published(r["id"])
         if not when:
             continue
-        if on_main(r.get("head_sha", "")):
+        if on_branch(r.get("head_sha", ""), "main"):
             return {**r, "published_at": when}
         print(f"CI run {r.get('id')}: its commit is not on main, skipped", file=sys.stderr)
     raise PreviewError("no CI run on main has published: run CI on main first (Actions > CI > Run workflow)")
@@ -336,10 +343,47 @@ def link_same(folder: Path, seen: dict, room: int) -> int | None:
     return added
 
 
+def fetch_copy(art: dict, dest: Path, seen: dict, room: int) -> tuple[int, int | None] | None:
+    """A stored copy of a site into `dest`. Returns its bytes and what it adds (link_same), or None if it cannot be used: one
+    bad copy (refused, malformed, a failed download) is left out, and never stops the others."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", Path(tmp) / "site.zip")
+            return extract_site(Path(tmp) / "site.zip", dest, skip_previews=False), link_same(dest, seen, room)
+        except Exception as e:  # noqa: BLE001  whatever an artifact makes zipfile, zlib or tarfile raise
+            shutil.rmtree(dest, ignore_errors=True)
+            print(f"{dest.name}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+            if not isinstance(e, PreviewError):  # none of the checks here: a damaged copy, or a fault of this script
+                print(f"::warning title=Preview left out::{dest.name}: {type(e).__name__}, see the log", file=sys.stderr)
+            return None
+
+
+def collect_sandbox(out: Path, seen: dict) -> tuple[dict, int] | None:
+    """The sandbox into `out`/staging/: the newest successful CI run on the branch whose commit is still on it. If its copy is
+    missing or cannot be used, the one before. Returns its entry in the manifest and what it adds; None without the branch."""
+    refs = gh_json(f"repos/{repo()}/git/matching-refs/heads/{SANDBOX}")  # an empty list, not an error, when there is none
+    if f"refs/heads/{SANDBOX}" not in [r["ref"] for r in refs]:
+        return None
+    found = False
+    for run in branch_runs(SANDBOX, "&status=success"):
+        if not on_branch(run.get("head_sha", ""), SANDBOX):
+            continue
+        found, art = True, site_artifact(run["id"])
+        got, added = (art and fetch_copy(art, out / SANDBOX, seen, TOTAL_MB * MB)) or (0, None)
+        if added is not None:
+            print(f"{SANDBOX}: CI run {run['id']} ({run['head_sha'][:12]}), {got // MB} MB, {added // MB} MB of it new")
+            return {"sha": run["head_sha"], "run_id": int(run["id"]), "bytes": got}, added
+        print(f"{SANDBOX}: CI run {run['id']} has no copy that can be used", file=sys.stderr)
+    if found:
+        print("::warning title=No sandbox::no copy of it is left: Run workflow (CI, branch staging) makes a new one", file=sys.stderr)
+    return None
+
+
 def cmd_previews(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when there is no preview
-    found, skipped, built = [], [], 0
+    found, skipped, built, seen = [], [], 0, {}
+    sandbox, used = collect_sandbox(out, seen) or (None, 0)
     for pr in open_prs():
         if only_texts(pr["number"]):
             skipped.append({"pr": int(pr["number"]), "reason": NO_SITE})
@@ -353,36 +397,25 @@ def cmd_previews(a) -> int:
         found.append((run.get("updated_at") or "", pr, run, art))
     found.sort(key=lambda x: x[0], reverse=True)  # the most recently built first,
     found.sort(key=lambda x: bool(x[1].get("draft")))  # and pull requests marked ready before drafts
-    previews, seen, used = [], {}, 0
-    with tempfile.TemporaryDirectory() as tmp:
-        for _, pr, run, art in found:
-            n = int(pr["number"])
-            z = Path(tmp) / f"pr-{n}.zip"
-            dest = out / f"pr-{n}"
-            try:
-                gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
-                got = extract_site(z, dest, skip_previews=False)
-                added = link_same(dest, seen, TOTAL_MB * MB - used)
-            except Exception as e:  # noqa: BLE001  whatever an artifact makes zipfile, zlib or tarfile raise
-                # one bad artifact (refused, malformed, a failed download) skips that pull request, never the others
-                shutil.rmtree(dest, ignore_errors=True)
-                print(f"pr-{n}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
-                if not isinstance(e, PreviewError):  # none of the checks here: a damaged copy, or a fault of this script
-                    print(f"::warning title=Preview left out::pr-{n}: {type(e).__name__}, see the log", file=sys.stderr)
-                skipped.append({"pr": n, "reason": "artifact refused"})
-                continue
-            finally:
-                z.unlink(missing_ok=True)
-            if added is None:  # more than a whole deployment holds, whatever the live site shares
-                shutil.rmtree(dest)
-                skipped.append({"pr": n, "reason": "budget"})
-                continue
-            used += added
-            previews.append(preview_entry(pr, run, got))
-            print(f"pr-{n}: CI run {run['id']} ({str(run.get('head_sha', ''))[:12]}), {got // MB} MB, {added // MB} MB of it new")
+    previews = []
+    for _, pr, run, art in found:
+        n = int(pr["number"])
+        copy = fetch_copy(art, out / f"pr-{n}", seen, TOTAL_MB * MB - used)
+        if copy is None:
+            skipped.append({"pr": n, "reason": "artifact refused"})
+            continue
+        got, added = copy
+        if added is None:  # more than a whole deployment holds, whatever the live site shares
+            shutil.rmtree(out / f"pr-{n}")
+            skipped.append({"pr": n, "reason": "budget"})
+            continue
+        used += added
+        previews.append(preview_entry(pr, run, got))
+        print(f"pr-{n}: CI run {run['id']} ({str(run.get('head_sha', ''))[:12]}), {got // MB} MB, {added // MB} MB of it new")
     if built and not previews:
         print(f"::warning title=No previews::none could be collected, although CI has passed for {built} of the pull requests", file=sys.stderr)
-    write_manifest({"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}, out, a.manifest)
+    manifest = {"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}
+    write_manifest(manifest | ({SANDBOX: sandbox} if sandbox else {}), out, a.manifest)
     print(f"{len(previews)} previews collected, {len(skipped)} skipped")
     return 0
 
@@ -448,25 +481,29 @@ def cmd_place(a) -> int:
         manifest = json.loads((previews / MANIFEST).read_text())
         left = TOTAL_MB * MB - max(tar_bytes(site), RESERVE_MB * MB)
         placed, skipped = [], list(manifest["skipped"])
-        for p in manifest["previews"]:  # in the order in which they get the space
-            n = int(p["pr"])
-            source = previews / f"pr-{n}"
+        sites = [(SANDBOX, manifest.pop(SANDBOX))] if SANDBOX in manifest else []
+        for name, p in sites + [(f"pr-{int(p['pr'])}", p) for p in manifest["previews"]]:  # in the order in which they get the space
+            source = previews / name
             shared = share_runtimes(site, source)
-            size = tar_bytes(source, f"./pr-{n}")
+            size = tar_bytes(source, f"./{name}")
             if size > left:
-                skipped.append({"pr": n, "reason": "budget"})
-                print(f"pr-{n}: {size // MB} MB, no space left")
+                skipped += [{"pr": int(p["pr"]), "reason": "budget"}] if "pr" in p else []
+                print(f"{name}: {size // MB} MB, no space left")
                 continue
             own_files(source)
-            source.rename(site / f"pr-{n}")
+            source.rename(site / name)
             left -= size
-            placed.append({**p, "bytes": size, "shared": shared})
-            print(f"pr-{n}: {size // MB} MB, from the live site: {', '.join(shared) or 'nothing'}")
+            p = {**p, "bytes": size, "shared": shared}
+            if name == SANDBOX:
+                manifest[SANDBOX] = p
+            else:
+                placed.append(p)
+            print(f"{name}: {size // MB} MB, from the live site: {', '.join(shared) or 'nothing'}")
         manifest.update(previews=sorted(placed, key=lambda p: p["pr"]), skipped=sorted(skipped, key=lambda p: p["pr"]))
         write_manifest(manifest, site, a.manifest)
     except Exception:  # the live site goes on without previews, never with half of one
         for d in site.iterdir():
-            if PREVIEW_DIR.match(d.name):
+            if NESTED_DIR.match(d.name):
                 shutil.rmtree(d)
         (site / MANIFEST).unlink(missing_ok=True)
         raise

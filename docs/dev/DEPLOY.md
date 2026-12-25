@@ -46,15 +46,15 @@ the shards do not run: the deployed site is a fresh build of the tested tree tha
 
 Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
 Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
---fetch-only` checked it out) can skip the build, but only in pull request runs, whose site is tested and
-never deployed. A run on `main` (push or Run workflow, the only runs that deploy) does not restore it and builds
+--fetch-only` checked it out) can skip the build, but only in runs of pull requests and on `staging`, whose
+site is tested and never the live one. A run on `main` (push or Run workflow, the only runs that deploy) does not restore it and builds
 Neuroglancer afresh: every job of a run on `main` holds a token that can write cache entries, and the key is
 predictable, so a cache entry could have been written by any of them, including third-party code in a read-only job.
 The fresh build is then saved under the key for pull request runs to restore. Only the `build` job reads or writes the
 cache. `tests/test_ci_workflows.py` checks this structure.
 
 A run on `main` is never cancelled once started (`cancel-in-progress` is false there), so a newer push cannot stop a
-deploy halfway; it waits for the running one. In a pull request a newer push still cancels the older run.
+deploy halfway; it waits for the running one. So on `staging`. In a pull request a newer push still cancels the older run.
 
 The artifact is kept for 90 days (`retention-days`), because the PR preview workflow deploys from these artifacts (below).
 
@@ -108,6 +108,22 @@ error. If collecting, uploading, downloading or placing fails, `build` goes on w
 jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
 the previews.
 
+## The sandbox
+
+`https://sensein.github.io/allineate/staging/` shows the branch `staging`, where changes are merged and tried together before
+they go to `main` (#377). There is a sandbox as long as that branch exists. Without it, deployments are as before.
+
+- A merge into `staging` runs CI with every test (`ci.yml`; a started run is not cancelled, and of the ones that wait only the
+  newest runs). When it passes, `pr-preview.yml` puts the sandbox online, about half an hour after the merge. When it fails,
+  the sandbox stays as it was.
+- It is collected and placed as the previews are (below): from the `site` artifact of the newest successful run on `staging`
+  whose commit is still on the branch, without the runtimes that the live site has too. It gets its space before the previews.
+- When its newest copy is missing, the one before is used. When none is left, the rest is published without the sandbox, and
+  the run shows a warning. **Run workflow** (CI, branch `staging`) makes a new one.
+- **Nothing from `staging` goes live by itself.** Only runs on `main` deploy, `ci_vouch.py` trusts only pull requests into
+  `main`, and the copy goes into the folder `staging/` only, which is left out when the live site is read back.
+- To remove the sandbox, delete the branch. The next deployment has none.
+
 ## PR previews
 
 Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
@@ -119,8 +135,8 @@ Markdown files at the top (README.md, CONTRIBUTING.md), because none of that is 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
 `site` artifact of the newest CI run on `main` that published and whose commit is on `main`'s history (the compare
-API; a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
-each open pull request, the `site` artifact of its newest successful CI run. That run builds the pull request
+API; a tag named `main` does not count), without the `staging/` and `pr-<n>/` folders it carried, plus the sandbox, if there
+is one, and, for each open pull request, the `site` artifact of its newest successful CI run. That run builds the pull request
 merged into its base. When a `main` run is run again, its new artifact is used only once that attempt has published it, so
 no build goes online before its tests end. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
@@ -138,7 +154,7 @@ whole. So a preview never uses parts of two versions, and nothing from a pull re
 - **By itself.** The `site` artifact of a pull request's CI run is a whole site and runs alone. Only the copy in a
   deployment needs the live site above it.
 
-- **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
+- **When.** The workflow runs when CI completes successfully for a pull request from this repository, for `main` or for `staging`.
   After a `main` deployment it deploys again, because the previews in that deployment are as old as the start of `main`'s
   run. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
   A pull request closed without merging drops out at the next deployment of any kind, at the latest the daily run, which
@@ -154,7 +170,7 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   job, and a newer pending job replaces the older one. That could cancel a pending production deployment, so each
   workflow also runs one at a time:
   - preview runs share the workflow-level group `pr-previews`;
-  - CI on `main` already runs one at a time (`ci-refs/heads/main`, never cancelled).
+  - CI on `main` already runs one at a time (`ci-refs/heads/main`, never cancelled). CI on `staging` does too, but never deploys.
   
   So `pages` holds at most one deploy job from each workflow, and no pending job is ever replaced. Within `pr-previews`, a
   pending run replaced by a newer one loses nothing, because each run deploys the whole current state. Runs that will not
@@ -168,8 +184,8 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   while `main` publishes as before.
 - **Size.** Pages publishes at most 1 GB. The live site is 105 MB and a preview 24 MB, or 105 MB with runtimes of its own
   (Dec 2026). Previews are included until the site reaches 950 MB, with 200 MB kept for production: room for about 30.
-  Pull requests marked ready come first, then drafts, each the most recently built first. Those left out get a
-  "not deployed" comment and come back as space frees up.
+  The sandbox comes first, then pull requests marked ready, then drafts, each the most recently built first. Pull requests
+  left out get a "not deployed" comment and come back as space frees up.
 - **When a copy is missing.** The `site` artifacts last 90 days. A pull request without one has no preview until its next
   push. Without `main`'s, the workflow publishes nothing: the live site stays as it is, the run fails and its log says why.
   **Run workflow** (CI, branch `main`) makes a new one.
@@ -190,7 +206,7 @@ preview is served on the production origin, `https://sensein.group`, by decision
 site keeps in the browser, and can register a worker under `/allineate/pr-<n>/`. Moving previews
 (and the site) to an origin of their own is #68 (docs/security/REVIEW.md, M2).
 
-**What the browser keeps.** A browser has one storage for the whole origin. So a preview, and the sandbox that #377 plans at
+**What the browser keeps.** A browser has one storage for the whole origin. So a preview, and the sandbox at
 `/allineate/staging/`, put their name in front of everything they keep (`packages/core/src/nested-site.ts`, called by the first
 script of each page). Drafts and settings on the live site are neither shown nor changed there, and keep the names they always
 had. A site served by itself, such as the artifact of a CI run, uses the plain names too.
