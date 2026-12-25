@@ -12,7 +12,7 @@ import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView }
 import { installChannels } from './channels-ui.js';
 import { installColor } from './color-ui.js';
 import { EvenFields, evenState } from './illumination.js';
-import { cutAxis, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
+import { cutAxis, hashValue, Joins, layByHand, memoryLimits, onThisSite, parseSlabId, problemsText, readableView, readLinkedView, volumeIdOf, withSlabValues, withWholeSlabs } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject } from './project-ui.js';
@@ -1209,8 +1209,8 @@ function offerEditorCode(code, source) {
 }
 
 // deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
-const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
-const linked = H.has('s') ? readLinkedView(H.get('s')) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
+const q = new URLSearchParams(location.search), hashS = hashValue(location.hash, 's'), hashId = hashValue(location.hash, 'id');   // each from its own part: a long link is read quickly (#369)
+const linked = hashS !== null ? readLinkedView(hashS) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 const rebase = (ng) => onThisSite(ng, new URL('.', location.href).href);         // the link may come from another host: point our virtual volumes at this site
 /** says what of a link or file could not be read: in the log, and over the view that opens in its place */
 const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); } };
@@ -1265,8 +1265,8 @@ function named(saved) {
 const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ set: q.get('views'), views: [{ show: ['stains'] }] }));   // ?views=mri: a set by its name, as it is for this slab
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
-const namesView = shared || H.get('id') || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
-const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
+const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
+const linkNotice = applyUi(named(shared || { ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
 sayUnread(linked, 'link');
 if (shared && shared.ng) viewSource = 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
@@ -1304,9 +1304,9 @@ window.__shell = { chooseLabel, dropPicked, currentLabel, classLabel, stainOf, g
 const project = installProject({ $, shapesDone, askName, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t) => tell(t) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in four modes (Workbench holds
-// them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
-// in the sidebar, with the error in the status line.
-{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
+// them all). A link opens the mode it names (ui.app or ?app=), else Explore; start.js drew the page in it (#367). Should the module
+// fail to load, the controls go back to the sidebar, with the error in the status line.
+{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it
 if (window.__modes && window.__modes.structures.pending && !shared) { const n = opens, set = window.__modes.structures; await set.start(); if (n === opens || set.open) sayOver(startNote); }   // a review set (#288): it opens its own images. Without a set, what the person opened meanwhile stays as it is
 else if (ui.image) await openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); else if (q.get('data')) {

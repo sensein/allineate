@@ -18,6 +18,10 @@ export interface MemoryLimits {
   graphics: number;
 }
 const MB = 1e6;
+// How the numbers were found (issue #406): sample 98 of MITU01, NN, the whole slab with even illumination and the MRI beside it, in
+// Chromium with 1210 x 760 points at two pixels each and a touch screen, and 51 steps of moving and zooming. What one view shows took up
+// to 230 MB, so a tablet's Neuroglancer gets more than twice that. With 150 MB of parts for the viewer instead of 1 GB the
+// archive was asked 3% more often. No iPad was measured: how much Safari lets one page have is not documented.
 export const MEMORY_LIMITS: Readonly<Record<'computer' | 'tablet', MemoryLimits>> = {
   computer: { app: 100 * MB, viewer: 300 * MB, models: 500 * MB, system: 2000 * MB, graphics: 1000 * MB }, // the last two are Neuroglancer's own
   tablet: { app: 50 * MB, viewer: 150 * MB, models: 150 * MB, system: 600 * MB, graphics: 400 * MB },

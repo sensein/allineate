@@ -115,7 +115,7 @@ to a third longer:
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, unsaved, link_restore, one_panel, vendor, about, color, align3d, scene | ~16 min |
 | 2 | trace_plane, channels, trace, open_data, explore_datasets, onnx_csp, touch, strips | ~17 min |
-| 3 | annotate, ui_modes, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
+| 3 | annotate, ui_modes, first_paint, review_panel, viewer_core, sw_routing, py_pane, hier_seg, label_sources, view_sets, project_settings, sandbox | ~16 min |
 | 4 | py_demos, csp, jpegxl, fresh_link, align_points, compare_images, regions_list, shape_edit, link_contents, front | ~15 min |
 | 5 | runtime (the segmentation runtime test), slab_mri, state_guard | ~15 min |
 | 6 | structures, fill_wait, refused_files, memory | ~16 min |

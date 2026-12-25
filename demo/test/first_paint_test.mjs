@@ -1,0 +1,165 @@
+// The app is drawn in the mode it stays in from its first paint (issue #367): a dataset opened from the front page showed the old
+// sidebar, all the controls as in Workbench, until the modes code was there. Each frame from the click until the viewer is ready is
+// looked at, on a wide and on a narrow window: the mode is the one the page stays in, the sidebar is never there, and the viewer
+// does not move. Also for the front page's "Explore" link, a link that names a mode, a link without one, an old link to Compare, a
+// reload, and "back" then another dataset. What the front page passes on (the dataset, its view) is what opens. A link that cannot be
+// read still opens the app. A preview is drawn from what it keeps, not from what the live site keeps.
+// Env: SITE=<assembled tree>; SHOT_DIR; PORT; RESULT_JSON
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8477), BASE = `http://127.0.0.1:${PORT}/`;
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
+  '.wasm': 'application/wasm', '.py': 'text/plain', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const srv = http.createServer((q, r) => {
+  const u = q.url.split('?')[0].split('#')[0].replace(/^\/pr-1(?=\/)/, '');   // the same build as a pull request's preview
+  let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  // a little latency, as on a network: the gap between the first paint and the modes code is what this test looks at
+  setTimeout(() => { r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }, 15);
+}).listen(PORT, '127.0.0.1');
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const csp = watchCsp(browser), checks = [], errs = [];
+const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 600) : '')); };
+
+// at the start of every document, before its scripts: what each animation frame shows (a frame's callbacks run just before it is painted)
+const WATCH = () => {
+  if (window.top !== window) return;
+  const seen = (window.__painted = []);
+  const shown = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const frame = () => {
+    const b = document.body, app = document.getElementById('app'), main = app && app.querySelector(':scope > main');
+    if (b && shown(app)) {
+      const m = main.getBoundingClientRect();
+      seen.push({ t: Math.round(performance.now()), modes: b.classList.contains('hw-modes'), mode: b.dataset.hwMode || '', sidebar: shown(app.querySelector(':scope > aside')),
+        pressed: [...document.querySelectorAll('#hw-modeswitch button[aria-pressed="true"]')].map((x) => x.dataset.mode).join(),
+        bar: !!document.getElementById('hw-top'), main: [m.x, m.y, m.width].map((v) => Math.round(v * 10) / 10) });
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+};
+const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook && window.__shell.hook(); return !!(window.__modes && h && h.ready && (h.viewState().layers || []).some((l) => l.type === 'image')); },
+  null, { timeout: 120000, polling: 250 }).then(() => true, () => false);
+// an image on DANDI (the other datasets of the front page): no test reaches the archive, so the viewer cannot get ready; the frames
+// are looked at until the modes code is there and two seconds more
+const settled = (p) => p.waitForFunction(() => !!window.__modes, null, { timeout: 90000, polling: 100 }).then(() => p.waitForTimeout(2000)).then(() => true, () => false);
+const hashView = (href) => { try { return JSON.parse(new URLSearchParams(new URL(href, BASE).hash.slice(1)).get('s')); } catch { return null; } };
+
+// every frame from the start of the page until the viewer is ready
+const look = async (name, p, { mode, still = true, view = null }) => {
+  const remote = view && view.ui.mode === 'image', ok = await (remote ? settled(p) : ready(p));
+  const f = await p.evaluate(() => window.__painted);
+  const wrong = f.filter((x) => !x.modes || x.mode !== mode || x.sidebar || (x.pressed && x.pressed !== mode));
+  check(`${name}: ${remote ? 'the modes code is there' : 'the viewer gets ready'}`, ok);
+  check(`${name}: every frame shows ${mode}, none the sidebar (${f.length} frames, the top bar from frame ${f.findIndex((x) => x.bar) + 1})`, f.length > 1 && !wrong.length,
+    wrong.slice(0, 3).map((x) => `${x.t} ms: ${x.modes ? x.mode : 'no modes'}${x.sidebar ? ', the sidebar' : ''}${x.pressed ? ', pressed ' + x.pressed : ''}`).join('; '));
+  // the viewer keeps its place (to a pixel: fonts); in Annotate its bar comes with the modes code and moves it up or down (on a
+  // narrow window up, by about 48 px): its left edge and its width stay
+  const at = f[0]?.main, moved = f.filter((x) => x.main.some((v, i) => (still || i !== 1) && Math.abs(v - at[i]) > 1));
+  check(`${name}: the viewer ${still ? 'does not move' : 'keeps its left edge and its width'} from the first frame on (${at})`, f.length > 1 && !moved.length,
+    moved.slice(0, 3).map((x) => `${x.t} ms: ${x.main}`).join('; '));
+  if (view) {
+    const s = await p.evaluate(() => ({ at: window.__shell && window.__shell.current && window.__shell.current.at, filter: window.__modes ? window.__modes.session.explore.filter : {} }));
+    const u = view.ui, want = remote ? {} : { sub: u.sub, stain: u.stain, sample: u.sample };
+    check(`${name}: what the front page passed on ${remote ? 'is there' : 'opens'}`, (remote || s.at) && Object.entries(want).every(([k, v]) => s.at[k] === v)
+      && Object.entries((u.explore && u.explore.filter) || {}).every(([k, v]) => s.filter[k] === v), JSON.stringify(s));
+  }
+  return f;
+};
+
+const slab = { v: 1, ui: { sub: 'MITU01', stain: 'YO', sample: '98', session: '20211020h18m48s11', mode: 'slab' } };
+const link = (ui) => BASE + 'index.html#s=' + encodeURIComponent(JSON.stringify({ ...slab, ui: { ...slab.ui, ...ui } }));
+for (const [W, H, size] of [[1600, 900, 'wide'], [600, 900, 'narrow']]) {
+  const ctx = await browser.newContext({ viewport: { width: W, height: H } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const card = (n) => `.f-cards li:nth-child(${n}) .f-button`;
+  const click = async (sel) => { const view = hashView(await p.getAttribute(sel, 'href')); await Promise.all([p.waitForEvent('framenavigated'), p.click(sel)]); return view; };
+  const first = async () => { await p.goto(BASE + 'index.html'); await p.waitForSelector(card(1)); };
+  let v = (await first(), await click(card(1)));
+  const f = await look(`${size}, a dataset opened from the front page`, p, { mode: v.ui.app || 'explore', view: v });
+  if (size === 'wide') await p.screenshot({ path: path.join(OUT, 'first_paint_dataset.png') });
+  check(`${size}: the top bar comes after the first frame, and the page was drawn before it`, f.findIndex((x) => x.bar) > 0);
+  await p.reload(); await look(`${size}, a reload`, p, { mode: v.ui.app || 'explore', view: v });
+  await p.goBack(); await p.waitForSelector(card(2), { timeout: 30000 });
+  v = await click(card(2)); await look(`${size}, back, then another dataset`, p, { mode: v.ui.app || 'explore', view: v });
+  await first(); await Promise.all([p.waitForEvent('framenavigated'), p.click('.f-top nav a[href="?app=explore"]')]);
+  await look(`${size}, the front page's Explore link`, p, { mode: 'explore' });
+  await p.goto('about:blank'); await p.goto(link({ app: 'compare' })); await look(`${size}, an old link that names Compare, a mode that is gone`, p, { mode: 'explore', view: slab });
+  const said = await p.textContent('#hw-status .hw-notice').catch(() => '');
+  check(`${size}, an old link that names Compare: the page says it opened in Explore`, /unknown mode \("compare"\); opened in Explore/.test(said), said);
+  await p.goto('about:blank'); await p.goto(BASE + 'index.html?app=annotate'); await look(`${size}, ?app=annotate`, p, { mode: 'annotate', still: false });
+  await p.goto('about:blank'); await p.goto(link({})); await look(`${size}, a link without a mode`, p, { mode: 'explore', view: slab });
+  await ctx.close();
+}
+// a link that cannot be read in full (#369): the app still loads, in Explore, and says what is wrong with the link. And when
+// working out the first layout fails (here in start.js only), the app loads too, drawn in plain Explore from the first frame.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(link({ app: { toString: 1 } }));
+  await look('a link whose mode is an object', p, { mode: 'explore', view: slab });
+  const said = await p.evaluate(() => document.getElementById('imagenote').textContent);
+  check('a link whose mode is an object: the page says it cannot read it (#356)', /cannot be read: mode of the page\./.test(said), said);
+  await p.addInitScript(() => {
+    const get = URLSearchParams.prototype.get;
+    URLSearchParams.prototype.get = function (k) {
+      if (/\/start\.js:/.test(new Error().stack)) throw new Error('the first layout fails (a test)');
+      return get.call(this, k);
+    };
+  });
+  await p.goto('about:blank'); await p.goto(link({}));
+  const loads = await ready(p), f = await p.evaluate(() => window.__painted);
+  check('the first layout fails: the app still loads', loads);
+  check('the first layout fails: it is drawn in plain Explore, without the sidebar', f.length > 1 && f.every((x) => x.modes && x.mode === 'explore' && !x.sidebar), JSON.stringify(f[0]));
+  await ctx.close();
+}
+// a preview keeps what it keeps apart from the live site (#377): start.js does that before it reads anything, so a preview is drawn
+// from the review set this tab has open in the preview, not from the one it has open in the live site
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const kept = async (live, preview) => {   // the review set this tab has open, as the browser holds it
+    await p.goto(BASE + 'version.json');
+    await p.evaluate(([a, b]) => { for (const [k, v] of [['hw-review-set', a], ['pr-1/hw-review-set', b]]) if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); }, [live, preview]);
+    await p.goto(BASE + 'pr-1/index.html?app=explore');
+    const up = await settled(p), f = await p.evaluate(() => window.__painted);
+    return { up, frames: f.length, modes: [...new Set(f.map((x) => (x.modes ? x.mode : 'no modes')))].join(), sidebar: f.some((x) => x.sidebar) };
+  };
+  let r = await kept('a-set-of-the-live-site', null);
+  check('a preview, where this tab has a review set open in the live site only: every frame shows Explore', r.up && r.frames > 1 && r.modes === 'explore' && !r.sidebar, JSON.stringify(r));
+  r = await kept(null, 'a-set-of-the-preview');
+  check('a preview, where this tab has a review set open in the preview: every frame shows Review', r.up && r.frames > 1 && r.modes === 'review' && !r.sidebar, JSON.stringify(r));
+  await ctx.close();
+}
+// a very long link (#369): start.js, the shell and the modes code each read the view from its own part of it, so the page is drawn
+// and usable about as soon as with a short one
+{
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  await ctx.addInitScript(WATCH);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const time = async (hash) => {
+    await p.goto('about:blank'); await p.goto(BASE + 'index.html#' + hash);
+    const up = await p.waitForFunction(() => !!window.__modes, null, { timeout: 120000, polling: 50 }).then(() => true, () => false);
+    return { up, ...(await p.evaluate(() => ({ painted: Math.round(window.__painted[0] ? window.__painted[0].t : -1), usable: Math.round(performance.now()), mode: window.__modes && window.__modes.mode }))) };
+  };
+  const ann = 's=' + encodeURIComponent(JSON.stringify({ ...slab, ui: { ...slab.ui, app: 'annotate' } }));
+  const short = await time(ann), long = await time('x&'.repeat(950000) + ann);
+  check('a very long link: drawn and usable about as soon as a short one, in its mode', short.up && long.up && long.mode === 'annotate'
+    && long.painted >= 0 && long.painted - short.painted < 3000 && long.usable - short.usable < 5000, JSON.stringify({ short, long }));
+  await ctx.close();
+}
+check('no page errors', !errs.length, errs.slice(0, 4).join(' ; '));
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+await browser.close(); srv.close();
+const bad = checks.filter((c) => !c.ok).length;
+console.log(`${checks.length - bad}/${checks.length} passed`);
+if (process.env.RESULT_JSON) fs.writeFileSync(process.env.RESULT_JSON, JSON.stringify({ checks }));
+process.exit(bad ? 1 : 0);
