@@ -406,7 +406,8 @@ def small_doc():
 
 
 def test_a_store_of_zarr_2_opens_and_is_written_the_same(tmp_path):
-    """tests/fixtures/labels_zarr2 is ``L.write_store(small_doc(), ...)`` run with zarr 2.18.7, before the move to zarr 3."""
+    """tests/fixtures/labels_zarr2 is ``L.write_store(small_doc(), ...)`` run with zarr 2.18.7, before the move to zarr 3.
+    Its labels.json was written again the same way for label format 1.4.0 (#357); the arrays did not change."""
     old, new = Path(__file__).parent / "fixtures" / "labels_zarr2", tmp_path / "s"
     doc = L.read_store(old)
     assert doc.equals(small_doc()) and L.verify_version(doc)
