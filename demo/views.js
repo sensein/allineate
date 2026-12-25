@@ -2378,6 +2378,7 @@ function installSetViews(o) {
     laid = layoutKey();
     viewer.layout.restoreState(layoutOf());
     panels = [];
+    pressed.clear();
     laidAt = performance.now();
     settle();
   }
@@ -2465,7 +2466,7 @@ function installSetViews(o) {
     });
   }
   function changed() {
-    measure();
+    if (!inUse()) measure();
     core.refreshViews();
     if (layoutKey() !== laid) layout();
     draw();
@@ -2796,6 +2797,18 @@ function installSetViews(o) {
     });
   }
   const viewAt = (t) => panels.findIndex((p) => p.panel.element.contains(t));
+  const pressed = /* @__PURE__ */ new Set();
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.isPrimary) pressed.clear();
+      if (set && viewAt(e.target) >= 0) pressed.add(e.pointerId);
+    },
+    true
+  );
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => pressed.delete(e.pointerId), true);
+  addEventListener("pointermove", (e) => e.buttons || pressed.delete(e.pointerId), true);
+  const inUse = () => o.drawing() || pressed.size > 0;
   addEventListener(
     "mousemove",
     (e) => {
@@ -2858,7 +2871,7 @@ function installSetViews(o) {
     draw();
     clearTimeout(sized);
     sized = setTimeout(() => {
-      if (!set || o.drawing()) return;
+      if (!set || inUse()) return;
       keepPlaces();
       changed();
     }, 200);
@@ -2866,8 +2879,9 @@ function installSetViews(o) {
   setInterval(() => {
     if (!set) return;
     if (stale()) return settle();
+    if (inUse()) return draw();
     measure();
-    if (layoutKey() === laid || o.drawing()) return draw();
+    if (layoutKey() === laid) return draw();
     keepPlaces();
     changed();
   }, 500);

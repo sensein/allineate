@@ -1,9 +1,9 @@
 name: PR previews
 # Each open pull request from a branch of this repository gets a preview at <site>/pr-<n>/ (docs/dev/DEPLOY.md, "PR previews").
-# Pages serves one artifact per deployment, so each deployment holds the production site (the github-pages artifact of the
-# newest CI run on main that published) and every live preview (the github-pages artifact of each open pull request's latest
-# successful CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out
-# at the next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
+# Pages serves one artifact per deployment, so each deployment holds the production site (the `site` artifact of the newest
+# CI run on main that published) and every live preview (the `site` artifact of each open pull request's latest successful
+# CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out at the
+# next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
 # workflow_run workflows run from the default branch's copy of this file, so it acts once on main. A merged pull request
 # drops out when main's CI completes (its workflow_run run redeploys); one closed without merging drops out at the next
 # deployment of any kind, at the latest the daily run.
@@ -61,7 +61,7 @@ jobs:
       - name: The previews into the site under pr-<n>/, without the runtimes this production site has too
         id: previews
         run: python3 scripts/pr_previews.py place --previews "$RUNNER_TEMP/previews" --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
-      - name: Upload the site (artifact github-pages)
+      - name: Upload the site (artifact github-pages, deploy-pages' default; not the name of CI's copies, which have to last)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: "${{ runner.temp }}/site", retention-days: 1 }
       - name: Digest of the site artifact
