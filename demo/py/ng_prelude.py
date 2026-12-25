@@ -754,7 +754,8 @@ class trace:
             lo = [min(d[i].start for d in ds) for i in range(3)]
             hi = [max(d[i].stop for d in ds) for i in range(3)]
             box = tuple(slice(l, h) for l, h in zip(lo, hi))
-            local = lambda dst: tuple(slice(d.start - l, d.stop - l) for d, l in zip(dst, lo))
+            def local(dst, lo=lo):
+                return tuple(slice(d.start - l, d.stop - l) for d, l in zip(dst, lo))
             lab, prov = trace._chunk(ls.labels, key)[box], trace._chunk(ls.prov, key)[box]
             got_l, got_p = lab.copy(), prov.copy()
             at = [(a, local(dst), masks[a.id][1][src]) for a, dst, src in parts]
@@ -1025,7 +1026,6 @@ class trace:
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         # polylines in 3-D (vessel centrelines) and untraced polylines pass through; shapes in the order they were painted
         for a in sorted((a for a in doc.annotations.values() if trace._is_shape(a)), key=lambda a: a.created or ""):
-            traced = a.properties.get("tool") == "trace"
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             axis, index, vertices = trace._on_grid(doc, a)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, **trace._view(L, a),
@@ -1036,8 +1036,8 @@ class trace:
                               for r in a.geometry["rings_um"]]
             if (made := trace._not_a_person(doc, a)):
                 o["made"] = made                                         # its outline and class stay; a name, a color and Delete do not
-            for k in ("edited_by", "edited"):
-                if traced and isinstance(a.properties.get(k), str) and a.properties[k]:
+            for k in ("edited_by", "edited"):                           # who edited it here last, also a shape of another tool
+                if isinstance(a.properties.get(k), str) and a.properties[k]:
                     o[k] = a.properties[k]
             sp = splits.get(a.label_set) or {"why": "it is in no semantic label set of the file"}
             if "why" in sp:
