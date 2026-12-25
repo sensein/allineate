@@ -2799,7 +2799,7 @@ function installSetViews(o) {
     chrome(free) {
       quick = free;
       if (!set) return;
-      if (was) was.bar = viewer.uiControlVisibilityState?.showLayerPanel?.value;
+      if (was) was = { ...was, bar: viewer.uiControlVisibilityState?.showLayerPanel?.value, scale: free, lines: free };
       chrome(true);
       if (!free) setLinked(true);
     },

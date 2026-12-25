@@ -172,6 +172,12 @@ try {
   await mode(page, 'compare'); await page.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await page.waitForTimeout(800);
   check('Compare has its two sides', await page.evaluate(() => !window.__shell.hook().core.viewer.layerManager.managedLayers.some((l) => l.name.startsWith('view: ')) && document.getElementById('setbar').hidden));
   await mode(page, 'explore'); await on(page, 4); check('and the set comes back after it', right(await views(page)));
+  // a set that begins in one mode and ends in the other: the scale bar and the lines over the image are those of the mode on screen
+  { const o = await start(`${BASE}?app=explore&sub=MITU01&stain=NN&sample=99`), quiet = () => o.waitForTimeout(1000), pick = async (name) => { await o.click('#set-menu'); await o.locator('.vs-pop button', { hasText: new RegExp(`^${name}$`) }).click(); };
+    const bars = async () => { await o.waitForFunction(() => !window.__shell.hook().sets.on, null, { timeout: 20000 }); await quiet(); return o.evaluate(() => { const v = window.__shell.hook().core.viewer; return [v.showScaleBar.value, v.showAxisLines.value, !!document.getElementById('hw-scale').getClientRects().length].join(); }); };
+    await o.click('#set-stains'); await on(o, 4); await mode(o, 'annotate'); await on(o, 4); await quiet(); await pick('Channels'); let b = await bars(); check('begun in Explore, ended in Annotate: one scale bar, no lines', b === 'false,false,true', b);
+    await mode(o, 'explore'); await quiet(); await mode(o, 'annotate'); await quiet(); await pick('Stains'); await on(o, 4); await mode(o, 'explore'); await on(o, 4); await quiet(); await o.click('#set-channels'); b = await bars(); check('begun in Annotate, ended in Explore: the bar and the lines of the viewer', b === 'true,true,false', b);
+    await o.context().close(); }
 
   // step through in one view
   await page.click('#set-flip'); await on(page, 1); const seen = [names(await views(page))];
