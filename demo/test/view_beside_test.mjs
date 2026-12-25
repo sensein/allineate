@@ -117,7 +117,8 @@ try {
   // a corner is dragged in the view of the slab that is open only: in the other one the image moves, with the mouse and with a finger
   { const cdp = await page.context().newCDPSession(page), form = () => page.evaluate(() => JSON.stringify(window.__shell.hook().trace.shapes()[0].vertices)), at = () => page.evaluate(() => window.__shell.hook().core.position().slice(0, 2).map(Math.round).join()), box = (i) => f().locator('.hwv').nth(i).boundingBox();
     await page.waitForFunction(() => window.__shell.hook().trace.shapes().length === 1, null, { timeout: 90000 }); await page.click('#hw-rail button[data-tool="edit"]'); { const b = await box(0); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); } await f().locator('[data-trace-edit] circle').first().waitFor({ timeout: 30000 });
-    const corner = async (i) => { const q = await f().locator('[data-trace-edit] circle').first().boundingBox(), [a, b] = [await box(0), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; }, touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
+    const corner = async (i) => { let q = null; for (let k = 0; k < 300 && !(q = await f().locator('[data-trace-edit] circle').first().boundingBox()); k++) await page.waitForTimeout(100);   // the corners are hidden for a moment after a change
+      const [a, b] = [await box(0), await box(i)]; return [q.x + q.width / 2 - a.x + b.x, q.y + q.height / 2 - a.y + b.y]; }, touch = (type, l) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: l.map(([x, y]) => ({ x, y, id: 0 })) });
     for (const how of ['mouse', 'finger']) for (const i of [1, 0]) {
       if (how === 'finger') await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
       const [x, y] = await corner(i), was = await form(), before = await at();
