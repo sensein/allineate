@@ -104,9 +104,10 @@ const visible = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].
 
 // ---- a stack
 const A = await fresh(`${URL0}?app=annotate`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
+await A.evaluate(() => { window.__drawn = 0; window.OffscreenCanvas = new Proxy(OffscreenCanvas, { construct: (C, a) => (window.__drawn++, new C(...a)) }); });
 await lookUp(A, 'DANDI:000001'); check('the dandiset with its license', /5 images|6 images/.test(await say(A)) && /Made-up sections\. License: CC-BY-4\.0/.test(await say(A)), await say(A));
 const pictures = () => A.evaluate(() => [...document.querySelectorAll('#od-rows canvas')].map((c) => [...c.getContext('2d').getImageData(48, 48, 1, 1).data.slice(3)][0] === 255 && !c.dataset.none));
-for (let i = 0; i < 40 && !(await pictures()).every(Boolean); i++) await sleep(500); const got = await pictures(); check('each row has a small picture', got.length === 6 && got.every(Boolean), JSON.stringify(got)); await A.screenshot({ path: path.join(SHOTS, 'open_data_list.png') });
+for (let i = 0; i < 40 && !(await pictures()).every(Boolean); i++) await sleep(500); const got = await pictures(); check('each row has a small picture', got.length === 6 && got.every(Boolean), JSON.stringify(got)); check('... made in the worker, not by the page (#407)', (await A.evaluate(() => window.__drawn)) === 0); await A.screenshot({ path: path.join(SHOTS, 'open_data_list.png') });
 const names = () => A.$$eval('#od-rows .od-name', (l) => l.map((e) => e.firstChild.textContent)); check('sections stand in the order of their numbers', (await names()).filter((n) => /BF/.test(n)).map((n) => n.match(/sample-(s\d+)/)[1]).join() === 's1,s2,s10', (await names()).join());
 for (const s of ['sample-s10_', 'sample-s1_', 'sample-s2_']) await pickRow(A, s); await A.click('#od-reverse'); check('another order keeps the pictures', (await pictures()).every(Boolean)); await A.click('#od-reverse');
 check('the button says what opens', (await A.textContent('#od-open')) === 'Open 3 as one stack'); await A.click('#od-open'); await A.waitForSelector('#od-ok', { timeout: 30000 });

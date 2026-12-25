@@ -114,7 +114,7 @@ export interface FolderItem extends CollectionItem {
 export interface FolderTools {
   /** name, size and digest of a file (readers, in a worker) */
   fingerprint(file: File): Promise<FileRef>;
-  thumbnail(file: File, format: unknown, px: number, signal?: AbortSignal): Promise<Blob | null>;
+  thumbnail(file: File, format: unknown, px: number): Promise<Blob | null>;
   /** how many of the chosen files are checked */
   progress?(done: number, of: number): void;
 }
@@ -202,9 +202,9 @@ export class FolderCollection implements Collection {
       ...(f.size !== undefined ? { size: f.size } : {}),
     };
   }
-  async thumbnail(i: CollectionItem, px: number, signal?: AbortSignal): Promise<Blob | null> {
+  async thumbnail(i: CollectionItem, px: number): Promise<Blob | null> {
     const f = this.files.get(i.id);
-    return f ? this.tools.thumbnail(await f.file(), i.props.format, px, signal) : null;
+    return f ? this.tools.thumbnail(await f.file(), i.props.format, px) : null;
   }
   async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems> {
     let done = 0;

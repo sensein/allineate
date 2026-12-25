@@ -4,11 +4,11 @@ export interface Port {
   onmessage: ((e: { data: { id: number; values?: Uint16Array; error?: string } }) => void) | null;
   onerror: ((e: { message?: string; preventDefault?: () => void }) => void) | null;
   onmessageerror: (() => void) | null;
-  postMessage(m: { id: number; buf: Uint8Array; n: number }, transfer: Transferable[]): void;
+  postMessage(m: { id: number; buf: Uint8Array; n: number; part?: readonly [number, number] }, transfer: Transferable[]): void;
   terminate(): void;
 }
-/** the `n` 16-bit values of a packed chunk (Blosc) */
-export function unpackChunk(buf: Uint8Array, n: number): Uint16Array;
+/** the `n` 16-bit values of a packed chunk (Blosc). `part`: [from, to), the values that are needed; the others may be 0 */
+export function unpackChunk(buf: Uint8Array, n: number, part?: readonly [number, number]): Uint16Array;
 /** A few workers that share the work, the coarsest level first; the page does it itself when none can start or one stops. */
 export class Unpackers {
   /** chunks a worker has at a time */
@@ -27,6 +27,10 @@ export class Unpackers {
   /** so many chunks of this level or a coarser one wait that no more should be read */
   full(level: number): boolean;
   /** `buf` goes to a worker and cannot be used afterwards; `signal`: not wanted any more; `here`: the page does it */
-  unpack(buf: Uint8Array, n: number, options?: { level?: number; signal?: AbortSignal; here?: boolean }): Promise<Uint16Array>;
+  unpack(
+    buf: Uint8Array,
+    n: number,
+    options?: { level?: number; signal?: AbortSignal; here?: boolean; part?: readonly [number, number] },
+  ): Promise<Uint16Array>;
 }
 export const UNPACK: Unpackers;

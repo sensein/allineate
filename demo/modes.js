@@ -352,13 +352,13 @@ function shownText(s, max = 80) {
 var fin = (v, max) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null;
 function readAlign(x) {
   const o = x && typeof x === "object" ? x : {};
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
+  const [set, turn2, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
   const scale = o.scale === void 0 ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
+  if (set === null || !Number.isInteger(set) || turn2 === null || px === null || py === null || scale === null || scale < 0.01)
     return void 0;
   return {
     set,
-    turn,
+    turn: turn2,
     ...o.mirror === true ? { mirror: true } : {},
     ...scale !== 1 ? { scale } : {},
     x: px,
@@ -635,7 +635,7 @@ function annotatePanel(d, addButton) {
     "aria-label": "Find an annotation by name, label or plane",
     oninput: () => {
       query = find.value;
-      render2();
+      render();
     }
   });
   const filters = h("div", { id: "regions-show", role: "group", "aria-label": "Which annotations" });
@@ -652,7 +652,7 @@ function annotatePanel(d, addButton) {
         dataset: { show: k },
         onclick: () => {
           filter = k;
-          render2();
+          render();
         }
       },
       text3
@@ -709,7 +709,7 @@ function annotatePanel(d, addButton) {
         "aria-pressed": String(g.current),
         onclick: () => {
           d.choose(g.label);
-          render2(true);
+          render(true);
         }
       },
       swatch,
@@ -789,7 +789,7 @@ function annotatePanel(d, addButton) {
     const edit = (op) => {
       const after2 = () => {
         boxSig = "";
-        render2(true);
+        render(true);
       };
       d.edit(r.id, op).then(after2, after2);
     };
@@ -819,7 +819,7 @@ function annotatePanel(d, addButton) {
       if (e.key === "Escape") input.value = last;
       e.stopPropagation();
       input.blur();
-      render2(true);
+      render(true);
     });
     const select2 = h("select", { id: "hw-shape-label", "aria-label": "Label", title: "The label of this shape" });
     const keys = [...labels.keys()];
@@ -872,7 +872,7 @@ function annotatePanel(d, addButton) {
     box.hidden = false;
     if (held) document.getElementById(held)?.focus({ preventScroll: true });
   }
-  function render2(force = false) {
+  function render(force = false) {
     const found = d.regions();
     if (!found) known = null;
     const all = inOrder(found ?? []);
@@ -948,11 +948,11 @@ function annotatePanel(d, addButton) {
   return {
     list: list2,
     box,
-    render: render2,
+    render,
     labelForKey: (key) => groups.find((g) => g.digit === key)?.label ?? d.classes()[+key - 1] ?? null,
     add(l) {
       if (!added.some((x) => labelKey2(x) === labelKey2(l))) added.push(l);
-      render2(true);
+      render(true);
     },
     colorOf,
     nameOf: (id) => nameShapes(inOrder(d.regions() ?? [])).get(id),
@@ -1267,6 +1267,586 @@ function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
   };
 }
 
+// packages/readers/src/types.ts
+function turned(p, o, channels) {
+  if (o === 1) return p;
+  const { width: w, height: h2, data } = p;
+  const swap = o >= 5;
+  const W = swap ? h2 : w;
+  const H = swap ? w : h2;
+  const out = new data.constructor(data.length);
+  const [start, right, down] = {
+    2: [w - 1, -1, w],
+    3: [w * h2 - 1, -1, -w],
+    4: [(h2 - 1) * w, 1, -w],
+    5: [0, w, 1],
+    6: [(h2 - 1) * w, -w, 1],
+    7: [w * h2 - 1, -w, -1],
+    8: [w - 1, w, -1]
+  }[o];
+  for (let c = 0, i = 0; c < channels; c++)
+    for (let y = 0; y < H; y++) for (let x = 0, q = c * w * h2 + start + y * down; x < W; x++, i++, q += right) out[i] = data[q];
+  return { width: W, height: H, data: out };
+}
+var asOrientation = (v) => Number.isInteger(v) && v >= 1 && v <= 8 ? v : 1;
+var READ_LIMITS = {
+  files: 5e3,
+  /** a PNG or JPEG file: it is loaded whole */
+  wholeFileBytes: 3e8,
+  /** pixels of one plane and its bytes with all channels */
+  planePixels: 18e7,
+  planeBytes: 72e7,
+  planes: 2e4,
+  /** pages of a TIFF, and strips or tiles of one plane */
+  pages: 6e4,
+  blocks: 1e5,
+  /** a JPEG needs far more memory to decode than its pixels take */
+  jpegPixels: 64e6,
+  jpegScans: 200,
+  /** planes that an OME description may name, all series together */
+  omePlanes: 2e5,
+  channels: 8,
+  /** decoded planes and their coarser levels kept in memory */
+  cacheBytes: 768e6,
+  xmlChars: 16e6
+};
+var ReadError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ReadError";
+  }
+};
+var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4 };
+function checkSize(width, height, planes, channels, dtype) {
+  const L = READ_LIMITS;
+  const n = width * height;
+  if (!(width > 0 && height > 0 && planes > 0)) throw new ReadError("the image has no pixels");
+  if (channels > L.channels) throw new ReadError(`the image has ${channels} channels (this page reads up to ${L.channels})`);
+  if (planes > L.planes) throw new ReadError(`the image has ${planes} planes (this page reads up to ${L.planes})`);
+  if (n > L.planePixels || n * channels * (BYTES[dtype] ?? 8) > L.planeBytes)
+    throw new ReadError(
+      `a plane has ${width} x ${height} pixels: too large for this page (up to ${Math.round(L.planePixels / 1e6)} million pixels)`
+    );
+}
+var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].some((d) => Math.abs(dpi - d) < 0.6);
+function hintFromUm(um, why) {
+  return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
+}
+
+// packages/readers/src/slab-picture.ts
+var WIDEST = 320;
+var MOST = 4e6;
+function gray(v, width, height) {
+  const sample = [];
+  const step2 = Math.max(1, Math.floor(v.length / 2e4));
+  for (let i = 0; i < v.length; i += step2) if (v[i] > 0) sample.push(v[i]);
+  sample.sort((a2, b) => a2 - b);
+  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
+  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
+  const data = new Uint8ClampedArray(4 * width * height);
+  for (let i = 0; i < width * height; i++) {
+    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i] - lo) / Math.max(hi - lo, 1e-6))));
+    data[4 * i] = data[4 * i + 1] = data[4 * i + 2] = u;
+    data[4 * i + 3] = 255;
+  }
+  return { width, height, data };
+}
+async function slabPixels(strips) {
+  const { Slab: Slab2 } = await import("./zarr.js");
+  const s = new Slab2(strips, false);
+  await s.init("top");
+  const [nz, ny, nx] = s.levels[s.top].shape;
+  if (ny * nx > MOST) return null;
+  const z = Math.floor(nz / 2);
+  return gray(await s.crop(s.top, z, z + 1, 0, ny, 0, nx), nx, ny);
+}
+function drawSmall(p, make) {
+  const pen = (c) => c.getContext("2d");
+  const full = make(p.width, p.height);
+  pen(full).putImageData(new ImageData(p.data, p.width, p.height), 0, 0);
+  const w = Math.min(p.width, WIDEST);
+  const small = make(w, Math.max(1, Math.round(p.height * w / p.width)));
+  pen(small).drawImage(full, 0, 0, small.width, small.height);
+  return small;
+}
+var JPEG = { type: "image/jpeg", quality: 0.8 };
+var onPage = (p) => drawSmall(p, (width, height) => Object.assign(document.createElement("canvas"), { width, height })).toDataURL(JPEG.type, JPEG.quality);
+var SlabPictures = class {
+  /**
+   * `reader`: for the pictures only. Its worker ends when none was asked for in `idleMs`, and its memory is free again.
+   * `here`: makes a picture on the page, where no worker starts
+   */
+  constructor(reader, idleMs = 3e3, here = async (strips) => {
+    const p = await slabPixels(strips);
+    return p && onPage(p);
+  }) {
+    this.reader = reader;
+    this.idleMs = idleMs;
+    this.here = here;
+    reader.onStop = () => void this.stops++;
+  }
+  reader;
+  idleMs;
+  here;
+  busy = 0;
+  timer;
+  /** the worker has answered: it starts in this browser */
+  works = false;
+  stops = 0;
+  /** no worker starts here */
+  off = false;
+  /** the picture of a slab as a data URL, or null when it has none. A worker that ends while it works counts as out of memory. */
+  async of(strips) {
+    if (this.off) return this.here(strips);
+    clearTimeout(this.timer);
+    this.busy++;
+    const { stops } = this;
+    try {
+      const got2 = await this.reader.call({ op: "slab", strips });
+      this.works = true;
+      return got2 && typeof got2 !== "string" ? onPage(got2) : got2;
+    } catch (e) {
+      if (this.stops === stops && this.reader.running) {
+        this.works = true;
+        throw e;
+      }
+      if (this.works) throw new Error("the worker of the small pictures ended, as one does that is out of memory", { cause: e });
+      this.off = true;
+    } finally {
+      if (!--this.busy) this.timer = setTimeout(() => this.reader.stop(), this.idleMs);
+    }
+    return this.here(strips);
+  }
+};
+
+// packages/readers/src/blocks.ts
+var Collect = class {
+  constructor(limit) {
+    this.limit = limit;
+    this.out = new Uint8Array(limit);
+  }
+  limit;
+  out;
+  n = 0;
+  get full() {
+    return this.n >= this.limit;
+  }
+  add(b) {
+    const k = Math.min(b.length, this.limit - this.n);
+    this.out.set(b.subarray(0, k), this.n);
+    this.n += k;
+  }
+};
+var PIECE = 1 << 14;
+async function inflateUpTo(data, limit, kind = "zlib") {
+  const c = new Collect(limit);
+  let ended = false;
+  const add = (b, last) => {
+    if (b) c.add(b);
+    if (last) ended = true;
+  };
+  let push;
+  if (kind === "zlib") {
+    const { Unzlib } = await import("./vendor/fflate.js");
+    const u = new Unzlib(add);
+    push = (b, last) => u.push(b, last);
+  } else {
+    const { Decompress } = await import("./vendor/fzstd.js");
+    const u = new Decompress(add);
+    push = (b, last) => u.push(b, last);
+  }
+  let step2 = 1 << 10;
+  for (let i = 0; i < data.length && !c.full && !ended; i += step2) {
+    if (i) step2 = Math.min(PIECE, step2 * 2);
+    const piece = data.subarray(i, i + step2);
+    try {
+      push(piece, i + step2 >= data.length);
+    } catch (e) {
+      if (c.full) break;
+      throw new ReadError(`the compressed data are cut short or damaged (${e.message})`);
+    }
+  }
+  return c.out.subarray(0, c.n);
+}
+
+// packages/readers/src/png.ts
+var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+var DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+var COLOR = { 0: "gray", 2: "color", 3: "palette", 4: "gray and transparency", 6: "color and transparency" };
+function checkPngKind(b, name) {
+  const [depth, type, packing, filter, interlace] = [b[24], b[25], b[26], b[27], b[28]];
+  const no = (what) => {
+    throw new ReadError(`${name}: a PNG with ${what} is not read`);
+  };
+  if (!DEPTHS[type]) no(`color type ${type}`);
+  if (!DEPTHS[type].includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
+  if (packing) no(`compression method ${packing}`);
+  if (filter) no(`filter method ${filter}`);
+  if (interlace > 1) no(`interlace method ${interlace}`);
+}
+async function decodePng(b, name, channels) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
+  checkPngKind(b, name);
+  const spp = SAMPLES[type];
+  let palette = null;
+  const parts = [];
+  let total = 0;
+  for (let i = 33; i + 8 <= b.length; ) {
+    const n2 = v.getUint32(i);
+    const t = v.getUint32(i + 4);
+    const d = b.subarray(i + 8, Math.min(b.length, i + 8 + n2));
+    if (t === 1229209940) {
+      parts.push(d);
+      total += d.length;
+    } else if (t === 1347179589) palette = d;
+    else if (t === 1229278788) break;
+    i += n2 + 12;
+  }
+  if (type === 3 && !palette) throw new ReadError(`${name} has no color table`);
+  const bpp = Math.max(1, spp * depth / 8);
+  const rowBytes = (w) => Math.ceil(w * spp * depth / 8);
+  const passes = interlaced ? [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2]
+  ] : [[0, 0, 1, 1]];
+  const dims = passes.map(([x0, y0, dx, dy]) => [Math.ceil((width - x0) / dx), Math.ceil((height - y0) / dy)]);
+  const need = dims.reduce((s, [w, h2]) => s + (w > 0 && h2 > 0 ? h2 * (1 + rowBytes(w)) : 0), 0);
+  const packed = new Uint8Array(total);
+  parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
+  const raw = await inflateUpTo(packed, need);
+  if (raw.length < need) throw new ReadError(`${name} is cut short: it has ${Math.floor(100 * raw.length / need)}% of its pixels`);
+  const n = width * height;
+  const out = depth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
+  let at = 0;
+  passes.forEach(([x0, y0, dx, dy], k) => {
+    const [w, h2] = dims[k];
+    if (w <= 0 || h2 <= 0) return;
+    const rb = rowBytes(w);
+    let prev = new Uint8Array(rb);
+    for (let y = 0; y < h2; y++) {
+      const filter = raw[at];
+      const r = raw.subarray(at + 1, at + 1 + rb);
+      at += 1 + rb;
+      if (filter > 4) throw new ReadError(`${name} is damaged`);
+      for (let i = 0; i < rb; i++) {
+        const a2 = i >= bpp ? r[i - bpp] : 0;
+        const u = prev[i];
+        const c = i >= bpp ? prev[i - bpp] : 0;
+        let add = 0;
+        if (filter === 1) add = a2;
+        else if (filter === 2) add = u;
+        else if (filter === 3) add = a2 + u >> 1;
+        else if (filter === 4) {
+          const p = a2 + u - c;
+          const [pa, pb, pc] = [Math.abs(p - a2), Math.abs(p - u), Math.abs(p - c)];
+          add = pa <= pb && pa <= pc ? a2 : pb <= pc ? u : c;
+        }
+        r[i] = r[i] + add;
+      }
+      prev = r;
+      let o = (y0 + y * dy) * width + x0;
+      for (let x = 0; x < w; x++, o += dx) {
+        const s = x * spp;
+        const sample = (q) => {
+          if (depth === 8) return r[q];
+          if (depth === 16) return r[2 * q] << 8 | r[2 * q + 1];
+          return r[q * depth >> 3] >> 8 - depth - (q * depth & 7) & (1 << depth) - 1;
+        };
+        if (type === 3) {
+          const e = 3 * sample(s);
+          for (let q = 0; q < 3; q++) out[q * n + o] = palette[e + q] ?? 0;
+        } else for (let q = 0; q < channels; q++) out[q * n + o] = sample(s + q);
+      }
+    }
+  });
+  return { width, height, data: out };
+}
+
+// packages/readers/src/planes.ts
+var bytes = async (f, n = f.size) => {
+  if (n === f.size && n > READ_LIMITS.wholeFileBytes)
+    throw new ReadError(
+      `${f.name} has ${Math.round(f.size / 1e6)} MB: PNG and JPEG files are read up to ${READ_LIMITS.wholeFileBytes / 1e6} MB`
+    );
+  return new Uint8Array(await f.slice(0, n).arrayBuffer());
+};
+function pngHead(b, name) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name} is not a complete PNG`);
+  const type = b[25];
+  const depth = b[24];
+  checkPngKind(b, name);
+  let hint;
+  let clear = type === 4 || type === 6;
+  let moving = false;
+  for (let i = 8; i + 12 <= b.length; ) {
+    const n = v.getUint32(i);
+    const t = v.getUint32(i + 4);
+    if (t === 1229209940) break;
+    if (t === 1951551059) clear = true;
+    if (t === 1633899596) moving = true;
+    if (t === 1883789683 && i + 21 <= b.length && b[i + 16] === 1)
+      hint = hintFromUm(1e6 / v.getUint32(i + 8), "from the resolution in the PNG file, which may be meant for printing");
+    i += n + 12;
+  }
+  const notes = [
+    clear ? "The transparency of the image is left out." : "",
+    moving ? "The file is an animation: only its first picture is shown." : "",
+    depth < 8 && type === 0 ? `The image has ${depth} bit per pixel: values 0 to ${2 ** depth - 1}.` : ""
+  ].filter(Boolean);
+  return {
+    width: v.getUint32(16),
+    height: v.getUint32(20),
+    channels: type === 0 || type === 4 ? 1 : 3,
+    dtype: depth === 16 ? "uint16" : "uint8",
+    orientation: 1,
+    ...hint ? { hint } : {},
+    ...notes.length ? { note: notes.join(" ") } : {}
+  };
+}
+function jpegHead(b, name) {
+  let orientation = 1;
+  for (let i = 2; i + 9 < b.length; ) {
+    if (b[i] !== 255) break;
+    const m = b[i + 1];
+    const n = b[i + 2] << 8 | b[i + 3];
+    if (m === 255) {
+      i++;
+      continue;
+    }
+    if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) {
+      const comps = b[i + 9];
+      if (b[i + 4] !== 8 || m !== 192 && m !== 193 && m !== 194)
+        throw new ReadError(`${name}: this kind of JPEG (12 bit, lossless or arithmetic) is not read`);
+      if (comps !== 1 && comps !== 3)
+        throw new ReadError(`${name}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
+      const w = b[i + 7] << 8 | b[i + 8];
+      const h2 = b[i + 5] << 8 | b[i + 6];
+      if (w * h2 > READ_LIMITS.jpegPixels)
+        throw new ReadError(`${name} has ${w} x ${h2} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
+      const [width, height] = orientation >= 5 ? [h2, w] : [w, h2];
+      return { width, height, channels: comps, dtype: "uint8", orientation };
+    }
+    if (m === 225) orientation = exifOrientation(b.subarray(i + 4, i + 2 + n)) ?? orientation;
+    i += 2 + n;
+  }
+  throw new ReadError(`${name} is not a JPEG this page can read`);
+}
+function exifOrientation(a2) {
+  if (String.fromCharCode(...a2.subarray(0, 4)) !== "Exif" || a2.length < 20) return null;
+  const v = new DataView(a2.buffer, a2.byteOffset + 6, a2.byteLength - 6);
+  const le = v.getUint16(0) === 18761;
+  const at = v.getUint32(4, le);
+  if (at + 2 > v.byteLength) return null;
+  for (let k = 0, n = v.getUint16(at, le); k < n && at + 14 + 12 * k <= v.byteLength; k++)
+    if (v.getUint16(at + 2 + 12 * k, le) === 274) return asOrientation(v.getUint16(at + 10 + 12 * k, le));
+  return null;
+}
+var pngPlane = async (f, h2) => decodePng(await bytes(f), f.name, h2.channels);
+async function jpegPlane(f, h2) {
+  const data = await bytes(f);
+  let scans = 0;
+  for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
+  if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
+  const m = await import("./vendor/jpeg-js.js");
+  const decode = m.decode ?? m.default.decode;
+  const mp = READ_LIMITS.jpegPixels / 1e6;
+  let p;
+  try {
+    p = decode(data, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: mp, maxMemoryUsageInMB: 3e3 });
+  } catch (e) {
+    throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
+  }
+  const stored = h2.orientation >= 5 ? [h2.height, h2.width] : [h2.width, h2.height];
+  if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
+  const n = p.width * p.height;
+  const out = new Uint8Array(n * h2.channels);
+  for (let c = 0; c < h2.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
+  return turned({ width: p.width, height: p.height, data: out }, h2.orientation, h2.channels);
+}
+var opener = (format, head, headBytes, plane) => async (files) => {
+  const f = files[0];
+  const h2 = head(await bytes(f, Math.min(headBytes, f.size)), f.name);
+  checkSize(h2.width, h2.height, 1, h2.channels, h2.dtype);
+  const turn2 = h2.orientation > 1;
+  return {
+    info: {
+      format,
+      shape: "plane",
+      dtype: h2.dtype,
+      channels: h2.channels === 3 ? ["red", "green", "blue"].map((name) => ({ name })) : [{ name: "image" }],
+      rgb: h2.channels === 3,
+      size: [1, h2.height, h2.width],
+      voxel: [null, null, null],
+      notes: [
+        ...h2.note ? [h2.note] : [],
+        ...turn2 ? ["Turned as the camera noted in the file; all coordinates are those of the turned image."] : []
+      ],
+      ...turn2 ? { planes: [{ name: f.name, orientation: h2.orientation }] } : {},
+      ...h2.hint ? { hint: h2.hint } : {}
+    },
+    plane: () => plane(f, h2)
+  };
+};
+var openPng = opener("PNG", pngHead, 1 << 16, pngPlane);
+var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
+
+// packages/readers/src/omezarr.ts
+var PREFIX = [
+  ["yotta", 24],
+  ["zetta", 21],
+  ["exa", 18],
+  ["peta", 15],
+  ["tera", 12],
+  ["giga", 9],
+  ["mega", 6],
+  ["kilo", 3],
+  ["hecto", 2],
+  ["deca", 1],
+  ["", 0],
+  ["deci", -1],
+  ["centi", -2],
+  ["milli", -3],
+  ["micro", -6],
+  ["nano", -9],
+  ["pico", -12],
+  ["femto", -15],
+  ["atto", -18],
+  ["zepto", -21],
+  ["yocto", -24]
+];
+var UM = new Map([
+  ...PREFIX.map(([p, e]) => [`${p}meter`, 10 ** (e + 6)]),
+  ["angstrom", 1e-4],
+  ["inch", 25400],
+  ["foot", 304800],
+  ["yard", 914400]
+]);
+
+// packages/readers/src/index.ts
+var ImageHandle = class {
+  constructor(reader, image, opened, levels) {
+    this.reader = reader;
+    this.image = image;
+    this.opened = opened;
+    this.levels = levels;
+  }
+  reader;
+  image;
+  opened;
+  levels;
+  get info() {
+    return this.opened.info;
+  }
+  read(level, box) {
+    return this.reader.call({ op: "read", image: this.image, level, box });
+  }
+  /** per channel, where most values of plane `z` lie */
+  window(z) {
+    return this.reader.call({ op: "window", image: this.image, z });
+  }
+  /** the planes on screen, or soon, in the order they matter: they are decoded first */
+  look(z) {
+    void this.reader.call({ op: "look", image: this.image, z }).catch(() => {
+    });
+  }
+  close() {
+    void this.reader.call({ op: "close", image: this.image }).catch(() => {
+    });
+  }
+};
+var Reader = class {
+  /**
+   * `silent`: ms the worker may be busy with one step without answering before it is ended. Waiting for the network does not count, a
+   * file that keeps it working for ever does.
+   */
+  constructor(start, silent = 6e4) {
+    this.start = start;
+    this.silent = silent;
+  }
+  start;
+  silent;
+  worker = null;
+  n = 0;
+  waiting = /* @__PURE__ */ new Map();
+  watch = null;
+  heard = 0;
+  /** called when the worker was ended: what was open in it is gone */
+  onStop = null;
+  /** asks the worker for a sign of life while anything waits for it */
+  guard(w) {
+    this.heard = Date.now();
+    this.watch ??= setInterval(
+      () => {
+        if (!this.waiting.size) {
+          clearInterval(this.watch);
+          this.watch = null;
+        } else if (Date.now() - this.heard > this.silent)
+          this.stop(
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`
+          );
+        else w.postMessage({ op: "ping" });
+      },
+      Math.max(20, this.silent / 12)
+    );
+  }
+  call(m) {
+    const w = this.worker ??= this.connect();
+    const n = ++this.n;
+    return new Promise((res, rej) => {
+      if (!this.waiting.size) this.guard(w);
+      this.waiting.set(n, { res, rej });
+      w.postMessage({ ...m, n });
+    });
+  }
+  connect() {
+    const w = this.start();
+    w.onmessage = ({ data }) => {
+      this.heard = Date.now();
+      if ("pong" in data) return;
+      const p = this.waiting.get(data.n);
+      this.waiting.delete(data.n);
+      if (data.ok) p?.res(data.value);
+      else
+        p?.rej(
+          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
+        );
+    };
+    w.onerror = (e) => {
+      this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
+    };
+    return w;
+  }
+  get running() {
+    return !!this.worker;
+  }
+  /** ends the worker; what waits is refused, and the next call starts a new one (images opened before are gone) */
+  stop(why = "the image reader was closed") {
+    this.worker?.terminate();
+    this.worker = null;
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    const waiting = [...this.waiting.values()];
+    this.waiting.clear();
+    this.onStop?.();
+    for (const p of waiting) p.rej(new ReadError(why));
+  }
+  /** the name, size and digest of a file on the computer (a large file is sampled) */
+  fingerprint(file) {
+    return this.call({ op: "fingerprint", file });
+  }
+  async open(files, options = {}) {
+    const r = await this.call({ op: "open", files: [...files], options });
+    return new ImageHandle(this, r.image, r.opened, r.levels);
+  }
+};
+
 // packages/app/src/modes/explore.ts
 import { Slab } from "./zarr.js";
 
@@ -1525,13 +2105,13 @@ var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 var END = "!";
 var PATH2 = 1e3;
-var MOST = 2e4;
+var MOST2 = 2e4;
 function unpackNames(text3) {
   const out = [];
   for (const e of text3.split(END)) {
     const [b, pre, suf] = [...e.slice(0, 3)].map((c) => DIGITS.indexOf(c));
     const like = b === 0 ? "" : out[out.length - b];
-    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST)
+    if (e.length < 3 || b < 0 || pre < 0 || suf < 0 || like === void 0 || pre + suf > like.length || out.length >= MOST2)
       return void 0;
     const name = like.slice(0, pre) + e.slice(3) + like.slice(like.length - suf);
     if (name.length > PATH2) return void 0;
@@ -1566,7 +2146,7 @@ function lengthen(x) {
   const p = x.planes;
   let planes = p;
   if (isObj(p)) {
-    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST ? p.n : 0;
+    const n = Number.isInteger(p.n) && p.n > 0 && p.n <= MOST2 ? p.n : 0;
     const paths = Array.isArray(files) ? inOrder3(files, n, isObj(x.options) && x.options.reverse === true) : [];
     const cols = COLUMNS.map((k) => [k, unpackColumn(k, p[k], n, paths)]);
     planes = Array.from({ length: n }, (_, i) => Object.fromEntries(cols.map(([k, c]) => [k, c[i] ?? void 0])));
@@ -1585,8 +2165,8 @@ var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
 var placeIn = (x) => typeof x === "string" && x.length <= 1e3 && x.split("/").every((p) => p && p !== "." && p !== "..") ? x : void 0;
 function readLocal(f) {
   const o = isObj2(f) ? f : {};
-  const { path, size: bytes, digest } = o;
-  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+  const { path, size: bytes2, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes2) && bytes2 > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes2, digest } : null;
 }
 function readSpec(given) {
   const bad = (why) => {
@@ -1740,6 +2320,41 @@ function parseEntries(json, dataset) {
   return { entries, dropped: rows.length - entries.length };
 }
 var isOpen = (e, files) => !!e && "assets" in e.open && e.open.assets.length === files.length && e.open.assets.every((a2, i) => a2.asset === files[i].asset || !!a2.path && a2.path === files[i].path);
+
+// packages/app/src/picture-turn.ts
+import { outOfMemory } from "./zarr.js";
+var IMAGE_MS = 6e4;
+var MEMORY_MS = [1e4, 3e5];
+var PictureTurn = class {
+  constructor(loading = () => false) {
+    this.loading = loading;
+  }
+  loading;
+  since = 0;
+  notBefore = 0;
+  memoryMs = MEMORY_MS[0];
+  /** the device was out of memory: they are made one at a time from then on */
+  lacked = false;
+  /** none may start now; look again a little later */
+  waits() {
+    if (Date.now() < this.notBefore) return true;
+    if (!this.loading()) {
+      this.since = 0;
+      return false;
+    }
+    this.since ||= Date.now();
+    return Date.now() - this.since < IMAGE_MS;
+  }
+  /** whether a picture failed for lack of memory. Then all of them wait, and this one is to be made again */
+  tryLater(e) {
+    if (!outOfMemory(e)) return false;
+    this.lacked = true;
+    if (Date.now() < this.notBefore) return true;
+    this.notBefore = Date.now() + this.memoryMs;
+    this.memoryMs = Math.min(3 * this.memoryMs, MEMORY_MS[1]);
+    return true;
+  }
+};
 
 // packages/app/src/modes/state.ts
 var MODES = ["explore", "annotate", "review", "workbench"];
@@ -1943,18 +2558,8 @@ async function listAll(glob, signal) {
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
 var THUMB_CONCURRENCY = 2;
-var THUMB_WAIT_MS = 6e4;
-var imageLoading = () => false;
-var waitsSince = 0;
+var turn = new PictureTurn();
 var look;
-function imageFirst() {
-  if (!imageLoading()) {
-    waitsSince = 0;
-    return false;
-  }
-  waitsSince ||= Date.now();
-  return Date.now() - waitsSince < THUMB_WAIT_MS;
-}
 var running = 0;
 var queue = [];
 var cardOf = /* @__PURE__ */ new Map();
@@ -1972,15 +2577,15 @@ function inSight(key) {
   return r.bottom > Math.max(0, l.top) && r.top < Math.min(window.innerHeight, l.bottom) && r.right > Math.max(0, l.left) && r.left < Math.min(window.innerWidth, l.right);
 }
 function pump() {
-  if (listShown && queue.length && imageFirst()) {
+  if (listShown && queue.length && turn.waits()) {
     clearTimeout(look);
     look = setTimeout(pump, 300);
     return;
   }
-  for (let free = Math.min(THUMB_CONCURRENCY - running, queue.length); listShown && free > 0; free--) {
+  for (let free = Math.min((turn.lacked ? 1 : THUMB_CONCURRENCY) - running, queue.length); listShown && free > 0; free--) {
     running++;
     void idle().then(() => {
-      if (!listShown || !queue.length || imageFirst()) return void 0;
+      if (!listShown || !queue.length || turn.waits()) return void 0;
       return queue.splice(
         Math.max(
           0,
@@ -1995,9 +2600,25 @@ function pump() {
   }
 }
 var limited = (key, f) => new Promise((resolve, reject) => {
-  queue.push({ key, run: () => f().then(resolve, reject) });
+  const job = {
+    key,
+    run: () => f().then(resolve, (e) => {
+      if (turn.tryLater(e)) queue.push(job);
+      else reject(e);
+    })
+  };
+  queue.push(job);
   pump();
 });
+var pictures = new SlabPictures(new Reader(() => new Worker(new URL("reader-worker.js", import.meta.url), { type: "module" })));
+var stripsOf = (slab) => (assets ?? []).filter(
+  (a2) => a2.sub === slab.sub && a2.sample === slab.sample && a2.stain === slab.stain && a2.session === slab.sessions[0] && !slab.broken.includes(a2.zarr)
+).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
+async function gridOf(slab) {
+  const s = new Slab(stripsOf(slab), false);
+  await s.init(true);
+  return s.levels[0].shape;
+}
 function thumbnail(slab, card) {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
   cardOf.set(key, card);
@@ -2006,19 +2627,10 @@ function thumbnail(slab, card) {
   let p = thumbs.get(key);
   if (!p) {
     p = limited(key, async () => {
-      const ses = slab.sessions[0];
-      const ids = (assets ?? []).filter(
-        (a2) => a2.sub === slab.sub && a2.sample === slab.sample && a2.stain === slab.stain && a2.session === ses && !slab.broken.includes(a2.zarr)
-      ).sort((a2, b) => a2.chunk - b.chunk).map((a2) => a2.zarr);
-      if (!ids.length) return null;
-      const src = new Slab(ids);
-      await src.init(true);
-      const L = src.levels[src.top];
-      const [nz, ny, nx] = L.shape;
-      if (ny * nx > 4e6) return null;
-      const z = Math.floor(nz / 2);
-      const v = await src.crop(src.top, z, z + 1, 0, ny, 0, nx);
-      const t = { url: render(v, nx, ny), shape: src.levels[0].shape.slice() };
+      const strips = stripsOf(slab);
+      const url = strips.length ? await pictures.of(strips) : null;
+      if (!url) return null;
+      const t = { url };
       kept.set("thumb:" + key, t);
       return t;
     }).catch(() => null);
@@ -2028,27 +2640,6 @@ function thumbnail(slab, card) {
     });
   }
   return p;
-}
-function render(v, nx, ny) {
-  const sample = [];
-  const step2 = Math.max(1, Math.floor(v.length / 2e4));
-  for (let i = 0; i < v.length; i += step2) if (v[i] > 0) sample.push(v[i]);
-  sample.sort((a2, b) => a2 - b);
-  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
-  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
-  const c = h("canvas", { width: nx, height: ny });
-  const g = c.getContext("2d");
-  const im = g.createImageData(nx, ny);
-  for (let i = 0; i < nx * ny; i++) {
-    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i] - lo) / Math.max(hi - lo, 1e-6))));
-    im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = u;
-    im.data[4 * i + 3] = 255;
-  }
-  g.putImageData(im, 0, 0);
-  const w = Math.min(nx, 320);
-  const out = h("canvas", { width: w, height: Math.max(1, Math.round(ny * w / nx)) });
-  out.getContext("2d").drawImage(c, 0, 0, out.width, out.height);
-  return out.toDataURL("image/jpeg", 0.8);
 }
 var select = (id, label, onchange) => {
   const s = h("select", { id, onchange });
@@ -2069,7 +2660,7 @@ var ORDER_TEXT = {
 var NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 var gapText = (g) => g.by === "position" ? `Gap: about ${g.missing} section${g.missing === 1 ? "" : "s"} missing` : `${g.missing} number${g.missing === 1 ? "" : "s"} missing`;
 function buildExplore(d) {
-  imageLoading = d.loading;
+  turn.loading = d.loading;
   let samples = [];
   let shown = [];
   let opened = null;
@@ -2084,10 +2675,10 @@ function buildExplore(d) {
   let others = [];
   let othersThere = false;
   let slabs = [];
-  let pictures = [];
+  let pictures2 = [];
   function joinLists() {
     const here_ = new Set(own.map((x) => x.key));
-    samples = [...samplesOf([...slabs, ...pictures]).filter((x) => here_.has(x.key)), ...samplesOf(others)];
+    samples = [...samplesOf([...slabs, ...pictures2]).filter((x) => here_.has(x.key)), ...samplesOf(others)];
   }
   const nameOfSet = (id) => datasets.find((x) => x.id === id)?.name ?? id;
   function keepList() {
@@ -2427,6 +3018,16 @@ function buildExplore(d) {
       side.textContent = rows2.map(([k, v]) => `${k}: ${v}`).join(" · ");
       li.dataset.sidecar = j ? "yes" : "no";
     });
+    let grid = false;
+    const sayGrid = () => {
+      if (grid) return;
+      grid = true;
+      gridOf(primary).then(
+        (n) => meta.append(` · grid ${n.map((v) => v.toLocaleString("en-US")).join(" x ")} voxels`),
+        () => grid = false
+        // asked again the next time
+      );
+    };
     const details = h(
       "button",
       {
@@ -2441,6 +3042,7 @@ function buildExplore(d) {
           if (more.hidden || entry) return;
           sayFile();
           sayParts();
+          sayGrid();
         }
       },
       "▾"
@@ -2494,7 +3096,6 @@ function buildExplore(d) {
         }
         img.replaceChildren(h("img", { src: t.url, alt: "" }));
         li.dataset.thumb = "yes";
-        meta.append(` · grid ${t.shape.map((n) => n.toLocaleString("en-US")).join(" x ")} voxels`);
       });
     };
     if (io) io.observe(li);
@@ -2968,7 +3569,7 @@ function buildExplore(d) {
           get(BUILT_IN.entries).then((j) => parseEntries(j, BUILT_IN.id).entries).catch(() => [])
           // the slabs stand without them
         ]);
-        pictures = slabsOfEntries(photos);
+        pictures2 = slabsOfEntries(photos);
         positions = parsePositions(placeJson);
         assets = Array.isArray(assetJson) ? assetJson : [];
         const snapshot = parseCatalog(catJson);
@@ -3908,8 +4509,8 @@ function readAnswers(text3, set, sha256) {
   return { reviewer: reviewer === "anonymous" ? "" : reviewer, started: s(j.started, 60), by: by2, notesSeen };
 }
 var LINK_MAX = 6e4;
-var through = async (bytes, t, max) => {
-  const out = new Blob([bytes]).stream().pipeThrough(t).getReader();
+var through = async (bytes2, t, max) => {
+  const out = new Blob([bytes2]).stream().pipeThrough(t).getReader();
   const parts = [];
   let n = 0;
   for (; ; ) {
@@ -4639,7 +5240,7 @@ function installStructures(o) {
       const fresh = Object.keys(answers.by).length - before;
       answersSaid = `${Object.keys(a2.by).length} answers were read, ${fresh} of them new. The later answer counts; the other one stays in the file.`;
       await keep();
-      render2();
+      render();
     } catch (e) {
       moreSay.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
     }
@@ -4940,7 +5541,7 @@ function installStructures(o) {
       started = false;
       showCard("start");
     } else startText();
-    render2();
+    render();
     void choose(firstId());
     return true;
   }
@@ -5069,10 +5670,10 @@ Cancel, and press "Save my answers" to keep them.`);
   });
   async function openFile(f) {
     if (f.size > 25e6) return complain(["The file is larger than 25 MB."]);
-    const bytes = await f.arrayBuffer();
-    const d = await crypto.subtle.digest("SHA-256", bytes);
+    const bytes2 = await f.arrayBuffer();
+    const d = await crypto.subtle.digest("SHA-256", bytes2);
     const sum = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (await openText(new TextDecoder().decode(bytes), sum)) address(null);
+    if (await openText(new TextDecoder().decode(bytes2), sum)) address(null);
   }
   async function openNamed(name) {
     try {
@@ -5176,7 +5777,7 @@ Cancel, and press "Save my answers" to keep them.`);
     void tidyReviews().catch(() => {
     });
     o.onChange(true);
-    render2();
+    render();
     showCard("start");
     const first = firstId();
     const im = first && imageOf(byIdOf(first));
@@ -5361,7 +5962,7 @@ Cancel, and press "Save my answers" to keep them.`);
     if (kept2) {
       for (const [k, text3] of read2) if (noteAt(k) === text3) dropNote(k);
     }
-    if (read2.length) render2();
+    if (read2.length) render();
     const who = (answers.reviewer || "answers").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), "application/json");
     saved = true;
@@ -5614,7 +6215,7 @@ Cancel, and press "Save my answers" to keep them.`);
       if (why) {
         refused.set(im, why);
         ready = false;
-        render2();
+        render();
         void keep();
         return;
       }
@@ -5645,7 +6246,7 @@ Cancel, and press "Save my answers" to keep them.`);
     looking = false;
     placesWere = shell.stripPlaces ?? "";
     drawOutlines();
-    render2();
+    render();
     await waitPicture(s, me);
   }
   let looks = 0;
@@ -5658,7 +6259,7 @@ Cancel, and press "Save my answers" to keep them.`);
       await wait(100);
       if (me !== goes || mine !== looks) return;
       const waited = performance.now() - start;
-      if (waited > 300 && !right.classList.contains("hw-wait")) render2();
+      if (waited > 300 && !right.classList.contains("hw-wait")) render();
       const now_ = pictureNow(!stale() && (sharp() || waited > 5e3) ? void 0 : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
@@ -5672,7 +6273,7 @@ Cancel, and press "Save my answers" to keep them.`);
     }
     nothing = false;
     picture = true;
-    render2();
+    render();
   }
   function frame(axis, at, center, field) {
     const c = o.core();
@@ -5694,7 +6295,7 @@ Cancel, and press "Save my answers" to keep them.`);
     const flat = names.includes("z") && !isFlat();
     setCamera(c.viewer, pos, perPx / Math.min(...(flat ? AXES : ["y", "x"]).map(sp)));
   }
-  function turn(p) {
+  function turn2(p) {
     const v = o.core()?.viewer;
     v?.crossSectionOrientation?.restoreState(upTurn(p));
   }
@@ -5729,7 +6330,7 @@ Cancel, and press "Save my answers" to keep them.`);
       await wait(60);
     }
     if (!byIdOf(chosen) || chosen !== s.id) return;
-    turn(p);
+    turn2(p);
     const [u, v] = IN_PLANE[p.axis].map(unitOf);
     const place = { center: [p.center[0] / u, p.center[1] / v], field: [p.field[0] / u, p.field[1] / v] };
     if (what === "place" && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
@@ -5879,7 +6480,7 @@ Cancel, and press "Save my answers" to keep them.`);
     if (!canAnswer() && (patch.name !== void 0 || patch.outline !== void 0)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ""])) clearTerm();
-    render2();
+    render();
     if (patch.name === "wrong") search.focus();
   }
   function goNext() {
@@ -5955,7 +6556,7 @@ Cancel, and press "Save my answers" to keep them.`);
   };
   comment.onblur = () => {
     flushComment();
-    render2();
+    render();
   };
   let termFor = null;
   function clearTerm() {
@@ -6048,12 +6649,12 @@ Cancel, and press "Save my answers" to keep them.`);
   const drawNow = () => {
     press(false);
     owed = false;
-    render2();
+    render();
   };
   const letGo = () => {
     if (!pressed) return;
     press(false);
-    if (owed) setTimeout(() => !pressed && (owed = false, set && render2()));
+    if (owed) setTimeout(() => !pressed && (owed = false, set && render()));
   };
   document.addEventListener(
     "pointerdown",
@@ -6304,7 +6905,7 @@ Cancel, and press "Save my answers" to keep them.`);
     outlines.replaceChildren(outlinesOn ? "Outlines on " : "Outlines off ", h("kbd", {}, "Space"));
     outlines.setAttribute("aria-pressed", String(outlinesOn));
   }
-  function render2() {
+  function render() {
     renderList();
     renderRight();
     belowKey = "";
@@ -6437,7 +7038,7 @@ Cancel, and press "Save my answers" to keep them.`);
           placesWere = shell.stripPlaces;
           drawOutlines();
           void waitPicture(s, goes);
-          render2();
+          render();
         }
         renderBelow();
         renderSign();
@@ -6695,7 +7296,7 @@ async function installModes(o) {
       if (!cur?.at) return null;
       return cur.image ? { ...cur.at, files: cur.image.files.map((f) => ({ asset: f.dandi?.asset ?? "", path: f.dandi?.path ?? "" })) } : cur.at;
     },
-    onState: () => render2(),
+    onState: () => render(),
     goMode: (m) => chooseMode(m),
     log: (msg, kind = "info") => {
       notice?.remove();
@@ -7479,7 +8080,7 @@ async function installModes(o) {
     const plan = planSwitch(session, to, v ? getLayout(v) : void 0);
     session = plan.session;
     applyViewer(plan);
-    render2();
+    render();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
     if (to === "workbench") renderWbLayers();
@@ -7500,7 +8101,7 @@ async function installModes(o) {
     else explore.chanSlot.append(explore.ticks);
     chan.open = chanOpen[session.mode] ?? false;
   }
-  function render2() {
+  function render() {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeChannels();
@@ -8344,7 +8945,7 @@ async function installModes(o) {
   listWidth = first.list;
   applyListWidth();
   explore.show(first.explore);
-  render2();
+  render();
   renderDataLine();
   new MutationObserver(() => renderDataLine()).observe(document.body, { attributes: true, attributeFilter: ["data-hw-none"] });
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
