@@ -45,6 +45,7 @@ They say "cortex is darker" in all 28 images, also in slab 164, where white matt
 - The MRI is split by software, and no person has checked it. Voxels less than 1 mm from the border between its two classes are left out.
 - The places are off by 0.5 to 2 mm in most slabs, and by about 3 mm in slab 23. Slab 20 may be section 19.
 - The slabs were read with their strips at the measured places ([STRIPS.md](STRIPS.md)). In slabs 23, 24, 28 and 72 the files state some strips 2 to 45 mm from there. The bank was made at the stated places, and holds three of these images: NN 23, NN 72 and YO 28.
+- Voxels are about 0.08 mm in the plane, as in the bank. The five images NN, YO and LEC of slab 100, and NN and YO of slab 72, were read at 0.16 mm, because the whole slab is too large otherwise.
 - YO of slabs 23 and 24 is left out: one and two of their nine strips cannot be read from the archive.
 - Only MITU01 has an MRI. The other donors were not checked.
 

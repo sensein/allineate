@@ -37,7 +37,9 @@ def test_check_tells_right_from_swapped(script, tmp_path, cortex, white, agree, 
     assert row["agree"] == pytest.approx(agree, abs=0.1) and row["p_white"] == pytest.approx(p_white, abs=0.1)
     script.figure([(row, picture)], str(tmp_path / "a.jpg"))
     assert (tmp_path / "a.jpg").stat().st_size > 1000
-    assert script.check(tmp_path / "a.npz", None, {}) is None    # a slab without a place in the MRI
+    # nothing to compare: no place in the MRI, or only gray matter there
+    assert script.check(tmp_path / "a.npz", None, {}) is None
+    assert script.check(tmp_path / "a.npz", (np.where(mri > 16, 31.9, 15.9), np.full(3, um), np.full(3, um / 2)), slabs) is None
 
 
 def test_coarse_level_is_the_finest_that_fits(script):

@@ -176,6 +176,8 @@ def mri_classes(m, sp):
     mid = mid[tuple(ndi.distance_transform_edt(sw <= 0.02, return_distances=False, return_indices=True))]
     for um in (8000, 8000, 6000, 6000, 5000, 5000, 4000, 4000, 4000, 4000):
         white = ins & (us < mid)
+        if white.sum() in (0, ins.sum()):                                 # only one class in this plane
+            break
         half = (np.median((us - mid)[ins & ~white]) - np.median((us - mid)[white])) / 2
         mid = smooth((us + np.where(white, half, -half)) * ins, um) / np.maximum(smooth(ins.astype(float), um), 1e-3)
     mid = mid[tuple(ndi.distance_transform_edt(~ins, return_distances=False, return_indices=True))]
@@ -212,7 +214,7 @@ def agreement(cortex, white, ref):
 
 
 def check(path, mri, slabs):
-    """(numbers, picture data) of one slab, or None when it has no place in the MRI."""
+    """(numbers, picture data) of one slab, or None when there is nothing to compare: no place in the MRI, or only one class."""
     with np.load(path) as d:
         meta, v = json.loads(str(d["meta"])), d["v"].astype(np.float32)
     _, stain, sample, session = meta["key"].split("|")
@@ -231,8 +233,11 @@ def check(path, mri, slabs):
     v, cortex, white, tissue = v[zs], cortex[zs], white[zs], tissue[zs]
     inside = np.stack([ndi.distance_transform_edt((x == 0) | t, sampling=sp[1:]) > 300 for x, t in zip(v, tissue)]) & tissue
     ref = np.stack([clear(c, sp[1:]) for c in classes]) * inside
+    agree = agreement(cortex, white, ref)
+    if agree is None:
+        return None
     row = dict(key=meta["key"], strips=f"{meta['strips']} of {meta['of']}", off_mm=min(e["off_mm"] for e in place["stains"].values()),
-               p_white=p_above(v[ref == 2], v[ref == 1]), agree=agreement(cortex, white, ref))
+               p_white=p_above(v[ref == 2], v[ref == 1]), agree=agree)
     return row, (v[1], np.where(tissue[1], np.where(cortex[1], 1, np.where(white[1], 2, 3)), 0), planes[1], classes[1], sp)
 
 
@@ -282,7 +287,7 @@ def main(argv=None):
     for name in sorted(n for n in os.listdir(a.out) if n.endswith(".npz")):
         got = check(os.path.join(a.out, name), mri, slabs)
         if got is None:
-            print(json.dumps({"file": name, "mri": None}))
+            print(json.dumps({"file": name, "nothing to compare": True}))
             continue
         print(json.dumps({k: round(v, 3) if isinstance(v, float) else v for k, v in got[0].items()}), flush=True)
         shown += [got] if a.figure else []
