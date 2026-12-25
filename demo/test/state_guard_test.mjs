@@ -12,7 +12,8 @@
 //  - the tampered state opened directly in Neuroglancer (G, issue #120): the page leaves out what the app page would refuse or ask
 //    about, and nothing in it is asked for or tried before that, also when the first visit reloads. The same link in Neuroglancer's
 //    URL-safe form (G2) is read and checked alike; a link to a state stored at a URL (G3) fetches nothing; text in no form that is
-//    read (G4) is refused with a message; a reload while the page is still starting keeps the link (G5).
+//    read (G4) is refused with a message; a reload while the page is still starting keeps the link (G5). G6 to G15: other ways to
+//    get a link past the check, and what the page does when it cannot check one.
 //  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, its volumes are
 //    pointed at this page's token (#73) as a link's are at start, a state stored at a URL is not fetched, and a merged state
 //    changes only what it names.
@@ -55,9 +56,12 @@ const NO_ONNX_PORT = PORT + 1, NO_ONNX_URL = `http://127.0.0.1:${NO_ONNX_PORT}/`
 const noOnnxRegistry = { '/models/registry.json': JSON.stringify({ ...SITE_REG, models: SITE_REG.models.filter((m) => m.backend !== 'onnx') }) };
 const srvNoOnnx = http.createServer(serve(noOnnxRegistry)).listen(NO_ONNX_PORT, '127.0.0.1');
 // "another site": a second server (localhost, another port) that counts the requests it gets and has no data
-const otherHits = [];
+const otherHits = []; let around = '';                                       // `around`: a page of the other site itself, at /around.html (G8, G9)
 const others = ['127.0.0.1', '::1'].map((host) => {
-  const s = http.createServer((q, r) => { otherHits.push(q.url); r.writeHead(404, { 'access-control-allow-origin': '*' }); r.end(); });
+  const s = http.createServer((q, r) => {
+    if (q.url === '/around.html') { r.writeHead(200, { 'content-type': 'text/html' }); return r.end(around); }
+    if (q.url === '/favicon.ico') { r.writeHead(404); return r.end(); }
+    otherHits.push(q.url); r.writeHead(404, { 'access-control-allow-origin': '*' }); r.end(); });
   s.on('error', () => {}); s.listen(OTHER, host); return s;
 });
 const OUTSIDE = new RegExp(`localhost:${OTHER}|foreign\\.example`);         // the hosts a tampered link names
@@ -354,7 +358,7 @@ for (const [tag, what, hash, says] of [
 }
 {
   // the first load gets neither Neuroglancer nor the hook, as on a slow connection; then the person reloads
-  const slow = (route) => route.abort(), late = /\/ng\/[^/]+\.js|\/ng-hook\.js/;
+  const slow = (route) => route.abort(), late = /\/ng\/(?!ng-early)[^/]+\.js|\/ng-hook\.js/;
   const t = await fresh('G5', 'about:blank'); await t.ctx.route(late, slow);
   await t.page.goto(direct('#!' + encodeURIComponent(JSON.stringify(cleanNg))));
   const kept = await t.page.evaluate(() => ({ hash: location.hash, opened: !!(window.__hwHashGate && window.__hwHashGate.opened) }));
@@ -363,6 +367,92 @@ for (const [tag, what, hash, says] of [
   try { f = await hookOf(t); } catch (e) { check('G5: the hook starts', false, e.message); }
   const L = f ? (await layers(f)).map((l) => l.name) : [];
   check('G5: a reload while the page is still starting keeps the link', kept.hash === '' && kept.opened && JSON.stringify(L) === JSON.stringify(cleanNg.layers.map((l) => l.name)), `${JSON.stringify(kept)}; layers ${JSON.stringify(L)}`);
+  await t.ctx.close();
+}
+
+// G6 to G15 (review of #353): the link must be checked also at an address that gives the page but leads its scripts elsewhere, when
+// another site's page only looks like the app page or sends the app page's frame to a link, and when it comes while Neuroglancer's
+// scripts are loading; when the page cannot keep a link from Neuroglancer, Neuroglancer does not start
+const AROUND = `http://localhost:${OTHER}/around.html`, tamperedHash = '#!' + encodeURIComponent(JSON.stringify(tampered));
+/** opens a page of the other site with this content, as before the service worker is there: the headers it sets refuse such a page */
+const goAround = async (t, body) => {
+  await t.ctx.addInitScript(() => { navigator.serviceWorker.register = () => Promise.reject(new Error('not in this test')); });
+  around = `<!doctype html><title>another site</title><link rel="icon" href="data:,">${body}`; await t.page.goto(AROUND);
+};
+const frameOf = (src) => `<iframe id="v" width="1200" height="700" src="${src}"></iframe>`;
+for (const [tag, what, open] of [
+  ['G6', 'at an address that begins with two slashes', (t) => t.page.goto(`${SITE_URL}/ng/index.html${tamperedHash}`)],
+  ['G7', 'at an address with an encoded slash', (t) => t.page.goto(`${SITE_URL}ng/%2F/index.html${tamperedHash}`)],
+  ['G8', 'in a page of another site that has a frame named as the app page names itself',
+    (t) => goAround(t, `<iframe name="__shell"></iframe>${frameOf(`${SITE_URL}ng/index.html?embedded=1${tamperedHash}`)}`)],
+  ['G9', 'in the app page, where a page of another site around it has put the link', async (t) => {
+    await goAround(t, frameOf(`${SITE_URL}index.html?app=explore`)); await hookOf(t, 90000);
+    await t.page.evaluate((to) => { document.getElementById('v').contentWindow[0].location.href = to; }, `${SITE_URL}ng/index.html?embedded=1&other=1${tamperedHash}`);
+    await until(() => t.page.frames().some((f) => /&other=1/.test(f.url())), 20000);
+  }],
+  ['G10', 'set by another page while Neuroglancer\'s scripts are loading', async (t) => {
+    let go; const held = new Promise((r) => { go = r; });
+    await t.ctx.route(/\/ng\/main\.[^/]*js/, async (r) => { await held; await r.continue(); });
+    await t.page.goto(direct(''), { waitUntil: 'commit' }); await t.page.waitForFunction(() => !!window.__hwHashGate);
+    await t.page.evaluate((h) => { location.hash = h; }, tamperedHash); await sleep(500); go();
+  }],
+  ['G11', 'in a tab of its own that says it is embedded', (t) => t.page.goto(`${SITE_URL}ng/index.html?embedded=1${tamperedHash}`)],
+]) {
+  const hits0 = otherHits.length, t = await fresh(tag, 'about:blank');
+  let f = null;
+  try { await open(t); f = await hookOf(t, 90000); } catch (e) { check(`${tag}: the hook starts`, false, String(e.message).slice(0, 300)); }
+  const says = /left out of (?:this view|the new view): .*other site: data from/;
+  const said = f ? await until(async () => (await events(f)).find((m) => says.test(m)), 60000) : '';
+  await sleep(2000);
+  const L = f ? await layers(f).catch(() => []) : [], names = L.map((l) => l.name);
+  const shown = f ? await f.evaluate(() => { const s = document.getElementById('hw-s'); return s.checkVisibility() ? s.textContent : 'not shown'; }).catch((e) => e.message) : '';
+  check(`${tag}: a link ${what} is checked before anything in it loads, and the page says what it left out`,
+    !!said && ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && otherHits.length === hits0 && t.refusedOther.length === 0
+    && !t.requests.some((u) => OUTSIDE.test(u) && u !== AROUND) && (tag !== 'G11' || shown !== 'not shown'),
+    `${otherHits.length - hits0} requests to the other site, ${t.refusedOther.length} refused by the policy; layers ${JSON.stringify(names)}; said ${JSON.stringify(String(said || '').slice(0, 160))}; shown ${JSON.stringify(shown.slice(0, 80))}`);
+  if (tag === 'G11') await t.page.screenshot({ path: `${OUT}/state_guard_G11.png` });
+  await t.ctx.close();
+}
+for (const [how, broken] of [['an error', () => { history.replaceState = () => { throw new Error('refused'); }; }], ['no effect', () => { history.replaceState = () => {}; }]]) {
+  const hits0 = otherHits.length, t = await fresh('G12', 'about:blank'); await t.ctx.addInitScript(broken);
+  await t.page.goto(direct(tamperedHash), { waitUntil: 'commit' }); await sleep(5000);
+  const now = await t.page.evaluate(() => ({ viewer: typeof window.viewer, hook: typeof window.__hwNg, text: document.body.innerText.trim().slice(0, 200) }));
+  check(`G12: when the address bar cannot be changed (${how}), Neuroglancer does not start and the page says so`,
+    now.viewer === 'undefined' && now.hook === 'undefined' && /could not be checked, so nothing was loaded/.test(now.text) && otherHits.length === hits0 && t.refusedOther.length === 0, `${JSON.stringify(now)}; ${t.refusedOther.length} refused by the policy`);
+  await t.ctx.close();
+}
+{
+  const t = await fresh('G15', 'about:blank'); await t.ctx.route(/\/ng-early\.js/, (r) => r.abort());
+  await t.page.goto(direct(tamperedHash), { waitUntil: 'commit' }); await sleep(5000);
+  const now = await t.page.evaluate(() => ({ viewer: typeof window.viewer, text: document.body.innerText.trim().slice(0, 200) }));
+  check('G15: when the script that keeps the link did not load, Neuroglancer does not start and the page says so', now.viewer === 'undefined' && /did not load completely/.test(now.text) && t.refusedOther.length === 0,
+    `${JSON.stringify(now)}; ${t.refusedOther.length} refused by the policy`);
+  await t.ctx.close();
+}
+{
+  // right after an update the browser may still have the first script from before #120, which keeps only changes of the hash
+  const old = `(() => { const gate = { hash: null, onHash: null }; window.__hwHashGate = gate;
+    window.addEventListener('hashchange', (e) => { e.stopImmediatePropagation(); gate.hash = new URL(e.newURL).hash; if (gate.onHash) gate.onHash(gate.hash); }, true); })();`;
+  for (const [tag, ng, want] of [['an ordinary link opens', cleanNg, cleanNg.layers.map((l) => l.name)], ['what the app page refuses is taken out', tampered, null]]) {
+    const t = await fresh('G13', 'about:blank'); await t.ctx.route(/\/ng-early\.js/, (r) => r.fulfill({ contentType: 'text/javascript', body: old }));
+    await t.page.goto(direct('#!' + encodeURIComponent(JSON.stringify(ng))));
+    let f = null;
+    try { f = await hookOf(t, 60000); } catch (e) { check('G13: the hook starts', false, `${e.message}; ${t.errs.join(' ; ').slice(0, 300)}`); }
+    const names = f ? (await layers(f)).map((l) => l.name) : [];
+    check(`G13: with a first script from before #120, ${tag}`, !!f && t.errs.length === 0 && (want ? JSON.stringify(names) === JSON.stringify(want) : ![...REFUSED, 'other site'].some((n) => names.includes(n)) && names.includes('notes')),
+      `layers ${JSON.stringify(names)}; errors ${JSON.stringify(t.errs).slice(0, 300)}`);
+    await t.ctx.close();
+  }
+}
+{
+  // some browsers cannot write such a state as text ("Maximum call stack size exceeded"); this one can, so the test says no for it
+  const deep = 50000, t = await fresh('G14', 'about:blank');
+  await t.ctx.addInitScript(() => { const write = JSON.stringify; JSON.stringify = (...a) => { const s = write(...a); if (s && s.includes('['.repeat(5000))) throw new RangeError('Maximum call stack size exceeded'); return s; }; });
+  await t.page.goto(direct(`#!{"layers":[],"title":${'['.repeat(deep)}${']'.repeat(deep)}}`));
+  let f = null;
+  try { f = await hookOf(t, 60000); } catch (e) { check('G14: the hook starts', false, `${e.message}; ${t.errs.join(' ; ').slice(0, 300)}`); }
+  const shown = f ? await f.evaluate(() => document.getElementById('hw-s').textContent) : '';
+  check('G14: a link nested too deeply to be read leaves a page that works and says so', !!f && /^the link was not loaded/.test(shown), JSON.stringify(shown.slice(0, 200)));
   await t.ctx.close();
 }
 
